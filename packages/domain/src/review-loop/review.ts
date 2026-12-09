@@ -39,7 +39,7 @@ import { placeFindings, REVIEW_FINDINGS_MAX, reviewBody } from "./place-findings
 import { acceptedCriteriaOfTicketInTx } from "./review-settings.ts";
 import { countReviewRerun, DEFAULT_ROUND_LIMITS, reviewRerunAllowed } from "./rounds.ts";
 import type { RoundLimits } from "./rounds.ts";
-import { reviewRerunCappedInTx, roundCountersInTx } from "./start-round.ts";
+import { automaticMessageMemberInTx, reviewRerunCappedInTx, roundCountersInTx } from "./start-round.ts";
 
 // The AI review (F-100, F-111, ADR 0028 amended, ADR 0058, Q223; milestone 6's ticket 17). Each
 // code task has one review task (`reviewOfTaskId`), made at its first review and reopened per
@@ -257,7 +257,9 @@ const startReviewInTx = async (
     select: { id: true },
   });
   const sessionId = sessionIdSchema.parse(session.id);
-  const memberId = code.driverMemberId ?? code.creatorMemberId;
+  // The round's first message, credited as every automatic message is: a code task nobody drives
+  // (one Linear or an automation started) still gets it, so a resumed box reads the round's prompt.
+  const memberId = await automaticMessageMemberInTx(tx, code);
   if (memberId !== null) {
     await appendServerEvent(tx, {
       organizationId,

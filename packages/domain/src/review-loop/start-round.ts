@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Logger } from "@ostra/adapter-sdk";
 import { mapTask } from "@ostra/db";
-import type { Db, Tx } from "@ostra/db";
+import type { Db, DbEnum, Tx } from "@ostra/db";
 import {
   blobIdSchema,
   boxIdSchema,
@@ -137,7 +137,7 @@ export const reviewRerunCappedInTx = async (
     projectId: projectIdSchema.parse(task.projectId),
     taskId: task.id,
     reason: "round_cap",
-    audience: "driver",
+    audience: driverAudienceOf(task),
     summary: reviewRerunCapSummary(limits),
   });
 };
@@ -197,11 +197,66 @@ const findingsPromptInTx = async (tx: Tx, causeRef: string): Promise<Prompt | nu
   return { text: fixFindingsPrompt(quoted), logFiles: [] };
 };
 
-/** The member a round's message is written as: the task's driver, else whoever started it. */
-const messageMemberOf = (task: { readonly driverMemberId: string | null; readonly creatorMemberId: string | null }): MemberId | null => {
-  const id = task.driverMemberId ?? task.creatorMemberId;
-  return id === null ? null : memberIdSchema.parse(id);
+/** The task's columns `automaticMessageMemberInTx` reads. */
+export type AutomaticMessageTask = {
+  readonly organizationId: string;
+  readonly projectId: string;
+  readonly origin: DbEnum.TaskOrigin;
+  readonly driverMemberId: string | null;
+  readonly creatorMemberId: string | null;
+  readonly approvedByMemberId: string | null;
+  readonly automationId: string | null;
 };
+
+/**
+ * The member an automatic message is written as: a round's prompt, or a review round's first
+ * message. The thread shows such a message as ostra's (its intent, or its AI review's framing), but
+ * the protocol's `user.message` names a member, so it's credited to the first of: the task's driver;
+ * whoever started it; the member who approved it (a task from outside, F-040); the automation's
+ * owner (who last edited it, else who made it); for a task from the tracker, the organization admin
+ * who let outside tasks start at once; else the organization's first admin, who can open every
+ * project. A task Linear started or an automation started has no driver and no creator (the review
+ * loop's 2026-12-09 bug 1: its rounds never ran, and it stayed in "CI running" for good). Only
+ * active members count past the driver and creator. `null` only when the organization has no
+ * active admin.
+ */
+export const automaticMessageMemberInTx = async (tx: Pick<Tx, "member" | "automation" | "project">, task: AutomaticMessageTask): Promise<MemberId | null> => {
+  const named = task.driverMemberId ?? task.creatorMemberId;
+  if (named !== null) {
+    return memberIdSchema.parse(named);
+  }
+  const active = async (id: string | null): Promise<MemberId | null> => {
+    if (id === null) return null;
+    const row = await tx.member.findFirst({ where: { id, organizationId: task.organizationId, state: "active" }, select: { id: true } });
+    return row === null ? null : memberIdSchema.parse(row.id);
+  };
+  const approver = await active(task.approvedByMemberId);
+  if (approver !== null) {
+    return approver;
+  }
+  if (task.automationId !== null) {
+    const automation = await tx.automation.findFirst({ where: { id: task.automationId, organizationId: task.organizationId }, select: { updatedByMemberId: true, createdByMemberId: true } });
+    const owner = (await active(automation?.updatedByMemberId ?? null)) ?? (await active(automation?.createdByMemberId ?? null));
+    if (owner !== null) {
+      return owner;
+    }
+  }
+  if (task.origin === "tracker") {
+    const project = await tx.project.findFirst({ where: { id: task.projectId, organizationId: task.organizationId }, select: { outsideApprovalChangedByMemberId: true } });
+    const admin = await active(project?.outsideApprovalChangedByMemberId ?? null);
+    if (admin !== null) {
+      return admin;
+    }
+  }
+  const first = await tx.member.findFirst({ where: { organizationId: task.organizationId, role: "admin", state: "active" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { id: true } });
+  return first === null ? null : memberIdSchema.parse(first.id);
+};
+
+/** A round no member can be credited with: the words of its needs-you item. Never content. */
+export const NOBODY_TO_CREDIT = "ostra couldn't start a fixing round: nobody in the organization can be credited with its message. Read the PRs, then press Keep working or send a message.";
+
+/** Who a task's needs-you item goes to: its driver, or the project's members when nobody drives it. */
+export const driverAudienceOf = (task: { readonly driverMemberId: string | null }): "driver" | "project_members" => (task.driverMemberId === null ? "project_members" : "driver");
 
 const GOING_SESSION_STATES = ["starting", "running", "waiting", "idle"] as const;
 const GOING_STATES: ReadonlySet<string> = new Set(GOING_SESSION_STATES);
@@ -345,7 +400,7 @@ const spendCapNeedsYouInTx = async (deps: Parameters<typeof moveTaskInTx>[0], ta
     projectId: projectIdSchema.parse(task.projectId),
     taskId: task.id,
     reason: "spend_cap",
-    audience: "driver",
+    audience: driverAudienceOf(task),
     summary: limitSummary("spend-cap", 0),
   });
 };
@@ -372,10 +427,10 @@ export const startRoundInTx = async (deps: StartRoundDeps, tx: Tx, input: StartR
     return { ok: false, error: "not-waiting", message: "the task isn't waiting on this round" };
   }
   const prompt = input.kind === "ci" ? await ciPromptInTx(tx, task.id, input.causeRef) : await findingsPromptInTx(tx, input.causeRef);
-  const memberId = messageMemberOf(task);
-  if (prompt === null || memberId === null) {
+  if (prompt === null) {
     return { ok: false, error: "not-found", message: "the round's cause has nothing to send" };
   }
+  const memberId = await automaticMessageMemberInTx(tx, task);
   const now = deps.clock.now();
   const organizationId = organizationIdSchema.parse(task.organizationId);
   const projectId = projectIdSchema.parse(task.projectId);
@@ -388,13 +443,22 @@ export const startRoundInTx = async (deps: StartRoundDeps, tx: Tx, input: StartR
     return { ok: false, error: "not-waiting", message: "a changes-requested round isn't automatic" };
   }
 
-  // 1. A cap reached: the task needs its driver, and the round is recorded as capped.
-  if (verdict.kind === "capped") {
+  // 1. A cap reached, or nobody to credit its message with: the task needs its driver (the
+  // project's members when nobody drives it), and the round is recorded as capped. Never a silent
+  // skip: a round that can't start always says why.
+  if (verdict.kind === "capped" || memberId === null) {
     await tx.taskRound.create({ data: { organizationId, projectId, taskId: task.id, kind: input.kind, number, automatic: true, causeRef: input.causeRef, state: "capped" } });
-    await moveTaskInTx(moveDeps, task, move);
-    await createNeedsYouItemInTx(deps, tx, { organizationId, projectId, taskId: task.id, reason: "round_cap", audience: "driver", summary: roundCapSummary(input.kind, verdict.reason, limits) });
+    await moveTaskInTx(moveDeps, task, roundInput(input.kind, true) ?? move);
+    await createNeedsYouItemInTx(deps, tx, {
+      organizationId,
+      projectId,
+      taskId: task.id,
+      reason: "round_cap",
+      audience: driverAudienceOf(task),
+      summary: verdict.kind === "capped" ? roundCapSummary(input.kind, verdict.reason, limits) : NOBODY_TO_CREDIT,
+    });
     const session = await tx.session.findFirst({ where: { taskId: task.id }, orderBy: { startedAt: "desc" }, select: { id: true } });
-    if (session !== null) {
+    if (session !== null && verdict.kind === "capped") {
       await appendServerEvent(tx, {
         organizationId,
         projectId,
@@ -404,7 +468,7 @@ export const startRoundInTx = async (deps: StartRoundDeps, tx: Tx, input: StartR
         event: { kind: "round.capped", round: roundKindFromDb[input.kind], reason: verdict.reason },
       });
     }
-    deps.logger?.info("round.capped", { taskId: task.id, kind: input.kind, reason: verdict.reason, ...counters });
+    deps.logger?.info("round.capped", { taskId: task.id, kind: input.kind, reason: verdict.kind === "capped" ? verdict.reason : "nobody-to-credit", ...counters });
     return { ok: true, verdict, held: false, outcome: "capped" };
   }
 
