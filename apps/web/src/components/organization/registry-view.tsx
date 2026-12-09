@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Status } from "@/components/ui/status";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
@@ -83,6 +84,7 @@ export const RegistryView = () => {
   const [auth, setAuth] = useState<Auth | null>(null);
   const [push, setPush] = useState<Credential | null>(null);
   const [pull, setPull] = useState<Credential | null>(null);
+  const [personal, setPersonal] = useState<boolean | null>(null);
   const [saved, setSaved] = useState(false);
   const [removing, setRemoving] = useState(false);
 
@@ -101,6 +103,7 @@ export const RegistryView = () => {
         // The typed values leave the page's state at once: the page never holds a stored credential.
         setPush(null);
         setPull(null);
+        setPersonal(null);
         setAddress(null);
         setPrefix(null);
         setAuth(null);
@@ -116,6 +119,7 @@ export const RegistryView = () => {
   const shownAddress = address ?? registry?.url ?? "";
   const shownPrefix = prefix ?? (registry === null ? "" : prefixShown(registry.repositoryPrefix));
   const shownAuth: Auth = auth ?? registry?.auth ?? "basic";
+  const shownPersonal = personal ?? registry?.allowOnPersonalRunners ?? false;
   const url = parseAddress(shownAddress);
   const path = parsePrefix(shownPrefix);
   const addressBad = shownAddress.trim() !== "" && url === null;
@@ -125,6 +129,7 @@ export const RegistryView = () => {
     (address !== null && address.trim() !== (registry?.url ?? "")) ||
     (prefix !== null && parsePrefix(prefix) !== (registry?.repositoryPrefix ?? null)) ||
     (auth !== null && auth !== (registry?.auth ?? "basic")) ||
+    (personal !== null && personal !== (registry?.allowOnPersonalRunners ?? false)) ||
     filled(push) ||
     (shownAuth === "basic" && filled(pull));
   const canSave = dirty && url !== null && path !== null && !set.isPending && (push === null || filled(push)) && (shownAuth === "node" || pull === null || filled(pull));
@@ -148,6 +153,7 @@ export const RegistryView = () => {
       auth: shownAuth,
       ...(filled(push) ? { push: { username: push.username.trim(), token: push.secret } } : {}),
       ...(shownAuth === "basic" && filled(pull) ? { pull: { username: pull.username.trim(), token: pull.secret } } : {}),
+      ...(personal === null ? {} : { allowOnPersonalRunners: personal }),
     });
   };
 
@@ -328,6 +334,18 @@ export const RegistryView = () => {
                   </RadioGroup>
                 </div>
                 {shownAuth === "basic" ? credentialRow("pull") : null}
+                {shownAuth === "basic" ? (
+                  // M-1 of the pre-launch security review: like a model provider's key, the pull
+                  // credential reaches personal runners only when an admin allows it.
+                  <div className={row} data-testid="registry-personal">
+                    <span className="text-ui text-muted">{t("registryPage.personalRunners")}</span>
+                    <label htmlFor="registry-personal" className="text-ui text-text">{t("registryPage.allowPersonal")}</label>
+                    <span className="col-span-full justify-self-start sm:col-span-1 sm:justify-self-end">
+                      <Switch id="registry-personal" checked={shownPersonal} onCheckedChange={(value) => { setPersonal(value); setSaved(false); }} />
+                    </span>
+                    <p className="col-span-full pb-1 text-xs text-faint sm:col-start-2">{t("registryPage.allowPersonalHelp")}</p>
+                  </div>
+                ) : null}
               </div>
             )}
             {shownAuth === "basic" && registry !== null && !registry.pullSet ? <p className="mt-2 text-xs text-faint">{t("registryPage.pullHelp")}</p> : null}
