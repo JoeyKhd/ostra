@@ -49,3 +49,12 @@ export type ExecutorCapabilities = {
    */
   readonly appReach: "forwarder" | "loopback";
 };
+
+/**
+ * The Linux capabilities an environment's service container keeps (F-094): every other one is
+ * dropped, on `docker` and `kubernetes` alike. These are what a database image's entrypoint needs to
+ * take its data folder and drop to its own user (spike 3). `NET_RAW` is not among them: a service
+ * is code the agent can reach and drive, so it gets no raw sockets on the box's network (the
+ * pre-launch security review's box F10).
+ */
+export const SERVICE_CAPABILITIES = ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"] as const;

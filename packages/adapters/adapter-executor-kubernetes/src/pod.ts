@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { V1Container, V1EnvVar, V1Pod, V1Probe, V1Secret, V1Volume } from "@kubernetes/client-node";
 import { BRIDGE_FEATURES } from "@ostra/adapter-executor-docker";
+import { SERVICE_CAPABILITIES } from "@ostra/adapter-sdk";
 import type { BoxImage, BoxRef, BoxSize } from "@ostra/adapter-sdk";
 import type { DispatchPurpose, TaskSpec, TaskSpecService } from "@ostra/protocol";
 
@@ -182,7 +183,7 @@ export const serviceContainer = (service: TaskSpecService, limits: BoxSize): V1C
     securityContext: {
       allowPrivilegeEscalation: false,
       // What a database's entrypoint needs to take its data folder and drop to its user (spike 3).
-      capabilities: { drop: ["ALL"], add: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"] },
+      capabilities: { drop: ["ALL"], add: [...SERVICE_CAPABILITIES] },
     },
     resources: resourcesOf(limits),
     ...(probe === null ? {} : { readinessProbe: probe }),
