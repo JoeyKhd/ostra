@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import { isAPIError } from "better-auth/api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { serveAuditExport } from "../services/audit-log.ts";
+import { serveCheckOutput } from "../services/check-output.ts";
 import { createBareHarness, cookieHeaderFrom, TEST_PASSWORD } from "../testing/index.ts";
 import type { BareHarness } from "../testing/index.ts";
 import { createContext } from "../trpc/context.ts";
@@ -60,6 +64,14 @@ describe("the seeded admin with the default password", () => {
     await expect(caller.organization.get()).rejects.toMatchObject({ code: "FORBIDDEN", message: PASSWORD_CHANGE_REQUIRED });
     await expect(caller.setup.status()).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(caller.projects.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("F-001/c6: nor the panel's downloads: the audit export and a check's output (the security review's I-5)", async () => {
+    const context = await createContext(harness.deps, { headers: await signInAsDemo(harness), resHeaders: new Headers() });
+    const exported = await serveAuditExport(context, new URL("http://localhost:3000/api/audit/export"));
+    expect([exported.status, await exported.text()]).toEqual([403, "Choose a new password first"]);
+    const output = await serveCheckOutput(context, randomUUID(), randomUUID());
+    expect([output.status, await output.text()]).toEqual([403, "Choose a new password first"]);
   });
 
   it("F-001/c6: can't reach better-auth's other routes either: no invitation, no organization, no device approval", async () => {
