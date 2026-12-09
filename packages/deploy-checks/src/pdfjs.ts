@@ -7,11 +7,11 @@
 
 export const PDFJS_IN_UNPDF = {
   /** The unpdf `apps/core` pins. */
-  unpdf: "2.2.3",
+  unpdf: "3.0.0",
   /** The pdf.js it bundles (`dist/pdfjs.mjs`'s API version). */
   pdfjs: "6.5.438",
   /** pdf.js's license, its decoders' wrappers' and the decoders' own, as unpdf ships them in `dist/licenses/`. */
-  license: "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause",
+  license: "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT",
 } as const;
 
 /** Where the server image's build finds the notice, and the flag that adds it. */
