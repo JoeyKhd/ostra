@@ -81,7 +81,7 @@ test("F-152/c7: connecting Jira through Trackers' steps ticks Home's step 4", { 
   // Step 3: the stack answers on loopback, so the mode is polling; Finish connects it, for real.
   await expect(page.getByRole("heading", { level: 3, name: "Events: polling" })).toBeVisible();
   await page.getByRole("button", { name: "Finish" }).click();
-  await expect(page.getByTestId("jira-connected")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("jira-connection")).toBeVisible({ timeout: 15_000 });
 
   // Home's step 4: done, naming the connection, with nothing left to press.
   await page.goto("/");

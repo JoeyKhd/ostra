@@ -197,9 +197,9 @@ test("F-008/c1, F-152/c2: three checked steps connect the fake Jira's site by we
   const signed = delivery(world.webhook.secret, Date.now());
   const response = await page.request.post(`http://127.0.0.1:${String(e2eCorePort)}/webhooks/jira/${world.webhook.first}`, { headers: signed.headers, data: signed.body });
   expect(response.status()).toBe(200);
-  await expect(page.getByTestId("jira-connected")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("jira-connected")).toContainText("Connected");
-  await expect(page.getByTestId("jira-connected")).toContainText("Just connected");
+  await expect(page.getByTestId("jira-connection")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("jira-connection")).toContainText("Connected");
+  await expect(page.getByTestId("jira-connection")).toContainText("Just connected");
 
   // F-152/c2: the same site in the same organization is refused, naming the holder, with Open it →.
   await page.goto(`/organization/trackers/${world.webhook.second}`);
@@ -231,8 +231,8 @@ test("F-008/c1, F-008/c8: without a public address step 3 is polling, Finish con
   await expect(page.getByTestId("jira-connect-panel")).toContainText("Polling every 60 s");
   await expect(page.getByTestId("jira-connect-panel")).not.toContainText("Webhook events");
   await page.getByRole("button", { name: "Finish" }).click();
-  await expect(page.getByTestId("jira-connected")).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("jira-connected")).toContainText("Just connected");
+  await expect(page.getByTestId("jira-connection")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("jira-connection")).toContainText("Just connected");
 });
 
 /** The screenshots of the connect screens, for comparison with the targets (both themes, both widths). */

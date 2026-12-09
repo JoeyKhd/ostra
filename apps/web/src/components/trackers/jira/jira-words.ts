@@ -114,6 +114,17 @@ export type StepState = "done" | "current" | "later";
 
 export const stepState = (n: StepNumber, current: StepNumber): StepState => (n < current ? "done" : n === current ? "current" : "later");
 
+/** How long `Just connected` stays on the connection's page after it turned active (`jira-connect-states`). */
+export const JUST_CONNECTED_MS = 10 * 60_000;
+
+/**
+ * Whether the connection's page says `✓ Just connected` (jira-connect.md: "the page becomes the
+ * settings with ✓ Just connected"): it's active, and turned so, by its first delivery or by
+ * Finish, less than `JUST_CONNECTED_MS` ago.
+ */
+export const isJustConnected = (detail: Pick<JiraDetail, "state"> & { readonly jira: Pick<JiraDetail["jira"], "activatedAt"> }, now: number): boolean =>
+  detail.state === "active" && detail.jira.activatedAt !== null && now - detail.jira.activatedAt < JUST_CONNECTED_MS;
+
 // ---------- words with values in them ----------
 
 /** A value set into a sentence: mono (a key, a name Jira gave, a status code), bold, or plain. */

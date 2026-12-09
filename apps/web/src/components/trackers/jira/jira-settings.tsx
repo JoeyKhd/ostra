@@ -31,7 +31,7 @@ import { TrackerMark, trackerMarkAt } from "../tracker-mark";
 import { Readback } from "./jira-readback";
 import { TokenForm } from "./jira-steps";
 import type { StepAct, TokenValues } from "./jira-steps";
-import { addressProblemWord, eventWord, formatExpiry } from "./jira-words";
+import { addressProblemWord, eventWord, formatExpiry, isJustConnected } from "./jira-words";
 import type { JiraDetail, JiraReadBack, JiraVerdict } from "./jira-words";
 
 // A Jira connection's page once it's active or failed (connection-settings.md, targets
@@ -169,7 +169,7 @@ export const JiraSettingsBody = ({ detail, now, canManage, justConnected, rotate
             <span className="hidden min-w-0 truncate pl-16 text-muted sm:block">{detail.name.split(/\s+/)[0] ?? ""}</span>
             <span className="justify-self-end font-mono text-sm text-faint">
               {justConnected && detail.state === "active" ? (
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 font-sans">
                   <CheckIcon aria-hidden className="size-[14px] stroke-[1.75] text-green" />
                   {t("trackers.jira.connect.connected.justConnected")}
                 </span>
@@ -548,7 +548,7 @@ export const JiraSettingsPage = ({ detail, canManage, now }: { readonly detail: 
         detail={detail}
         now={now}
         canManage={canManage}
-        justConnected={params.get("connected") === "1"}
+        justConnected={params.get("connected") === "1" || isJustConnected(detail, now)}
         rotate={{ run: () => { rotate.mutate({ connectionId }); }, pending: rotate.isPending, error: errorText(rotate.error), secret }}
         token={token}
         disconnect={{ run: () => { disconnect.mutate({ id: connectionId }); }, pending: disconnect.isPending, error: errorText(disconnect.error) }}

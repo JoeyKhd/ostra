@@ -4,6 +4,8 @@ import { connectionIdSchema } from "@ostra/protocol";
 
 import {
   expiryWarning,
+  isJustConnected,
+  JUST_CONNECTED_MS,
   jiraDefaultName,
   jiraSiteHost,
   jiraSiteName,
@@ -139,5 +141,18 @@ describe("step 2's done line, and the token's date", () => {
     expect(expiryWarning(detail({ tokenExpiry: { state: "healthy" } }))).toBeNull();
     expect(expiryWarning(detail({ tokenExpiry: { state: "expired" } }))).toBeNull();
     expect(tokenDoneWords(detail({ tokenExpiry: { state: "expires-soon", days: 13 } })).template).toContain("expires on");
+  });
+});
+
+describe("once it's connected", () => {
+  it("F-008/c1: the connection's page says Just connected for ten minutes after it turned active, and never while pending or failed", () => {
+    const at = Date.UTC(2026, 11, 10, 9, 0);
+    const connected = (state: JiraDetail["state"], activatedAt: number | null) => ({ state, jira: { activatedAt } });
+    expect(isJustConnected(connected("active", at), at)).toBe(true);
+    expect(isJustConnected(connected("active", at), at + JUST_CONNECTED_MS - 1)).toBe(true);
+    expect(isJustConnected(connected("active", at), at + JUST_CONNECTED_MS)).toBe(false);
+    expect(isJustConnected(connected("active", null), at)).toBe(false);
+    expect(isJustConnected(connected("pending", at), at)).toBe(false);
+    expect(isJustConnected(connected("failed", at), at)).toBe(false);
   });
 });

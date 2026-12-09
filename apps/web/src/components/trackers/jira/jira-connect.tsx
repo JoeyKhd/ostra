@@ -17,7 +17,7 @@ import { useTRPC } from "@/lib/trpc";
 import { Step, SiteForm, TokenDone, TokenForm } from "./jira-steps";
 import type { SiteValues, StepAct, TokenValues } from "./jira-steps";
 import { WebhookStep } from "./jira-webhook-step";
-import { addressProblemWord, clockOf, eventWord, isPlaceholderJiraName, jiraSteps, scopeWord, siteRefusal, stepState } from "./jira-words";
+import { addressProblemWord, clockOf, eventWord, isJustConnected, isPlaceholderJiraName, jiraSteps, scopeWord, siteRefusal, stepState } from "./jira-words";
 import type { JiraDetail, JiraReadBack, JiraVerdict, SiteRefusal } from "./jira-words";
 import { TrackerMark } from "../tracker-mark";
 
@@ -27,11 +27,9 @@ import { TrackerMark } from "../tracker-mark";
 // the site (`trackers.jira.findSite`), the service account's scoped token (`checkToken`,
 // `saveToken`), and the admin webhook (`webhook`, every 3 s) or polling (`finishPolling`). The
 // properties panel is what ostra asks of Jira. An admin's only: a member never sees a step, a URL
-// or a secret. Once it's active, ticket 14's settings take the page; this draws the target's
-// connected row, with `Just connected` while the first delivery is fresh.
-
-/** How long `Just connected` stays after the first delivery (the target's own `connected` row). */
-const JUST_CONNECTED_MS = 10 * 60_000;
+// or a secret. Once it's active, ticket 14's settings take the page (`ConnectionPage`), with
+// `Just connected` while the connection is fresh (`isJustConnected`); this draws the target's
+// connected row only if it's still mounted then.
 
 /** The page's header: the 36px mark, `Jira Cloud · connecting`, the name, and the lede. */
 const Header = ({ detail }: { readonly detail: JiraDetail }) => (
@@ -209,7 +207,7 @@ export const JiraConnect = ({ connectionId }: { readonly connectionId: Connectio
 
   const events = detail.jira.webhookEvents;
   const polling = (webhook.data?.webhook.mode ?? detail.webhookMode) === "polling";
-  const justConnected = detail.state === "active" && detail.jira.activatedAt !== null && now - detail.jira.activatedAt < JUST_CONNECTED_MS;
+  const justConnected = isJustConnected(detail, now);
   const header = <Header detail={detail} />;
 
   if (detail.state !== "pending") {
