@@ -570,7 +570,7 @@ const usageRecorded = usageRecordedV10
     modelId: modelIdSchema.nullable(),
   })
   .refine((event) => (event.providerId === null) === (event.modelId === null), {
-    message: "a provider and its model, or neither (a member's subscription)",
+    error: "a provider and its model, or neither (a member's subscription)",
     path: ["modelId"],
   });
 
@@ -2111,7 +2111,7 @@ export type RunnerEvent = z.infer<typeof runnerEventSchema>;
 /** Minor 10's `runnerEventSchema`, for the up codec of a minor-10 peer: it refuses minor 11's events. */
 export const runnerEventSchemaV10 = runnerEventSchema.extend({
   event: taskEventSchemaV10.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
