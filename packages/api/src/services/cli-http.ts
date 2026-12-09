@@ -30,6 +30,7 @@ import type {
 import { secretRefSchema } from "@ostra/adapter-sdk";
 
 import { memberContextOf } from "../auth/scope.ts";
+import { bodyCaps, withCappedBody } from "./capped-body.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import type { AppStartAnswer } from "./core-app-start.ts";
 
@@ -344,7 +345,13 @@ const startTaskApp = async (deps: ApiDeps, caller: CliSessionCaller, rawRef: str
  * Handles one request under `/api/cli/v1/`. The web app's route passes the request through; a path
  * it does not know is a 404 in the CLI's own error shape.
  */
-export const handleCliRequest = async (deps: ApiDeps, request: Request): Promise<Response> => {
+export const handleCliRequest = async (deps: ApiDeps, received: Request): Promise<Response> => {
+  // The two device routes read a body before anyone is known: every route's is capped (the
+  // security review's L-4), and none takes more than a machine's name.
+  const request = await withCappedBody(received, bodyCaps.cli);
+  if (request === null) {
+    return fail(413, "bad-request", "That request is larger than ostra takes");
+  }
   const url = new URL(request.url);
   const path = url.pathname.startsWith(CLI_PATH_PREFIX) ? url.pathname.slice(CLI_PATH_PREFIX.length) : null;
   if (path === null) {

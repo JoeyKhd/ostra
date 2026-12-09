@@ -126,3 +126,9 @@ export const serviceNameSchema = z
   .min(1)
   .max(63)
   .regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, "lower-case letters, digits and hyphens, as a host name");
+
+/**
+ * The most calls one tRPC batch to the panel may carry: the server refuses a longer one, and the
+ * panel's own client splits its batches at it (the security review's L-4).
+ */
+export const PANEL_TRPC_MAX_BATCH_SIZE = 100;
