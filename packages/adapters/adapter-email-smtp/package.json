@@ -41,10 +41,10 @@
   "dependencies": {
     "@ostra/adapter-sdk": "workspace:*",
     "@ostra/protocol": "workspace:*",
-    "nodemailer": "10.3.1",
+    "nodemailer": "10.6.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }

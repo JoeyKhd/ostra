@@ -49,7 +49,7 @@ export const parseBoxSubnetPool = (pool: string): BoxSubnetPool | null => {
 /** An IPv4 network of /8 to /24, written as its own address (no host bits set), such as `10.89.0.0/16`. */
 const ipv4PoolSchema = z
   .string()
-  .refine((pool) => parseBoxSubnetPool(pool) !== null, { message: "an IPv4 network of /8 to /24, written as its own address (such as 10.89.0.0/16)" });
+  .refine((pool) => parseBoxSubnetPool(pool) !== null, { error: "an IPv4 network of /8 to /24, written as its own address (such as 10.89.0.0/16)" });
 
 /** Every field's key. `runnerConfigFields` must hold exactly these: the compiler refuses a missing or an extra one. */
 export const runnerConfigKeys = [

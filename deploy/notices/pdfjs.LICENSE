@@ -1,6 +1,6 @@
-pdf.js 6.5.438, as unpdf 2.2.1 bundles it (unpdf's dist/pdfjs.mjs and its decoders, dist/pdfjs-*.mjs).
+pdf.js 6.5.438, as unpdf 2.2.3 bundles it (unpdf's dist/pdfjs.mjs and its decoders, dist/pdfjs-*.mjs).
 unpdf itself is MIT, listed under its own name; these are the licenses of what it bundles, as unpdf
-ships them in dist/licenses/ (read 2026-11-21). The server image's core reads PDFs' text with it (F-150).
+ships them in dist/licenses/ (read 2026-12-09). The server image's core reads PDFs' text with it (F-150).
 
 === pdf.js (Mozilla Foundation): Apache-2.0, unpdf's dist/licenses/LICENSE_PDFJS ===
 

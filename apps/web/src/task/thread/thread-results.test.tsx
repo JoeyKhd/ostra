@@ -1,6 +1,6 @@
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, routerType } from "@trpc/client";
 import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -107,7 +107,7 @@ const render = (scene: Scene, messages: readonly TaskUIMessage[], input: { reado
   const parts: ThreadPartsValue = { taskKind: scene.kind, workspace: contextOf(scene), project: "calculator", capMicroUsd: null, ciOf: () => ci, ...(input.results === undefined ? {} : { results: input.results }) };
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } } });
   // Never called: what this render reads is in the cache, or the part renders without it.
-  const trpcClient = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
+  const trpcClient = createTRPCClient({ router: routerType<AppRouter>(), links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
   const trpc = createTRPCOptionsProxy<AppRouter>({ client: trpcClient, queryClient });
   if (input.diff !== undefined) queryClient.setQueryData(trpc.diff.get.queryKey({ taskId: scene.taskId }), input.diff);
   return renderToStaticMarkup(

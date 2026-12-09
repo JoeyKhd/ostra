@@ -1,6 +1,6 @@
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, routerType } from "@trpc/client";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -46,7 +46,7 @@ const names = new Map<string, string>(Object.values(sceneMembers).map((member) =
 /** Components that call the API render under a client that is never called; the thread's blocks at its sizes. */
 const html = (node: ReactNode, context?: TaskContextValue): string => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const trpcClient = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
+  const trpcClient = createTRPCClient({ router: routerType<AppRouter>(), links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
   const inThread = <NeedsYouInThread.Provider value>{node}</NeedsYouInThread.Provider>;
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>

@@ -138,6 +138,7 @@ export const reviewCheck = async (d: Demo): Promise<void> => {
   // Branch protection needs the test token (ticket 42): tried with the App's token, recorded either way.
   if (settings.testToken === null) {
     const tried = await github.octokit.rest.repos
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- GitHub's request still requires `contexts` (Octokit's types too)
       .updateBranchProtection({ owner: github.owner, repo: settings.githubRepo, branch: "main", required_status_checks: { strict: false, contexts: [REVIEW_CHECK] }, enforce_admins: false, required_pull_request_reviews: null, restrictions: null })
       .then(() => "set with the App's token", (error: unknown) => `refused to the App's token (${error instanceof Error ? error.message.slice(0, 80) : "error"})`);
     d.run.notes["step5-protection"] = tried;

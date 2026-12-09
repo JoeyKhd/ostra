@@ -3,7 +3,7 @@
 import type { AppRouter } from "@ostra/api";
 import { PANEL_TRPC_MAX_BATCH_SIZE } from "@ostra/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink, httpSubscriptionLink, splitLink } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, httpSubscriptionLink, routerType, splitLink } from "@trpc/client";
 import type { TRPCClientErrorLike } from "@trpc/client";
 import { createTRPCContext } from "@trpc/tanstack-react-query";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
@@ -32,7 +32,8 @@ const makeQueryClient = () =>
 export const ApiProvider = ({ children }: { readonly children: ReactNode }) => {
   const [queryClient] = useState(makeQueryClient);
   const [trpcClient] = useState(() =>
-    createTRPCClient<AppRouter>({
+    createTRPCClient({
+      router: routerType<AppRouter>(),
       links: [
         splitLink({
           condition: (op) => op.type === "subscription",

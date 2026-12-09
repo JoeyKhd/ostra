@@ -7,7 +7,7 @@
 
 export const PDFJS_IN_UNPDF = {
   /** The unpdf `apps/core` pins. */
-  unpdf: "2.2.1",
+  unpdf: "2.2.3",
   /** The pdf.js it bundles (`dist/pdfjs.mjs`'s API version). */
   pdfjs: "6.5.438",
   /** pdf.js's license, its decoders' wrappers' and the decoders' own, as unpdf ships them in `dist/licenses/`. */

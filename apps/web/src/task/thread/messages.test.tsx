@@ -1,6 +1,6 @@
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime } from "@assistant-ui/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, routerType } from "@trpc/client";
 import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -87,7 +87,7 @@ const render = (shown: Shown, options: Options = {}): string => {
   };
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Never called: a part that reads its own query renders from what's set here, or without it.
-  const trpcClient = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
+  const trpcClient = createTRPCClient({ router: routerType<AppRouter>(), links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
   if (options.rounds !== undefined) {
     const trpc = createTRPCOptionsProxy<AppRouter>({ client: trpcClient, queryClient });
     queryClient.setQueryData(trpc.tasks.rounds.queryKey({ taskId }), options.rounds);

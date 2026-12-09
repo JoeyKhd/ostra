@@ -12,7 +12,7 @@ export const { staticGET: GET } = createFromSource(source, {
   buildIndex: async (page) => ({
     id: page.url,
     url: page.url,
-    title: page.data.title ?? "",
+    title: page.data.title,
     description: plainText(page.data.description ?? ""),
     breadcrumbs: [sectionTitleOf(page.url)],
     structuredData: await structuredDataOf(page),

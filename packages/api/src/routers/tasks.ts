@@ -881,7 +881,7 @@ export const tasksRouter = router({
         /** Milestone 9 (F-148, ticket 14): the member's own unsent uploads in the task's project, in their order. */
         fileIds: z.array(messageFileIdSchema).max(runnerLimits.messageFilesMax).optional(),
       })
-      .refine((input) => input.text !== "" || (input.fileIds?.length ?? 0) > 0, { message: "Say what the agent should do, or attach a file", path: ["text"] }),
+      .refine((input) => input.text !== "" || (input.fileIds?.length ?? 0) > 0, { error: "Say what the agent should do, or attach a file", path: ["text"] }),
   ).mutation(async ({ ctx, input }) => {
     const { db, ports, messageFiles } = ctx.deps;
     const organizationId = ctx.scope.organizationId;

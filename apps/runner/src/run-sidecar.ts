@@ -62,7 +62,7 @@ export const sidecarEnvSchema = z
   })
   .refine((env) => !isInside(env.OSTRA_TASK_ROOT, env.OSTRA_SIDECAR_DATA_DIR), {
     path: ["OSTRA_SIDECAR_DATA_DIR"],
-    message: "the sidecar's state can't live in the task root, where the agent could rewrite it",
+    error: "the sidecar's state can't live in the task root, where the agent could rewrite it",
   });
 export type SidecarEnv = z.infer<typeof sidecarEnvSchema>;
 

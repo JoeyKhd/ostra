@@ -1294,7 +1294,7 @@ const sharedEventOptions = [
         .optional(),
     })
     .refine((event) => (event.other ?? []).every((id) => Object.hasOwn(event.answers, id)), {
-      message: "a field answered in words is one of the answers",
+      error: "a field answered in words is one of the answers",
       path: ["other"],
     }),
   z.strictObject({
@@ -1413,7 +1413,7 @@ export const taskEventSchema = z.discriminatedUnion("kind", [
  * and it refuses minor 10's `egress.blocked` (F-052).
  */
 export const taskEventSchemaV9 = taskEventSchema.refine((event) => eventKindMinMinor(event.kind) < 10, {
-  message: "an event kind a minor-9 runner doesn't have",
+  error: "an event kind a minor-9 runner doesn't have",
 });
 
 /**
@@ -2009,7 +2009,7 @@ export const runnerEventSchema = z.strictObject({
   /** When the peer recorded it, in ms since the epoch, by the peer's clock. */
   at: epochMsSchema,
   event: taskEventSchema.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 export type RunnerEvent = z.infer<typeof runnerEventSchema>;
@@ -2017,62 +2017,62 @@ export type RunnerEvent = z.infer<typeof runnerEventSchema>;
 /** Minor 9's `runnerEventSchema`, for the up codec of a minor-9 peer: it refuses minor 10's kinds. */
 export const runnerEventSchemaV9 = runnerEventSchema.extend({
   event: taskEventSchemaV9.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 7's `runnerEventSchema`, for the up codec of a minor-7 peer. */
 export const runnerEventSchemaV7 = runnerEventSchema.extend({
   event: taskEventSchemaV7.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 6's `runnerEventSchema`, for the up codec of a minor-6 peer. */
 export const runnerEventSchemaV6 = runnerEventSchema.extend({
   event: taskEventSchemaV6.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 5's `runnerEventSchema`, for the up codec of a minor-5 peer. */
 export const runnerEventSchemaV5 = runnerEventSchema.extend({
   event: taskEventSchemaV5.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 4's `runnerEventSchema`, for the up codec of a minor-4 peer. */
 export const runnerEventSchemaV4 = runnerEventSchema.extend({
   event: taskEventSchemaV4.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 3's `runnerEventSchema`, for the up codec of a minor-3 peer. */
 export const runnerEventSchemaV3 = runnerEventSchema.extend({
   event: taskEventSchemaV3.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 2's `runnerEventSchema`, for the up codec of a minor-2 peer. */
 export const runnerEventSchemaV2 = runnerEventSchema.extend({
   event: taskEventSchemaV2.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 1's `runnerEventSchema`, for the up codec of a minor-1 peer. */
 export const runnerEventSchemaV1 = runnerEventSchema.extend({
   event: taskEventSchemaV1.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });
 
 /** Minor 0's `runnerEventSchema`, for the up codec of a minor-0 peer. */
 export const runnerEventSchemaV0 = runnerEventSchema.extend({
   event: taskEventSchemaV0.refine((event) => !serverOnlyKinds.has(event.kind), {
-    message: "only the server writes this kind",
+    error: "only the server writes this kind",
   }),
 });

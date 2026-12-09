@@ -18,7 +18,7 @@ RUN corepack enable
 FROM base AS prune
 WORKDIR /src
 COPY . .
-RUN pnpm dlx turbo@2.11.13 prune @ostra/adapter-executor-docker --docker
+RUN pnpm dlx turbo@2.11.14 prune @ostra/adapter-executor-docker --docker
 
 FROM base AS init
 WORKDIR /app

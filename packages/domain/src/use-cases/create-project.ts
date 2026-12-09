@@ -47,7 +47,7 @@ export const createProjectInputSchema = z.strictObject({
   moreRepos: z.array(projectRepoInputSchema).max(PROJECT_MAX_REPOS_DEFAULT - 1).optional(),
 }).refine(
   (input) => new Set([input.repo, ...(input.moreRepos ?? [])].map((repo) => repo.fullName.toLowerCase())).size === 1 + (input.moreRepos?.length ?? 0),
-  { message: "Each repo once", path: ["moreRepos"] },
+  { error: "Each repo once", path: ["moreRepos"] },
 );
 export type CreateProjectInput = z.infer<typeof createProjectInputSchema>;
 

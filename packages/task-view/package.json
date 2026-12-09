@@ -16,12 +16,12 @@
   },
   "dependencies": {
     "@ostra/protocol": "workspace:*",
-    "ai": "7.0.173",
+    "ai": "7.1.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@ostra/adapter-opencode": "workspace:*",
     "@ostra/adapter-sdk": "workspace:*",
-    "vitest": "5.1.1"
+    "vitest": "5.1.2"
   }
 }

@@ -100,7 +100,7 @@ export const previewViewportSchema = z
     height: z.number().int().min(runnerLimits.browserViewMinSide).max(runnerLimits.browserViewMaxSide),
     scale: z.number().min(1).max(4).optional(),
   })
-  .refine(withinBrowserViewPixels, { message: "at most 1440×900's pixels in all (browserViewMaxPixels)" });
+  .refine(withinBrowserViewPixels, { error: "at most 1440×900's pixels in all (browserViewMaxPixels)" });
 export type PreviewViewport = z.infer<typeof previewViewportSchema>;
 
 /**

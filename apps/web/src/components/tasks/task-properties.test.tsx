@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, routerType } from "@trpc/client";
 import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -118,7 +118,7 @@ const renderPanel = (task: Task, events: readonly StoredEvent[], turns: PanelTur
   const view = deriveTaskState(events);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
   // Never called: the groups that read their own queries render from the cache, or empty.
-  const trpcClient = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
+  const trpcClient = createTRPCClient({ router: routerType<AppRouter>(), links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
   if (people !== null) {
     const trpc = createTRPCOptionsProxy<AppRouter>({ client: trpcClient, queryClient });
     queryClient.setQueryData(trpc.tasks.files.queryKey({ taskId: task.id }), { files: [], people: { ...people, bytes: 61_000, folders: [] } });

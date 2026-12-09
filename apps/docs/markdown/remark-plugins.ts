@@ -1,5 +1,6 @@
 // The site's own Markdown steps, for its MDX pages and the Markdown files read from `docs/`. Each
 // keeps to plain Markdown syntax, so a page reads the same on GitHub (ADR 0063).
+import { replaceSource } from "fumadocs-core/mdx-plugins/stringifier";
 import type { Blockquote, Code, Heading, Paragraph, Root, RootContent } from "mdast";
 
 /** The callouts, from GitHub's alert syntax: `> [!NOTE]`, `> [!WARNING]`, `> [!CAUTION]`. */
@@ -78,6 +79,32 @@ export const remarkCodeMeta = () => (tree: Root) => {
         "data-lang": node.lang ?? "text",
         ...(meta.includes("run") ? { "data-run": "true" } : {}),
       });
+    }
+  });
+};
+
+/** The Markdown file a remark step runs on, as fumadocs' stringifier takes it. */
+type MarkdownFile = Parameters<typeof replaceSource>[0];
+
+/**
+ * A step's heading in search as written, `6. Connect a runner` (docs-search.md, `api/search-headings`).
+ * Since fumadocs 16.20, `remarkSteps` leaves the number out of the heading's text and of its search
+ * record, while the page still shows the number beside it. Runs after `remarkSteps`, so this edit
+ * of the heading's search text is the last one, and the one search reads.
+ */
+export const remarkStepsAsWritten = () => (tree: Root, file: MarkdownFile) => {
+  walk(tree.children, (node) => {
+    const head = node.type === "heading" && typeof node.data?.hProperties?.["data-fd-step"] === "number" ? node.children[0] : undefined;
+    if (head?.type === "text") {
+      replaceSource(
+        file,
+        head,
+        (source) => {
+          const range = source.range(head);
+          return range === undefined ? head.value : source.slice(range.start, range.end);
+        },
+        "search",
+      );
     }
   });
 };

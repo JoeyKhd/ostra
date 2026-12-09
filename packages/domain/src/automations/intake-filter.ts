@@ -54,7 +54,7 @@ export const intakeFilterSchema = z
       filter.assignees.length > 0 ||
       filter.boardIds.length > 0 ||
       filter.trackerProjectIds.length > 0,
-    { message: "a filter names at least one condition: a rule never matches every ticket" },
+    { error: "a filter names at least one condition: a rule never matches every ticket" },
   );
 export type IntakeFilter = z.infer<typeof intakeFilterSchema>;
 

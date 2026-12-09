@@ -119,24 +119,24 @@ export const queueSettings: Readonly<Record<JobName, QueueSettings>> = {
 };
 
 /**
- * pg-boss's internal queue its cron pass forwards each due occurrence through (spike 8). It's made
+ * pg-boss's internal queue its cron pass forwarded each due occurrence through (spike 8). It's made
  * with no heartbeat and a 15-minute expiry, so a replica killed while holding a batch strands it,
- * and the replay sends again what was already sent. `start()` sets this heartbeat on it, and the
- * boot check reads it back: an upgrade that renames or resets the queue stops the workers.
+ * and the replay sends again what was already sent. Since pg-boss 12.40 the cron pass sends a due
+ * occurrence's job itself and only forwards what an older instance left on this queue, which stays
+ * until pg-boss's next major. `start()` sets this heartbeat on it, and the boot check reads it
+ * back: an upgrade that renames or resets the queue stops the workers.
  */
 export const FORWARDING_QUEUE = "__pgboss__send-it";
 export const FORWARDING_HEARTBEAT_SECONDS = 10;
 
 /**
  * How soon a schedule's tick is sent after its minute (F-106, ADR 0037): pg-boss's cron pass runs
- * every `cronMonitorIntervalSeconds` and puts each due occurrence on `FORWARDING_QUEUE`, which its
- * worker polls every `cronWorkerIntervalSeconds`. At pg-boss's defaults (30 and 5) the scheduler's
- * tick came up to 35 s after its minute, 8 to 21 s at p50 in ticket 37's hunt; at these, a few
- * seconds. One pass wins each interval however many replicas run, and a pass sends nothing twice:
- * the forwarding insert is keyed by the occurrence's slot.
+ * every `cronMonitorIntervalSeconds`. At pg-boss's defaults (30 s, and a 5 s forwarding poll before
+ * 12.40) the scheduler's tick came up to 35 s after its minute, 8 to 21 s at p50 in ticket 37's
+ * hunt; at this, a few seconds. One pass wins each interval however many replicas run, and a pass
+ * sends nothing twice: the insert is keyed by the occurrence's slot.
  */
 export const CRON_PASS_SECONDS = 2;
-export const CRON_FORWARD_POLL_SECONDS = 1;
 
 /**
  * The slot a schedule's tick fills (`singletonSeconds`), so a replayed forwarding batch's second

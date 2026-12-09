@@ -64,7 +64,7 @@ export const approvalRuleSchema = z
     preset: approvalRulePresetSchema.optional(),
   })
   .refine((rule) => matchFitsTool(rule.match.kind, rule.tool), {
-    message: "the match doesn't fit the rule's tool",
+    error: "the match doesn't fit the rule's tool",
     path: ["match", "kind"],
   });
 export type ApprovalRule = z.infer<typeof approvalRuleSchema>;

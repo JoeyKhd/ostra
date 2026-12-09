@@ -1,7 +1,7 @@
 import type { AppRouter } from "@ostra/api";
 import { boardIdSchema, connectionIdSchema, memberIdSchema, organizationIdSchema, projectIdSchema, userIdSchema } from "@ostra/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createTRPCClient, httpBatchLink } from "@trpc/client";
+import { createTRPCClient, httpBatchLink, routerType } from "@trpc/client";
 import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -131,7 +131,7 @@ const meOf = (role: "admin" | "member"): RouterOutputs["me"]["get"] => ({
 const renderTrackers = (connections: readonly TrackerItem[], canManage: boolean): string => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY, retry: false } } });
   // Never called: every query this render reads is in the cache, or waits.
-  const trpcClient = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
+  const trpcClient = createTRPCClient({ router: routerType<AppRouter>(), links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
   const trpc = createTRPCOptionsProxy<AppRouter>({ client: trpcClient, queryClient });
   queryClient.setQueryData(trpc.me.get.queryKey(), meOf(canManage ? "admin" : "member"));
   queryClient.setQueryData(trpc.trackers.list.queryKey(), { canManage, connections: [...connections] }, { updatedAt: now });

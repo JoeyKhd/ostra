@@ -85,7 +85,7 @@ export const memoryProposalInputSchema = z
     relation: proposalRelationSchema.nullable(),
   })
   .refine((input) => (input.relatesTo === null) === (input.relation === null), {
-    message: "a relation names the note it relates to",
+    error: "a relation names the note it relates to",
     path: ["relation"],
   })
   .describe("A proposed memory note. Its title and body are never logged.");

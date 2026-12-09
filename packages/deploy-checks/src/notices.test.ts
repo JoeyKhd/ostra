@@ -52,7 +52,7 @@ describe("each image's notices, from this checkout's install", () => {
     const [server, runner, base] = await all;
     const pins = [
       ["unpdf", PDFJS_IN_UNPDF.unpdf],
-      ["fflate", "0.8.3"],
+      ["fflate", "0.8.4"],
       ["@xmldom/xmldom", "0.9.12"],
     ] as const;
     for (const [name, version] of pins) {

@@ -324,7 +324,7 @@ export const runnerEventFrameSchema = z.strictObject({
   at: epochMsSchema,
   event: z.union([
     taskEventSchema.refine((event) => runnerScopedEventKinds.has(event.kind), {
-      message: "only a snapshot's result, a box's wait, a lost box or a box never placed is a runner event",
+      error: "only a snapshot's result, a box's wait, a lost box or a box never placed is a runner event",
     }),
     boxUnscheduledSchema,
   ]),
@@ -333,17 +333,17 @@ export type RunnerEventFrame = z.infer<typeof runnerEventFrameSchema>;
 
 /** `runner-event` at minor 8: a box never placed is new in minor 9. */
 const runnerEventFrameSchemaV8 = runnerEventFrameSchema.refine((frame) => runnerScopedEventMinMinor(frame.event) < 9, {
-  message: "a box never placed is a runner event from minor 9",
+  error: "a box never placed is a runner event from minor 9",
 });
 
 /** `runner-event` from minor 4 to minor 7: a snapshot's result or a box's wait; a lost box is new in minor 8. */
 const runnerEventFrameSchemaV7 = runnerEventFrameSchema.refine((frame) => runnerScopedEventMinMinor(frame.event) < 8, {
-  message: "a lost box is a runner event from minor 8",
+  error: "a lost box is a runner event from minor 8",
 });
 
 /** `runner-event` below minor 4: a snapshot's result only; a box's wait is new in minor 4. */
 const runnerEventFrameSchemaV3 = runnerEventFrameSchema.refine((frame) => runnerScopedEventMinMinor(frame.event) < 4, {
-  message: "a box's wait is a runner event from minor 4",
+  error: "a box's wait is a runner event from minor 4",
 });
 
 export const commandAckItemSchema = z.strictObject({
