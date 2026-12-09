@@ -469,7 +469,8 @@ model Connection {
   organizationId         String
   organization           Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   kind                   ConnectionKind
-  /// The App's ID on GitHub, the app's client ID on Linear, or the site's cloud ID on Jira.
+  /// The App's ID on GitHub, the app's client ID on Linear, the site's cloud ID on Jira, or the
+  /// installation's ID on GitHub Issues.
   appId                  String
   slug                   String?
   /// The bot identity commits are authored by (F-078).
@@ -495,9 +496,10 @@ model Connection {
   /// How events arrive: `polling` when the install has no public address (F-042).
   webhookMode           WebhookMode           @default(webhooks)
   /// How the Linear token was got. `api_key` is the development seed only; no panel action
-  /// writes it. `null` on GitHub rows.
+  /// writes it. `null` on GitHub rows; `github_installation` on GitHub Issues rows, which store none.
   credentialKind        ConnectionCredential?
-  /// Linear's organization: its ID, its URL key and its name, as of the last read.
+  /// Linear's organization: its ID, its URL key and its name, as of the last read. GitHub Issues:
+  /// the GitHub account's ID, login and name.
   externalWorkspaceId   String?
   externalWorkspaceKey  String?
   externalWorkspaceName String?
@@ -551,9 +553,23 @@ model Connection {
   /// A revoked connection's successor: the connection of the same site that took its paused
   /// boards (ADR 0071). No foreign key, as `createdByMemberId`: connections are revoked, never deleted.
   resumedIntoId         String?
+  // ---- milestone 13: GitHub Issues (F-154, ADR 0076) ----
+  // A `github_issues` row holds no secret of its own: it reads and writes through a linked
+  // installation of one of the organization's GitHub Apps, with tokens minted from that App's key.
+  // Its `appId` is the installation's ID (`revoked:<id>` once disconnected), `credentialKind`
+  // `github_installation`, `externalWorkspaceId` the GitHub account's ID, `externalWorkspaceKey`
+  // its login and `externalWorkspaceName` its name; `appUserId` and `appUserName` are the App's bot
+  // user (the echo filter); `permissions` the installation's as last read; and `accessCheck` the
+  // last probe, `{ subIssues, projectsRest }`. `name`, `state`, `webhookMode`, `lastEventAt`,
+  // `webhooksSilentSince`, `activatedAt`, `failedReason`, `createdByMemberId`, `accessCheckedAt`
+  // and `resumedIntoId` are the lifecycle's, as for every tracker.
+  /// GitHub Issues: the linked installation it reads through. An installation is marked removed,
+  /// never deleted, so the foreign key restricts. `null` on every other kind.
+  codeHostInstallationId String?
+  codeHostInstallation   CodeHostInstallation? @relation("IssuesInstallation", fields: [codeHostInstallationId, organizationId], references: [id, organizationId], onDelete: Restrict)
 
   repos             Repo[]
-  installations     CodeHostInstallation[]
+  installations     CodeHostInstallation[] @relation("AppInstallations")
   boards            Board[]
   webhookDeliveries WebhookDelivery[]
   tickets           Ticket[]
@@ -1148,6 +1164,11 @@ model Board {
   /// each code task a member starts from a prompt gets a ticket made here as it starts. Off by
   /// default; at most one board per project has it, and detaching the board turns it off.
   ticketsForPromptTasks Boolean  @default(false)
+  // ---- milestone 13 (F-154, ADR 0076) ----
+  /// The last poll's conditional-request validators per request (GitHub's ETags), parsed by the
+  /// domain: the request's path and query to its validator. No content and no token. `null` until a
+  /// tracker that answers 304 is polled.
+  pollValidators        Json?
 
   tickets       Ticket[]
   ticketWrites  TicketWrite[]
@@ -1201,6 +1222,15 @@ model Ticket {
   /// an intake rule's filter names it); `null` when it's in none, or the adapter does not say.
   trackerProjectId   String?
   trackerProjectName String?
+  // ---- milestone 13 (F-154, ADR 0076) ----
+  /// The ticket's author on the tracker, as of the last read: their ID and name (GitHub's user ID
+  /// and login). `null` when the adapter doesn't say. A member is matched by their link per read,
+  /// never stored here.
+  authorExternalId   String?
+  authorName         String?
+  /// What the tracker says of the author's access to the board: `true` without it (an outside
+  /// author on a public repo), `false` with it, `null` when it doesn't say.
+  authorOutside      Boolean?
   url              String
   /// Open on the tracker: not done, cancelled or archived.
   open             Boolean               @default(true)
@@ -2985,6 +3015,8 @@ enum ConnectionKind {
   github
   linear
   jira
+  /// Milestone 13 (F-154, ADR 0076): GitHub Issues, through a linked installation of a `github` connection.
+  github_issues
 }
 
 enum ApiFormat {
@@ -3467,6 +3499,8 @@ enum ConnectionCredential {
   api_key
   /// Jira: a service account's scoped API token (ADR 0047).
   service_account_token
+  /// GitHub Issues: tokens minted from the App's key for an installation; nothing stored (ADR 0076).
+  github_installation
 }
 
 enum TicketStatusCategory {
@@ -4198,7 +4232,7 @@ model CodeHostInstallation {
   id                String                   @id @default(uuid(7))
   organizationId    String
   connectionId      String
-  connection        Connection               @relation(fields: [connectionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  connection        Connection               @relation("AppInstallations", fields: [connectionId, organizationId], references: [id, organizationId], onDelete: Cascade)
   /// The code host's ID of the installation.
   installationId    String
   /// The account it's on; `null` for a row the upgrade made, filled on the next read.
@@ -4216,10 +4250,14 @@ model CodeHostInstallation {
   updatedAt         DateTime                 @updatedAt
 
   repos Repo[]
+  /// Milestone 13 (F-154): the GitHub Issues connections that read through it, at most one not revoked.
+  issuesConnections Connection[] @relation("IssuesInstallation")
 
   @@unique([connectionId, installationId])
   /// The target of `Repo`'s composite key.
   @@unique([organizationId, connectionId, installationId])
+  /// Milestone 13: the target of `Connection.codeHostInstallationId`'s composite key.
+  @@unique([id, organizationId])
   @@map("code_host_installation")
 }
 

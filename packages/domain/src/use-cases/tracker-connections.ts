@@ -35,6 +35,8 @@ export const isTrackerKind = (kind: DbEnum.ConnectionKind): kind is TrackerKind 
     case "jira":
       return true;
     case "github":
+    // Milestone 13 (F-154): a tracker once the domain connects it (ticket 07).
+    case "github_issues":
       return false;
     default:
       return kind satisfies never;
@@ -337,6 +339,7 @@ const viewOf = (row: ConnectionViewRow, capabilities: TrackerKindCapabilities): 
       };
     }
     case "github":
+    case "github_issues":
       return null;
     default:
       return row.kind satisfies never;

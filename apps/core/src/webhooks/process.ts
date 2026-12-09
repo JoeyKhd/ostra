@@ -50,6 +50,9 @@ const handlerOf = (handlers: WebhookHandlers, kind: DbEnum.ConnectionKind): Webh
     case "jira":
       return handlers.jira;
     case "github":
+    // Milestone 13 (ADR 0076): GitHub Issues' events come through its App's webhook, on the App's
+    // connection; a delivery is never recorded against the GitHub Issues connection itself.
+    case "github_issues":
       return handlers.github;
     default:
       return kind satisfies never;

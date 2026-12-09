@@ -261,7 +261,7 @@ const boardStateViewOf = (state: BoardState, since: number): z.infer<typeof boar
 
 /** A paused board's refusal: its mapping reads only, and its tracker isn't asked (F-152/c5). */
 const refusePaused = (connection: { readonly name: string | null; readonly kind: DbEnum.ConnectionKind }): never => {
-  const kind = connection.kind === "github" ? "GitHub" : trackerKindNames[connection.kind];
+  const kind = connection.kind === "github" ? "GitHub" : connection.kind === "github_issues" ? "GitHub Issues" : trackerKindNames[connection.kind];
   throw new TRPCError({ code: "PRECONDITION_FAILED", message: `This board is paused: ${connection.name ?? kind} isn't connected, so its mapping reads only until it is` });
 };
 

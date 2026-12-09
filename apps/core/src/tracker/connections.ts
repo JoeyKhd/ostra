@@ -98,6 +98,8 @@ export const buildTracker =
               input.context,
             );
       case "github":
+      // Milestone 13 (F-154): built from its installation's App once core reads it (ticket 08).
+      case "github_issues":
         return null;
       default:
         return input satisfies never;
