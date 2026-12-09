@@ -477,6 +477,26 @@ describe("pass-through", () => {
     expect(JSON.stringify(headers)).not.toContain(harness.proxy.fakeKey);
   });
 
+  it("F-089/c2: passes on only the headers a model call needs, so the agent can't pick the organization, project or quota project the real key's calls are billed to (security review credentials F10)", async () => {
+    const upstream = await startRawUpstream();
+    const harness = await startProxy(upstream.baseUrl, "openai-compatible", "bearer");
+    await call(harness, "/chat/completions", openAiBody(true), {
+      "openai-organization": "org-someone-else",
+      "openai-project": "proj_someone_else",
+      "x-goog-user-project": "another-project",
+      "openai-beta": "assistants=v2",
+      "x-forwarded-for": "10.0.0.1",
+      "x-anything": "else",
+      accept: "text/event-stream",
+      "user-agent": "ai-sdk/openai-compatible",
+      "anthropic-beta": "interleaved-thinking-2025-05-14",
+    });
+    const [headers] = upstream.seen;
+    expect(Object.keys(headers ?? {}).sort()).toEqual(["accept", "accept-encoding", "anthropic-beta", "authorization", "connection", "content-length", "content-type", "host", "user-agent"]);
+    expect(headers?.["accept-encoding"]).toBe("identity");
+    expect(headers?.authorization).toBe(`Bearer ${REAL_TOKEN}`);
+  });
+
   it("reports an upstream 401 at once, as the task's typed failure", async () => {
     const upstream = await startRawUpstream(401, JSON.stringify({ error: { message: "bad key" } }));
     const harness = await startProxy(upstream.baseUrl, "openai-compatible", "bearer");
