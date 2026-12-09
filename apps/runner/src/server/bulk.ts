@@ -21,6 +21,11 @@ import type { CallFailure, CallResult } from "./http.ts";
 // core checks the digest when the upload is sealed; a drop mid-upload asks the start endpoint how
 // much core holds and carries on from there. Every call carries the lease epoch, and a stale one
 // ends the upload at once. The bytes are never logged, and neither is anything core answers.
+//
+// A blob that holds the bearer it goes up with (the box's task token in a sidecar, the runner's own
+// on `host`) is refused before anything is sent: a blob is what the box's agent and every member of
+// the project can read back, and that token gets every credential of the task (security review
+// 2026-12-09, F2 and F7). A link the agent planted is how one would get there.
 
 /** Bytes as a blob's digest: lower-case hex SHA-256. */
 export const sha256Of = (bytes: Uint8Array): Sha256Hex => sha256HexSchema.parse(createHash("sha256").update(bytes).digest("hex"));
@@ -147,6 +152,18 @@ const jsonOf = <Schema extends z.ZodType>(body: Buffer, status: number, schema: 
     : { ok: false, failure: { kind: "invalid-response", status, detail: "the answer isn't the protocol's shape" } };
 };
 
+/** The shortest bearer searched for in a blob: a shorter one would match by chance. */
+const MIN_SEARCHED_TOKEN = 16;
+
+/** Whether `bytes` hold `token`, as text in any of the encodings a log or an archive would carry it. */
+export const holdsToken = (bytes: Uint8Array, token: string): boolean => {
+  if (token.length < MIN_SEARCHED_TOKEN) {
+    return false;
+  }
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return buffer.includes(token, 0, "utf8") || buffer.includes(token, 0, "utf16le");
+};
+
 /** Whether a failure is worth a resume: a drop, a timeout, a server error, or an offset core moved past. */
 const retryable = (failure: CallFailure): boolean =>
   failure.kind === "network" ||
@@ -189,6 +206,9 @@ export const createBulkClient = (options: BulkClientOptions): BulkClient => {
       if (!bearer.ok) {
         last = bearer.failure;
         continue;
+      }
+      if (holdsToken(input.bytes, bearer.value)) {
+        return { ok: false, failure: { kind: "refused", message: "the blob holds this link's own token: refused" } };
       }
       // Starting again with the same digest and size resumes the upload core already holds.
       const started = await call({

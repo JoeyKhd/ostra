@@ -106,7 +106,7 @@ import { createAppPictures } from "./app-pictures.ts";
 import type { AppPictures, PictureEvent } from "./app-pictures.ts";
 import { createAppProcesses } from "./app-processes.ts";
 import type { AppEvent, AppProcesses, AppTiming } from "./app-processes.ts";
-import { checkLaunchEnvironment, checkLaunchFiles } from "./environment-check.ts";
+import { checkLaunchEnvironment, checkLaunchFiles, ownTokenValues } from "./environment-check.ts";
 import { createPreviewViews } from "./preview-views.ts";
 import type { PreviewViews, StreamAim } from "./preview-views.ts";
 import { createSharedPages } from "./shared-pages.ts";
@@ -2525,14 +2525,16 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
     // relative path in the prompt lands in the repo; the adapter's `workspaceDir` stays the root.
     const cwd = agentCwd(dirs.workspaceDir, taskSpec.repos);
     const guarded: AgentLaunch = { ...launch.value, cwd, env: { ...launch.value.env, ...gitGuardEnv(dirs.gitConfig) } };
-    // ADR 0030: the agent's process gets the fake key and the proxy URLs, never a real credential.
-    const checked = checkLaunchEnvironment(guarded.env, held);
+    // ADR 0030: the agent's process gets the fake key and the proxy URLs, never a real credential,
+    // and never the link's own token, which gets every credential of the task (F7).
+    const own = ownTokenValues((await deps.link.ownToken?.()) ?? null);
+    const checked = checkLaunchEnvironment(guarded.env, held, own);
     if (!checked.ok) {
       log.error("the agent's environment held a credential: refusing to start it", { variable: checked.variable });
       return { ok: false, error: `the agent's environment held ${checked.holds} (in ${checked.variable}): refused to start it` };
     }
     // Ticket 29 (ADR 0030): the files the launch writes hold no credential either.
-    const inFiles = checkLaunchFiles(guarded.files, held);
+    const inFiles = checkLaunchFiles(guarded.files, held, own);
     if (!inFiles.ok) {
       log.error("the agent's files held a credential: refusing to start it", { file: inFiles.variable });
       return { ok: false, error: `the agent's files held ${inFiles.holds}: refused to start it` };
