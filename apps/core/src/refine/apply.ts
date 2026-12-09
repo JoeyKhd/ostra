@@ -1,6 +1,7 @@
 import type { Logger, Ticket, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import {
+  boardRefOf,
   appendServerEvent,
   draftOfRow,
   draftTicketText,
@@ -149,7 +150,7 @@ export const draftApplyHandler =
     }
     const tracker = lookup.value.tracker;
     const caps = tracker.capabilities;
-    const boardRef = { externalId: board.externalId };
+    const boardRef = boardRefOf(board);
     const ref = { externalId: externalTicketIdSchema.parse(ticketRow.externalId) };
     const taskUrl = taskPageUrl(deps.publicUrl, taskId);
     // Ticket 41: a write that fails records the part it stopped at, for the panel's "partly applied"

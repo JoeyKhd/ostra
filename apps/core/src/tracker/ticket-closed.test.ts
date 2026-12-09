@@ -56,8 +56,8 @@ const secretStore = new FakeSecretStore();
 const records: LogRecord[] = [];
 const logger = createLogger((record) => records.push(record));
 
-const build = (input: TrackerBuildInput): TrackerAdapter =>
-  new LinearAdapter({ auth: input.credentialKind === "api_key" ? { kind: "api-key", token: input.token } : { kind: "oauth", token: input.token }, apiUrl: fake.apiUrl }, input.context);
+const build = (input: TrackerBuildInput): TrackerAdapter | null =>
+  input.kind === "github_issues" ? null : new LinearAdapter({ auth: input.credentialKind === "api_key" ? { kind: "api-key", token: input.token } : { kind: "oauth", token: input.token }, apiUrl: fake.apiUrl }, input.context);
 
 const ingestDeps = (): TrackerIngestDeps => ({
   db: test.db,
@@ -94,6 +94,7 @@ beforeAll(async () => {
   });
   connectionId = connectionIdSchema.parse(row.id);
   const reader = build({ kind: "linear", credentialKind: "app_oauth", token: token.accessToken, context: { logger: silentLogger, clock: systemClock } });
+  if (reader === null) throw new Error("a Linear connection builds an adapter");
   const statuses = await reader.listStatuses({ externalId: fake.team.id });
   if (!statuses.ok) throw new Error(statuses.error.message);
   boardId = await seedBoard(test.db, { organizationId, projectId: fixture.a.openProject.id, connectionId, externalId: fake.team.id, key: "OST", mapping: mappingFor(statuses.value, "ostra") });

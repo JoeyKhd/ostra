@@ -115,6 +115,7 @@ const trackers = () =>
     build: (input): TrackerAdapter | null => {
       // One tracker connection per organization: the Jira cases switch what it is.
       if (useJira) return flatTracker ?? jiraAdapter;
+      if (input.kind === "github_issues") return null;
       const linear = new LinearAdapter(
         { apiUrl: fake.apiUrl, auth: { kind: "oauth", token: input.token } },
         input.context,

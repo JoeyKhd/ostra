@@ -2,6 +2,7 @@ import type { Logger, TicketContext } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import {
   boxPathFor,
+  commentsLeftOutLine,
   contextReadLinks,
   fetchTicketFiles,
   isProgressComment,
@@ -226,8 +227,9 @@ export const fetchContextHandler =
         parentCriteria: await parentCriteriaOf(deps.db, { organizationId: payload.organizationId, parentTicketId: task.parentTicketId }),
       }),
     );
-    // The files the agent doesn't have are named with why (F-149/c3); the runner's block names those it has.
-    const leftOut = ticketFilesLeftOutLines(files);
+    // The files the agent doesn't have are named with why (F-149/c3); the runner's block names those it
+    // has. Milestone 13 (F-154/c8): so are the comments by outside authors, by their count.
+    const leftOut = [commentsLeftOutLine(read.ok ? (read.commentsLeftOut ?? 0) : 0), ticketFilesLeftOutLines(files)].filter((line) => line !== null && line !== "").join("\n\n");
     const prompt = (leftOut === "" ? rendered : `${rendered.replace(/\s+$/, "")}\n\n${leftOut}\n`).slice(0, PROMPT_MAX_CHARS);
 
     const outcome = await deps.db.$transaction(async (tx) => {

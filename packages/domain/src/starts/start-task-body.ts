@@ -22,6 +22,7 @@ import { dispatchWaitColumns } from "../dispatch-wait.ts";
 import { noProviderMessage, noProviderWait, raiseNoProviderInTx, resolveProfileModelInTx } from "../providers/session-model.ts";
 import { modelNameOfColumns } from "../providers/model-name.ts";
 import { writeTaskSearchEntries } from "../search/entries.ts";
+import { ticketKeyBranchForm } from "../tickets/contracts.ts";
 import { writeTicketOutboxInTx } from "../tickets/ticket-outbox.ts";
 import { openCachedChildrenInTx, writeParentProgressInTx } from "../tickets/parent-progress.ts";
 import { branchNameFor, claimBranchNameInTx } from "../use-cases/branch-claim.ts";
@@ -113,7 +114,7 @@ export const resolveOriginProfileInTx = async (
 
 /** A ticket task's branch: the ticket's key, the last digits of the task's ID, the title's slug (spec section 11, item 5). */
 const ticketBranchWith = (key: string) => (taskId: TaskId, title: string, digits: number) =>
-  `ostra/${key.toLowerCase()}-${taskId.replaceAll("-", "").slice(-digits)}-${branchSlugFor(title)}`;
+  `ostra/${ticketKeyBranchForm(key)}-${taskId.replaceAll("-", "").slice(-digits)}-${branchSlugFor(title)}`;
 
 /** The origin's columns on the task row (spec section 5.3). */
 const originColumns = (origin: StartOrigin) => {

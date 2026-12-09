@@ -52,6 +52,31 @@ const urlOfLine = (line: string): string | null => {
 /** A new links comment, naming one link. */
 export const newLinksComment = (marker: string, link: IssueLink): string => `${marker}\nostra's work on this issue:\n\n${lineOf(link)}`;
 
+/** Whether the text names the URL: as a link line, a Markdown link's target, or a bare URL between spaces. */
+const namesUrl = (body: string, url: string): boolean => {
+  const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[\\s(<])${escaped}($|[\\s)>])`, "m").test(body);
+};
+
 /** The links comment with this link added, or `null` when it names the URL already. */
 export const withLink = (body: string, link: IssueLink): string | null =>
-  body.split("\n").some((line) => urlOfLine(line.trimEnd()) === link.url) ? null : `${body.trimEnd()}\n${lineOf(link)}`;
+  body.split("\n").some((line) => urlOfLine(line.trimEnd()) === link.url) || namesUrl(body, link.url) ? null : `${body.trimEnd()}\n${lineOf(link)}`;
+
+/** Whether ostra's comment holds only links (`linkTask` made it before any progress was written). */
+export const isLinksOnly = (body: string, marker: string): boolean => body.startsWith(marker);
+
+/**
+ * ostra's one comment with this progress text (ADR 0076: progress coalesced into one comment edited
+ * in place): the text, then each link the comment held that the text doesn't name, then the marker
+ * that finds the comment again.
+ */
+export const progressWithLinks = (markdown: string, held: string, marker: string): string => {
+  const kept = held
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => {
+      const url = urlOfLine(line);
+      return url !== null && !namesUrl(markdown, url);
+    });
+  return [markdown.trimEnd(), ...(kept.length === 0 ? [] : ["", ...kept]), "", marker].join("\n");
+};

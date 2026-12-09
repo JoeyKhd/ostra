@@ -2,7 +2,17 @@ import { createHash } from "node:crypto";
 
 import type { Logger, OwnWrites, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { fetchTicketFiles, noTicketFiles, PARENT_COMMENT_MARKER, PROGRESS_COMMENT_MARKER, ticketFileLimits } from "@ostra/domain";
+import {
+  boardRefOf,
+  contextCommentsOf,
+  fetchTicketFiles,
+  linkedMembersByGitHubIdInTx,
+  noTicketFiles,
+  PARENT_COMMENT_MARKER,
+  parseBoardMapping,
+  PROGRESS_COMMENT_MARKER,
+  ticketFileLimits,
+} from "@ostra/domain";
 import type { FetchedTicketFiles, FileSettings, TicketReadPorts } from "@ostra/domain";
 import { blobIdSchema, connectionIdSchema, externalTicketIdSchema, sha256HexSchema } from "@ostra/protocol";
 import type { ConnectionId, OrganizationId, TaskId } from "@ostra/protocol";
@@ -104,7 +114,7 @@ export const downloadWith =
   };
 
 type TaskTracker =
-  | { readonly ok: true; readonly tracker: TrackerAdapter; readonly connectionId: ConnectionId; readonly ownUserId: string | null; readonly board: { readonly externalId: string }; readonly ticket: { readonly externalId: string } }
+  | { readonly ok: true; readonly tracker: TrackerAdapter; readonly connectionId: ConnectionId; readonly ownUserId: string | null; readonly board: { readonly externalId: string; readonly statusMap: unknown }; readonly ticket: { readonly externalId: string } }
   | { readonly ok: false; readonly reason: "unavailable" | "gone" };
 
 /**
@@ -123,7 +133,7 @@ export const ticketReadPorts = (deps: TicketReadsDeps): TicketReadPorts => {
     const looked = (async (): Promise<TaskTracker> => {
       const row = await deps.db.task.findFirst({ where: { id: task.taskId, organizationId: task.organizationId }, select: { ticketId: true, boardId: true } });
       const ticket = row?.ticketId === null || row === null ? null : await deps.db.ticket.findFirst({ where: { id: row.ticketId, organizationId: task.organizationId }, select: { externalId: true } });
-      const board = row?.boardId === null || row === null ? null : await deps.db.board.findFirst({ where: { id: row.boardId, organizationId: task.organizationId }, select: { externalId: true, connectionId: true } });
+      const board = row?.boardId === null || row === null ? null : await deps.db.board.findFirst({ where: { id: row.boardId, organizationId: task.organizationId }, select: { externalId: true, connectionId: true, statusMap: true } });
       if (ticket === null || board === null) {
         return { ok: false, reason: "gone" };
       }
@@ -143,7 +153,7 @@ export const ticketReadPorts = (deps: TicketReadsDeps): TicketReadPorts => {
         return tracker;
       }
       const read = await tracker.tracker.getTicketContext(
-        { externalId: tracker.board.externalId },
+        boardRefOf(tracker.board),
         { externalId: externalTicketIdSchema.parse(tracker.ticket.externalId) },
         { own: ownWritesOf(tracker.ownUserId) },
       );
@@ -154,7 +164,18 @@ export const ticketReadPorts = (deps: TicketReadsDeps): TicketReadPorts => {
         }
         return { ok: false, reason: read.error.code === "rate-limited" || read.error.code === "unavailable" ? "unavailable" : "gone" };
       }
-      return { ok: true, context: read.value, capability: tracker.tracker.capabilities.ticketFiles, ownUserId: tracker.ownUserId };
+      // Milestone 13 (F-154/c8, ADR 0076 section 5): on a public repo, outside authors' comments stay
+      // out of the prompt, "What the agent got" and a reopen, unless the board takes comments from anyone.
+      const outsiders = read.value.comments.filter((comment) => comment.author?.outside === true);
+      const linked = outsiders.length === 0 ? new Map<string, string>() : await linkedMembersByGitHubIdInTx(deps.db, task.organizationId, outsiders.map((comment) => comment.author?.id ?? null));
+      const kept = contextCommentsOf(read.value.comments, { commentsFromAnyone: parseBoardMapping(tracker.board.statusMap)?.commentsFromAnyone === true, linked });
+      return {
+        ok: true,
+        context: kept.leftOut === 0 ? read.value : { ...read.value, comments: kept.comments },
+        capability: tracker.tracker.capabilities.ticketFiles,
+        ownUserId: tracker.ownUserId,
+        ...(kept.leftOut === 0 ? {} : { commentsLeftOut: kept.leftOut }),
+      };
     },
     downloadFile: async (task, url, maxBytes) => {
       const tracker = await trackerOf(task);

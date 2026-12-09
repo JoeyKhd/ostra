@@ -6,6 +6,7 @@ import { createFakeGitHub, manifestRefusal } from "./fake-github.ts";
 import type { FakeAccount, FakeGitHub } from "./fake-github.ts";
 import { GitHubAdapter } from "./github-adapter.ts";
 import { appEvents, appPermissions, missingIssuesAccess, reviewLoopEvents } from "./manifest.ts";
+import { readIssuesAccess } from "./issues/access.ts";
 
 // Ticket 05 (F-154/c2, ADR 0076): the manifest asks for Issues write and the `issues` and
 // `sub_issues` events, and an installation's access is read back, through the fake GitHub.
@@ -128,6 +129,33 @@ describe("an installation's Issues access", () => {
     expect(adapter.parseWebhook(removed)).toMatchObject({ ok: true, value: { kind: "installation", action: "deleted", installationId: stranger } });
     expect(await adapter.readInstallationAccess(app, stranger)).toMatchObject({ ok: false, error: { code: "not-found" } });
     expect(await adapter.readInstallationAccess(app, "not-a-number")).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+
+  it("F-154/c2: readIssuesAccess answers the account, what's missing, the App's bot and the probe; removed and unreachable apart", async () => {
+    fake.revokeIssuesWrite();
+    let probes = 0;
+    const probeSubIssues = () => {
+      probes += 1;
+      return Promise.resolve({ ok: true, value: true } as const);
+    };
+    const before = await readIssuesAccess({ github: adapter, app, installationId: fake.installationId, probeSubIssues });
+    expect(before).toMatchObject({ kind: "read", account: { login: fake.org, kind: "organization" }, missing: ["issues-write", "issues-event", "sub-issues-event"], suspended: false, subIssues: true });
+    // The App's bot, whose writes are ostra's: its user ID and login, from GitHub's user.
+    const bot = before.kind === "read" ? before.bot : null;
+    expect(bot?.login).toMatch(/\[bot\]$/);
+    expect(bot?.id).toMatch(/^\d+$/);
+    fake.requestIssuesWrite();
+    fake.approvePermissions(Number(fake.installationId));
+    expect(await readIssuesAccess({ github: adapter, app, installationId: fake.installationId, probeSubIssues })).toMatchObject({ kind: "read", missing: [], permissions: { issues: "write" } });
+    expect(probes).toBe(2);
+    // Suspended: read, never probed.
+    fake.suspendInstallation(Number(fake.installationId), true);
+    expect(await readIssuesAccess({ github: adapter, app, installationId: fake.installationId, probeSubIssues })).toMatchObject({ kind: "read", suspended: true, subIssues: null });
+    expect(probes).toBe(2);
+    fake.suspendInstallation(Number(fake.installationId), false);
+    // Gone, or another App's key: removed and unreachable, never a thrown error.
+    expect(await readIssuesAccess({ github: adapter, app, installationId: "424242" })).toEqual({ kind: "removed" });
+    expect(await readIssuesAccess({ github: adapter, app: { appId: app.appId, privateKey: "not a key" }, installationId: fake.installationId })).toEqual({ kind: "unreachable" });
   });
 
   it("F-154/c2: appHealth still warns only about the review loop's events, not GitHub Issues'", async () => {

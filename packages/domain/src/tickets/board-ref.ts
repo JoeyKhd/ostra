@@ -44,3 +44,10 @@ export const boardRefOf = (board: { readonly externalId: string; readonly status
     ...(stepLabels.length === 0 ? {} : { stepLabels }),
   };
 };
+
+/**
+ * What makes two boards read a ticket alike: the same external ID, label filter and step labels
+ * (case-folded). Boards with one key share each read; a Linear or Jira board's key is its ID alone.
+ */
+export const boardRefKey = (ref: BoardRef): string =>
+  [ref.externalId, ref.labelFilter?.toLowerCase() ?? "", (ref.stepLabels ?? []).map((label) => label.toLowerCase()).join("\n")].join("\u0000");

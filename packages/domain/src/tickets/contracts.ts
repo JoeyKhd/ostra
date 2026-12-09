@@ -118,7 +118,7 @@ export const isOpenCategory = (category: TicketStatusCategory): boolean => categ
  * run of characters other than `a-z`, `0-9` and `-` one `-`, trimmed of `-`. `acme/calculator#42`
  * is `acme-calculator-42`; Linear's and Jira's keys (`OST-12`, `CALC-170`) are only lower-cased.
  */
-export const ticketKeyBranchForm = (key: TicketKey): string =>
+export const ticketKeyBranchForm = (key: TicketKey | string): string =>
   key
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
