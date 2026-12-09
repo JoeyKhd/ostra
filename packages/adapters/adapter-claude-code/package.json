@@ -1,0 +1,55 @@
+{
+  "name": "@ostra/adapter-claude-code",
+  "version": "0.0.0",
+  "description": "The Claude Code agent adapter: its launch at the pins, a member's subscription, and the account kit",
+  "license": "Apache-2.0",
+  "author": "JoeyKhd (https://github.com/JoeyKhd), the maintainer of ostra",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JoeyKhd/ostra.git",
+    "directory": "packages/adapters/adapter-claude-code"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./account": "./src/account/index.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true,
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./account": {
+        "types": "./dist/account/index.d.ts",
+        "default": "./dist/account/index.js"
+      },
+      "./testing": {
+        "types": "./dist/testing/index.d.ts",
+        "default": "./dist/testing/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run --maxWorkers=4",
+    "pin": "node src/pin-checksums-main.ts"
+  },
+  "dependencies": {
+    "@ostra/adapter-sdk": "workspace:*",
+    "@ostra/protocol": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

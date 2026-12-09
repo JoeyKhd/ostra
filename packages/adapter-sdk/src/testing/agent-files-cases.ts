@@ -6,7 +6,7 @@ import { turnIdSchema } from "@ostra/protocol";
 import type { ApiFormat, InputModality, TaskEvent } from "@ostra/protocol";
 import { expect, it } from "vitest";
 
-import { inputModalitiesOf } from "../agent/base.ts";
+import { acceptsModel, inputModalitiesOf } from "../agent/base.ts";
 import type { AgentAdapter, AgentPromptImage, AgentSession, PrepareLaunchInput } from "../agent/base.ts";
 import type { AgentFixture, StartedAgent } from "./agent-suite.ts";
 import { startStubModelServer } from "./stub-models/server.ts";
@@ -54,6 +54,8 @@ const IMAGE: AgentPromptImage = { mimeType: "image/png", bytes: new Uint8Array(P
 const STUB_KEY = "ostra-files-cases-key";
 const STUB_MODEL = "stub-vision-model";
 const FORMATS: readonly ApiFormat[] = ["openai-compatible", "anthropic-messages"];
+/** The formats the adapter takes a model in (milestone 12: Claude Code, Anthropic's alone), in `FORMATS`' order. */
+const formatsOf = (adapter: AgentAdapter): readonly ApiFormat[] => FORMATS.filter((format) => acceptsModel(adapter, format));
 
 type Opened = {
   readonly session: AgentSession;
@@ -163,7 +165,7 @@ export const defineAgentFilesCases = (subject: Subject): void => {
       context.skip();
       return;
     }
-    for (const format of FORMATS) {
+    for (const format of formatsOf(adapter)) {
       const opened = await open(format, ["text", "image"]);
       try {
         expect(adapter.promptsImages(opened.session), format).toBe(true);
@@ -186,7 +188,7 @@ export const defineAgentFilesCases = (subject: Subject): void => {
       context.skip();
       return;
     }
-    for (const format of FORMATS) {
+    for (const format of formatsOf(adapter)) {
       const opened = await open(format, ["text", "image"]);
       try {
         const turn = adapter.prompt(opened.session, nextTurn(), { text: steerable.prompt, images: [] });
@@ -212,7 +214,7 @@ export const defineAgentFilesCases = (subject: Subject): void => {
       ...(adapter.capabilities.promptImages ? [] : [{ label: "an agent without promptImages", inputs: ["text", "image"] as const }]),
     ];
     for (const { label, inputs } of cases) {
-      const opened = await open("openai-compatible", inputs);
+      const opened = await open(formatsOf(adapter)[0] ?? "openai-compatible", inputs);
       try {
         expect(adapter.promptsImages(opened.session), label).toBe(false);
         const before = opened.events.length;

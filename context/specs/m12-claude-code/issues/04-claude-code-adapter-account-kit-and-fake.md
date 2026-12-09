@@ -1,6 +1,6 @@
 # 04: The Claude Code adapter, its account kit and its fake
 
-Status: ready-for-agent
+Status: done
 Builder: adapters (the Claude Code agent)
 Blocked by: 03
 Features: F-018 (c1, c2, c5, c6, c8)
@@ -23,14 +23,37 @@ Spec: `../spec.md`, sections 5.4 and 6; ADR 0062 (as amended 2026-12-09); `resea
 
 ## Done when
 
-- [ ] `F-018/c1`: the launch's arguments and environment against the allowlist, on a key and on a subscription, with a polluted runner environment (a real-looking OAuth token, `CLAUDE_CODE_EXECUTABLE`, `CLAUDE_CODE_USE_BEDROCK`, an AWS key, `ANTHROPIC_API_KEY`) that reaches nothing; `<node>` is `process.execPath`, never a `node` on a planted `PATH`; `--hide-claude-auth` on every launch; on Windows `CLAUDE_CODE_GIT_BASH_PATH` from a fake Git install, and absent without one.
-- [ ] `F-018/c2`: the agent suite passes on the fake in CI, every capability at its safe value or proved.
-- [ ] `F-018/c5`: `requires` and `subscriptionModels` read by the catalog's test.
-- [ ] `F-018/c6`: the authorize URL carries the PKCE challenge, `S256`, the state, `code=true`, the manual redirect and the single scope; a pasted `code#state` splits, and a URL, a localhost address or a short code is refused; the exchange sends the verifier once and reads the token, the account's UUID and email, and the expiry; the profile read's three outcomes, with the account's UUID when it answers.
-- [ ] `F-018/c8`: on a subscription the fake key is in `CLAUDE_CODE_OAUTH_TOKEN` only, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are unset, and `settings.json` has no `apiKeyHelper`; `FakeClaudeCode` sends it as `Authorization: Bearer`.
-- [ ] `health()` refuses a changed binary and a planted managed-policy file; the pin script's constants match the manifest it read.
-- [ ] `pnpm check:licenses` passes, and the package lists no Anthropic package.
-- [ ] The whole-repo checks pass.
-- [ ] Committed as `✨ add the Claude Code adapter`.
+- [x] `F-018/c1`: the launch's arguments and environment against the allowlist, on a key and on a subscription, with a polluted runner environment (a real-looking OAuth token, `CLAUDE_CODE_EXECUTABLE`, `CLAUDE_CODE_USE_BEDROCK`, an AWS key, `ANTHROPIC_API_KEY`) that reaches nothing; `<node>` is `process.execPath`, never a `node` on a planted `PATH`; `--hide-claude-auth` on every launch; on Windows `CLAUDE_CODE_GIT_BASH_PATH` from a fake Git install, and absent without one.
+- [x] `F-018/c2`: the agent suite passes on the fake in CI, every capability at its safe value or proved.
+- [x] `F-018/c5`: `requires` and `subscriptionModels` read by the catalog's test.
+- [x] `F-018/c6`: the authorize URL carries the PKCE challenge, `S256`, the state, `code=true`, the manual redirect and the single scope; a pasted `code#state` splits, and a URL, a localhost address or a short code is refused; the exchange sends the verifier once and reads the token, the account's UUID and email, and the expiry; the profile read's three outcomes, with the account's UUID when it answers.
+- [x] `F-018/c8`: on a subscription the fake key is in `CLAUDE_CODE_OAUTH_TOKEN` only, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are unset, and `settings.json` has no `apiKeyHelper`; `FakeClaudeCode` sends it as `Authorization: Bearer`.
+- [x] `health()` refuses a changed binary and a planted managed-policy file; the pin script's constants match the manifest it read.
+- [x] `pnpm check:licenses` passes, and the package lists no Anthropic package.
+- [x] The whole-repo checks pass.
+- [x] Committed as `✨ add the Claude Code adapter`.
 
 ## Comments
+
+- **Done 2026-12-10.** The tests, by key:
+  - `F-018/c1`: `claude-code-adapter.test.ts`, the launch on a key and on a subscription with a polluted runner environment and a `node` planted on `PATH`, and the Windows `CLAUDE_CODE_GIT_BASH_PATH` from a fake Git install (absent without one, and off Windows).
+  - `F-018/c2`: `claude-code-adapter.contract.test.ts` runs the agent suite on `ClaudeCodeAdapter` with `FakeClaudeCode` in place of the binary (66 cases pass; the 14 skipped are the safe values' other sides). `claude-code-parity.test.ts` checks the parity table's new `claude-code` entry and the safe values.
+  - `F-018/c5`: `requires`, `subscriptionModels` and the one option. `subscriptionModels` is now on the SDK's `AgentAdapter` (empty by default, `SubscriptionModel`), so the catalog (ticket 08) reads it from any adapter.
+  - `F-018/c6`: `account/account.test.ts`, against the fake sign-in.
+  - `F-018/c8`: the subscription's environment and files; `testing/fake-claude-code.test.ts` shows `FakeClaudeCode` sending the placeholder as `Authorization: Bearer` with `oauth-2025-04-20` to `/v1/messages?beta=true` (and `x-api-key` on a key).
+  - `F-018/c11`, `F-018/c12`: `subscription.test.ts`, the unified headers read into figures and a 429's limit.
+- **ostra's MCP server goes in `.claude.json`, not `settings.json`.** Claude Code's user settings take no MCP servers; its user-scope MCP config is `.claude.json` in `CLAUDE_CONFIG_DIR`. That file holds the profile's servers and ostra's own with the task's bearer, and `startSession` leaves ostra's out of `session/new`, so it isn't named twice. Ticket 05 confirms it on the real Claude Code.
+- **A managed policy reports `down`**, with the reason "this machine's managed Claude Code policy would apply to its tasks". The SDK's `HealthReport` has no `unsupported`. Ticket 06 maps it to `failed: unsupported` through `managedPolicyFound()`.
+- **The pin script** is `src/pin-checksums-main.ts` (`pnpm --filter @ostra/adapter-claude-code pin`): the lint forbids a `scripts/` file importing `src/` by path. It's left out of the build.
+- **The SDK's fake agent grew four options** for `FakeClaudeCode`:
+  - `capabilities`, the adapter's declared ones over the profile's;
+  - `anthropicCall`, the query and credential headers Claude Code sends (also used by `model-calls` on Anthropic's format);
+  - `mcpToolTitle`, `mcp__<server>__<tool>`;
+  - `repoConfigFile`, `.claude/settings.json`.
+- **The suite's image cases** now use only the API formats the adapter takes; they asked an Anthropic-only agent for OpenAI's.
+- **Left for ticket 05**, with the real Claude Code:
+  - `exportSession`/`importSession` (the transcript folder with `tar`), which `session-archive` needs. The parity entry names the archive case for `sessionLoad`, and it runs once that case is proved.
+  - With `skills` proved, the skills go in `claude/skills/`. Until then their index is in `CLAUDE.md`.
+  - Whether `repoSkills: false` needs `.claude/skills/` hidden.
+  - That a permission's title for an MCP tool is `mcp__<server>__<tool>`.
+  - A read-only MCP server's tool in plan mode.

@@ -657,6 +657,16 @@ export const acceptsModel = (adapter: { readonly requires: AgentRequirements }, 
 /** An agent that takes no options parses a profile's with this: an empty object, and nothing else. */
 export const noAgentOptions = z.strictObject({});
 
+/**
+ * A model a member's subscription offers an agent (F-018): the ID the agent asks its vendor for,
+ * models.dev's ID for it (the catalog's), and the name the panel shows.
+ */
+export type SubscriptionModel = {
+  readonly endpointModelId: string;
+  readonly catalogModelId: string;
+  readonly displayName: string;
+};
+
 /** A reply's headers, as the key proxy hands them to the adapter: by name, any case, `null` when absent. */
 export type ReplyHeaders = { readonly get: (name: string) => string | null };
 
@@ -724,6 +734,12 @@ export abstract class AgentAdapter {
    * checked before every launch (`verifyAgentBinary`).
    */
   readonly install: AgentInstall = { kind: "bundled" };
+
+  /**
+   * Milestone 12 (F-018): the models a member's own subscription offers this agent, for a profile
+   * paid by one. Empty for an agent without `memberSubscription`.
+   */
+  readonly subscriptionModels: readonly SubscriptionModel[] = [];
 
   constructor(driver: DriverPort, context: AdapterContext = defaultAdapterContext) {
     this.#driver = driver;

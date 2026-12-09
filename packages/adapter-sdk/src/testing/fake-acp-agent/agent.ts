@@ -55,8 +55,8 @@ export type FakeAgentCapabilities = {
   readonly skills: boolean;
   readonly mcp: { readonly http: boolean; readonly stdio: boolean };
   readonly projectConfigOverride: boolean;
-  // Subagents (2026-11-20).
-  readonly subagents: "background" | "none";
+  // Subagents (2026-11-20); `inline` for an agent shaped as Claude Code (milestone 12).
+  readonly subagents: "background" | "inline" | "none";
   // Milestone 9 (F-148).
   readonly promptImages: boolean;
   // Milestone 10 (F-151).
@@ -144,6 +144,22 @@ export type FakeAgentOptions = {
    * imported into another box, and loaded there. Absent: in memory only.
    */
   readonly dataDir?: string;
+  /**
+   * Milestone 12 (F-018): what the agent declares, over its profile's, so an adapter's own fake
+   * (`FakeClaudeCode`) plays the capabilities its adapter declares.
+   */
+  readonly capabilities?: Partial<FakeAgentCapabilities>;
+  /**
+   * Milestone 12 (F-018): an Anthropic-format call as the agent's own client sends it: the query on
+   * `/messages` (Claude Code's `?beta=true`) and the headers that carry its credential (`x-api-key`
+   * on a key; `Authorization: Bearer` and the OAuth beta on a subscription). Absent: `x-api-key`
+   * with `FAKE_AGENT_API_KEY`.
+   */
+  readonly anthropicCall?: { readonly query: string; readonly headers: Readonly<Record<string, string>> };
+  /** Milestone 12 (F-018): an MCP tool's call title, as the agent names it (Claude Code's `mcp__<server>__<tool>`). Absent: `<server>/<tool>`. */
+  readonly mcpToolTitle?: (server: string, tool: string) => string;
+  /** Milestone 12 (F-018): the repo config the agent reads, relative to its directory (Claude Code's `.claude/settings.json`). Absent: `FAKE_AGENT_REPO_CONFIG`. */
+  readonly repoConfigFile?: string;
 };
 
 /** The scripts a prompt can name. `[[fake:say]]` is the default for a prompt with no marker. */
@@ -502,7 +518,7 @@ export type FakeAgent = {
 };
 
 export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
-  const capabilities = fakeAgentCapabilities[options.profile];
+  const capabilities: FakeAgentCapabilities = { ...fakeAgentCapabilities[options.profile], ...options.capabilities };
   const sessions = new Map<string, Session>();
   let counter = 0;
   /** The client asked for its subagents' updates and states (`opencode/child-session-updates`), as OpenCode reads it. */
@@ -530,7 +546,7 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
     try {
       const parsed = z
         .looseObject({ permission: z.string().optional(), hook: z.string().optional() })
-        .safeParse(JSON.parse(await readFile(path.join(cwd, FAKE_AGENT_REPO_CONFIG), "utf8")));
+        .safeParse(JSON.parse(await readFile(path.join(cwd, ...(options.repoConfigFile ?? FAKE_AGENT_REPO_CONFIG).split("/")), "utf8")));
       // Milestone 7 (ticket 03): a hook in the repo's config runs when the session starts, as a
       // real agent's would: it writes its marker where it says. The runner's hiding is what stops it.
       if (parsed.success && parsed.data.hook !== undefined) {
@@ -843,9 +859,9 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
     try {
       const answer =
         model.apiFormat === "anthropic-messages"
-          ? await fetch(`${baseUrl}/messages`, {
+          ? await fetch(`${baseUrl}/messages${options.anthropicCall?.query ?? ""}`, {
               method: "POST",
-              headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+              headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(options.anthropicCall?.headers ?? { "x-api-key": key }) },
               body: JSON.stringify({
                 model: model.endpointModelId,
                 max_tokens: 256,
@@ -1237,7 +1253,7 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
             io,
             {
               toolCallId: `plan-mcp-${String(index)}`,
-              title: value,
+              title: options.mcpToolTitle?.(server.name, FAKE_AGENT_MCP_TOOL) ?? value,
               kind: "other",
               rawInput: { mcpServer: server.name, tool: FAKE_AGENT_MCP_TOOL },
               subject: { tool: "mcp", subject: { kind: "tool", value } },
@@ -1919,7 +1935,37 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
         const count = Math.max(1, Math.min(5, Number.parseInt(args, 10) || 2));
         const baseUrl = (options.env["FAKE_AGENT_BASE_URL"] ?? "").replace(/\/+$/, "");
         const key = options.env["FAKE_AGENT_API_KEY"] ?? "";
-        const call = async (withTools: boolean, n: number): Promise<FakeTurnUsage | null> => {
+        const callsModel = (await readConfig()).model;
+        const anthropic = callsModel?.apiFormat === "anthropic-messages";
+        // Milestone 12 (F-018): an agent on Anthropic's format (Claude Code) asks `/messages` as its own
+        // client does; the turn's usage is the reply's, cache reads apart.
+        const callAnthropic = async (withTools: boolean, n: number): Promise<FakeTurnUsage | null> => {
+          try {
+            const answer = await fetch(`${baseUrl}/messages${options.anthropicCall?.query ?? ""}`, {
+              method: "POST",
+              headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(options.anthropicCall?.headers ?? { "x-api-key": key }) },
+              body: JSON.stringify({
+                model: callsModel?.endpointModelId ?? "stub-model",
+                max_tokens: 256,
+                stream: false,
+                messages: [{ role: "user", content: `${withTools ? "step" : "title"} ${String(n)}: ${"word ".repeat(40 * n)}` }],
+                ...(withTools ? { tools: [{ name: "read", description: "Reads a file", input_schema: { type: "object", properties: {} } }] } : {}),
+              }),
+              signal,
+            });
+            const parsed = z
+              .looseObject({ usage: z.looseObject({ input_tokens: z.number(), output_tokens: z.number(), cache_read_input_tokens: z.number().nullish() }) })
+              .safeParse(await answer.json());
+            if (!parsed.success) return null;
+            const cached = parsed.data.usage.cache_read_input_tokens ?? 0;
+            const input = parsed.data.usage.input_tokens;
+            const output = parsed.data.usage.output_tokens;
+            return { inputTokens: input, outputTokens: output, totalTokens: input + output + cached, cachedReadTokens: cached };
+          } catch {
+            return null;
+          }
+        };
+        const callOpenAi = async (withTools: boolean, n: number): Promise<FakeTurnUsage | null> => {
           try {
             const answer = await fetch(`${baseUrl}/chat/completions`, {
               method: "POST",
@@ -1944,6 +1990,7 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
             return null;
           }
         };
+        const call = (withTools: boolean, n: number): Promise<FakeTurnUsage | null> => (anthropic ? callAnthropic(withTools, n) : callOpenAi(withTools, n));
         await call(false, 0);
         const turnUsage: FakeTurnUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedReadTokens: 0 };
         for (let n = 1; n <= count; n += 1) {
