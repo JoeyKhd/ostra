@@ -760,6 +760,17 @@ export abstract class TrackerAdapter {
     return Promise.resolve(adapterError("unsupported", `${this.name} can't read a workflow`));
   }
 
+  /**
+   * Milestone 13 (F-154, ADR 0076 section 3): makes these labels on the board, for a tracker whose
+   * step statuses are labels (GitHub Issues' "Create step labels"), and answers each as the status
+   * it is. A label the board has already is answered, not made twice. On an adapter that doesn't
+   * override it, `unsupported`. The names are never logged.
+   */
+  createLabels(board: BoardRef, names: readonly string[]): Promise<AdapterResult<readonly TrackerStatus[]>> {
+    this.plumbing.logger.debug("createLabels is not supported", { board: board.externalId, count: names.length });
+    return Promise.resolve(adapterError("unsupported", `${this.name} can't create labels`));
+  }
+
   // ---------- milestone 6 (spec section 5.2): each `unsupported` until an adapter has it ----------
 
   /**

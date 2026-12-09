@@ -491,6 +491,24 @@ describe("the GitHub Issues adapter", () => {
     expect(await adapter.getTicket(filtered, refOf(issue))).toMatchObject({ ok: false, error: { code: "not-found" } });
   });
 
+  it("F-154/c4: Create step labels makes the two labels once, keeps one the repo has in another case, and answers their statuses", async () => {
+    const board = { externalId: "2002" };
+    fake.issues.addLabels("fake-org/issues-two", ["OSTRA: In Review"]);
+    const posts = (from: number): number => requestsFrom(from).filter((request) => request.method === "POST" && request.path === "/repos/fake-org/issues-two/labels").length;
+    let from = fake.requests.length;
+    const made = must(await adapter.createLabels(board, ["ostra: in progress", "ostra: in review"]), "createLabels");
+    expect(made.map((status) => [status.id, status.category, status.vendorType])).toEqual([
+      ["label:ostra: in progress", "started", "label"],
+      ["label:OSTRA: In Review", "started", "label"],
+    ]);
+    expect(posts(from)).toBe(1);
+    expect(fake.issues.labelsOf("fake-org/issues-two")).toEqual(["OSTRA: In Review", "ostra: in progress"]);
+    from = fake.requests.length;
+    must(await adapter.createLabels(board, ["ostra: in progress", "ostra: in review"]), "createLabels again");
+    expect(posts(from)).toBe(0);
+    expect(await adapter.createLabels(board, ["x".repeat(51)])).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+
   it("F-154/c5: keys are owner/repo#N and IDs GitHub's; another repo's key is not-found; a pull request is never a ticket; a transferred issue's 301 is not-found for its board", async () => {
     const issue = seed("Keyed");
     const ticket = must(await adapter.getTicket(BOARD, keyOf(issue)), "getTicket");
