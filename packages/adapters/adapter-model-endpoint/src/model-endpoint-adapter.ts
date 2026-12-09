@@ -1,7 +1,8 @@
-import { adapterError, modelAuthHeaders, ModelProviderAdapter, ok, parseVendor } from "@ostra/adapter-sdk";
+import { adapterError, assertPublicEndpoint, modelAuthHeaders, ModelProviderAdapter, ok, parseVendor } from "@ostra/adapter-sdk";
 import type {
   AdapterContext,
   AdapterError,
+  AddressResolver,
   AdapterResult,
   CatalogEntry,
   CatalogMatch,
@@ -17,8 +18,6 @@ import type { ApiFormat, AuthScheme, InputModality } from "@ostra/protocol";
 import { z } from "zod";
 
 import { matchModelsToCatalog } from "./catalog.ts";
-import { assertPublicEndpoint } from "./endpoint-guard.ts";
-import type { Resolver } from "./endpoint-guard.ts";
 import { BodyTooLargeError, requestPinned } from "./pinned-request.ts";
 
 // The model provider adapter (ADR 0033, F-088): any base URL and token, in one of two API formats.
@@ -31,9 +30,9 @@ import { BodyTooLargeError, requestPinned } from "./pinned-request.ts";
 // a URL. Redirects aren't followed, so a token can't be sent on to another host.
 //
 // The base URL is admin-supplied, so every call resolves its host first and refuses private,
-// loopback, link-local and metadata addresses (endpoint-guard.ts), then connects to the address it
-// vetted. `allowPrivateNetwork` (OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE) opts in, for a model server on
-// the same network.
+// loopback, link-local and metadata addresses (the SDK's `assertPublicEndpoint`), then connects to
+// the address it vetted. `allowPrivateNetwork` (OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE) opts in, for a
+// model server on the same network.
 
 export type ModelEndpointAdapterOptions = {
   /** How long one call to the endpoint may take. Default 15 s. */
@@ -41,7 +40,7 @@ export type ModelEndpointAdapterOptions = {
   /** Let a base URL point at a private, loopback or link-local address. Default false. */
   readonly allowPrivateNetwork?: boolean;
   /** Replaces the DNS lookup; for tests. */
-  readonly resolve?: Resolver;
+  readonly resolve?: AddressResolver;
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -159,7 +158,7 @@ export class ModelEndpointAdapter extends ModelProviderAdapter {
 
   readonly #timeoutMs: number;
   readonly #allowPrivate: boolean;
-  readonly #resolve: Resolver | undefined;
+  readonly #resolve: AddressResolver | undefined;
 
   constructor(options: ModelEndpointAdapterOptions = {}, context?: AdapterContext) {
     super(context);
@@ -313,7 +312,11 @@ export class ModelEndpointAdapter extends ModelProviderAdapter {
 
   async #get(url: URL, scheme: AuthScheme, token: string): Promise<Probe> {
     // Resolve and vet the host, then connect to that very address: a second lookup could answer differently.
-    const vetted = await assertPublicEndpoint(url, { allowPrivate: this.#allowPrivate, ...(this.#resolve === undefined ? {} : { resolve: this.#resolve }) });
+    const vetted = await assertPublicEndpoint(url, {
+      allowPrivate: this.#allowPrivate,
+      allowHint: "an admin can allow private networks with OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE=true",
+      ...(this.#resolve === undefined ? {} : { resolve: this.#resolve }),
+    });
     if (!vetted.ok) {
       this.plumbing.logger.warn("model-provider.refused", { code: vetted.error.code });
       return { kind: "failed", error: vetted.error };
