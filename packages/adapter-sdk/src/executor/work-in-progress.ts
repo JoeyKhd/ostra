@@ -75,14 +75,44 @@ class WipFailure extends Error {}
 const PUSH_REJECTED = /! \[(?:remote rejected|rejected)\][^(\n]*\(([^)\n]{1,200})\)/;
 
 /**
- * Why git refused a push, from its own `! [rejected] <ref> (<reason>)` line: the reason only, such
- * as `stale info` or `fetch first`, which names no path and no URL. Any other line of git's
- * output can hold the proxy's address, whose path is a secret, so nothing else is kept. `null`
- * when git named no reason.
+ * The reasons a refused push is named by: git's own statuses (`transport.c`), and the ones git's
+ * own server answers with (`receive-pack`). A `[remote rejected]` reason is the remote's text, and
+ * the remote is the checkout's `origin`, which the agent can point anywhere, so only these words
+ * ever reach a log line (the pre-launch security review's credentials F9).
+ */
+const KNOWN_PUSH_REASONS: ReadonlySet<string> = new Set([
+  "non-fast-forward",
+  "already exists",
+  "fetch first",
+  "needs force",
+  "stale info",
+  "remote ref updated since checkout",
+  "new shallow roots not allowed",
+  "atomic push failed",
+  "pre-receive hook declined",
+  "hook declined",
+  "deny updating a hidden ref",
+  "shallow update not allowed",
+  "failed to update ref",
+  "missing necessary objects",
+  "unpacker error",
+  "transaction failed to start",
+  // The git proxy's own (`apps/runner/src/sidecar/git-proxy`), the remote a save is meant to reach.
+  "ostra: this task can fetch but not push",
+  "ostra: only the task's branch and its hidden ref can be pushed",
+  "ostra: not pushed, another ref in this push was refused",
+]);
+
+/**
+ * Why git refused a push, from its own `! [rejected] <ref> (<reason>)` line: the reason only, and
+ * only when it's one of git's own words (`KNOWN_PUSH_REASONS`), such as `stale info` or `fetch
+ * first`, which name no path and no URL. Any other line of git's output can hold the proxy's
+ * address, whose path is a secret, and any other reason is a remote's text, so nothing else is
+ * kept. `null` when git named no reason ostra knows.
  */
 export const pushRefusalReason = (output: string): string | null => {
-  const reason = PUSH_REJECTED.exec(output)?.[1]?.trim();
-  return reason === undefined || reason === "" || reason.includes("://") ? null : reason;
+  const reason = PUSH_REJECTED.exec(output)?.[1]?.trim().toLowerCase();
+  return reason !== undefined && KNOWN_PUSH_REASONS.has(reason) ? reason : null;
 };
 
 /** git that throws `WipFailure` with the step's name (never git's output, which can hold paths). */
