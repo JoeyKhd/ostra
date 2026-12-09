@@ -191,6 +191,10 @@ model Organization {
   slackIdentities       SlackIdentity[]
   // The pre-launch security review's L-2: a personal runner's one-time registration grants.
   runnerRegistrationGrants RunnerRegistrationGrant[]
+  // Milestone 12 (F-018, ADR 0062): members' Claude subscriptions, their sign-ins, agent images.
+  claudeSubscriptions   ClaudeSubscription[]
+  claudeSignIns         ClaudeSignIn[]
+  agentImages           AgentImage[]
 
   @@unique([slug])
   @@map("organization")
@@ -225,6 +229,10 @@ model Member {
   previewAccess           PreviewAccessMember[]
   // ---- post-v1 (F-057, ADR 0074) ----
   slackIdentities         SlackIdentity[]
+  // ---- milestone 12 (F-018, ADR 0062) ----
+  claudeSubscriptions     ClaudeSubscription[]
+  claudeSignIns           ClaudeSignIn[]
+  paidSessions            Session[]
 
   // ostra: one membership per account and organization, not just unlikely twice (spike 9).
   @@unique([organizationId, userId])
@@ -393,6 +401,10 @@ model OrganizationSetting {
   publicPreviewLinks      Boolean      @default(false)
   /// An organization admin turned marketplace search on (F-146, Q316). Off by default.
   marketplaceSearch       Boolean      @default(false)
+  // ---- milestone 12 (F-018, ADR 0062) ----
+  /// Members' Claude subscriptions may pay for Claude Code profiles' tasks: an organization admin's
+  /// switch, on by default. The domain reads a missing row as on.
+  memberClaudeSubscriptions Boolean    @default(true)
   createdAt               DateTime     @default(now())
   updatedAt               DateTime     @updatedAt
 
@@ -673,6 +685,8 @@ model RunnerPool {
   joinTokens   JoinToken[]
   runners      Runner[]
   projectPools ProjectPool[]
+  // ---- milestone 12 ----
+  agentImages  AgentImage[]
 
   @@unique([organizationId, name])
   @@unique([id, organizationId])
@@ -766,6 +780,10 @@ model Runner {
   /// What it can show of a preview, as its last `hello` or `status` said (protocol minor 7,
   /// `previewSupportSchema`): the browser view and the tunnel. `null`: it never said, so no view opens.
   preview         Json?
+  // ---- milestone 12 (F-018, F-014, F-015) ----
+  /// Its agents, as its last `hello` or `status` said (protocol minor 11, `runnerAgentsSchema`):
+  /// name, version, state and image digest. `[]` for a runner below minor 11, which runs OpenCode only.
+  agents          Json         @default("[]")
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
@@ -776,6 +794,8 @@ model Runner {
   tasks    Task[]
   // ---- milestone 3 ----
   snapshots Snapshot[]
+  // ---- milestone 12 ----
+  agentImages AgentImage[]
 
   @@unique([id, organizationId])
   @@index([organizationId, state])
@@ -847,6 +867,13 @@ model AgentProfile {
   /// Which built-in profile this is: the Refine and Review profiles are found by it and can be
   /// edited, never deleted. `null` for every other profile.
   builtInKind    BuiltInProfileKind?
+  // ---- milestone 12 (F-018, F-021, ADR 0062) ----
+  /// What pays for its tasks: a provider's key (`providerId`), or the starting member's own Claude
+  /// subscriptions, on an agent with `memberSubscription` only.
+  paidBy         AgentPaidBy   @default(key)
+  /// The agent's own options, parsed by its adapter's `optionsSchema` (Claude Code's
+  /// `stripExperimentalBetas`).
+  agentOptions   Json          @default("{}")
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
@@ -1024,6 +1051,9 @@ model Project {
   taskTicketReads      TaskTicketRead[]
   // ---- 2026-11-23 (F-112/c1, Q345 option (b)) ----
   environmentRepoDrafts EnvironmentRepoDraft[]
+  // ---- milestone 12 (F-018) ----
+  claudeSubscriptionProjects ClaudeSubscriptionProject[]
+  usageLimitHeldTurns        UsageLimitHeldTurn[]
 
   // The target of every project record's composite foreign key (ADR 0026).
   @@unique([id, organizationId])
@@ -2001,6 +2031,14 @@ model Task {
   /// The task's preview ID: 128 random bits in lower-case base32, 26 characters, set at its first
   /// preview. It names the preview hosts, and survives a reopen on a fresh box. Not a secret.
   previewId          String?         @unique @db.VarChar(26)
+  // ---- milestone 12 (F-018, ADR 0062) ----
+  /// Paid by: the one subscription of the starter's it's pinned to, or `null` for Automatic (the
+  /// first allowed, in the starter's order, not at a limit). Set null when the subscription goes.
+  claudeSubscriptionPinId String?
+  claudeSubscriptionPin   ClaudeSubscription? @relation(fields: [claudeSubscriptionPinId], references: [id], onDelete: SetNull)
+  /// The wait when no allowed subscription can pay: the earliest reset, and its window.
+  limitResetAt            DateTime?
+  limitWindow             ClaudeLimitWindow?
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
@@ -2047,6 +2085,8 @@ model Task {
   // ---- milestone 9 ----
   messageFiles         MessageFile[]
   ticketReads          TaskTicketRead[]
+  // ---- milestone 12 ----
+  usageLimitHeldTurns  UsageLimitHeldTurn[]
 
   @@unique([id, projectId])
   /// One active code task per ticket per project (spec section 11, item 12).
@@ -2289,6 +2329,17 @@ model Session {
   provider           ModelProvider?  @relation(fields: [providerId, organizationId], references: [id, organizationId], onDelete: NoAction)
   modelId            String?
   model              Model?          @relation(fields: [modelId, organizationId], references: [id, organizationId], onDelete: NoAction)
+  // ---- milestone 12 (F-018, ADR 0062) ----
+  /// The member whose Claude subscriptions pay for it (the task's starter); `null` on a key. Set
+  /// null if the membership row is ever deleted (a removed member's row is kept, ADR 0053).
+  paidByMemberId       String?
+  paidByMember         Member?             @relation(fields: [paidByMemberId], references: [id], onDelete: SetNull)
+  /// The payer's subscription in use now, whose token alone the runner holds; it can change between
+  /// turns. Set null when the subscription is disconnected.
+  claudeSubscriptionId String?
+  claudeSubscription   ClaudeSubscription? @relation(fields: [claudeSubscriptionId], references: [id], onDelete: SetNull)
+  /// Claude's model ID, when no `Model` row serves it (a subscription session).
+  subscriptionModel    String?
   startedAt          DateTime        @default(now())
   endedAt            DateTime?
   updatedAt          DateTime        @updatedAt
@@ -2341,6 +2392,12 @@ model Turn {
   effortAdjustedFrom EffortLevel?
   /// The reasoning tokens the endpoint reported: a part of `outputTokens`.
   reasoningTokens    Int          @default(0)
+  // ---- milestone 12 (F-018, ADR 0062) ----
+  /// The Claude subscription that paid the turn, and its name when the turn ran (shown to its
+  /// member only). `null` on a key; the ID is set null when the subscription is disconnected.
+  claudeSubscriptionId   String?
+  claudeSubscription     ClaudeSubscription? @relation(fields: [claudeSubscriptionId], references: [id], onDelete: SetNull)
+  claudeSubscriptionName String?
 
   @@unique([sessionId, ordinal])
   @@index([taskId, startSeq])
@@ -3297,6 +3354,9 @@ enum NeedsYouReason {
   no_provider_for_model
   /// Milestone 5 (F-091): a runner joined a pool that requires approval. For the admins.
   runner_awaiting_approval
+  /// Milestone 12 (F-018, Q366): the task's payer has no Claude subscription left that may pay for
+  /// it. For the payer (the project's members when the payer left, Q375).
+  subscription_unavailable
 }
 
 enum TaskStopReason {
@@ -4282,6 +4342,8 @@ model Registry {
   updatedAt              DateTime     @updatedAt
 
   snapshots Snapshot[]
+  // ---- milestone 12 ----
+  agentImages AgentImage[]
 
   @@unique([id, organizationId])
   @@map("registry")
@@ -4939,4 +5001,215 @@ model TaskTicketRead {
 
   @@unique([taskId, round])
   @@map("task_ticket_read")
+}
+
+// ===========================================================================
+// Milestone 12: Claude Code (F-018, ADR 0062, spec section 5.1)
+// ===========================================================================
+
+/// A member's Claude subscription (F-018, ADR 0062): several per member, each connected by Sign in
+/// with Claude or a pasted `claude setup-token` token. The token is only ever a `SecretRef` in
+/// `tokenSecretRef`, never a value. Its name, account, plan, figures and limit are its member's
+/// alone: no procedure gives them to anyone else. Disconnecting deletes the row with its secret.
+model ClaudeSubscription {
+  id              String                  @id @default(uuid(7))
+  organizationId  String
+  organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberId        String
+  member          Member                  @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// What the member calls it, at most 40 characters: the account's email, or "Pasted token", until
+  /// the member renames it. Shown to its member only.
+  name            String
+  /// Its place in the member's order, the order tasks use them in; read with `createdAt` as the
+  /// tie-break, so a reorder rewrites only that member's rows.
+  position        Int
+  /// All the projects the member can open, or only those in `ClaudeSubscriptionProject`.
+  useFor          ClaudeSubscriptionScope @default(all_projects)
+  /// The token, in the secret store: a `SecretRef`, never a value.
+  tokenSecretRef  String
+  method          ClaudeConnectMethod
+  /// Claude's account UUID, from the token exchange or the profile read; `null` when unknown. A
+  /// member can't connect a known account twice; any number of unknown ones are allowed.
+  accountId       String?
+  accountEmail    String?
+  /// The plan, when Claude named it (the profile read); `null` otherwise.
+  plan            String?
+  connectedAt     DateTime                @default(now())
+  /// When the token ends: a year after Sign in with Claude's exchange or the paste.
+  expiresAt       DateTime
+  /// Set when it stopped working, with why; `null` while it works.
+  endedAt         DateTime?
+  endedReason     ClaudeTokenEnd?
+  /// When its member was told it ends soon (14 days before `expiresAt`), once.
+  expiryNoticeAt  DateTime?
+  /// The last figures a reply's rate-limit headers gave: fractions 0 to 1 of the 5-hour and weekly
+  /// windows, their resets, the status and the overage, and the reply's time. `null` before any task.
+  fiveHourUsed    Float?
+  sevenDayUsed    Float?
+  fiveHourResetAt DateTime?
+  sevenDayResetAt DateTime?
+  usageStatus     ClaudeUsageStatus?
+  overageInUse    Boolean?
+  usageAt         DateTime?
+  /// The last limit it reached: until when, and which window. A property, not a state.
+  limitedUntil    DateTime?
+  limitWindow     ClaudeLimitWindow?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  projects    ClaudeSubscriptionProject[]
+  signIns     ClaudeSignIn[]
+  sessions    Session[]
+  turns       Turn[]
+  pinnedTasks Task[]
+
+  /// The same known account can't be connected twice by one member; NULLs (unknown) never collide.
+  @@unique([organizationId, memberId, accountId])
+  @@unique([id, organizationId])
+  @@index([organizationId, memberId, position])
+  @@map("claude_subscription")
+}
+
+/// A chosen project of a subscription whose `useFor` is `chosen_projects` (F-018). Deleted with
+/// either.
+model ClaudeSubscriptionProject {
+  id             String             @id @default(uuid(7))
+  organizationId String
+  subscriptionId String
+  subscription   ClaudeSubscription @relation(fields: [subscriptionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  projectId      String
+  project        Project            @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  createdAt      DateTime           @default(now())
+
+  @@unique([subscriptionId, projectId])
+  @@index([projectId])
+  @@map("claude_subscription_project")
+}
+
+/// A Sign in with Claude in progress (F-018, spec section 4), for 10 minutes: `OAuthState`'s shape
+/// without a connection. Bound to the member's panel session that started it, and for a Renew to the
+/// subscription it renews.
+model ClaudeSignIn {
+  id                    String              @id @default(uuid(7))
+  organizationId        String
+  organization          Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberId              String
+  member                Member              @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// The panel session (better-auth's) that started it; the code must come back on it.
+  authSessionId         String
+  /// The subscription a Renew replaces the token of; `null` for a new subscription.
+  renewsSubscriptionId  String?
+  renewsSubscription    ClaudeSubscription? @relation(fields: [renewsSubscriptionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// SHA-256 of the `state` value, so a read of this table can't replay a code.
+  stateHash             String              @unique
+  /// The PKCE verifier, in the secret store.
+  codeVerifierSecretRef String
+  expiresAt             DateTime
+  usedAt                DateTime?
+  createdAt             DateTime            @default(now())
+
+  @@index([organizationId, memberId])
+  @@map("claude_sign_in")
+}
+
+/// An agent's image (F-018, F-015, ADR 0046): a base image's digest with an agent ostra doesn't
+/// redistribute installed at its pin, built once per base digest and version, kept on a `docker`
+/// runner or pushed to the organization's registry by digest.
+model AgentImage {
+  id             String          @id @default(uuid(7))
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// The `docker` runner that built and keeps it; `null` for one in the registry.
+  runnerId       String?
+  runner         Runner?         @relation(fields: [runnerId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// The pool whose BuildKit built it (`kubernetes`), if one did.
+  poolId         String?
+  pool           RunnerPool?     @relation(fields: [poolId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// The organization's registry it was pushed to; `null` for one kept on its runner.
+  registryId     String?
+  registry       Registry?       @relation(fields: [registryId, organizationId], references: [id, organizationId], onDelete: NoAction)
+  /// The agent's registered name, such as `claude-code`, and its pinned version.
+  agent          String
+  agentVersion   String
+  /// The base image's digest it was built from.
+  baseDigest     String
+  imageRef       String?
+  digest         String?
+  state          AgentImageState @default(building)
+  /// Why it failed: a reason code and words, never a path outside the runner's data folder.
+  failure        String?
+  builtAt        DateTime?
+  createdAt      DateTime        @default(now())
+
+  @@unique([organizationId, agent, agentVersion, baseDigest, runnerId])
+  @@unique([organizationId, agent, agentVersion, baseDigest, registryId])
+  @@map("agent_image")
+}
+
+/// A turn held while its task waits at a usage limit (F-018, spec section 5.6): `HeldTurn`'s shape
+/// without a budget. A table of its own, since the budget gate's code reads `HeldTurn.budgetId` as
+/// always set (ticket 01). Released at the reset, when core chooses a subscription again.
+model UsageLimitHeldTurn {
+  id                String         @id @default(uuid(7))
+  organizationId    String
+  projectId         String
+  project           Project        @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  taskId            String
+  task              Task           @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Cascade)
+  origin            HeldTurnOrigin
+  /// The saved member message's event, when the held turn is one.
+  pendingMessageSeq Int?
+  heldAt            DateTime       @default(now())
+  releasedAt        DateTime?
+
+  @@index([taskId, releasedAt, heldAt])
+  @@map("usage_limit_held_turn")
+}
+
+/// How a Claude subscription was connected (F-018).
+enum ClaudeConnectMethod {
+  sign_in
+  pasted
+}
+
+/// Which projects a Claude subscription pays for (F-018).
+enum ClaudeSubscriptionScope {
+  all_projects
+  chosen_projects
+}
+
+/// Why a Claude subscription's token stopped working (F-018).
+enum ClaudeTokenEnd {
+  expired
+  refused
+}
+
+/// `anthropic-ratelimit-unified-status` (research/claude-code-acp.md §8.8).
+enum ClaudeUsageStatus {
+  allowed
+  allowed_warning
+  rejected
+}
+
+/// The window a subscription's limit was reached in (research/claude-code-acp.md §8.9).
+enum ClaudeLimitWindow {
+  five_hour
+  seven_day
+  seven_day_opus
+  seven_day_sonnet
+  other
+}
+
+/// What pays for a profile's tasks (F-018, F-021): a provider's key, or each starting member's own
+/// Claude subscriptions.
+enum AgentPaidBy {
+  key
+  member_subscription
+}
+
+/// An agent image's build (F-018, F-015).
+enum AgentImageState {
+  building
+  ready
+  failed
 }

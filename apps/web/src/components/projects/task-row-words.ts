@@ -80,6 +80,8 @@ export const needsYouReasonText = (reason: NeedsYouReason): string => {
       return t("tasks.needsYouReason.runnerAwaitingApproval");
     case "awaiting_approval":
       return t("tasks.needsYouReason.awaitingApproval");
+    case "subscription_unavailable":
+      return t("tasks.needsYouReason.subscriptionUnavailable");
     default:
       return reason satisfies never;
   }

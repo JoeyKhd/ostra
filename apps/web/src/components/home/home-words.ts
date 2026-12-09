@@ -71,6 +71,8 @@ export const reasonParts = (detail: NeedsYouDetail): readonly Part[] => {
       return [plain(t("home.reason.runnerAwaitingApproval"))];
     case "awaiting_approval":
       return [plain(t("home.reason.awaitingApproval"))];
+    case "subscription_unavailable":
+      return [plain(t("home.reason.subscriptionUnavailable"))];
     default:
       return detail satisfies never;
   }
@@ -104,6 +106,7 @@ export const actionKey = (reason: NeedsYouReason): MessageKey => {
     case "unstorable_event":
     case "files_outside_repos":
     case "runner_awaiting_approval":
+    case "subscription_unavailable":
       return "home.action.openTask";
     // F-040: an outside task's "Approve" opens the project's Needs approval with the task open.
     case "awaiting_approval":

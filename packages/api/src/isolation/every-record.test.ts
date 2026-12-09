@@ -437,6 +437,13 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   SlackIdentity: [],
   // The security review's L-2: only core reads a registration grant, at a runner's register.
   RunnerRegistrationGrant: [],
+  // Milestone 12 (F-018): Account › Claude's, the runner page's and the held turns' readers are
+  // tickets 12 and 13's; until then no procedure reads them.
+  ClaudeSubscription: [],
+  ClaudeSubscriptionProject: [],
+  ClaudeSignIn: [],
+  AgentImage: [],
+  UsageLimitHeldTurn: [],
   // Milestone 8 (its ticket 04). Ticket 20's pane list reads the previews (the app processes, the
   // announced ports, the latest screenshot) and their sharing: levels, named people, links and the
   // open views. Ticket 16's App tab reads the processes, and the thread a task's screenshots and

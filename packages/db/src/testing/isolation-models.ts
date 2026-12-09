@@ -129,6 +129,12 @@ export const isolationModelList = [
   "SlackIdentity",
   // The pre-launch security review's L-2.
   "RunnerRegistrationGrant",
+  // Milestone 12 (F-018, ADR 0062).
+  "ClaudeSubscription",
+  "ClaudeSubscriptionProject",
+  "ClaudeSignIn",
+  "AgentImage",
+  "UsageLimitHeldTurn",
 ] as const;
 
 export type IsolationModelName = (typeof isolationModelList)[number];
@@ -540,6 +546,42 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
     ).id,
   RunnerRegistrationGrant: async ({ db, organizationId, userId }) =>
     (await db.runnerRegistrationGrant.create({ data: { organizationId, userId, tokenHash: randomBytes(32).toString("hex"), expiresAt: new Date(Date.now() + 600_000) } })).id,
+  // Milestone 12 (F-018, ADR 0062): a member's subscription with its token as a reference, a chosen
+  // project of it, a sign-in in progress, an agent image on a runner, and a turn held at a limit.
+  ClaudeSubscription: async ({ db, organizationId, memberId }) =>
+    (
+      await db.claudeSubscription.create({
+        data: {
+          organizationId,
+          memberId,
+          name: `Work ${tag()}`,
+          position: 0,
+          tokenSecretRef: `secret:${id()}`,
+          method: "sign_in",
+          accountId: id(),
+          accountEmail: `claude-${tag()}@example.com`,
+          expiresAt: new Date(Date.now() + 365 * 86_400_000),
+          fiveHourUsed: 0.62,
+          usageAt: new Date(),
+        },
+      })
+    ).id,
+  ClaudeSubscriptionProject: async ({ db, organizationId, projectId }, ensure) =>
+    (await db.claudeSubscriptionProject.create({ data: { organizationId, projectId, subscriptionId: await ensure("ClaudeSubscription") } })).id,
+  ClaudeSignIn: async ({ db, organizationId, memberId }) =>
+    (
+      await db.claudeSignIn.create({
+        data: { organizationId, memberId, authSessionId: id(), stateHash: randomBytes(32).toString("hex"), codeVerifierSecretRef: `secret:${id()}`, expiresAt: new Date(Date.now() + 600_000) },
+      })
+    ).id,
+  AgentImage: async ({ db, organizationId }, ensure) =>
+    (
+      await db.agentImage.create({
+        data: { organizationId, runnerId: await ensure("Runner"), agent: "claude-code", agentVersion: "0.116.0", baseDigest: `sha256:${randomBytes(32).toString("hex")}`, state: "ready" },
+      })
+    ).id,
+  UsageLimitHeldTurn: async ({ db, organizationId, projectId }, ensure) =>
+    (await db.usageLimitHeldTurn.create({ data: { organizationId, projectId, taskId: await ensure("Task"), origin: "message" } })).id,
   EnvironmentRepoDraft: async ({ db, organizationId, projectId, memberId }, ensure) => {
     // A draft waits only beside a saved environment: saved, with a plain script the draft would
     // change, so its readers return it and a leak check would see it cross.
@@ -648,6 +690,9 @@ export const isolationProjectModels: ReadonlySet<IsolationModelName> = new Set<I
   "TaskTicketRead",
   "EnvironmentRepoDraft",
   "EnvironmentNetworkRule",
+  // Milestone 12.
+  "ClaudeSubscriptionProject",
+  "UsageLimitHeldTurn",
 ]);
 
 export const isolationModelNames = (): readonly IsolationModelName[] => isolationModelList;

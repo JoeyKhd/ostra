@@ -51,6 +51,7 @@ export const bareDetail = (reason: Reason): NeedsYouDetail => {
     case "spend_cap":
     case "unstorable_event":
     case "waiting_for_reviewer":
+    case "subscription_unavailable":
       return { reason };
     default:
       return reason satisfies never;

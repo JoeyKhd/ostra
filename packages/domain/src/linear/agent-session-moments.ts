@@ -64,6 +64,7 @@ export const needsYouWordsOf = (reason: DbEnum.NeedsYouReason): NeedsYouWords =>
     case "awaiting_approval":
     case "no_provider_for_model":
     case "runner_awaiting_approval":
+    case "subscription_unavailable":
       return "other";
     default:
       return reason satisfies never;
