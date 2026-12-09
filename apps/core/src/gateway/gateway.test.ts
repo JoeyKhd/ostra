@@ -14,12 +14,14 @@ import {
   infoResponseSchema,
   infoResponseSchemaV3,
   memberIdSchema,
+  organizationIdSchema,
   PROTOCOL_MINOR,
   registerResponseSchema,
   runnerHeaders,
   runnerHttpErrorSchema,
   runnerIdSchema,
   runnerLabelSchema,
+  runnerLimits,
   runnerPaths,
   sessionIdSchema,
   taskIdSchema,
@@ -373,6 +375,17 @@ describe("the WebSocket", () => {
 
   it("refuses an upgrade without a valid access token", async () => {
     await expect(connectPeer(harness.url, "ostra-runner-forged.token", runner.runnerId)).rejects.toThrow("401");
+  });
+
+  it("F-091/c2: refuses an upgrade with an access token past its 10 minutes, and takes one still inside them", async () => {
+    const ttl = runnerLimits.accessTokenTtlMs;
+    // Issued by core's own key, 10 minutes and a moment ago: expired at the moment it's sent.
+    const expired = harness.gateway.context.tokens.issue(runner.runnerId, organizationIdSchema.parse(fixture.a.organization.id), Date.now() - ttl - 1_000).accessToken;
+    await expect(connectPeer(harness.url, expired, runner.runnerId)).rejects.toThrow("401");
+    // One with a minute left connects.
+    const fresh = harness.gateway.context.tokens.issue(runner.runnerId, organizationIdSchema.parse(fixture.a.organization.id), Date.now() - ttl + 60_000).accessToken;
+    const peer = track(await connectPeer(harness.url, fresh, runner.runnerId));
+    expect(await peer.next("welcome")).toMatchObject({ minor: PROTOCOL_MINOR });
   });
 
   it("says welcome, marks the runner online and holds its presence", async () => {
