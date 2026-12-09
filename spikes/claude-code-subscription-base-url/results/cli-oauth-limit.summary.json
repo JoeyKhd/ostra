@@ -1,0 +1,70 @@
+{
+  "case": "cli-oauth-limit",
+  "startedAt": "2026-12-09T18:10:23.409Z",
+  "via": "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe -p hi --output-format json",
+  "credentialEnv": [
+    "CLAUDE_CODE_OAUTH_TOKEN=<placeholder:oauth>"
+  ],
+  "placeholderShapes": {
+    "oauth": "ostra-fake-<32 random base64url chars>"
+  },
+  "proxyEnv": true,
+  "recorderAnswer": "limit",
+  "envNames": [
+    "ANTHROPIC_BASE_URL",
+    "APPDATA",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_GIT_BASH_PATH",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CONFIG_DIR",
+    "ComSpec",
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_TELEMETRY",
+    "HOME",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "LOCALAPPDATA",
+    "NO_PROXY",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "windir"
+  ],
+  "requests": 1,
+  "requestsByKind": {
+    "base-url": 1
+  },
+  "configDirFiles": [
+    ".claude.json",
+    "backups/.claude.json.backup.1796839824547",
+    "plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json",
+    "projects/<encoded workspace path>/e28feb61-4304-41fa-9ee5-4dc74cb2d985.jsonl"
+  ],
+  "homeFiles": [],
+  "exit": {
+    "code": 1,
+    "timedOut": false
+  },
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": true,
+    "result": "You've hit your 5-hour limit · resets <local time> (<machine time zone>)",
+    "stop_reason": "stop_sequence",
+    "terminal_reason": "api_error",
+    "num_turns": 1,
+    "model": []
+  },
+  "stderr": ""
+}

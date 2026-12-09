@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- Organization › Insights (../README.md, screen 6): the approved page with members' subscription
+     use. New: the section "Claude subscriptions, by member", marked Subscription, right under the six
+     figures: turns, tokens and tasks per member, never a member's limits or percentages; the
+     "Tokens and spend" figure's note; and the panel's line on what spend leaves out.
+       (default)    insights-subscriptions.
+       ?theme=light the light theme.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · Insights: members' Claude subscriptions</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .content { grid-template-columns: minmax(0, 1fr) 360px; }
+  .page { padding: 26px 36px 20px; }
+  .page .inner { max-width: 940px; }
+  .seg2 { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; height: 28px; }
+  .seg2 span { display: grid; place-items: center; padding: 0 11px; font: 500 13px var(--sans); color: var(--muted); border-left: 1px solid var(--line-2); }
+  .seg2 span:first-child { border-left: 0; }
+  .seg2 span.on { background: var(--sel); color: var(--text); }
+  .figs .no .faint { color: var(--faint); }
+  .figs .no2 { margin-top: 1px; font-size: 12.5px; color: var(--faint); display: flex; align-items: center; gap: 5px; }
+  .figs .no2 .cm { color: var(--faint); }
+  table.t.mem th:first-child, table.t.mem td:first-child { padding-left: 2px; }
+  .spendbig { font: 600 24px/1.2 var(--mono); margin: 2px 0 8px; }
+  .notin { margin-top: 10px; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .notin .cm { margin-top: 3px; color: var(--faint); }
+  .notin .mono { font-size: 12.5px; color: var(--text-2); }
+</style>
+</head>
+<body data-space="org" data-panel="org" data-active="insights">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>Acme Corp</span><i data-lucide="chevron-right" class="chev"></i><b>Insights</b>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const { ic, m, mark } = CC;
+  const mem = (ini, name, tasks, turns, tokens, pct) =>
+    `<tr><td><span class="pn"><span class="av">${ini}</span>${name}</span></td><td class="num">${tasks}</td><td class="num">${turns}</td><td class="num">${tokens}</td><td>${CC.bar(pct)}</td></tr>`;
+  const mrow = (a, b) => `<div class="mrow2"><span class="a">${a}</span><span class="b">${b}</span></div>`;
+  document.getElementById("content").innerHTML = `
+    <div class="page"><div class="inner">
+      <h1>Insights</h1>
+      <p class="lede">What the agents shipped across 18 projects, and what it cost.</p>
+      <div class="period"><span class="seg2"><span>7 days</span><span class="on">30 days</span><span>90 days</span><span>Dates</span></span><span class="range">10 Nov – 9 Dec</span><span class="cmp">${ic("clock")}Computed 4 min ago</span></div>
+      <div class="figs">
+        <div class="c"><div class="l">PRs opened</div><div class="f">214</div><div class="no">across 26 repos</div></div>
+        <div class="c"><div class="l">PRs merged</div><div class="f">171</div><div class="no">5.7 a day on average</div></div>
+        <div class="c"><div class="l">Merge rate</div><div class="f">86%</div><div class="no">of 199 PRs closed</div></div>
+        <div class="c"><div class="l">Median time to a first PR</div><div class="f">38m</div><div class="no">over 231 tasks</div></div>
+        <div class="c"><div class="l">Time waiting on people</div><div class="f">41h</div><div class="no">14m median per item</div></div>
+        <div class="c"><div class="l">Tokens and spend</div><div class="f">$1,792.78</div><div class="no">41.3M tokens · 3 models</div><div class="no2">${mark(12, true)}and 26.2M on subscriptions</div></div>
+      </div>
+      <div class="section">
+        <div class="shead"><h3>Subscription use, by member</h3><span class="chip subchip">${mark(12, true)}Subscription</span></div>
+        <p class="sec-sub">ostra's turns and tokens on members' own Claude plans, outside spend and budgets</p>
+        <table class="t mem">
+          <colgroup><col><col style="width:90px"><col style="width:90px"><col style="width:100px"><col style="width:220px"></colgroup>
+          <thead><tr><th>Member</th><th class="num">Tasks</th><th class="num">Turns</th><th class="num">Tokens</th><th>Share of tokens</th></tr></thead>
+          <tbody>
+            ${mem("SR", "Sam Rivera", 38, 152, "11.8M", 45)}
+            ${mem("PS", "Priya Shah", 21, 88, "7.4M", 28)}
+            ${mem("DW", "Dana Wu", 14, 61, "4.9M", 19)}
+            ${mem("AK", "Alex Kim", 6, 19, "1.6M", 6)}
+            ${mem("MB", "Marco Bianchi", 2, 7, "0.5M", 2)}
+            <tr class="sum"><td>5 members</td><td class="num">81</td><td class="num">327</td><td class="num">26.2M</td><td></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="section chartcut">
+        <div class="shead"><h3>Pull requests by day</h3><span class="sec-note">${m("214")} opened · ${m("171")} merged</span></div>
+        <div class="bars">${[5,7,4,8,6,3,2,7,9,6,8,5,2,1,6,8,7,9,10,4,3,7,8,6,9,7,3,2,8,9].map((h, i) => `<i${i % 7 === 5 || i % 7 === 6 ? ' class="o"' : ""} style="height:${h * 10}%"></i>`).join("")}</div>
+      </div>
+    </div></div>
+    <aside class="props">
+      <div class="group">
+        <h5>Spend, last 30 days</h5>
+        <div class="spendbig">$1,792.78</div>
+        ${mrow("Fresh input", `18.9M <span class="faint">· $512.40</span>`)}
+        ${mrow("Output", `2.6M <span class="faint">· $968.11</span>`)}
+        ${mrow("Cache reads", `17.4M <span class="faint">· $211.07</span>`)}
+        ${mrow("Cache writes", `2.4M <span class="faint">· $101.20</span>`)}
+        <div class="notin">${mark(13, true)}<span>Not in spend: ${m("26.2M")} tokens on members' own Claude subscriptions. Their plans cover those, not Acme Corp's keys.</span></div>
+      </div>
+      <div class="group">
+        <h5>By project</h5>
+        ${mrow(`<span class="psq" style="background:#6FB8AA"></span>calculator`, "$612.30")}
+        ${mrow(`<span class="psq" style="background:#8C7CF0"></span>billing-platform`, "$488.02")}
+        ${mrow(`<span class="psq" style="background:#D9826B"></span>web-storefront`, "$301.75")}
+        ${mrow(`<span class="faint">15 more</span>`, "$390.71")}
+      </div>
+      <div class="group">
+        <h5>By model</h5>
+        ${mrow("Claude Sonnet 5.5", "$1,084.66")}
+        ${mrow("Claude Opus 5.5", "$611.10")}
+        ${mrow("DeepSeek V4.1 Flash", "$97.02")}
+      </div>
+    </aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

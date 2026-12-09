@@ -1,6 +1,6 @@
 # 30: Release: versions, `release.yml` and its dry run, `SECURITY.md`, `CONTRIBUTING.md`
 
-Status: in-progress
+Status: done
 Builder: core
 Blocked by: 29, and ticket 34's yes for Changesets (or the fallback)
 Features: F-039 (its publishing)
@@ -19,7 +19,7 @@ Spec: `../spec.md`, section 4; ADR 0045 (amended), ADR 0064 ("The release")
 ## Done when
 
 - [x] Tests: every published package has its license, files and provenance; no server package is publishable (break-it: one made public fails); the version script sets one version everywhere; every licensor line matches (break-it: one `LICENSE` changed fails); the pull request template's box matches the agreement check's pattern (break-it: a reworded box fails).
-- [ ] The dry run passed by hand, its log kept.
+- [x] The dry run passed by hand, its log kept. *Passed 2026-11-22: run https://github.com/JoeyKhd/ostra/actions/runs/44970537175. Its log is the run's own, as the logs of the Proof run are since 2026-11-21.*
 - [x] `CONTRIBUTING.md` has how to build and test and the proof rule beside the agreement, and the README links it.
 - [x] Committed as `🔧 add the release workflow`.
 
@@ -50,3 +50,4 @@ Spec: `../spec.md`, section 4; ADR 0045 (amended), ADR 0064 ("The release")
   - **The pin:** core's `runnerNpm` (`apps/core/src/gateway/runner-npm.ts`) names, on a release's build (a version other than `0.0.0`), the root `package.json`'s stamped `cliPackage` on npm's public registry. The version the runner installs is the one `info` already carries, `serverVersion`, core's stamped version (`apps/core/src/version.ts`, beside `CLI_PACKAGE`). A clone's build (`0.0.0`) names none, as before, and development keeps `pnpm dev:npm-registry`'s. No new server setting: the runner's `OSTRA_RUNNER_NPM_REGISTRY` still names a mirror (ADR 0034). `NPM_REGISTRY` and `DEVELOPMENT_VERSION` are `protocol`'s (`release.ts`), and the runner's registry default reads the first.
   - **Tests:** `apps/core/src/gateway/runner-npm.test.ts`: a stamped `1.0.0-rc.0` with a CLI name pins to it, `0.0.0` pins nothing, development keeps its registry, and this tree's build pins as its stamp says, which `release.yml`'s `pnpm test` checks on its stamped tree. `apps/runner/src/pin.test.ts`: a scoped CLI name at a candidate's version installs and runs.
   - **On a stamped tree** (`node scripts/version.ts 1.0.0-rc.0 localhost:5000/ostra ostra`): `runnerNpm("production")` gave `{ package: "ostra", registry: "https://registry.npmjs.org" }` and the tree test passed; restored with `git checkout -- .`. F-061 is `done`, and `docs/configuration.md`'s `OSTRA_RUNNER_PIN` row says how it pins.
+- 2026-12-09, lead: **the dry run passed on 2026-11-22** (run https://github.com/JoeyKhd/ostra/actions/runs/44970537175), so its box is ticked and nothing else is open here: the ticket is `done`. The versions stay on the fallback, `scripts/version.ts`, until the maintainer's yes to Changesets (ticket 34, step 2). The real run is ticket 33's.

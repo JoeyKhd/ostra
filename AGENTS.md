@@ -16,7 +16,7 @@ Source-available, self-hostable control panel that connects an organization's tr
 | Meeting something undecided | `context/open-questions.md`: add it there and settle it with the maintainer |
 | Wanting the reasoning behind a settled question | `context/history/`: the answers that settled it, and why |
 | Researching an agent, tracker, vendor or similar tool | `context/research/` first: it may be answered there |
-| Building or restyling anything visual (a screen, a component, the docs site, a launch image) | `context/brand/brief.md` (palette, logo, type, voice) and `context/brand/app-design.md` (the console layout), then the `ui-taste` skill, image first |
+| Any UI or UX work: designing, building, restyling, polishing or reviewing a screen, a component, the docs site or a launch image, or changing a screen's words | **Load the `ui-taste` skill first, every time, with no exceptions** (the maintainer, 2026-12-09). Then `context/brand/brief.md` (palette, logo, type, voice), `context/brand/app-design.md` (the console layout) and the screen's approved target in `context/brand/app-targets/`, image first |
 | Making or changing a brand file (logo, icon, social image) | `context/brand/assets.md`; made with the `higgsfield-brandkit` skill, whose state lives in `context/brand/kit/` |
 
 ## Definition of done
@@ -26,7 +26,7 @@ A change is done, and ready to commit, when every line that applies holds in tha
 - **Checks:** sized to the change (the table under this list), on the packages it touches.
 - **Proof:** each condition of a feature's "done when" has a real test, named with the condition's key, that exercises it through the real code path, and CI runs it: `it("F-025/c1: ...")`, where `c1` is the first sentence of the "done when", its dated notes in italics left out. A feature is `done` once those tests pass. The test is the whole proof: no break-it pass, no proof file. A condition only a live run shows (Linux, macOS, kind, the e2e workflow) waits for the launch-gate Proof run.
 - **Adapter parity:** a feature that touches trackers, agents or code hosts works through the shared interface for every shipped adapter. The alternative is that the interface declares it an optional capability, and each adapter states whether it has it. A feature that works only for Linear or only for OpenCode, without that declaration, is a bug.
-- **Runner parity:** a task behaves the same on a personal runner and a pool runner, and on every executor (`docker`, `host`, `kubernetes`). A difference is a bug unless an ADR records it (ADR 0029 records the allowed differences: three for the `host` executor and one for `kubernetes`).
+- **Runner parity:** a task behaves the same on a personal runner and a pool runner, and on every executor (`docker`, `host`, `kubernetes`). A difference is a bug unless an ADR records it (ADR 0029 records the allowed differences: five for the `host` executor and one for `kubernetes`).
 - **Self-hosting:** a fresh install with only the required settings still works. A new setting ships with a working default and its line in the configuration reference.
 - **Feature ledger:** a finished feature has its status set in `context/features.md`, and is `done` only when every "done when" condition holds. Specs in `context/specs/` name the feature IDs they cover.
 - **ADR:** a hard-to-reverse decision is written up in `context/decisions/NNNN-kebab-title.md`.

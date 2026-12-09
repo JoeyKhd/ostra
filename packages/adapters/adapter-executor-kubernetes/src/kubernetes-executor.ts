@@ -476,7 +476,7 @@ export class KubernetesExecutor extends ExecutorAdapter {
     if (listening === null) {
       // The pod's view of the task's folders, as the sidecar's executor makes them.
       const root = `${TASK_ROOT}/tasks/${input.taskId.replaceAll(/[^A-Za-z0-9._-]/g, "_")}`;
-      return ok({ workspaceDir: `${root}/workspace`, agentDir: `${root}/agent`, gitConfig: `${root}/git/config` });
+      return ok({ workspaceDir: `${root}/workspace`, agentDir: `${root}/agent`, gitConfig: `${root}/git/config`, ownedRoot: TASK_ROOT });
     }
     // The sidecar's half: once the pod runs and the init has connected, its executor makes the folders.
     const running = await this.#untilRunning(record);

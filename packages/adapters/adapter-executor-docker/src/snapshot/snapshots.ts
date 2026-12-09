@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { baseEnv, runProgram } from "@ostra/adapter-executor-host";
-import { adapterError, ok, silentLogger } from "@ostra/adapter-sdk";
+import { adapterError, ok, silentLogger, writeFileInside } from "@ostra/adapter-sdk";
 import type { AdapterResult, BuildSnapshotInput, KeptSnapshot, Logger, SnapshotBuildResult } from "@ostra/adapter-sdk";
 import { imageDigestSchema } from "@ostra/protocol";
 import type { SnapshotId } from "@ostra/protocol";
@@ -210,10 +210,12 @@ export const createDockerSnapshots = (options: DockerSnapshotsOptions): DockerSn
             blog.warn("cloning a repo for the snapshot failed", { repoId: repo.repoId, code: cloned.code });
             return failed("build-failed", `cloning ${repo.fullName} failed`);
           }
+          // The repo's own content holds what links it commits: an environment file is written
+          // without following one at its place or at a folder on its way, so it lands in the clone
+          // or nowhere (security review 2026-12-09, F11).
           for (const file of repo.files) {
             const target = path.join(contextDir, "repos", repo.checkoutDir, ...file.path.split("/"));
-            await mkdir(path.dirname(target), { recursive: true });
-            await writeFile(target, file.content);
+            await writeFileInside(contextDir, target, file.content);
           }
         }
         // 2. The Dockerfile, the context's files and the secrets' files.
@@ -221,8 +223,7 @@ export const createDockerSnapshots = (options: DockerSnapshotsOptions): DockerSn
         await writeFile(dockerfile, plan.dockerfile);
         for (const file of plan.contextFiles) {
           const target = path.join(contextDir, ...file.path.split("/"));
-          await mkdir(path.dirname(target), { recursive: true });
-          await writeFile(target, file.content);
+          await writeFileInside(contextDir, target, file.content);
         }
         const secretFiles: { id: string; file: string }[] = [];
         for (const secret of plan.secrets) {

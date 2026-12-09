@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- A project's Inbox with GitHub issues (../README.md, "The Inbox"): calculator, with a Linear team
+     (CALC, Acme Linear) and a GitHub repo (acme/calculator, Acme Issues, label ostra) attached.
+     acme/calculator#57, an outside author's issue on the public repo, is selected, with Start a task.
+       (default)      inbox-github.
+       ?theme=light   inbox-github-light.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m13 GitHub Issues · Inbox</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="gi.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="inbox">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><b>Inbox</b>
+      <div class="right"></div>
+    </div>
+    <div class="content">
+      <div class="page"><div class="inner" id="page"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="gi.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  document.getElementById("page").innerHTML = `
+    <h1>Inbox</h1>
+    <p class="inbox-lede" style="margin-top:6px">Open tickets from 2 boards on your trackers <span class="faint">· updated 8s ago</span></p>
+    <div class="fbar">
+      <span class="fsearch">${ic("search")}Filter by title or key</span>
+      <span class="btn sm">Status${ic("chevron-down")}</span>
+      <span class="btn sm">Label${ic("chevron-down")}</span>
+      <span class="btn sm">Priority${ic("chevron-down")}</span>
+      <span class="btn sm">Assignee${ic("chevron-down")}</span>
+      <span class="tot">9 tickets</span>
+    </div>
+    ${G.inboxList()}`;
+  document.getElementById("props").innerHTML = G.outsidePanel();
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

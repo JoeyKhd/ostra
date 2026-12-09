@@ -47,11 +47,11 @@ One thing the agent or ostra did in a session: a message, a tool call, a file ch
 _Avoid_: log entry, activity, message (a message is one kind of event)
 
 **Board**:
-The part of a tracker that is attached to a project: a Linear team or Linear project, or a Jira project or board. Each board belongs to one project. It comes through one tracker connection, and a project may hold boards of several connections and kinds.
+The part of a tracker that is attached to a project: a Linear team or Linear project, a Jira project or board, or a GitHub repository's issues, with an optional label filter. Each board belongs to one project. It comes through one tracker connection, and a project may hold boards of several connections and kinds.
 _Avoid_: source, workspace
 
 **Tracker connection**:
-An organization's link to one tracker account: one Linear workspace through its own Linear app, or one Jira Cloud site through its own service account, with its own name, credentials and webhook or polling. An organization holds several, of any kind, one for each workspace or site, usually one for each client (ADR 0071).
+An organization's link to one tracker account: one Linear workspace through its own Linear app, one Jira Cloud site through its own service account, or one GitHub account's issues through a linked installation of the organization's GitHub App, with its own name, credentials and webhook or polling (a GitHub Issues connection borrows the App's, ADR 0076). An organization holds several, of any kind, one for each workspace or site, usually one for each client (ADR 0071).
 _Avoid_: integration, tracker (alone, that's the tool), workspace (that's the tracker's own word)
 
 **Paused board**:
@@ -165,7 +165,7 @@ _Avoid_: restart, retry, rerun (each suggests starting over)
 **Outside task**:
 A task started by someone in the tracker whom ostra can't match to a member who can open the project. It waits in "Needs approval" until a member of the project approves it, and runs on the project's default profile, on a pool.
 _Avoid_: external task, guest task
-_Not_: a task an automation started, which a project admin's rule stands behind
+_Not_: a task an automation started, which a project admin's rule stands behind, except on a GitHub Issues board, where an automation's task from an outside author's issue is one (ADR 0076)
 
 ### Review
 
@@ -513,12 +513,24 @@ _Avoid_: thinking level, reasoning mode, variant (that's OpenCode's name for how
 The model providers a project may use: the organization's default list, which a project follows until it has its own, or the project's own. Only an organization admin edits it. It decides which agent profiles run in the project: those whose provider it holds. For a profile with no provider, each model is served by exactly one provider on the list. A task gets credentials for no provider outside it.
 _Avoid_: allowlist, key ring, fallback (no task ever moves to another provider on its own)
 
+**Claude subscription**:
+One of a member's own Claude plans, connected in the panel (Account › Claude), that pays for that member's tasks on a Claude Code profile instead of a model provider's key. A member may connect several, each with a name, a place in their order and the projects it's used for; the same Claude account can't be connected twice by one member when ostra knows the account. Core keeps each one's long-lived token in the secret store, which nobody can read back, and gives only the one in use to the key proxy of the runner that runs that member's task, never to the box. Only the member sees its usage windows (ADR 0062). *Changed 2026-12-09 (the maintainer: "a member should be able to connect SEVERAL subscriptions"): several per member, not one.*
+_Avoid_: login (that's signing in to ostra), key (that's a model provider's), Claude account
+
+**Paid by**:
+What pays a Claude Code profile's model use: a model provider's key, in a format the agent takes, or each member's own Claude subscription. On subscriptions, a task is paid by the member who started it, for its whole life, whoever steers or reopens it: each turn by the first of their subscriptions, in their order, that is allowed for the task's project and not at a limit, or by the one they pinned to the task; a task no member started (an intake rule, a schedule, a webhook automation) can't use such a profile. Only a Claude Code profile has the choice; every other profile is paid by a key (milestone 12, 2026-12-09).
+_Avoid_: billing, payer (alone, in the panel), account
+
+**Usage limit**:
+The point where one of a member's Claude subscriptions refuses more use until its window resets: the 5-hour session or the week. A task that reaches it ends its turn without failing and continues on the member's next allowed subscription; only when all of them are at their limits, or the task is pinned to that one, does it wait, continuing on its own at the earliest reset and holding any message sent meanwhile. It belongs to the member's subscription, not to a model provider, and only that member sees how near it is (milestone 12, 2026-12-09).
+_Avoid_: rate limit (that's a provider's 429 on a key), quota, budget (that's ostra's own spend limit)
+
 **Agent image**:
-An image a runner builds itself from the base image, adding an agent the published base image doesn't carry (Claude Code, until its terms allow ostra to ship it), pinned and checked. Built once per base image and agent version, kept by the runner or in the organization's registry, never published. Not in v1: v1's one agent, OpenCode, is in the base image, and agent images come with Claude Code (F-018) after v1 (2026-11-19).
+An image a runner builds itself from the base image, adding an agent the published base image doesn't carry (Claude Code, until its terms allow ostra to ship it), pinned and checked. Built once per base image and agent version, kept by the runner or in the organization's registry, never published. Not in v1: v1's one agent, OpenCode, is in the base image, and agent images come with Claude Code (F-018) after v1 (2026-11-19). *Changed 2026-12-09: Claude Code is back in v1 (milestone 12), and ostra's published images never hold it (Q266), so agent images are in v1 too.*
 _Avoid_: custom image (that's an environment's own image), snapshot (that's a project's, built on top)
 
 **Launch gate**:
-A condition that must hold, with its evidence in the repo, before v1 is published: the ledger, the agent's suite (OpenCode's, since Claude Code moved after v1 on 2026-11-19), the 30-minute measure, the load test, the security review, the maintainer's legal items and names, and the maintainer's go (ADR 0064).
+A condition that must hold, with its evidence in the repo, before v1 is published: the ledger, the agent's suite (OpenCode's, since Claude Code moved after v1 on 2026-11-19), the 30-minute measure, the load test, the security review, the maintainer's legal items and names, and the maintainer's go (ADR 0064). *Changed 2026-12-09: five steps, each run once on the release candidate: one Proof run, one live end-to-end demo, the security review by agents, the names and the go (ADR 0064, "The gate, shrunk").*
 _Avoid_: release criteria, checklist
 
 ### Memory and budgets
@@ -607,7 +619,7 @@ _Avoid_: CLI token, API key, runner key (a runner's credential is a different on
 ### Integrations
 
 **Tracker**:
-The tool where an organization keeps its tickets: Linear or Jira Cloud, and Trello after v1. *Changed 2026-11-23: Jira is built in milestone 11 (ADR 0071).*
+The tool where an organization keeps its tickets: Linear or Jira Cloud, and Trello after v1. *Changed 2026-11-23: Jira is built in milestone 11 (ADR 0071).* *Changed 2026-12-09: and GitHub Issues, in milestone 13 (ADR 0076).*
 _Avoid_: PM tool, project management tool, issue tracker
 
 **Trello bot member**:
@@ -622,6 +634,27 @@ _Avoid_: status (alone, when the list is meant), column
 **Trello board prefix**:
 The short uppercase prefix an admin gives an attached Trello board (`TR`), stored in the board's key, so a card's key is `TR-12` beside its stable card ID. A Trello board has no prefix of its own.
 _Avoid_: project key (that's Linear's or Jira's), board key (the field, not the concept)
+
+**GitHub Issues connection**:
+A tracker connection to one GitHub account's issues (an organization or a person), made from one of the organization's linked GitHub App installations. It holds no credential and no webhook of its own: it reads and writes with the App's installation tokens and hears the App's webhook, and it needs the installation to grant Issues write. One per GitHub account (ADR 0076).
+_Avoid_: GitHub tracker (GitHub is also the code host), GitHub connection (that's the code host's record of the App)
+
+**Step label**:
+A label on a GitHub repository that a project admin maps to ostra's started or in-review step, which ostra adds to an issue when its task reaches the step and removes when it leaves it. With the issue's open and closed states, the step labels are a GitHub board's statuses.
+_Avoid_: status label, column
+
+**Label filter**:
+The labels a GitHub board takes issues by: with one set, only issues carrying all of them show in the Inbox and reach automations; with none, every issue of the repository does.
+_Avoid_: query, view
+
+**Outside author**:
+On a public GitHub repository, the author of an issue or comment who isn't a member's linked GitHub account and whose association with the repository isn't owner, member or collaborator. Their issues are marked in the Inbox, automations leave them out unless a project admin widens them, and their comments stay out of the agent's context. A private or internal repository has none.
+_Avoid_: external user, stranger, guest
+_Not_: an outside task's starter, who is someone in the tracker starting a task (an outside author's issue becomes an outside task only when an automation starts it)
+
+**Key's branch form**:
+A ticket key rewritten so it can name a git branch: lowercase, with every run of characters outside letters, digits and hyphens turned into one hyphen and none at either end (`acme/calculator#42` becomes `acme-calculator-42`; `ABC-12` stays `abc-12`).
+_Avoid_: slug (that's the title's part of the branch name), branch key
 
 **Code host**:
 The service where an organization's repos live and pull requests are reviewed: GitHub, later others.

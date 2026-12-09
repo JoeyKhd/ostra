@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- New task (../README.md, screen 2): milestone 9's approved page with a profile paid by members'
+     own Claude subscriptions. Two things are new: the quiet line under the box (your session's use
+     and when it resets) and the panel's "Paid by" row, which replaces the "Key" row for every
+     profile. The other states of the line are on new-task-claude-states.
+       (default)    new-task-claude.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · New task on a Claude subscription</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .content { grid-template-columns: minmax(0, 1fr) 380px; }
+  .page { padding: 26px 36px 20px; }
+  .page .inner { max-width: none; }
+  .props .group h5 { font-size: 12px; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><b>New task</b>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const { ic, m } = CC;
+  document.getElementById("content").innerHTML = `
+    <div class="page">
+      <div class="key">calculator · prompt task</div>
+      <h1>New task</h1>
+      <p class="lede">Type what the agent should do. It works on its own branch and opens a pull request.</p>
+      <div class="ntbox focus">
+        <div class="text">The history panel needs a search box: filter past results by expression or value as you type, keep the match highlighted, and show "No results" when nothing matches. Keep it keyboard-first, as the rest of the panel is.<span class="caret"></span></div>
+        <div class="ntool">
+          <span class="clip" title="Attach files. You can paste or drop them too.">${ic("paperclip")}</span>
+          <span class="tog"><span class="on">Code</span><span>Refine</span></span>
+          <span class="trig"><span class="pdot" style="background:#6FB8AA"></span>calculator<i data-lucide="chevron-down" class="chev"></i></span>
+          <span class="trig">${ic("sliders-horizontal")}Claude Code<i data-lucide="chevron-down" class="chev"></i></span>
+          <span class="trig">${ic("server")}build-fleet <span class="faint">· pool</span><i data-lucide="chevron-down" class="chev"></i></span>
+          <span class="go"><span class="k">Ctrl ${ic("corner-down-left")}</span><span class="btn primary">${ic("arrow-up")} Start task</span></span>
+        </div>
+      </div>
+      ${CC.subLine("ok")}
+      <div class="section" style="margin-top:28px">
+        <div class="shead"><h3>What happens next</h3></div>
+        <ul class="next">
+          <li>${ic("box")}<span>A box of ${m("acme/calculator-web")} from ${m("main")}, on one of the project's pools</span></li>
+          <li>${ic("git-branch")}<span>Claude Code works on its own branch, paid by your Claude subscription.</span></li>
+          <li>${ic("git-pull-request")}<span>It opens a pull request. Steer it while it runs, and reopen it any time.</span></li>
+        </ul>
+      </div>
+    </div>
+    <aside class="props">
+      <div class="group">
+        <h5>This task</h5>
+        <div class="prop"><span class="k">Project</span><span class="v"><span class="pdot" style="background:#6FB8AA;width:8px;height:8px"></span>calculator</span></div>
+        <div class="prop"><span class="k">Repo</span><span class="v mono">acme/calculator-web</span></div>
+        <div class="prop"><span class="k">Base</span><span class="v mono">main</span></div>
+        <div class="prop"><span class="k">Branch</span><span class="v muted">made when it starts</span></div>
+      </div>
+      <div class="group">
+        <h5>Agent profile</h5>
+        <div class="prop"><span class="k">Profile</span><span class="v">${ic("sliders-horizontal")}Claude Code</span></div>
+        <div class="prop"><span class="k">Agent</span><span class="v">${ic("square-terminal")}Claude Code</span></div>
+        <div class="prop"><span class="k">Model</span><span class="v">${ic("sparkles")}Claude Opus 5.5</span></div>
+        ${CC.paidBy("you")}
+        <div class="prop"><span class="k">Takes</span><span class="v">text and images</span></div>
+      </div>
+      <div class="group">
+        <h5>Runs on</h5>
+        <div class="prop"><span class="k">Runner</span><span class="v">${ic("server")}build-fleet <span class="muted">· pool</span></span></div>
+        <div class="prop"><span class="k">Executor</span><span class="v muted">docker</span></div>
+      </div>
+    </aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>CC.me();</script>
+</body>
+</html>

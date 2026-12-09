@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- A code task's page with the AI review optional (../README.md, screen 1): milestone 10's approved
+     thread on CALC-192, in a project whose automatic AI review is off. New: the line at the thread's
+     end offers "Review with AI" once PR #483's CI passed, and "Review again" after a round posted.
+     Its other states are on ai-review-states.
+       ?scene=offer   task-review-offer: CI passed, no review yet.
+       ?scene=again   task-review-again: round 1 posted, one push since.
+       &theme=light   the light tokens.
+     Loads milestone 8's tokens, shell and demo app and milestones 9 and 10's thread. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · AI review optional · a code task's page</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="ar.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="calc-192">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b id="crumb">CALC-192</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m8/html/app-fixture.js"></script>
+<script src="../../m9/html/m9.js"></script>
+<script src="../../m10-thread/html/m10.js"></script>
+<script src="ar.js"></script>
+<script>m10.mount(new URLSearchParams(location.search).get("scene") ?? "offer");</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

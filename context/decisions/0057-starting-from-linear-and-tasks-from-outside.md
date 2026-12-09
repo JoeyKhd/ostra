@@ -33,7 +33,7 @@ Linear's agent mode lets anyone in a Linear workspace hand a ticket to ostra. Mo
 - **Any member who can open the project approves or rejects it,** with an optional reason; the first answer wins, and it's an audit entry. Its needs-you item goes to the project's members.
 - **Only an organization admin switches it off** for a project: it widens who can spend the organization's money and run code on its pools.
 - **It doesn't expire.** A rejected task is stopped and its session ended; an unanswered one stays listed. The Linear session may show as stale meanwhile, and recovers on ostra's next post.
-- **An automation's task isn't an outside task** (ADR 0056); a rule may ask for approval anyway.
+- **An automation's task isn't an outside task** (ADR 0056); a rule may ask for approval anyway. *Amended 2026-12-09 by ADR 0076: on a GitHub Issues board, a task an automation starts from an outside author's issue (on a public repo, an author who isn't a linked member and isn't `OWNER`, `MEMBER` or `COLLABORATOR`) is an outside task.*
 
 ## No Linear SDK
 

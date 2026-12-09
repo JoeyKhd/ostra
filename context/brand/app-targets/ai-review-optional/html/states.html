@@ -1,0 +1,102 @@
+<!doctype html>
+<!-- The optional AI review's states (../README.md, "States"): milestone 10's thread parts at the
+     panel's scale, and the Review settings' switch and panel.
+       ?sheet=task       ai-review-states: the line at the end of a code task's thread.
+       ?sheet=settings   review-settings-states: the switch on, off, and read-only; the panel.
+       &theme=light      the light tokens.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · AI review optional · states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="ar.css">
+<style>
+  .sheet { height: auto; min-height: 956px; }
+  .sheet .bcap { grid-column: 1 / -1; margin-bottom: 18px; font: 600 17px var(--sans); color: var(--text); }
+  .sheet .bcap .faint { font-weight: 400; font-size: 14px; margin-left: 8px; }
+  .cell .doing { margin: 4px 0 6px; }
+  .cell .props { width: auto; border-left: 0; padding: 0; background: none; height: auto; overflow: visible; }
+  .cell .props .group { padding: 4px 0 8px; }
+  .cell .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .cell .rsec { border-top: 0; padding: 6px 0 4px; }
+  .cell .rsec .ds { max-width: 540px; }
+  .cell .arl-tip { margin-left: 150px; }
+  .cell .rsec .row.lim { grid-template-columns: 230px 60px minmax(0, 1fr); }
+</style>
+</head>
+<body>
+<div class="sheet" id="sheet"></div>
+<script src="../../m8/html/app-fixture.js"></script>
+<script src="../../m9/html/m9.js"></script>
+<script src="../../m10-thread/html/m10.js"></script>
+<script src="ar.js"></script>
+<script src="rs.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const { mono, um, fold } = m10.parts;
+  const cell = (n, cap, body) => `<div class="cell"><div class="cap"><b>${n}</b><span>${cap}</span></div><div class="frame">${body}</div></div>`;
+  const doing = (sub, box) => `<p class="doing">${AR.status(sub, box)}</p>`;
+
+  const task = () => {
+    const colA = [
+      cell(1, "Automatic review off, CI passed, no review yet: the offer, to the driver and to any member who can drive the task", `
+        ${AR.pr(AR.ciPassed)}${AR.line("offer")}`),
+      cell(2, "On hover or keyboard focus, the button says what it starts, on which profile and model", `
+        ${AR.line("offer", { focus: true })}${AR.tip}`),
+      cell(3, "While CI runs there's nothing to offer yet, and with automatic review off the CI line has no “then the AI review”", `
+        ${AR.pr(AR.ciRunning(false))}`),
+      cell(4, "A member who can't drive the task sees the state, without the button", `
+        ${AR.line("offer", { canDrive: false })}`),
+      cell(5, "Asked for: waiting for a runner, then running. The line says who asked; the status reads In review · AI review", `
+        ${doing("AI review", "box idle, stops in 9 min")}
+        ${AR.line("waiting")}${AR.line("running")}`),
+    ];
+    const colB = [
+      cell(6, "The review task it starts: ostra's first message says who asked, where an automatic one says automatic", `
+        ${um("ostra", "15:20", `<p><b>AI review of PR #483</b>, round 1</p><div class="mt2"><span class="mono">3</span> files, <span class="mono">+214 −18</span> · the PR's commits</div><span class="lk">What the agent got<i data-lucide="chevron-right"></i></span>`, { auto: true, tag: "asked by Sam Rivera" })}`),
+      cell(7, "Posted, nothing blocking: the round's result, Open the review task, and Review again", `
+        ${AR.line("result")}`),
+      cell(8, "Posted with blocking findings: they go to OpenCode once, as one automatic round. No button while it fixes them", `
+        ${doing("fixing findings", "box running")}
+        ${um("ostra", "15:27", `<p><b>AI review: 1 blocking finding</b></p><div class="mt2"><span class="mono">src/history/store.ts:31</span> · The cap drops the newest result instead of the oldest.</div>`, { auto: true, tag: "automatic" })}
+        ${fold("Edited 1 file, ran 1 command", { at: "15:27" })}
+        ${AR.line("result", { outcome: "1 blocking", again: false })}`),
+      cell(9, "Fixed, pushed, CI passed: ostra doesn't review the fix by itself while automatic review is off. The line counts the pushes since", `
+        ${AR.line("result", { outcome: "1 blocking", since: 1 })}`),
+      cell(10, "Automatic review on: the loop as today, and Review again once a round posted", `
+        ${AR.pr(AR.ciRunning(true))}
+        ${AR.line("running", { asker: null })}
+        ${AR.line("result", { n: 2 })}`),
+    ];
+    return `<div class="bcap">A code task's AI review line<span class="faint">the AI review optional: off by default, asked for on the task's page</span></div><div class="colm">${colA.join("")}</div><div class="colm">${colB.join("")}</div>`;
+  };
+
+  const settings = () => {
+    const colA = [
+      cell(1, "Turned on by a project admin: its note, for 6 seconds", RS.aiSection({ on: true, note: "on" })),
+      cell(2, "Turned off: its note says a review still runs when a member asks for one", RS.aiSection({ on: false, note: "off" })),
+      cell(3, "A member who isn't a project admin: the switch read-only, with its tooltip", `<div style="position:relative;padding-top:44px">${RS.aiSection({ admin: false })}<span class="swtip up" style="right:-4px;top:12px">A project admin of calculator can change this.</span></div>`),
+    ];
+    const colB = [
+      cell(4, "The panel, with automatic review on and off: step 2 and This project follow the switch", `
+        <div class="pair"><aside class="props">${RS.how({ on: true })}${RS.project({ on: true })}</aside><aside class="props">${RS.how()}${RS.project()}</aside></div>`),
+      cell(5, "Rounds, with automatic review on: Review rounds counts again", RS.rounds({ on: true })),
+    ];
+    return `<div class="bcap">A project's Review settings<span class="faint">automatic AI review, opt-in</span></div><div class="colm">${colA.join("")}</div><div class="colm">${colB.join("")}</div>`;
+  };
+
+  document.getElementById("sheet").innerHTML = q.get("sheet") === "settings" ? settings() : task();
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.fonts.ready.then(() => { document.body.dataset.ready = "1"; });
+  });
+})();
+</script>
+</body>
+</html>

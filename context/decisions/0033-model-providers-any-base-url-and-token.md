@@ -37,7 +37,7 @@ ostra never assumes a model provider. A **model provider** is an API base URL an
 - **Browsers fetch the catalog.** Rejected: every browser would call a third party. The server fetch keeps that out of the panel.
 - **A fetch with no bundled copy.** Rejected: a closed network or a first install without egress would have no catalog.
 - **Signed-request clouds in v1.** Later (F-130). Revisit if an organization's models sit behind a cloud that only accepts signed requests.
-- **Subscription logins.** Rejected everywhere: no login is used, stored or passed on (Q47). The terms forbid a platform from routing them (`research/agent-harnesses.md` §1.4).
+- **Subscription logins.** Rejected everywhere: no login is used, stored or passed on (Q47). The terms forbid a platform from routing them (`research/agent-harnesses.md` §1.4). *Reversed 2026-12-09 for Claude Code only, on the maintainer's word (ADR 0062): a member's own Claude subscription, connected in the panel, kept by core and swapped in by the key proxy like a key. Every other agent stays on providers.*
 
 ## Consequences
 

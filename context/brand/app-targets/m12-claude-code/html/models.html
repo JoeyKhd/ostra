@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- Organization › Models, the Keys tab (../README.md, screen 5): the organization's setting
+     "Members can use their own Claude subscriptions", on by default, as a section of its own under
+     the keys, since a subscription pays instead of a key. The panel sums it up for an admin: the
+     members who connected one, the profiles it pays for, ostra's own turns and tokens. The turn-off
+     dialog is on admin-claude-states.
+       (default)    models-subscriptions.
+       ?theme=light the light theme.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · Models: members' Claude subscriptions</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .content { grid-template-columns: minmax(0, 1fr) 360px; }
+  .page { padding: 26px 36px 20px; }
+  .page .inner { max-width: 900px; }
+  .tabs { margin-top: 18px; }
+  .dl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 40px; padding: 6px 4px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
+  .dl > svg.lucide { width: 15px; height: 15px; color: var(--faint); }
+  .dl .kc { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 6px; font: 400 12.5px var(--mono); color: var(--text); }
+  .dl .mono { color: var(--text); font-size: 13px; }
+  .prow { padding: 9px 12px 10px; border-bottom: 1px solid var(--line); }
+  .prow .l1 { display: flex; align-items: center; gap: 12px; min-height: 28px; font-size: 14px; }
+  .prow .l1 .nm { font: 400 14px var(--mono); color: var(--text); width: 130px; }
+  .prow .l1 .h { font: 400 12.5px var(--mono); color: var(--faint); }
+  .prow .l1 .x { color: var(--muted); font-size: 13.5px; }
+  .prow .l1 .r { margin-left: auto; display: flex; gap: 12px; align-items: center; font-size: 13.5px; }
+  .prow .l1 .r .mono { color: var(--text); font-size: 13px; }
+  .prow .l2 { padding-left: 27px; margin-top: 2px; font-size: 13.5px; color: var(--faint); display: flex; gap: 8px; align-items: center; }
+  .prow .l2 .mono { color: var(--text); font-size: 13px; }
+  .prow .lg { width: 15px; height: 15px; color: var(--muted); }
+  .keys { border-top: 1px solid var(--line); }
+  .pset .lb { display: flex; align-items: center; gap: 8px; }
+  .pset .lb .cm { margin: 0; }
+</style>
+</head>
+<body data-space="org" data-panel="org" data-active="models">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>Acme Corp</span><i data-lucide="chevron-right" class="chev"></i><b>Models</b>
+      <div class="right"><span class="btn sm"><i data-lucide="plus"></i> Add provider</span></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const { ic, m, mark, anthropic } = CC;
+  const prow = (logo, name, host, fmt, models, spend, list, on = false) => `
+    <div class="prow"${on ? ' style="background:var(--sel);border-radius:6px"' : ""}>
+      <div class="l1">${logo}<span class="nm">${name}</span><span class="h">${host}</span><span class="x">${fmt}</span><span class="x">${models}</span>
+        <span class="r"><span><span class="mono">${spend}</span> <span class="faint">this month</span></span></span></div>
+      <div class="l2"><span>Used by</span>${list}</div>
+    </div>`;
+  const pj = (c, n) => `<span style="display:inline-flex;align-items:center;gap:6px"><span class="psq" style="background:${c}"></span><span class="mono">${n}</span></span>`;
+  document.getElementById("content").innerHTML = `
+    <div class="page"><div class="inner">
+      <h1>Models</h1>
+      <p class="lede">Each provider is one key: a base URL and a token. A project uses only the keys on its list, so one client's work never runs on another client's key.</p>
+      <div class="tabs"><span class="tab on">Keys <span class="n">3</span></span><span class="tab">Models</span></div>
+      <div class="section">
+        <div class="shead"><h3>Default list</h3><span class="more teal" style="color:var(--teal)">Edit</span></div>
+        <div class="dl">${ic("list")}<span class="kc">Anthropic</span><span class="kc">OpenRouter</span><span>Followed by 14 projects: ${m("calculator")}, ${m("web-storefront")}, ${m("mobile-app")} and 11 more</span></div>
+      </div>
+      <div class="section">
+        <div class="shead"><h3>Keys</h3><span class="n">3</span></div>
+        <div class="keys">
+          ${prow(anthropic(15), "Anthropic", "api.anthropic.com", "Anthropic Messages", "9 models", "$1,284.10", `${pj("#6FB8AA", "calculator")}<span>· default list</span>`)}
+          ${prow(`<i data-lucide="server" class="lg"></i>`, "Acme gateway", "llm.acme.dev", "Anthropic Messages", "6 models", "$412.66", `${pj("#8C7CF0", "billing-platform")}<span>· own list</span>`)}
+          ${prow(`<i data-lucide="server" class="lg"></i>`, "OpenRouter", "openrouter.ai", "OpenAI Chat", "41 models", "$96.02", `${pj("#D9826B", "web-storefront")}<span>· default list</span>`)}
+        </div>
+      </div>
+      <div class="section">
+        <div class="shead"><h3>Claude subscriptions</h3><span class="sec-note">instead of a key, for Claude Code</span></div>
+        <div class="pset">
+          <span class="sw on"></span>
+          <div>
+            <div class="lb">Members can use their own Claude subscriptions</div>
+            <div class="ex">A Claude Code profile can be paid by each member's own subscription instead of a key: a task uses the subscription of the member who started it. Members connect theirs in <b>Account › Claude</b>. Their use shows in Insights as turns and tokens, outside spend and budgets.</div>
+            <div class="meta3"><span><span class="mono">5</span> of 24 members connected</span><span>·</span><span><span class="mono">2</span> profiles paid by them</span></div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+    <aside class="props">
+      <div class="group">
+        <h5>Claude subscriptions</h5>
+        <div class="prop"><span class="k">Setting</span><span class="v"><span class="dot green"></span>On<span class="faint">· the default</span></span></div>
+        <div class="prop"><span class="k">Connected</span><span class="v"><span class="mono">5</span><span class="muted">of 24 members</span></span></div>
+        <div class="prop"><span class="k">Profiles</span><span class="v">Claude Code<span class="faint">· and 1 more</span></span></div>
+        <div class="prop"><span class="k">This week</span><span class="v"><span class="mono">186</span><span class="muted">turns ·</span><span class="mono">14.2M</span><span class="muted">tokens</span></span></div>
+        <div class="prop"><span class="k"></span><span class="v"><span class="teal">Who used them, in Insights →</span></span></div>
+      </div>
+      <div class="group">
+        <h5>What admins see</h5>
+        <ul class="plist2">
+          <li>${ic("chart-no-axes-column")}<span>Each member's turns and tokens on ostra, in Insights.</span></li>
+          <li>${ic("eye-off")}<span>Never a member's limits or how much of them is used: those count their use of Claude outside ostra too.</span></li>
+          <li>${ic("lock")}<span>Never a member's token. It's encrypted in the secret store, as keys are.</span></li>
+        </ul>
+      </div>
+      <div class="group">
+        <h5>When it's off</h5>
+        <p class="pnote">Profiles paid by subscriptions can't start tasks. A running one finishes its turn, then waits, as a task whose key was removed does. Members' tokens stay, unused, until it's on again or they disconnect.</p>
+      </div>
+    </aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

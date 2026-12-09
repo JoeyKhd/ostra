@@ -122,6 +122,12 @@ export type ServerLink = {
   readonly postPreviewFrames: (viewId: PreviewViewId, leaseEpoch: LeaseEpoch, frames: readonly PreviewFrame[]) => Promise<PreviewFramesPost>;
   /** The carrier the link's connection reaches core on now: a browser view's frames are posted on HTTP. */
   readonly previewCarrier: () => Carrier;
+  /**
+   * The link's own token (the runner's on `host`, the box's task token in a sidecar), for the
+   * environment check alone: the agent's launch must not hold it (security review 2026-12-09, F7).
+   * Never logged and never sent anywhere. `null` when there's none to hand.
+   */
+  readonly ownToken?: () => Promise<string | null>;
 };
 
 /** How long a memory call may take before the tool says memory is unavailable. */
@@ -331,6 +337,10 @@ export const runnerServerLink = (input: {
     team: teamLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
     uploadBlob: (upload) => bulk.upload(upload),
     downloadBlob: (download) => bulk.download(download),
+    ownToken: async () => {
+      const token = await input.tokens.get();
+      return token.ok ? token.token : null;
+    },
     statusChanged: () => {
       input.connection.statusChanged();
     },

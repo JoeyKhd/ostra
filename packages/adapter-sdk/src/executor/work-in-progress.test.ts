@@ -5,7 +5,7 @@ import path from "node:path";
 import { taskIdSchema } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { hiddenRefFor, localWipFiles, localWipGit, pushRefusalReason, restoreWorkInProgressIn, saveWorkInProgressIn } from "./work-in-progress.ts";
+import { hiddenRefFor, localWipGit, pushRefusalReason, restoreWorkInProgressIn, saveWorkInProgressIn, wipFilesInside } from "./work-in-progress.ts";
 import type { WipDeps } from "./work-in-progress.ts";
 
 // The hidden ref against real git (ADR 0039, Q150), on a local bare remote: what comes back on a
@@ -46,7 +46,7 @@ const freshBox = async (): Promise<{ readonly dir: string; readonly deps: WipDep
   clones += 1;
   const dir = path.join(root, `box-${String(clones)}`);
   await run(root, "clone", "--quiet", "--branch", BRANCH, remote, dir);
-  return { dir, deps: { git: localWipGit(dir, env()), files: localWipFiles } };
+  return { dir, deps: { git: localWipGit(dir, env()), files: wipFilesInside(root) } };
 };
 
 const read = async (dir: string, file: string): Promise<string | null> => {

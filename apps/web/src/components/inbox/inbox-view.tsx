@@ -19,6 +19,7 @@ import { POOLS, RunOnPicker, useRunOn } from "@/components/tasks/run-on";
 import { budgetWaitText } from "@/components/tasks/budget-reason";
 import { usePhone } from "@/components/tasks/take-it-local";
 import { stateTone, taskStateText } from "@/components/tasks/task-words";
+import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { TrackerMark, trackerMarkAt, trackerName } from "@/components/trackers/tracker-mark";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -95,7 +96,7 @@ export type RowTick = {
  */
 export const SubIssueChip = ({ count, kind, className }: { readonly count: number; readonly kind: InboxTicketKind | null; readonly className?: string }) => {
   // A Jira parent counts its sub-tasks, a Linear one its sub-issues (ticket-chips.md, "Inbox row").
-  const words = kind === "jira" ? plural(count, "inbox.subTasks.one", "inbox.subTasks.other") : plural(count, "bulkStart.subIssueChip.one", "bulkStart.subIssueChip.other");
+  const words = subTicketWords(kind).count(count);
   return (
     <Chip className={cn("shrink-0 text-faint", className)} title={words}>
       <span className="hidden @min-[22rem]:inline">{words}</span>
@@ -270,7 +271,7 @@ export const InboxEmpty = ({ kind, board, projectId, admin }: { readonly kind: "
       {kind === "no-connection" ? t("inbox.empty.noConnectionBody") : kind === "no-boards" ? t("inbox.empty.noBoardsBody") : t("inbox.empty.nothingOpenBody")}
     </p>
     {admin && kind !== "nothing-open" ? (
-      <Link href={kind === "no-connection" ? "/organization/linear" : `/projects/${projectId}/boards`} className={cn(buttonVariants({ variant: "primary", size: "lg" }), "mt-4")}>
+      <Link href={kind === "no-connection" ? "/organization/trackers" : `/projects/${projectId}/boards`} className={cn(buttonVariants({ variant: "primary", size: "lg" }), "mt-4")}>
         {kind === "no-boards" ? <PlusIcon aria-hidden /> : null}
         {kind === "no-connection" ? t("inbox.empty.connect") : t("inbox.empty.attach")}
       </Link>
@@ -409,7 +410,7 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
           </p>
           {start.subIssues === undefined || start.subIssues === null ? null : (
             <p className="mt-2 text-ui text-text" data-testid="starts-sub-issues">
-              {plural(start.subIssues.tasks, "bulkStart.startsSubIssues.one", "bulkStart.startsSubIssues.other")}{" "}
+              {plural(start.subIssues.tasks, "bulkStart.startsSubIssues.one", "bulkStart.startsSubIssues.other", { subTicket: subTicketWords(detail.board.connection?.kind ?? null).one })}{" "}
               <Link href={start.subIssues.href} className="text-teal hover:underline">{t("bulkStart.openParent")}</Link>
             </p>
           )}

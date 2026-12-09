@@ -5,24 +5,27 @@ import { useQuery } from "@tanstack/react-query";
 import type { TaskId } from "@ostra/protocol";
 
 import { PropGroup, PropRow } from "@/components/shell/page-frame";
+import type { TicketTracker } from "@/components/trackers/ticket-tracker-words";
 import { cn } from "@/lib/cn";
 import { formatClock, formatElapsed } from "@/lib/format";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
-import { onLinearRows, versionWho } from "./draft-words";
+import { onTrackerRows, versionWho } from "./draft-words";
 import type { WriteState } from "./draft-words";
 
-// The task panel's Draft and On Linear groups for a refine task (refine-draft.md, "Properties
+// The task panel's Draft and On <tracker> groups for a refine task (refine-draft.md, "Properties
 // panel"): how many versions, whose is the latest, and once applied, what was written to the
-// ticket and where each write stands.
+// ticket and where each write stands. The group names the ticket's own tracker (F-152/c4).
 
 const tone: Record<WriteState, string> = { done: "text-green", pending: "text-muted", failed: "text-red" };
 const stateKey = { done: "draft.done", pending: "draft.pending", failed: "draft.failed" } as const;
 
-export const DraftProperties = ({ taskId, meId, readyStatusName, moveState, now }: {
+export const DraftProperties = ({ taskId, meId, tracker, readyStatusName, moveState, now }: {
   readonly taskId: TaskId;
   readonly meId: string | null;
+  /** The tracker the draft is written to (`draftTracker`): `Jira` and its sub-tasks, or `the tracker`. */
+  readonly tracker: TicketTracker;
   readonly readyStatusName: string | null;
   /** The ticket outbox's write that moves the ticket to ready, once "Mark ready" sent it. */
   readonly moveState: WriteState | null;
@@ -38,7 +41,7 @@ export const DraftProperties = ({ taskId, meId, readyStatusName, moveState, now 
   const applied = versions.findLast((version) => version.appliedAt !== null);
   const readyAt = versions.findLast((version) => version.readyAt !== null)?.readyAt ?? null;
   const latestWho = latest === undefined ? null : versionWho(latest, meId);
-  const rows = onLinearRows({
+  const rows = onTrackerRows({
     appliedAt: applied?.appliedAt ?? null,
     written: data.written,
     images: data.draft.images,
@@ -46,6 +49,7 @@ export const DraftProperties = ({ taskId, meId, readyStatusName, moveState, now 
     createdTicket: data.ticket === null,
     move: readyAt === null ? null : { state: moveState ?? "pending", status: readyStatusName ?? t("draft.readyStatus") },
     failed: data.applyFailed?.part ?? null,
+    sub: tracker.sub,
   });
   return (
     <>
@@ -77,9 +81,9 @@ export const DraftProperties = ({ taskId, meId, readyStatusName, moveState, now 
           </>
         )}
       </PropGroup>
-      <PropGroup title={t("draft.onLinear")}>
+      <PropGroup title={t("taskPage.onTracker", { tracker: tracker.name })}>
         {rows.length === 0 ? (
-          <p className="text-sm text-faint">{t("draft.nothingYet")}</p>
+          <p className="text-sm text-faint">{t("draft.nothingYet", { tracker: tracker.name, button: data.ticket === null ? t("draft.createTicket") : t("draft.updateTicket") })}</p>
         ) : (
           <ul data-testid="draft-sync">
             {rows.map((row) => (

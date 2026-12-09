@@ -498,10 +498,13 @@ describe("the executor's git, where the agent controls the checkout", () => {
   };
 
   const gitRuns = (calls: readonly GitRun[]): readonly GitRun[] => calls.filter((call) => call.command === "git");
-  const HARDENING = ["-c", "core.fsmonitor=false", "-c", "core.sshCommand=", "-c", "protocol.ext.allow=never", "-c", "core.longpaths=true"];
-  const subcommand = (call: GitRun): string | undefined => call.args.slice(HARDENING.length)[0];
+  const HARDENING = ["-c", "core.fsmonitor=false", "-c", "core.sshCommand=", "-c", "protocol.ext.allow=never", "-c", "credential.helper=", "-c", "core.askPass=", "-c", "core.longpaths=true"];
+  /** The hooks ostra's git runs: none (security review 2026-12-09, F6 and F12). */
+  const noHooks = (): readonly string[] => ["-c", `core.hooksPath=${process.platform === "win32" ? path.join(root, "runner-recorded", "no-hooks") : "/dev/null"}`];
+  const PREFIX_LENGTH = HARDENING.length + 2;
+  const subcommand = (call: GitRun): string | undefined => call.args.slice(PREFIX_LENGTH)[0];
 
-  it("F-014/c9: runs every git command, the sidecar's included, through the processes seam, each with the hardening and core.longpaths on", async () => {
+  it("F-014/c9: runs every git command, the sidecar's included, through the processes seam, each with the hardening, core.longpaths on and hooks off", async () => {
     const calls: GitRun[] = [];
     const recorded = recordingExecutor(calls);
     const box = newBox();
@@ -529,7 +532,7 @@ describe("the executor's git, where the agent controls the checkout", () => {
       expect(seen, expected).toContain(expected);
     }
     for (const call of checkoutGit) {
-      expect(call.args.slice(0, HARDENING.length), call.args.join(" ")).toEqual(HARDENING);
+      expect(call.args.slice(0, PREFIX_LENGTH), call.args.join(" ")).toEqual([...HARDENING, ...noHooks()]);
     }
     expect(gitRuns(calls).filter((call) => call.args[0] !== "-c").every((call) => call.args[0] === "lfs")).toBe(true);
     await recorded.release(box);

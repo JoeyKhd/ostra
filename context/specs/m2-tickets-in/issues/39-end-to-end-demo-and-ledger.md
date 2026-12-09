@@ -1,6 +1,7 @@
 # 39: The end-to-end demo and the ledger
 
-Status: needs-triage
+Status: wontfix
+Note: Folded into milestone 7's ticket 32 (2026-12-09), on the maintainer's word: "i think some in number 2 are overengineering", on the lead's list of what the launch gate needed (ADR 0064, "The gate, shrunk"). The gate has one live end-to-end demo, ticket 32's, in place of each milestone's own. The text below is kept as written.
 Held: the end-to-end demo runs once, at the launch gate, over the finished product. The maintainer, 2026-11-20: "i think this 'demo' thing you are doing is taking a loooooong time".
 Builder: core (lead), with each builder on call for their part
 Blocked by: 20, 33, 34, 35, 36, 37, 38
@@ -41,3 +42,4 @@ The lead, on the maintainer's delegation, settled the open points the milestone 
   - **Commits:** `8e0b82d` (the demo), `312193d` (the record and the ledger).
   - **Dependencies:** none added. `@ostra/e2e-m1` gained an exports map and `setup.ts` (milestone 1's demo steps, shared).
 - 2026-11-20: held for the launch gate on the maintainer's word.
+- 2026-12-09, lead: set `wontfix`, folded into milestone 7's ticket 32: one live demo on `docker` with a real model, in which a prompt and a Linear ticket each become a PR. This milestone's tests stay in CI and its browser specs run in the gate's Proof run; its scripted demo (`pnpm e2e:m2`) stays in the repo and isn't run at the gate. Ticket 32 sets the ledger rows this ticket would have set, from their keyed tests and the Proof run, and a row whose live run isn't in the gate keeps a dated note naming what's left.

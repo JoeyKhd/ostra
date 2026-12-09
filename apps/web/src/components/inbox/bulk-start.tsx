@@ -13,6 +13,8 @@ import { waitReasonText } from "@/components/tasks/task-waiting-words";
 import { taskStateText } from "@/components/tasks/task-words";
 import type { TaskState } from "@/components/tasks/task-words";
 import { PropRow } from "@/components/shell/page-frame";
+import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
+import type { SubTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -78,7 +80,8 @@ const waitsOf = (task: NonNullable<BulkItem["task"]>, project: string): string |
     ? null
     : waitReasonText(task.wait, { project, poolNames: task.poolName === null ? [] : [task.poolName], poolName: () => task.poolName ?? "", personal: null });
 
-export const resultOfItem = (item: BulkItem, project: string): Result => {
+/** A ticked ticket's result; `sub`: its tracker's word for a ticket's children (Jira's sub-tasks). */
+export const resultOfItem = (item: BulkItem, project: string, sub: SubTicketWords): Result => {
   switch (item.state) {
     case "pending":
       return { kind: "pending" };
@@ -88,21 +91,21 @@ export const resultOfItem = (item: BulkItem, project: string): Result => {
         tasks: item.task === null ? [] : [{ id: item.task.id, shortId: item.task.shortId, state: item.task.state, waits: waitsOf(item.task, project) }],
       };
     case "skipped":
-      return { kind: "skipped", reason: bulkReasonText(item.reason) };
+      return { kind: "skipped", reason: bulkReasonText(item.reason, sub) };
     case "failed":
-      return { kind: "failed", reason: bulkReasonText(item.reason) };
+      return { kind: "failed", reason: bulkReasonText(item.reason, sub) };
     default:
       return item.state satisfies never;
   }
 };
 
-const resultOfParent = (result: ParentResult): Result => {
-  if (result.result === "over-limit") return { kind: "skipped", reason: t("bulkStart.reason.overLimit", { n: result.count, max: result.max }) };
-  if (result.result === "no-children") return { kind: "skipped", reason: t("bulkStart.reason.noLeaf") };
+const resultOfParent = (result: ParentResult, sub: SubTicketWords): Result => {
+  if (result.result === "over-limit") return { kind: "skipped", reason: t("bulkStart.reason.overLimit", { n: result.count, max: result.max, subTickets: sub.other }) };
+  if (result.result === "no-children") return { kind: "skipped", reason: t("bulkStart.reason.noLeaf", { subTickets: sub.other }) };
   const started = result.outcomes.flatMap((outcome) => (outcome.state === "started" && outcome.taskId !== null ? [{ id: outcome.taskId, shortId: shortIdOf(outcome.taskId), state: null, waits: null }] : []));
   if (started.length > 0) return { kind: "started", tasks: started };
   const reason = result.outcomes[0]?.reason ?? null;
-  return result.outcomes.some((outcome) => outcome.state === "failed") ? { kind: "failed", reason: bulkReasonText(reason) } : { kind: "skipped", reason: bulkReasonText(reason) };
+  return result.outcomes.some((outcome) => outcome.state === "failed") ? { kind: "failed", reason: bulkReasonText(reason, sub) } : { kind: "skipped", reason: bulkReasonText(reason, sub) };
 };
 
 /** The bulk start's state: one press, its request key, and each ticket's result as it lands. */
@@ -113,6 +116,8 @@ export const useBulkStart = (projectId: ProjectId, projectName: string) => {
   const [bulkStartId, setBulkStartId] = useState<BulkStartId | null>(null);
   const [parents, setParents] = useState<ReadonlyMap<string, Result>>(new Map());
   const [pressed, setPressed] = useState<readonly string[] | null>(null);
+  // Each pressed ticket's tracker's word for its children, for the reasons its result gives.
+  const [subWords, setSubWords] = useState<ReadonlyMap<string, SubTicketWords>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const bulk = useQuery({
     ...trpc.inbox.bulkStart.queryOptions(bulkStartId === null ? skipToken : { projectId, bulkStartId }),
@@ -122,13 +127,14 @@ export const useBulkStart = (projectId: ProjectId, projectName: string) => {
   const startSubIssues = useMutation(trpc.tickets.startSubIssues.mutationOptions());
 
   const results = new Map<string, Result>(parents);
-  for (const item of bulk.data?.items ?? []) results.set(String(item.ticket.id), resultOfItem(item, projectName));
+  for (const item of bulk.data?.items ?? []) results.set(String(item.ticket.id), resultOfItem(item, projectName, subWords.get(String(item.ticket.id)) ?? subTicketWords(null)));
   const waitingParents = pressed?.some((id) => !results.has(id)) ?? false;
   const done = pressed !== null && !waitingParents && (bulkStartId === null || bulk.data?.done === true);
 
   const start = async (tickets: readonly InboxTicket[], kind: BulkKind, agentProfileId: AgentProfileId | null) => {
     setError(null);
     setPressed(tickets.map((ticket) => String(ticket.id)));
+    setSubWords(new Map(tickets.map((ticket) => [String(ticket.id), subTicketWords(ticket.board.connection?.kind ?? null)])));
     const parentsToStart = tickets.filter((ticket) => planOf(ticket, kind).kind === "sub-issues");
     const rest = tickets.filter((ticket) => planOf(ticket, kind).kind !== "sub-issues");
     try {
@@ -138,7 +144,7 @@ export const useBulkStart = (projectId: ProjectId, projectName: string) => {
       }
       for (const parent of parentsToStart) {
         const result = await startSubIssues.mutateAsync({ ticketId: parent.id, requestKey: `${requestKey}:${String(parent.id)}`, agentProfileId });
-        setParents((current) => new Map([...current, [String(parent.id), resultOfParent(result)]]));
+        setParents((current) => new Map([...current, [String(parent.id), resultOfParent(result, subTicketWords(parent.board.connection?.kind ?? null))]]));
       }
     } catch (failure) {
       setError(failure instanceof TRPCClientError ? errorText(failure) : t("errors.unknown"));
@@ -153,6 +159,7 @@ export const useBulkStart = (projectId: ProjectId, projectName: string) => {
     setBulkStartId(null);
     setParents(new Map());
     setPressed(null);
+    setSubWords(new Map());
     setError(null);
   };
 
@@ -273,7 +280,9 @@ export const SelectionBar = ({
   );
 };
 
-const PlanLine = ({ plan, ticket, kind }: { readonly plan: Plan; readonly ticket: InboxTicket; readonly kind: BulkKind }) => {
+export const PlanLine = ({ plan, ticket, kind }: { readonly plan: Plan; readonly ticket: InboxTicket; readonly kind: BulkKind }) => {
+  // The ticket's tracker's word for its children: a Jira parent's sub-tasks, a Linear one's sub-issues.
+  const sub = subTicketWords(ticket.board.connection?.kind ?? null);
   switch (plan.kind) {
     case "start":
       return (
@@ -286,7 +295,7 @@ const PlanLine = ({ plan, ticket, kind }: { readonly plan: Plan; readonly ticket
       return (
         <>
           <span className="block text-[14px] font-medium text-text">{t("bulkStart.plan.subIssues", { n: plan.tasks })}</span>
-          <span className="block text-sm text-muted">{t("bulkStart.plan.subIssuesReason")}</span>
+          <span className="block text-sm text-muted">{t("bulkStart.plan.subIssuesReason", { subTicket: sub.one })}</span>
         </>
       );
     case "skip":
@@ -300,9 +309,9 @@ const PlanLine = ({ plan, ticket, kind }: { readonly plan: Plan; readonly ticket
                 {ticket.task === null ? null : <Link href={`/tasks/${ticket.task.id}`} className="font-mono text-teal hover:underline">{ticket.task.shortId}</Link>}
               </>
             ) : plan.reason === "over-limit" ? (
-              t("bulkStart.reason.overLimit", { n: plan.count ?? 0, max: 50 })
+              t("bulkStart.reason.overLimit", { n: plan.count ?? 0, max: 50, subTickets: sub.other })
             ) : (
-              t("bulkStart.reason.noLeaf")
+              t("bulkStart.reason.noLeaf", { subTickets: sub.other })
             )}
           </span>
         </>

@@ -143,12 +143,14 @@ export const DraftList = ({ field, label, add, items, agent, editor, editable, o
 };
 
 /** The sub-tickets: a row per sub-ticket, its title in an input, expanding to its text. */
-export const DraftSubTickets = ({ items, editable, onChange, applied }: {
+export const DraftSubTickets = ({ items, editable, onChange, applied, word }: {
   readonly items: RefineDraft["subTickets"];
   readonly editable: boolean;
   readonly onChange: (items: RefineDraft["subTickets"]) => void;
   /** Once applied: each sub-ticket's key and address, by place. */
   readonly applied: readonly { readonly key: string; readonly url: string | null }[] | null;
+  /** The tracker's word for one, on its link: Jira's `sub-task`, Linear's `sub-issue`. */
+  readonly word: string;
 }) => {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const toggle = (index: number) => {
@@ -172,7 +174,7 @@ export const DraftSubTickets = ({ items, editable, onChange, applied }: {
                 {made === undefined ? null : <span className="shrink-0 font-mono text-ui text-teal">{made.key}</span>}
                 <span className="min-w-0 flex-1 truncate text-text">{sub.title}</span>
                 {made?.url === null || made?.url === undefined ? null : (
-                  <a href={made.url} target="_blank" rel="noopener noreferrer" className="shrink-0 text-ui text-teal hover:underline">{t("draft.subIssueLink")}</a>
+                  <a href={made.url} target="_blank" rel="noopener noreferrer" className="shrink-0 text-ui text-teal hover:underline">{t("draft.subTicketLink", { subTicket: word })}</a>
                 )}
               </li>
             );

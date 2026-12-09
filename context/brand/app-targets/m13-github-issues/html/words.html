@@ -1,0 +1,277 @@
+<!doctype html>
+<!-- GitHub's words across the panel (../README.md, "Words"): one board of every place a GitHub issue
+     shows outside its own screens. Not whole pages: each cell is the part of the live page that
+     changes, for calculator with Calculator (Linear, CALC) and acme/calculator (Acme Issues).
+       (default)      ticket-words.
+       ?theme=light   ticket-words-light.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m13 GitHub Issues · words</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="gi.css">
+<style>
+  body { width: 1440px; }
+  .hdr { padding: 14px 18px 16px; }
+  .hdr + .hdr { border-top: 1px solid var(--line); }
+  .hdr .eyebrow { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+  .hdr h1 { font-size: 21px; margin: 3px 0 8px; }
+  .panelc { padding: 14px 18px; }
+  .panelc .group + .group { margin-top: 12px; padding-top: 12px; }
+  .msgh { display: flex; align-items: center; gap: 8px; padding: 10px 16px; font-size: 14.5px; }
+  .msgh + .msgh { border-top: 1px solid var(--line); }
+  .msgh .ava { width: 26px; height: 26px; margin: 0; }
+  .msgh .meta { display: inline-flex; align-items: center; gap: 6px; }
+  .else .r { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-bottom: 1px solid var(--line); font-size: 14px; white-space: nowrap; }
+  .else .r:last-child { border-bottom: 0; }
+  .else .r .w { width: 82px; flex: none; font-size: 12.5px; color: var(--faint); }
+  .else .live2 { display: flex; flex-direction: column; line-height: 1.3; }
+  .else .live2 .d { font: 400 12px var(--mono); color: var(--faint); display: inline-flex; align-items: center; gap: 5px; }
+  .colw { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .cap2 { font: 500 12px var(--sans); color: var(--faint); padding: 8px 10px 2px; }
+  .wt { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .wt th { text-align: left; font: 500 12px var(--sans); color: var(--faint); padding: 9px 14px 7px; border-bottom: 1px solid var(--line); }
+  .wt td { padding: 8px 14px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--muted); line-height: 1.4; }
+  .wt tr:last-child td { border-bottom: 0; }
+  .wt td.gw { color: var(--text); }
+  .wt td.gw .mono, .wt td .mono { font-size: 12.5px; }
+  .wt td .k { font: 400 11.5px var(--mono); color: var(--faint); display: block; margin-top: 2px; }
+  .codel { font: 400 13px/1.6 var(--mono); color: var(--text-2); padding: 12px 16px; }
+  .codel .c { color: var(--faint); }
+  .codel + .codel { border-top: 1px solid var(--line); }
+  .aud .r { display: grid; grid-template-columns: 52px 190px minmax(0, 1fr); align-items: center; column-gap: 12px; min-height: 40px; padding: 0 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  .aud .r:last-child { border-bottom: 0; }
+  .aud .r .t { font: 400 12px var(--mono); color: var(--faint); }
+  .aud .r .a { font: 400 12.5px var(--mono); color: var(--text-2); }
+  .aud .r .d { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rsec { padding: 14px 18px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 24px; }
+  .rsec h3 { font: 600 15px var(--sans); color: var(--text); }
+  .rsec p { font-size: 14px; line-height: 1.5; color: var(--muted); margin-top: 4px; max-width: 560px; }
+  .rsec .was { margin-top: 10px; font-size: 12.5px; color: var(--faint); text-decoration: line-through; text-decoration-color: var(--line-3); }
+  .rsec .sw { margin-top: 2px; }
+  .apr { display: grid; grid-template-columns: 158px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 10px 14px; font-size: 14px; }
+  .apr .tkey { font-size: 12px; }
+  .apr .tt { min-width: 0; }
+  .apr .tt .t1 { display: flex; align-items: center; gap: 7px; white-space: nowrap; min-width: 0; }
+  .apr .tt .t1 .tx { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .rsec .key { margin-top: 4px; font: 400 11.5px var(--mono); color: var(--faint); }
+  .apr .tt .t2 { font-size: 12.5px; color: var(--faint); margin-top: 2px; }
+  .apr .bt { display: flex; gap: 6px; }
+  .marks { display: flex; align-items: flex-end; gap: 28px; padding: 16px 18px 14px; }
+  .marks .mk { display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 11.5px; color: var(--faint); text-align: center; }
+  .marks .mk .mono { font-size: 11px; }
+  .subs .r { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .subs .r:last-child { border-bottom: 0; }
+  .subs .r .w { width: 82px; flex: none; font-size: 12.5px; color: var(--faint); }
+  .subs .r .chip svg.lucide { width: 12px; height: 12px; }
+  .ibx.inb .ir { padding: 0 12px; }
+  .ntw { display: grid; grid-template-columns: 744px minmax(0, 1fr); column-gap: 28px; align-items: start; }
+  .ntx { font-size: 13.5px; line-height: 1.55; color: var(--muted); max-width: 520px; margin-top: 4px; }
+  .ibx.nb .ir { grid-template-columns: 16px 14px 64px minmax(0, 1fr) 104px 120px 136px 26px; }
+  .ibx.nb .ir .bd { font: 400 12px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nt .ir2 { display: grid; grid-template-columns: 14px 64px minmax(0, 1fr) 124px 26px; align-items: center; column-gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .nt .ir2 .tkey { font-size: 12px; }
+  .nt .ir2 .tx { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nt .ir2 .bd { font-size: 13px; color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nt .ir2 .ag { text-align: right; font: 400 12px var(--mono); color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="gsheet" id="sheet"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="gi.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const { ic, logo, m } = T;
+  const { gh, tkey, ldot, outside } = G;
+  const rows = G.inboxRows.filter((r) => r.kind === "github").slice(0, 3);
+  document.getElementById("sheet").innerHTML = `
+    <div class="ghead"><h2>GitHub's words across the panel</h2><span>calculator, with Calculator (Linear, CALC) and acme/calculator (Acme Issues, label ostra). Copy that's the same for every tracker keeps saying ticket; copy only GitHub Issues shows says issue.</span></div>
+    <div class="ggrid two">
+
+    <div class="colw">
+      <div class="gcell">
+        <h4>A task's header <span class="w">the mark in the text colour: it names GitHub once</span></h4>
+        <div class="gframe">
+          <div class="hdr">
+            <div class="eyebrow">${gh(14)}<span class="mono" style="color:var(--faint)">acme/calculator#42 · from GitHub</span></div>
+            <h1>Percent key rounds 0.5 the wrong way</h1>
+            <div class="chips-row"><span class="chip">${ldot("ostra: in progress")}ostra: in progress</span><span class="chip">bug</span><span class="link">Open on GitHub ${ic("arrow-up-right")}</span></div>
+          </div>
+          <div class="hdr" style="padding-top:11px;padding-bottom:12px">
+            <div class="eyebrow">${logo("linear", 14)}<span class="mono" style="color:var(--faint)">CALC-170 · from Linear</span><span class="faint" style="margin-left:auto;font-size:12.5px">a Linear task, the same line</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>The task's Ticket group <span class="w">Sub-issues and Author rows; "On GitHub" lists what ostra wrote</span></h4>
+        <div class="gframe panelc">
+          <div class="group">
+            <h5>Ticket</h5>
+            <div class="prop"><span class="k">Key</span><span class="v mono teal">acme/calculator#42</span></div>
+            <div class="prop"><span class="k">Tracker</span><span class="v">${gh(16)}GitHub Issues<span class="faint">· Acme Issues</span></span></div>
+            <div class="prop"><span class="k">Status</span><span class="v">${ldot("ostra: in progress")}ostra: in progress<span class="faint">· step label</span></span></div>
+            <div class="prop"><span class="k">Board</span><span class="v mono">acme/calculator</span></div>
+            <div class="prop"><span class="k">Author</span><span class="v"><span class="mono">mlee</span><span class="faint">· Marcus Lee, a member</span></span></div>
+            <div class="prop"><span class="k">Sub-issues</span><span class="v"><span class="mono">3</span><span class="faint">· 1 closed</span></span></div>
+            <div class="prop"><span class="k">Synced</span><span class="v mono">40 s ago</span></div>
+          </div>
+          <div class="group">
+            <h5>On GitHub</h5>
+            <div class="sync"><span>Added <b style="font-weight:500">ostra: in progress</b></span><span class="f">label</span><span class="s green">done</span></div>
+            <div class="sync"><span>ostra's comment</span><span class="f">one, edited at each step</span><span class="s muted">posted</span></div>
+            <div class="sync"><span>Swaps to <b style="font-weight:500">ostra: in review</b></span><span class="f">at the first PR</span><span class="s muted">next</span></div>
+            <div class="sync"><span>Closes it as completed</span><span class="f">when the last PR merges</span><span class="s muted">later</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>What the agent got <span class="w">the meta line in the key's colour; comments from outside left out, and counted</span></h4>
+        <div class="gframe">
+          <div class="msgh"><span class="ava">${ic("ticket")}</span><b>What the agent got</b><span class="meta">14:02 · ${gh(13, true)}acme/calculator#57 from GitHub</span></div>
+          <div style="padding:4px 16px 14px 50px">
+            <div class="leftout">${ic("eye-off")}<span>2 comments by people outside acme/calculator were left out. <span class="teal">Comments from anyone</span> is off on this board.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>Sub-issues <span class="w">GitHub's word, as Linear's: <span class="mono">subTicketWords.github_issues</span> = sub-issue, sub-issues</span></h4>
+        <div class="gframe subs">
+          <div class="r"><span class="w">Inbox row</span>${tkey("github", "acme/calculator#61")}<span>Scientific mode: sin, cos and tan</span><span class="chip">${ic("list-tree")}3 sub-issues</span></div>
+          <div class="r"><span class="w">Start</span><span class="muted">This starts 3 tasks, one for each sub-issue.</span></div>
+          <div class="r"><span class="w">Refine</span><span class="muted">The plan becomes 3 sub-issues on</span><span style="display:inline-flex;align-items:center;gap:6px">${gh(15)}<b style="font-weight:500" class="mono">acme/calculator</b></span></div>
+          <div class="r"><span class="w">Bulk start</span><span class="muted">Starts 3 tasks</span><span class="faint" style="font-size:13px">one for each sub-issue on this project's boards</span></div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>Elsewhere <span class="w">repeated rows: the key's colour</span></h4>
+        <div class="gframe else">
+          <div class="r"><span class="w">Sidebar, live</span><span class="dot green"></span><span class="live2"><span>Percent key rounds 0.5 the wrong way</span><span class="d">${gh(12, true)}acme/calculator#42 · Editing percent.ts</span></span></div>
+          <div class="r"><span class="w">Search</span>${tkey("github", "acme/calculator#42")}<span>Percent key rounds 0.5 the wrong way</span><span class="faint" style="margin-left:auto;font-size:12.5px">Acme Issues</span></div>
+          <div class="r"><span class="w">New task</span><span class="muted">It gets an issue on</span><span style="display:inline-flex;align-items:center;gap:6px">${gh(15)}<b style="font-weight:500" class="mono">acme/calculator</b></span><span class="muted">as it starts.</span></div>
+          <div class="r"><span class="w">Needs you</span><span class="muted">acme/calculator#42 closed on GitHub while the task ran.</span></div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>Mark sizes <span class="w">GitHub's Invertocat, black or white only: the text colour, or --faint where it repeats</span></h4>
+        <div class="gframe marks">
+          <div class="mk">${gh(12, true)}<span class="mono">12</span>sidebar</div>
+          <div class="mk">${gh(14, true)}<span class="mono">14</span>keys</div>
+          <div class="mk">${gh(16)}<span class="mono">16</span>panel rows</div>
+          <div class="mk">${gh(18)}<span class="mono">18</span>boards</div>
+          <div class="mk">${gh(20)}<span class="mono">20</span>Trackers list</div>
+          <div class="mk">${gh(28)}<span class="mono">28</span>list panel</div>
+          <div class="mk">${gh(32)}<span class="mono">32</span>picker</div>
+          <div class="mk">${gh(36)}<span class="mono">36</span>page head</div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="colw">
+      <div class="gcell">
+        <h4>Review settings: Outside tasks need approval <span class="w">tracker-neutral: an automation's task from an outsider's GitHub issue is an outside task too (ADR 0076). Struck through: today's copy</span></h4>
+        <div class="gframe">
+          <div class="rsec">
+            <div>
+              <h3>Outside tasks need approval</h3>
+              <p>A task started from a tracker by someone who isn't a member of calculator waits until a member approves it.</p>
+              <div class="was">A task someone starts in Linear who isn't a member of calculator waits until a member approves it.</div>
+              <div class="key">reviewSettings.outsideOnBody</div>
+            </div>
+            <span class="sw on" role="switch" aria-checked="true"></span>
+          </div>
+          <div class="rsec" style="border-top:1px solid var(--line)">
+            <div>
+              <h3>Outside tasks need approval</h3>
+              <p>Tasks started from a tracker by someone who isn't a member of calculator start at once, on its pools.</p>
+              <div class="was">Tasks someone starts in Linear who isn't a member of calculator start at once, on its pools.</div>
+              <div class="key">reviewSettings.outsideOffBody</div>
+            </div>
+            <span class="sw" role="switch" aria-checked="false"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>Needs approval: a GitHub outside task <span class="w">an automation picked up an outsider's issue, so it waits; Reject posts nothing on the issue</span></h4>
+        <div class="gframe">
+          <div class="apr">${tkey("github", "acme/calculator#64")}
+            <div class="tt"><div class="t1"><span class="tx">History list is hard to read in the dark theme</span>${outside()}</div><div class="t2">Opened on GitHub by <span class="mono">octo-reader</span> · started by the automation <b style="font-weight:500;color:var(--muted)">Fix design bugs</b> · 2h ago</div></div>
+            <div class="bt"><span class="btn sm">Reject</span><span class="btn sm primary">Approve</span></div>
+          </div>
+          <div class="apr" style="border-top:1px solid var(--line)">${tkey("linear", "CALC-181")}
+            <div class="tt"><div class="t1"><span>Export history as CSV</span></div><div class="t2">Delegated in Linear by <span class="mono">sam@globex.com</span> · 3h ago</div></div>
+            <div class="bt"><span class="btn sm">Reject</span><span class="btn sm primary">Approve</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>Words <span class="w">where GitHub Issues says it differently</span></h4>
+        <div class="gframe">
+          <table class="wt">
+            <thead><tr><th style="width:176px">Linear · Jira</th><th style="width:200px">GitHub Issues</th><th>Where</th></tr></thead>
+            <tbody>
+              <tr><td>workspace · site</td><td class="gw">account</td><td>Trackers, the connect page</td></tr>
+              <tr><td>team · project</td><td class="gw">repo, and a label filter</td><td>Boards, the attach picker</td></tr>
+              <tr><td style="white-space:nowrap"><span class="mono">CALC-170</span> · <span class="mono">PROJ-12</span></td><td class="gw"><span class="mono">acme/calculator#42</span></td><td>every key; the Inbox's key column is wider</td></tr>
+              <tr><td>status</td><td class="gw">Open, a step label, Closed as completed · not planned · duplicate</td><td>Boards' mapping, the Inbox, the task</td></tr>
+              <tr><td style="white-space:nowrap">sub-issues · sub-tasks</td><td class="gw">sub-issues</td><td>the Inbox chip, start, refine, the Ticket group</td></tr>
+              <tr><td>Open in Linear · Jira</td><td class="gw">Open on GitHub</td><td>the Inbox panel, the task header</td></tr>
+              <tr><td>delegate to ostra</td><td class="gw">– <span class="faint">no agent mode</span></td><td>start from the Inbox, or an automation</td></tr>
+              <tr><td>–</td><td class="gw">Outside <span class="faint">· from outside the repo</span></td><td>the Inbox, the panel, approvals: public repos only</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>Branch, PR and the box <span class="w">the key's branch form drops the slash and the #</span></h4>
+        <div class="gframe">
+          <div class="codel"><span class="c">branch</span>  ostra/acme-calculator-42-percent-key-rounds</div>
+          <div class="codel"><span class="c">PR body</span> Closes acme/calculator#42<br><span class="c">        or Refs acme/calculator#42, by the board's Magic word</span></div>
+          <div class="codel"><span class="c">setup</span>   $TICKET_KEY = acme/calculator#42<br><span class="c">        holds a slash and a #: quote it in a setup command</span></div>
+        </div>
+      </div>
+
+      <div class="gcell">
+        <h4>Audit log <span class="w">new actions for the connection's access</span></h4>
+        <div class="gframe aud">
+          <div class="r"><span class="t">14:06</span><span class="a">tracker.connected</span><span class="d">Alex Kim connected Acme Issues (GitHub Issues, acme): needs Issues access</span></div>
+          <div class="r"><span class="t">14:19</span><span class="a">tracker.access-granted</span><span class="d">acme's owner accepted Issues read and write: Acme Issues is connected</span></div>
+          <div class="r"><span class="t">15:02</span><span class="a">board.attached</span><span class="d">Alex Kim attached acme/calculator, label ostra, to calculator</span></div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="gcell span3">
+      <h4>Not taken: <span class="mono">#42</span> with a Board column <span class="lbl-nt">for comparison</span></h4>
+      <div class="ntw">
+        <div class="gframe nt" style="width:744px">
+          <div class="cap2">Taken · the whole key, which names its repo</div>
+          <div class="ibx inb" style="border-top:0">${rows.map((r) => G.irow(r, { selected: false })).join("")}</div>
+          <div class="cap2" style="border-top:1px solid var(--line)">Not taken · <span class="mono">#N</span>, and the repo in a Board column</div>
+          <div class="ibx inb nb" style="border-top:0">${rows.map((r) => G.irow({ ...r, key: r.key.replace("acme/calculator", ""), board: "acme/calculator" }, { selected: false })).join("")}</div>
+        </div>
+        <p class="ntx">Both at the Inbox's real width: 744 px, at 1440 with the panel open. The whole key costs 94 px more than <span class="mono">#N</span> and saves the 120 px Board column, so titles get a little more room. It also reads the same in search, the sidebar, a task and a PR, where there's no Board column, and two repos' <span class="mono">#42</span> never look alike.</p>
+      </div>
+    </div>
+    </div>`;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

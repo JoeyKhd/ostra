@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -55,6 +55,9 @@ describe("a check's output and environment", () => {
 });
 
 describe("running the checks", () => {
+  const makeFolder = async (folder: string): Promise<void> => {
+    await mkdir(folder, { recursive: true });
+  };
   const outputDir = async (): Promise<string> => {
     const dir = await mkdtemp(path.join(tmpdir(), "ostra-checks-unit-"));
     roots.push(dir);
@@ -73,13 +76,16 @@ describe("running the checks", () => {
     const results = await runChecksWith(
       { spec, workspaceDir: "/work", changedRepoIds: spec.repos.map((repo) => repo.repoId), env: {}, outputDir: dir },
       runOne,
+      makeFolder,
     );
     expect(results.map((result) => [result.checkId, result.status])).toEqual([
       ["fails", "failed"],
       ["passes", "passed"],
     ]);
     expect(seen.map((one) => one.cwd)).toEqual(["/work", path.join("/work", "test1")]);
-    expect(await readFile(results[0]?.outputPath ?? "", "utf8")).toBe("ran fails\n");
+    expect(Buffer.from(results[0]?.output ?? new Uint8Array()).toString("utf8")).toBe("ran fails\n");
+    // F-015/c4: the output stays in memory: nothing but the checks' home is written in the agent's tree.
+    expect(await readdir(dir)).toEqual(["home"]);
   });
 
   it("F-054: past the total time, the rest are timed out without running, and a check gets no more than what's left", async () => {
@@ -90,7 +96,7 @@ describe("running the checks", () => {
       return { exitCode: 0, timedOut: false, error: null };
     };
     const spec = { ...taskSpecFixture, checks: [check("one", null), check("two", null)] };
-    const results = await runChecksWith({ spec, workspaceDir: "/work", changedRepoIds: [], env: {}, outputDir: await outputDir(), totalTimeoutMs: 50 }, runOne);
+    const results = await runChecksWith({ spec, workspaceDir: "/work", changedRepoIds: [], env: {}, outputDir: await outputDir(), totalTimeoutMs: 50 }, runOne, makeFolder);
     expect(results.map((result) => result.status)).toEqual(["passed", "timed-out"]);
     expect(timeouts).toHaveLength(1);
     expect(timeouts[0]).toBeLessThanOrEqual(50);
@@ -100,7 +106,7 @@ describe("running the checks", () => {
     const runOne: RunOneCheck = ({ command }) =>
       Promise.resolve(command === "missing" ? { exitCode: null, timedOut: false, error: "ENOENT" } : { exitCode: 137, timedOut: true, error: null });
     const spec = { ...taskSpecFixture, checks: [check("missing", null), check("hangs", null)] };
-    const results = await runChecksWith({ spec, workspaceDir: "/work", changedRepoIds: [], env: {}, outputDir: await outputDir() }, runOne);
+    const results = await runChecksWith({ spec, workspaceDir: "/work", changedRepoIds: [], env: {}, outputDir: await outputDir() }, runOne, makeFolder);
     expect(results.map((result) => [result.status, result.exitCode, result.outputTail])).toEqual([
       ["error", null, "ENOENT"],
       ["timed-out", null, ""],

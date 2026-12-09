@@ -81,7 +81,7 @@ const fakeExecutor = (options: FakeOptions = {}) => {
       const exited = new Promise<ProcessExit>((resolve) => {
         exits.set(input.launch.name, resolve);
       });
-      return { ok: true, value: { name: input.launch.name, pid: 4242, logPath: `/task/.ostra/app/${input.launch.name}.log`, exited } };
+      return { ok: true, value: { name: input.launch.name, pid: 4242, logPath: `/task/.ostra/app/${input.launch.name}.log`, readTail: () => Buffer.alloc(0), exited } };
     },
     stopAppProcess: (input): Promise<AdapterResult<ProcessExit>> => {
       stops.push(input.name);

@@ -1,6 +1,7 @@
 # 28: Security review: the adversarial run
 
-Status: needs-triage
+Status: wontfix
+Note: Cut (2026-12-09), on the maintainer's word: "i think some in number 2 are overengineering" (ADR 0064, "The gate, shrunk"). The security review (ticket 27) takes its evidence from the tests that already prove each check and from the Proof run's Linux and kind jobs; the Proof run has no adversarial job. Nothing was built for it. The text below is kept as written.
 Held: until the maintainer says it is time for the launch gate. The maintainer, 2026-11-20: "make sure you skip the things that you might need to redo later. for example i might add more features in between. so perhaps a security review should come at the absolute end when i tell you it's time to do it?"
 Builder: runner
 Blocked by: none (it was 07, 08, 35 and 38, which are `wontfix` since 2026-11-19)
@@ -28,3 +29,4 @@ Note: changed 2026-11-19. Claude Code (F-018) moved after v1, so the run is on O
 
 ## Comments
 - 2026-11-20: held for the launch gate, on the maintainer's word; set back to `ready-for-agent` when they call it.
+- 2026-12-09, lead: set `wontfix`. The adversarial run is cut from the launch gate. No ledger condition waited on it: F-019's, F-089's, F-090's and F-116's "done when" have their keyed tests, and their live halves wait on the Proof run's `live-docker` and `live-kind` jobs, as their rows say. The hostile-repo tests it would have added for F-019 aren't built.

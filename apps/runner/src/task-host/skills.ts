@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { writeFileInside } from "@ostra/adapter-sdk";
 import type { LaunchSkill, Logger } from "@ostra/adapter-sdk";
 import { runnerLimits } from "@ostra/protocol";
 import type { BlobId, LeaseEpoch, TaskId, TaskSpecSkill } from "@ostra/protocol";
@@ -10,7 +10,9 @@ import type { ServerLink } from "./server-link.ts";
 // come down the bulk path (milestone 2's, as the ticket's files do), checked against the digest
 // core sent, and are written into the task's own agent folder, `<agentDir>/skills/<name>/`, never
 // into a repo. The adapter is handed the folders (`prepareLaunch`'s `skills`). A skill that can't
-// be fetched or written whole is left out and named in the log; the task starts without it.
+// be fetched or written whole is left out and named in the log; the task starts without it. The
+// agent folder is the agent's to change: each file goes through `writeFileInside`, below the box's
+// `ownedRoot`, so a link the agent left there is refused, never followed (security review 2026-12-09).
 
 /** The skills folder in the task's agent folder. */
 export const skillsDir = (agentDir: string): string => path.join(agentDir, "skills");
@@ -21,6 +23,8 @@ export type WriteSkillsInput = {
   readonly leaseEpoch: LeaseEpoch;
   readonly skills: readonly TaskSpecSkill[];
   readonly agentDir: string;
+  /** The folder above the box's, whose path the agent can't change (`CreatedBox.ownedRoot`). */
+  readonly ownedRoot: string;
   readonly logger: Logger;
 };
 
@@ -80,8 +84,7 @@ export const writeSkills = async (input: WriteSkillsInput): Promise<WrittenSkill
     }
     try {
       for (const file of files) {
-        await mkdir(path.dirname(file.target), { recursive: true });
-        await writeFile(file.target, file.bytes, { mode: 0o644 });
+        await writeFileInside(input.ownedRoot, file.target, file.bytes, 0o644);
       }
     } catch {
       skipped.push(skill.name);

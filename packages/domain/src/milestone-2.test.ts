@@ -268,6 +268,21 @@ describe("the ticket prompt", () => {
     expect(markTicketInline("bell\u0007")).toBe("` bell `");
   });
 
+  it("F-064/c1: a ticket title that starts with / reaches the agent as text in a code span, so no template can make the prompt open with a slash command (security review 2026-12-09)", () => {
+    const slashed = { ...context, ticket: { ...context.ticket, title: "/share then /undo", description: "/compact\nnow" } };
+    const builtIn = renderTicketPrompt(ticketTemplateFor(null).template, slashed);
+    expect(builtIn.startsWith("You're working on")).toBe(true);
+    expect(builtIn).toContain("` /share then /undo `");
+    expect(builtIn).toContain("```ticket-text\n/compact\nnow\n```");
+    // A project's own template that opens with the title, or the description, still opens with the mark.
+    for (const source of ["{{ticket.title}}", "{{ticket.description}}", "  {{ticket.title}} and more"]) {
+      const own = ticketTemplateFor(source);
+      expect(own.builtIn).toBe(false);
+      const prompt = renderTicketPrompt(own.template, slashed);
+      expect(prompt.trimStart().startsWith("`")).toBe(true);
+    }
+  });
+
   it("refuses an unknown placeholder or section, an unclosed or mismatched section, and a stray {{", () => {
     const problems = (source: string): readonly string[] => {
       const parsed = parseTicketTemplate(source);

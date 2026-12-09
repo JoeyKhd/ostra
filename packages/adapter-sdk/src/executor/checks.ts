@@ -1,4 +1,3 @@
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { runnerLimits } from "@ostra/protocol";
@@ -20,8 +19,12 @@ export type CheckRunResult = {
   readonly durationMs: number;
   /** The output's end, at most 16 KiB, cut at a character. Never logged. */
   readonly outputTail: string;
-  /** The full output's file, at most 4 MiB, for the upload; `null` when it couldn't be written. */
-  readonly outputPath: string | null;
+  /**
+   * The full output, at most 4 MiB, for the upload, as the executor read it from the check's pipes;
+   * `null` when the check never ran. Kept in memory, never in a file of the agent's tree, which the
+   * agent could swap for a link before the runner reads it back (security review 2026-12-09, F1).
+   */
+  readonly output: Uint8Array | null;
 };
 
 /** How one command runs in a box: an executor's own part. */
@@ -46,7 +49,7 @@ export type RunChecksInput = {
   readonly changedRepoIds: readonly RepoId[];
   /** The environment's variables for the checks: the repos' variables and secrets, never a model key or a code host token. */
   readonly env: Readonly<Record<string, string>>;
-  /** Where each check's full output is written, as `<checkId>.log`. */
+  /** The turn's folder for the checks: their `HOME` is its `home`. The executor removes it after, as the agent's user. */
   readonly outputDir: string;
   /** All of the turn's checks together; past it, the rest are `timed-out`. Default: 30 minutes. */
   readonly totalTimeoutMs?: number;
@@ -113,29 +116,29 @@ const cwdOf = (spec: TaskSpec, workspaceDir: string, check: TaskSpecCheck): stri
 
 /**
  * Runs the turn's checks in order, each with its own timeout and the total's, and keeps each one's
- * output: the tail in the result, the whole (to 4 MiB) in its file. A failing check doesn't stop
- * the next: every check that applies runs (ADR 0052).
+ * output: the tail in the result, and the whole (to 4 MiB) beside it. A failing check doesn't stop
+ * the next: every check that applies runs (ADR 0052). `makeFolder` makes the checks' `HOME` (the
+ * executor's own, which makes it without following a link the agent left on the way).
  */
-export const runChecksWith = async (input: RunChecksInput, runOne: RunOneCheck): Promise<readonly CheckRunResult[]> => {
+export const runChecksWith = async (input: RunChecksInput, runOne: RunOneCheck, makeFolder: (folder: string) => Promise<void>): Promise<readonly CheckRunResult[]> => {
   const totalMs = input.totalTimeoutMs ?? runnerLimits.checksTotalMinutes * 60_000;
   const deadline = Date.now() + totalMs;
-  await mkdir(input.outputDir, { recursive: true });
-  const env = checkEnvironment(input.env, path.join(input.outputDir, "home"));
-  await mkdir(path.join(input.outputDir, "home"), { recursive: true });
+  const home = path.join(input.outputDir, "home");
+  const env = checkEnvironment(input.env, home);
+  await makeFolder(home);
   const results: CheckRunResult[] = [];
   for (const check of checksToRun(input.spec.checks ?? [], input.changedRepoIds)) {
     const base = { checkId: check.checkId, name: check.name, repoId: check.repoId };
     const remaining = deadline - Date.now();
     const cwd = cwdOf(input.spec, input.workspaceDir, check);
     if (remaining <= 0 || input.signal?.aborted === true) {
-      results.push({ ...base, status: "timed-out", exitCode: null, durationMs: 0, outputTail: "The checks' total time ran out before this one.", outputPath: null });
+      results.push({ ...base, status: "timed-out", exitCode: null, durationMs: 0, outputTail: "The checks' total time ran out before this one.", output: null });
       continue;
     }
     if (cwd === null) {
-      results.push({ ...base, status: "error", exitCode: null, durationMs: 0, outputTail: "The check names a repo the task doesn't have.", outputPath: null });
+      results.push({ ...base, status: "error", exitCode: null, durationMs: 0, outputTail: "The check names a repo the task doesn't have.", output: null });
       continue;
     }
-    const outputPath = path.join(input.outputDir, `${String(check.checkId).replaceAll(/[^A-Za-z0-9._-]/g, "_")}.log`);
     const kept: Buffer[] = [];
     // Set from the output callback, so kept in an object the type checker doesn't narrow.
     const output = { written: 0, cut: false, tail: "" };
@@ -160,12 +163,7 @@ export const runChecksWith = async (input: RunChecksInput, runOne: RunOneCheck):
         }
       },
     });
-    let savedPath: string | null = outputPath;
-    try {
-      await writeFile(outputPath, Buffer.concat([...kept, ...(output.cut ? [Buffer.from("\n[the output was cut at 4 MiB]\n")] : [])]));
-    } catch {
-      savedPath = null;
-    }
+    const whole = Buffer.concat([...kept, ...(output.cut ? [Buffer.from("\n[the output was cut at 4 MiB]\n")] : [])]);
     const status: CheckStatus = ran.error !== null ? "error" : ran.timedOut ? "timed-out" : ran.exitCode === 0 ? "passed" : "failed";
     results.push({
       ...base,
@@ -173,7 +171,7 @@ export const runChecksWith = async (input: RunChecksInput, runOne: RunOneCheck):
       exitCode: ran.timedOut ? null : ran.exitCode,
       durationMs: Date.now() - started,
       outputTail: ran.error !== null && output.tail === "" ? ran.error : output.tail,
-      outputPath: savedPath,
+      output: whole,
     });
   }
   return results;

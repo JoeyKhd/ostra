@@ -1,14 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { boardIdSchema, poolIdSchema, taskIdSchema, ticketIdSchema } from "@ostra/protocol";
+import { boardIdSchema, connectionIdSchema, poolIdSchema, taskIdSchema, ticketIdSchema } from "@ostra/protocol";
 import type { TaskId, TicketId } from "@ostra/protocol";
 
 import { progressOf } from "@/components/tickets/parent-progress";
+import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
 import type { Child } from "@/components/tickets/parent-progress";
 import type { RouterOutputs } from "@/lib/trpc";
 
-import { doneHeadText, planOf, plannedTasks, ResultLine, resultOfItem } from "./bulk-start";
+import { doneHeadText, planOf, PlanLine, plannedTasks, ResultLine, resultOfItem } from "./bulk-start";
 import { TicketRow } from "./inbox-view";
 import type { InboxTicket } from "./inbox-words";
 
@@ -36,6 +37,15 @@ const ticket = (n: number, over: Partial<InboxTicket> = {}): InboxTicket => ({
   ...over,
 });
 
+/** A board on a connection of the kind: its tickets say that tracker's words. */
+const boardOn = (kind: "linear" | "jira"): InboxTicket["board"] => ({
+  id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b1"),
+  name: kind === "jira" ? "Ops" : "Calculator",
+  key: kind === "jira" ? "OJ" : "CALC",
+  connection: { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c1"), kind, name: kind === "jira" ? "Globex Jira" : "Acme Linear" },
+  paused: false,
+});
+
 describe("a bulk start's plan (inbox-bulk-start.md)", () => {
   it("F-107/c1: counts one task per plain ticket, one per sub-issue for a parent's code start, and none for a ticket that has a task", () => {
     const plain = ticket(1);
@@ -56,7 +66,7 @@ describe("a bulk start's plan (inbox-bulk-start.md)", () => {
   });
 
   it("F-107: a row's tick is a labelled checkbox, and a ticked parent says how many tasks it starts", () => {
-    const parent = ticket(6, { subIssues: 2, codeStart: { tasks: 2, overLimit: false } });
+    const parent = ticket(6, { subIssues: 2, codeStart: { tasks: 2, overLimit: false }, board: boardOn("linear") });
     const html = renderToStaticMarkup(
       <TicketRow ticket={parent} several={false} selected={false} onSelect={() => undefined} now={now} tick={{ ticked: true, disabled: false, onTick: () => undefined, startsTasks: 2, parentHref: "/projects/p/tickets/t" }} />,
     );
@@ -64,6 +74,21 @@ describe("a bulk start's plan (inbox-bulk-start.md)", () => {
     expect(html).toContain("2 sub-issues");
     expect(html).toContain("starts 2 tasks");
     expect(html).toContain('href="/projects/p/tickets/t"');
+  });
+
+  it("F-008/c6: a Jira parent's plan and its skip reasons say sub-tasks, a Linear one's sub-issues", () => {
+    const jiraParent = ticket(7, { key: "OJ-7", subIssues: 3, codeStart: { tasks: 3, overLimit: false }, board: boardOn("jira") });
+    const starts = renderToStaticMarkup(<PlanLine plan={planOf(jiraParent, "code")} ticket={jiraParent} kind="code" />);
+    expect(starts).toContain("one for each sub-task on this project&#x27;s boards");
+    const over = ticket(8, { key: "OJ-8", subIssues: 64, codeStart: { tasks: 64, overLimit: true }, board: boardOn("jira") });
+    expect(renderToStaticMarkup(<PlanLine plan={planOf(over, "code")} ticket={over} kind="code" />)).toContain("It has 64 sub-tasks, over the limit of 50");
+    const none = ticket(9, { key: "OJ-9", subIssues: 1, codeStart: { tasks: 0, overLimit: false }, board: boardOn("jira") });
+    expect(renderToStaticMarkup(<PlanLine plan={planOf(none, "code")} ticket={none} kind="code" />)).toContain("None of its sub-tasks is on this project&#x27;s boards");
+    const linearParent = ticket(10, { subIssues: 2, codeStart: { tasks: 2, overLimit: false }, board: boardOn("linear") });
+    expect(renderToStaticMarkup(<PlanLine plan={planOf(linearParent, "code")} ticket={linearParent} kind="code" />)).toContain("one for each sub-issue on this project&#x27;s boards");
+    // A started ticket's result that skipped it for its children says the tracker's word too.
+    const skipped = resultOfItem({ ticket: { id: id(7), key: "OJ-7", title: "Ticket 7" }, state: "skipped", reason: "has-sub-issues", task: null }, "calculator", subTicketWords("jira"));
+    expect(skipped).toEqual({ kind: "skipped", reason: "it has sub-tasks; start them from its page" });
   });
 });
 
@@ -93,6 +118,7 @@ describe("a bulk start's results (inbox-bulk-start.md)", () => {
         task: { id: task(7), shortId: "0000000a", state, wait, poolName: wait === null ? null : "build-fleet" },
       },
       "calculator",
+      subTicketWords("linear"),
     );
 
   it("the results' head counts each number in its own words", () => {

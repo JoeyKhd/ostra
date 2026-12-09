@@ -10,7 +10,8 @@ import type { ProjectId, TicketId } from "@ostra/protocol";
 import { CategorySquare } from "@/components/boards/jira-mapping";
 import { rowAge } from "@/components/inbox/inbox-words";
 import { TicketStatusIcon } from "@/components/inbox/ticket-icons";
-import { trackerName } from "@/components/trackers/tracker-mark";
+import { ticketTracker } from "@/components/trackers/ticket-tracker-words";
+import type { SubTicketWords, TicketTracker } from "@/components/trackers/ticket-tracker-words";
 import { PageFrame, pageKeyLine, pageTitleGap, PropGroup, PropRow } from "@/components/shell/page-frame";
 import { stateTone, taskStateText } from "@/components/tasks/task-words";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -49,14 +50,15 @@ const TaskCell = ({ child }: { readonly child: Child }) =>
 
 type Refined = NonNullable<RouterOutputs["tickets"]["parent"]["refineTask"]>;
 
-/** The Refined row's line: the draft applied (by whom, when, its sub-issues), ready, or the task stopped. */
-export const refinedLine = (refine: Refined): string | null => {
+/** The Refined row's line: the draft applied (by whom, when, its sub-tickets in the tracker's word), ready, or the task stopped. */
+export const refinedLine = (refine: Refined, sub: SubTicketWords): string | null => {
   if (refine.draft?.kind === "applied") {
     const date = new Date(refine.draft.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-    return plural(refine.draft.subTickets, "ticketParent.draftApplied.one", "ticketParent.draftApplied.other", {
+    return t("ticketParent.draftApplied", {
       version: refine.draft.version,
       name: refine.draft.byName ?? t("ticketParent.draftAppliedNoOne"),
       date,
+      count: sub.count(refine.draft.subTickets),
     });
   }
   if (refine.state === "stopped") return t("ticketParent.refineStopped");
@@ -89,9 +91,13 @@ export const ElsewhereRow = ({ child, openIn = t("ticketParent.openIn", { tracke
   </li>
 );
 
-const nowText = (child: Child, anyStarted: boolean): string => {
-  if (!child.open) return t("ticketParent.now.closed");
-  if (!child.leaf) return t("ticketParent.now.parent");
+/** The page's key line: `CALC-180 · from Jira · parent ticket`, naming the parent's own tracker (F-152/c4). */
+export const parentKeyLine = (key: string, tracker: TicketTracker): string => t("ticketParent.keyLine", { key, tracker: tracker.name });
+
+/** A sub-issue's `Now` cell: closed on its tracker, a parent itself, or where its task stands. */
+export const nowText = (child: Child, anyStarted: boolean, tracker: TicketTracker): string => {
+  if (!child.open) return t("ticketParent.now.closed", { tracker: tracker.name });
+  if (!child.leaf) return t("ticketParent.now.parent", { subTickets: tracker.sub.other });
   if (child.task === null) return anyStarted ? t("ticketParent.now.addedAfter") : t("ticketParent.now.notStarted");
   switch (child.task.state) {
     case "awaiting_approval":
@@ -133,8 +139,8 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
 
   const data = parent.data;
   // The ticket's tracker, from the Inbox's own read of it: `Jira` for a Jira sub-task page (ticket-chips.md).
-  const tracker = cached.data === undefined || cached.data.board.connection === null ? null : trackerName[cached.data.board.connection.kind];
-  const openIn = t("ticketParent.openIn", { tracker: tracker ?? t("inbox.panel.theTracker") });
+  const tracker = ticketTracker(cached.data?.board.connection?.kind ?? null);
+  const openIn = t("ticketParent.openIn", { tracker: tracker.name });
   const projectName = project.data?.name ?? "";
   const children = data?.children ?? [];
   const onBoards = children.filter((child) => child.place === "board");
@@ -146,7 +152,7 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
   const starting = startAll.isPending;
   const sentence = progress.parts.map(partText).join(" · ");
   const now = parent.dataUpdatedAt === 0 ? Date.now() : parent.dataUpdatedAt;
-  const refined = data?.refineTask === null || data?.refineTask === undefined ? null : refinedLine(data.refineTask);
+  const refined = data?.refineTask === null || data?.refineTask === undefined ? null : refinedLine(data.refineTask, tracker.sub);
 
   return (
     <PageFrame
@@ -164,7 +170,7 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
             data-testid="start-sub-issues"
           >
             {starting ? <LoaderCircleIcon className="animate-spin" /> : <PlayIcon />}
-            {starting ? t("ticketParent.starting") : plural(waiting, "ticketParent.startSubIssues.one", "ticketParent.startSubIssues.other")}
+            {starting ? t("ticketParent.starting") : t("ticketParent.startSubTickets", { count: tracker.sub.count(waiting) })}
           </Button>
         ) : null
       }
@@ -183,13 +189,13 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
               <PropRow label={t("ticketParent.panel.status")}>{cached.data?.status.name ?? "–"}</PropRow>
               <PropRow label={t("ticketParent.panel.board")}>{cached.data?.board.name ?? "–"}</PropRow>
             </PropGroup>
-            <PropGroup title={t("ticketParent.panel.subIssues")}>
+            <PropGroup title={tracker.sub.title}>
               <PropRow label={t("ticketParent.panel.onBoards")}><span className="font-mono">{onBoards.length}</span></PropRow>
               <PropRow label={t("ticketParent.panel.tasks")}><span className="font-mono" data-testid="panel-tasks">{onBoards.filter((child) => child.task !== null).length}</span></PropRow>
               <PropRow label={t("ticketParent.panel.elsewhere")}><span className="font-mono">{elsewhere.length}</span></PropRow>
               <PropRow label={t("ticketParent.panel.depth")}>{plural(Math.max(1, ...children.map((child) => child.depth)), "ticketParent.panel.levels.one", "ticketParent.panel.levels.other")}</PropRow>
             </PropGroup>
-            <p className="text-xs text-faint">{data.source === "cache" ? t("ticketParent.fromCache") : t("ticketParent.fromTracker", { tracker: tracker ?? t("inbox.panel.theTracker") })}</p>
+            <p className="text-xs text-faint">{data.source === "cache" ? t("ticketParent.fromCache") : t("ticketParent.fromTracker", { tracker: tracker.name })}</p>
           </div>
         )
       }
@@ -208,10 +214,10 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
         </div>
       ) : (
         <div className="max-w-[1120px]">
-          <div className={pageKeyLine}>{t("ticketParent.keyLine", { key: data.ticket.key })}</div>
+          <div className={pageKeyLine}>{parentKeyLine(data.ticket.key, tracker)}</div>
           <h1 className={cn("page-title break-words", pageTitleGap(true))}>{data.ticket.title}</h1>
           <p className="text-ui text-muted" data-testid="parent-status-line">
-            {plural(onBoards.length, "ticketParent.statusLine.one", "ticketParent.statusLine.other", { project: projectName })}
+            {t("ticketParent.statusLine", { count: tracker.sub.count(onBoards.length), project: projectName })}
             {" · "}
             {anyStarted ? plural(onBoards.filter((child) => child.task !== null).length, "ticketParent.started.one", "ticketParent.started.other") : t("ticketParent.noneStarted")}
             {progress.total > 0 && progress.merged === progress.total ? ` · ${t("ticketParent.allMerged")}` : ""}
@@ -231,7 +237,7 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
           </div>
           {overLimit === null ? null : (
             <p role="alert" className="mt-3 text-[12.5px] text-red">
-              {t("ticketParent.overLimit", { key: data.ticket.key, n: overLimit.count, project: projectName, max: overLimit.max })}
+              {t("ticketParent.overLimit", { key: data.ticket.key, n: overLimit.count, project: projectName, max: overLimit.max, subTickets: tracker.sub.other })}
             </p>
           )}
           {startAll.isError ? <p role="alert" className="mt-3 text-[12.5px] text-red">{errorText(startAll.error)}</p> : null}
@@ -251,11 +257,11 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
 
           <section className="mt-[22px]">
             <div className="mb-1 flex items-baseline gap-2">
-              <h2 className="text-[13px] font-semibold text-text">{t("ticketParent.subIssues")}</h2>
+              <h2 className="text-[13px] font-semibold text-text">{tracker.sub.title}</h2>
               <span className="font-mono text-[11.5px] text-faint">{onBoards.length}</span>
             </div>
             {onBoards.length === 0 ? (
-              <p className="h-10 text-sm text-faint">{t("ticketParent.noneHere", { key: data.ticket.key, project: projectName })}</p>
+              <p className="h-10 text-sm text-faint">{t("ticketParent.noneHere", { key: data.ticket.key, project: projectName, subTickets: tracker.sub.other })}</p>
             ) : (
               <>
                 <div className={cn(grid, "h-7 border-b border-line text-[11.5px] font-medium text-faint")}>
@@ -277,7 +283,7 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
                       )}
                       <span className="truncate text-ui text-text" title={child.title}>{child.title}</span>
                       <span data-testid="sub-issue-task"><TaskCell child={child} /></span>
-                      <span className="hidden truncate text-[12.5px] text-muted md:block">{nowText(child, anyStarted)}</span>
+                      <span className="hidden truncate text-[12.5px] text-muted md:block">{nowText(child, anyStarted, tracker)}</span>
                       <span className="hidden truncate font-mono text-ui md:block">
                         {child.task === null || child.task.prs.length === 0 ? (
                           <span className="text-faint">–</span>

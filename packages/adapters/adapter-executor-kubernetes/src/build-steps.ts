@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { scanImageArchive } from "@ostra/adapter-executor-docker";
+import { writeFileInside } from "@ostra/adapter-sdk";
 import { z } from "zod";
 
 import { extractTar, parseImageRef, pushOciLayout, registryUrlOf } from "./oci.ts";
@@ -70,11 +71,15 @@ const required = (value: string | undefined, name: string): string => {
   return value;
 };
 
+/**
+ * A context file below `root`: never through a link the repo commits at its place or at a folder on
+ * its way (`writeFileInside`), so an environment file lands in the clone or nowhere (security review
+ * 2026-12-09, F11).
+ */
 const writeInside = async (root: string, relative: string, content: string): Promise<void> => {
   const target = inside(root, relative);
   if (target === null) throw new Error("a context file's path leaves the context");
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, content);
+  await writeFileInside(root, target, content);
 };
 
 /** The build context: each repo cloned with its token for that one clone, then the Dockerfile and the context's files. */

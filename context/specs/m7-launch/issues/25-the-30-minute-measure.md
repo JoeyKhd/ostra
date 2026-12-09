@@ -1,6 +1,7 @@
 # 25: The 30-minute measure
 
-Status: ready-for-human
+Status: wontfix
+Note: Cut (2026-12-09), on the maintainer's word: "i think some in number 2 are overengineering", on the lead's list of what the launch gate needed (ADR 0064, "The gate, shrunk"). Nobody is timed at the gate. F-076's "under 30 minutes" stays as a working value, no longer measured, and the Proof run's docs-commands job runs the install guide's commands on a fresh machine. The text below is kept as written.
 Builder: core (lead), with two people new to ostra whom the maintainer picks
 Blocked by: 22, 24, 29 (it was also 31, which is `wontfix` since 2026-11-19 with F-018)
 Features: F-076, F-001 (its first sentence's live evidence)
@@ -26,3 +27,4 @@ F-076 says "an organization new to ostra". Nobody who built it, and no agent, is
 - [ ] Committed as `📝 record the 30-minute measure`.
 
 ## Comments
+- 2026-12-09, lead: set `wontfix`. The maintainer cut the 30-minute measure from the launch gate. F-076's row has a dated note: its "under 30 minutes" is a working value, not measured; ticket 32 sets the row from its tests and the Proof run.

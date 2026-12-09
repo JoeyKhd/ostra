@@ -2,6 +2,7 @@ import { SquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { SafeMarkdown } from "@/components/inbox/safe-markdown";
+import type { TicketTracker } from "@/components/trackers/ticket-tracker-words";
 import { t } from "@/lib/messages";
 
 import type { DraftView } from "./draft-words";
@@ -39,7 +40,13 @@ const Checklist = ({ body }: { readonly body: string }): ReactNode => {
   );
 };
 
-export const DraftPreview = ({ preview, criteriaInDescription, criteriaCount }: { readonly preview: Preview; readonly criteriaInDescription: boolean; readonly criteriaCount: number }) => (
+export const DraftPreview = ({ preview, criteriaInDescription, criteriaCount, tracker }: {
+  readonly preview: Preview;
+  readonly criteriaInDescription: boolean;
+  readonly criteriaCount: number;
+  /** The tracker the draft is written to (`draftTracker`): `Jira` and its sub-tasks, or `the tracker`. */
+  readonly tracker: TicketTracker;
+}) => (
   <div data-testid="draft-preview">
     <div className="rounded-lg border border-line bg-surface p-4 text-body text-text">
       {blocksOf(preview.description).map((block, index) => (
@@ -56,10 +63,10 @@ export const DraftPreview = ({ preview, criteriaInDescription, criteriaCount }: 
         </ul>
       )}
     </div>
-    {criteriaInDescription && criteriaCount > 0 ? <p className="mt-2 text-sm text-faint">{t("draft.previewNote")}</p> : null}
+    {criteriaInDescription && criteriaCount > 0 ? <p className="mt-2 text-sm text-faint">{t("draft.previewNote", { tracker: tracker.name })}</p> : null}
     {preview.subTickets.length === 0 ? null : (
       <div className="mt-4">
-        <h3 className="mb-2 text-sm text-faint">{t("draft.subIssues")}</h3>
+        <h3 className="mb-2 text-sm text-faint">{tracker.sub.title}</h3>
         <ul className="space-y-3">
           {preview.subTickets.map((sub, index) => (
             <li key={`${String(index)}-${sub.title}`}>

@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- A project's Review settings with the AI review optional (../README.md, screen 2): the live
+     review-settings-view.tsx in the double-sidebar shell. New: the switch is "Automatic AI review",
+     off by default, and its words say that a member can still ask for a review on a task's page; the
+     Rounds row and the panel's step 2 follow it. Sam Rivera is a project admin of calculator, not an
+     organization admin. The switch's other states are on review-settings-states.
+       (default)      review-settings-optional: the switch off, as a new project has it.
+       ?theme=light   the light tokens.
+     Loads milestone 8's tokens and shell and the m10 gaps' select. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · AI review optional · Review settings</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="ar.css">
+<style>
+  .content { grid-template-columns: minmax(0, 1fr) 340px; }
+  .page { overflow: hidden; }
+  .page .inner { max-width: 760px; }
+  .rsec.first { margin-top: 0; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="settings">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Settings</span><i data-lucide="chevron-right" class="chev"></i><b>Review</b>
+    </div>
+    <div class="content">
+      <div class="page"><div class="inner" id="page"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="rs.js"></script>
+<script>
+(() => {
+  const tabs = ["Ticket template", "Repos", "Models and keys", "Access", "Review", "Runners", "Audit log"];
+  document.getElementById("page").innerHTML = `
+    <nav class="ptabs" aria-label="Project settings">${tabs.map((t) => `<span${t === "Review" ? ' class="on"' : ""}>${t}</span>`).join("")}</nav>
+    <h1>Review</h1>
+    <p class="lede">What happens after a task's pull request opens: CI, an AI review, and how often ostra sends problems back to the agent by itself.</p>
+    <div style="margin-top:24px">
+      ${RS.aiSection()}
+      ${RS.profiles()}
+      ${RS.rounds()}
+      ${RS.outside()}
+      ${RS.ci()}
+    </div>`;
+  document.getElementById("props").innerHTML = RS.how() + RS.project();
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>
+  // The viewer is Sam Rivera; CALC-192's live row reads as it does on the task page.
+  window.addEventListener("load", () => {
+    for (const me of document.querySelectorAll(".rail .me")) me.textContent = "SR";
+    const row = [...document.querySelectorAll(".ctx .live")].find((r) => r.querySelector(".d").textContent.includes("CALC-192"));
+    if (row) row.querySelector(".d").textContent = "CALC-192 · In review · PR #483";
+  });
+</script>
+</body>
+</html>

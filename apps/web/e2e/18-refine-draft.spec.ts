@@ -95,7 +95,7 @@ test("F-099/c6,c7: a member edits the agent's draft, uploads an image, then Upda
   // The preview is what Update ticket writes.
   await page.getByRole("radio", { name: "Preview" }).click();
   await expect(page.getByTestId("draft-preview")).toContainText("GET /version returns the version and the git SHA as JSON");
-  await expect(page.getByTestId("draft-preview")).toContainText("Linear has no field for acceptance criteria");
+  await expect(page.getByTestId("draft-preview")).toContainText("The criteria go in the description: Linear has no field for them.");
   await page.getByRole("radio", { name: "Edit" }).click();
 
   // Update ticket: core writes version 3 to the fake Linear, with the image and two sub-issues.

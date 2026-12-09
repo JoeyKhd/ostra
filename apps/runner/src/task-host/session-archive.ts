@@ -1,7 +1,7 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
+import { makeFolderInside, readFileInside, removeFileInside, writeFileInside } from "@ostra/adapter-sdk";
 import type { AgentAdapter, BoxRef, ExecutorAdapter } from "@ostra/adapter-sdk";
 import { runnerLimits, SESSION_ARCHIVE_CONTENT_TYPE } from "@ostra/protocol";
 import type { BlobRef, LeaseEpoch, TaskId } from "@ostra/protocol";
@@ -19,6 +19,10 @@ import type { ServerLink } from "./server-link.ts";
 // bound to this box's workspace (OpenCode's `--directory`). The envelope is the runner's own
 // format: one line of JSON (which agent wrote it, and its own session ID, which `session/load`
 // needs), then the export's bytes. Nothing of it is ever logged.
+//
+// The export's and the import's files sit in the agent's folder, which the agent changes: each is
+// made, read and removed through `safe-files`, below the box's `ownedRoot`, so a link the agent left
+// there (to the sidecar's token, say) is refused, never followed (security review 2026-12-09, F1).
 
 const promisedGzip = promisify(gzip);
 const promisedGunzip = promisify(gunzip);
@@ -77,6 +81,8 @@ export type ArchiveContext = {
   readonly leaseEpoch: LeaseEpoch;
   /** The box's agent folder, and the folder the agent's session opens on (its checkout, with one repo). */
   readonly agentDir: string;
+  /** The folder above the box's, whose path the agent can't change (`CreatedBox.ownedRoot`). */
+  readonly ownedRoot: string;
   readonly workspaceDir: string;
 };
 
@@ -99,8 +105,8 @@ export const saveSessionArchive = async (context: ArchiveContext, agentSessionId
     if (!command.ok) {
       return { ok: false, reason: `the agent's export couldn't be made: ${command.error.message}` };
     }
-    await mkdir(path.dirname(file), { recursive: true });
-    await rm(file, { force: true });
+    await makeFolderInside(context.ownedRoot, path.dirname(file));
+    await removeFileInside(context.ownedRoot, file);
     const ran = await context.executor.runAgentCommand({ box: context.box, command: command.value, timeoutMs: COMMAND_TIMEOUT_MS });
     if (!ran.ok) {
       return { ok: false, reason: `the agent's export didn't run: ${ran.error.message}` };
@@ -108,10 +114,8 @@ export const saveSessionArchive = async (context: ArchiveContext, agentSessionId
     if (ran.value.exitCode !== 0) {
       return { ok: false, reason: `the agent's export failed (exit ${String(ran.value.exitCode)})` };
     }
-    let exported: Buffer;
-    try {
-      exported = await readFile(file);
-    } catch {
+    const exported = await readFileInside(context.ownedRoot, file).catch(() => null);
+    if (exported === null) {
       return { ok: false, reason: "the agent's export wrote no file" };
     }
     const archive = await packArchive({ format: SESSION_ARCHIVE_FORMAT, agent: context.agent.name, agentSessionId }, exported);
@@ -132,7 +136,7 @@ export const saveSessionArchive = async (context: ArchiveContext, agentSessionId
   } catch (error) {
     return { ok: false, reason: `saving the archive failed (${error instanceof Error ? error.name : "unknown"})` };
   } finally {
-    await rm(file, { force: true }).catch(() => undefined);
+    await removeFileInside(context.ownedRoot, file).catch(() => undefined);
   }
 };
 
@@ -164,8 +168,7 @@ export const loadSessionArchive = async (context: ArchiveContext, archive: BlobR
     if (unpacked.header.agent !== context.agent.name) {
       return { ok: false, reason: "the archive was made by another agent" };
     }
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, unpacked.exported, { mode: 0o600 });
+    await writeFileInside(context.ownedRoot, file, unpacked.exported, 0o600);
     const command = await context.agent.importSession({
       agentSessionId: unpacked.header.agentSessionId,
       agentDir: context.agentDir,
@@ -186,6 +189,6 @@ export const loadSessionArchive = async (context: ArchiveContext, archive: BlobR
   } catch (error) {
     return { ok: false, reason: `restoring the archive failed (${error instanceof Error ? error.name : "unknown"})` };
   } finally {
-    await rm(file, { force: true }).catch(() => undefined);
+    await removeFileInside(context.ownedRoot, file).catch(() => undefined);
   }
 };

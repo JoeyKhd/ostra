@@ -64,6 +64,7 @@ import { UnderlineTabs } from "@/components/ui/underline-tabs";
 import { Chip } from "@/components/ui/status";
 import { DraftView } from "./draft/draft-view";
 import { DraftProperties } from "./draft/draft-properties";
+import { draftTracker } from "./draft/draft-words";
 import { capOf } from "./review/review-words";
 import { RoundsGroup, RoundsInThread, statusWithSubState } from "./review/task-rounds";
 import { AiReviewLine, FollowUpWaiting } from "./review/follow-up";
@@ -496,8 +497,10 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
         held={heldNow}
       />
     ) : null;
+  // The tracker a refine draft is written to (F-152/c4): the ticket's, else the one the project's boards are on.
+  const draftTrackerName = draftTracker(data.ticket?.connection?.kind ?? null, (boards.data?.boards ?? []).map((board) => board.connection.kind));
   const draftGroups = isRefine ? (
-    <DraftProperties taskId={taskId} meId={me.data?.memberId ?? null} readyStatusName={readyStatusName} moveState={moveWrite === undefined ? null : moveWrite.state === "done" ? "done" : moveWrite.state === "failed" ? "failed" : "pending"} now={now} />
+    <DraftProperties taskId={taskId} meId={me.data?.memberId ?? null} tracker={draftTrackerName} readyStatusName={readyStatusName} moveState={moveWrite === undefined ? null : moveWrite.state === "done" ? "done" : moveWrite.state === "failed" ? "failed" : "pending"} now={now} />
   ) : null;
   // A member who isn't the driver sees who is, and how to take over, where the composer would be.
   const notDriver =
@@ -742,6 +745,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             needsYou={data.state === "needs_you"}
             running={running}
             ticket={data.ticket === null ? null : { key: data.ticket.key, url: data.ticket.url }}
+            tracker={draftTrackerName}
             boards={(boards.data?.boards ?? []).map((board) => ({ boardId: board.id, name: board.name }))}
             readyStatusName={readyStatusName}
             newRefineHref={`/tasks/new?project=${encodeURIComponent(data.projectId)}&kind=refine`}

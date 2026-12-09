@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- Home for a new organization (../README.md, screen 7): the first-run checklist (F-076), as
+     milestone 11 drew it, with its second step done either way: add a model provider, or connect
+     your own Claude subscription. The step settled by a subscription is on admin-claude-states.
+       (default)      setup-checklist-claude: the first admin signed in, step 2 the next one.
+       ?theme=light   setup-checklist-claude-light.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · Set up ostra with a Claude subscription</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .chk .acts { gap: 10px; }
+  .chk .bd { max-width: 640px; line-height: 1.5; }
+  .chk li.cur2 { align-items: flex-start; padding: 12px 0 13px; }
+  .chk li.cur2 > .tick { margin-top: 2px; }
+  .chk .or2 { margin-top: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .chk .or2 .f { font-size: 13px; color: var(--faint); }
+</style>
+</head>
+<body data-space="home" data-panel="home" data-active="overview">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>Acme Corp</span><i data-lucide="chevron-right" class="chev"></i><b>Home</b>
+    </div>
+    <div class="content">
+      <div class="page"><div class="inner" id="page"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const { ic, logo } = T;
+  const { mark } = CC;
+  const docs = `<span class="docs">${ic("book-open")}Docs</span>`;
+  const row = (look, n, title, body, acts = "") => `
+    <li class="${look === "done" ? "settled" : ""}">${T.tick(look, n)}
+      <div class="tx"><div class="tt">${title}</div><div class="bd">${body} ${docs}</div></div>
+      ${acts ? `<div class="acts">${acts}</div>` : ""}
+    </li>`;
+  const go = (label, primary = false) => `<span class="btn${primary ? " primary" : ""}">${label}${ic("arrow-right")}</span>`;
+  document.getElementById("page").innerHTML = `
+    <div class="eyebrow">Wednesday 9 December</div>
+    <h1>Acme Corp</h1>
+    <p class="lede">Your organization's projects and what waits on you.</p>
+    <div class="section">
+      <div class="shead"><h3>Set up ostra</h3><span class="more mono" style="color:var(--faint)">1 of 7</span></div>
+      <ol class="chk">
+        ${row("done", 1, "Create the first admin", "You're signed in as the admin.")}
+        <li class="cur2">${T.tick("cur", 2)}
+          <div class="tx">
+            <div class="tt">Add a model provider</div>
+            <div class="bd">A base URL and a token. ostra lists the models and tests the connection. Or, for Claude Code alone, connect your own Claude subscription: the tasks you start run on your plan, and a provider can come later. ${docs}</div>
+            <div class="or2"><span class="btn sm">${mark(13, true)}Connect your Claude subscription</span></div>
+          </div>
+          <div class="acts">${go("Add a provider", true)}</div>
+        </li>
+        ${row("later", 3, "Connect GitHub", "A GitHub App opens every pull request. Use an existing App or create one.", go("Connect GitHub"))}
+        ${row("later", 4, "Connect a tracker", `<span class="kd">${logo("linear", 14)}Linear</span> or <span class="kd">${logo("jira", 14)}Jira</span>: tickets become tasks, and ostra keeps their status in step. Skip it to run on prompts alone.`, `<span class="teal" style="font-size:14px">Skip for now</span>${go("Connect a tracker")}`)}
+        ${row("later", 5, "Create a project", "Pick a repo. ostra drafts its environment from the repo's files.", go("Create a project"))}
+        ${row("later", 6, "Connect a runner", "Run one command on a machine. Tasks run there.", go("Connect a runner"))}
+        ${row("later", 7, "Start the first task", "Type a prompt and watch the agent work, then review its pull request.", go("New task"))}
+      </ol>
+    </div>
+    <div class="section">
+      <div class="shead"><h3>Projects</h3><span class="n">0</span></div>
+      <div class="rows"><div class="r muted">No projects yet. Create one from the checklist.</div></div>
+    </div>`;
+  document.getElementById("props").innerHTML = `
+    <div class="group stat">
+      <h5>Pull requests opened, last 7 days</h5>
+      <div class="big">0</div>
+      <div class="muted" style="font-size:14px">0 opened today</div>
+    </div>
+    <div class="group">
+      <h5>Spend, December <span class="faint">–</span></h5>
+    </div>
+    <div class="group">
+      <h5>Runners <span class="mono">0 busy · 0 queued</span></h5>
+      <div class="muted" style="font-size:14px">No runner yet.</div>
+    </div>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>T.homeNav(); CC.me("AK");</script>
+</body>
+</html>

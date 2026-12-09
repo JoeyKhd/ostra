@@ -217,7 +217,7 @@ describe("checks on host (F-054)", () => {
       ["slow", "timed-out", null],
     ]);
     expect(ran.value[0]?.outputTail).toContain("in the workspace root");
-    expect(await readFile(ran.value[1]?.outputPath ?? "", "utf8")).toContain("failing");
+    expect(Buffer.from(ran.value[1]?.output ?? new Uint8Array()).toString("utf8")).toContain("failing");
     const slow = ran.value[2];
     expect(slow?.durationMs).toBeGreaterThanOrEqual(1_900);
     expect(slow?.durationMs).toBeLessThan(20_000);

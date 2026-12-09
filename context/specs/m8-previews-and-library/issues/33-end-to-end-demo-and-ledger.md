@@ -1,6 +1,7 @@
 # 33: The end-to-end demo and the ledger (at the launch gate)
 
-Status: ready-for-agent
+Status: wontfix
+Note: Folded into milestone 7's ticket 32 (2026-12-09), on the maintainer's word: "i think some in number 2 are overengineering", on the lead's list of what the launch gate needed (ADR 0064, "The gate, shrunk"). The gate has one live end-to-end demo, ticket 32's, in place of each milestone's own. The text below is kept as written.
 Builder: core (lead)
 Blocked by: 10 to 32; the maintainer's word for the launch gate
 Features: F-121, F-140, F-141, F-142, F-143, F-144, F-145, F-146, F-147
@@ -31,3 +32,4 @@ Note: held for the launch gate (`build-order.md`, 2026-11-20: "Milestone demos m
 - [ ] Committed as `✅ add the milestone 8 end-to-end demo`, and the record and ledger as `📝 set milestone 8's ledger statuses`.
 
 ## Comments
+- 2026-12-09, lead: set `wontfix`, folded into milestone 7's ticket 32: one live demo on `docker` with a real model, in which a prompt and a Linear ticket each become a PR. This milestone's tests stay in CI and its browser specs run in the gate's Proof run; its scripted demo (`pnpm e2e:m8`), never written, isn't written. Ticket 32 sets the ledger rows this ticket would have set, from their keyed tests and the Proof run, and a row whose live run isn't in the gate keeps a dated note naming what's left.
