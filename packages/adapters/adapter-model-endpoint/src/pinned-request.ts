@@ -2,7 +2,7 @@ import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
 
-import type { VettedAddress } from "./endpoint-guard.ts";
+import type { VettedAddress } from "@ostra/adapter-sdk";
 
 // One GET to a vetted address. Node's `fetch` can't be told which address to connect to, so this
 // uses `node:http` and `node:https`: the socket goes to the address the guard vetted, while the

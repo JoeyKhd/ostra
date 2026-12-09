@@ -1,17 +1,18 @@
 import dns from "node:dns/promises";
 import net from "node:net";
 
-import { adapterError, ok } from "@ostra/adapter-sdk";
-import type { AdapterResult } from "@ostra/adapter-sdk";
+import { adapterError, ok } from "../common/result.ts";
+import type { AdapterResult } from "../common/result.ts";
 
-// The SSRF guard of the model provider adapter. A base URL is admin-supplied, and the server calls
-// it with a bearer token, so without a check it reaches any host the server can: cloud metadata
-// services, core and Postgres on loopback, the internal network. The check resolves the host,
-// refuses every private, loopback, link-local and metadata address, and returns the one address it
-// vetted, so the connection can be pinned to it (a second lookup could answer differently: DNS
-// rebinding). `allowPrivate` opts in to private targets, for a model server on the same network.
+// The SSRF guard for an address an admin supplies and the server calls: a model provider's base
+// URL, the snapshot registry, a library source. Without a check the server reaches any host it can:
+// cloud metadata services, core and Postgres on loopback, the internal network. The check resolves
+// the host, refuses every private, loopback, link-local and metadata address, and returns the one
+// address it vetted, so the connection can be pinned to it (a second lookup could answer
+// differently: DNS rebinding). `allowPrivate` opts in to private targets, for a model server on the
+// same network; `allowHint` says, in the refusal's words, how an operator allows one.
 
-const REFUSED = "private address refused: the endpoint is on a private, loopback, link-local or metadata address; an admin can allow private networks with OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE=true";
+const REFUSED = "private address refused: the endpoint is on a private, loopback, link-local or metadata address";
 
 /** Names that mean the machine itself or its cloud's metadata service, whatever they resolve to. */
 const refusedName = (host: string): boolean =>
@@ -125,18 +126,20 @@ export const isPrivateAddress = (address: string): boolean => {
 
 export type VettedAddress = { readonly address: string; readonly family: 4 | 6 };
 
-export type Resolver = (hostname: string) => Promise<readonly VettedAddress[]>;
+export type AddressResolver = (hostname: string) => Promise<readonly VettedAddress[]>;
 
-const systemResolver: Resolver = async (hostname) => {
+const systemResolver: AddressResolver = async (hostname) => {
   const found = await dns.lookup(hostname, { all: true, order: "verbatim" });
   return found.flatMap((entry) => (entry.family === 4 || entry.family === 6 ? [{ address: entry.address, family: entry.family }] : []));
 };
 
-export type GuardOptions = {
-  /** Allow private, loopback and link-local targets (OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE). */
+export type EndpointGuardOptions = {
+  /** Allow private, loopback and link-local targets (such as OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE). */
   readonly allowPrivate: boolean;
+  /** How an operator allows a private target, added to the refusal's words. */
+  readonly allowHint?: string;
   /** Replaces the system resolver; for tests. */
-  readonly resolve?: Resolver;
+  readonly resolve?: AddressResolver;
 };
 
 /**
@@ -144,13 +147,14 @@ export type GuardOptions = {
  * refused ones. Returns the address to connect to: the caller connects to exactly that one.
  * A host that resolves to a public and a private address is refused, as the connection could pick either.
  */
-export const assertPublicEndpoint = async (url: URL, options: GuardOptions): Promise<AdapterResult<VettedAddress>> => {
+export const assertPublicEndpoint = async (url: URL, options: EndpointGuardOptions): Promise<AdapterResult<VettedAddress>> => {
   const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  const refused = options.allowHint === undefined ? REFUSED : `${REFUSED}; ${options.allowHint}`;
   if (host === "") {
     return adapterError("invalid-input", "the base URL has no host");
   }
   if (!options.allowPrivate && refusedName(host)) {
-    return adapterError("invalid-input", REFUSED);
+    return adapterError("invalid-input", refused);
   }
   const literal = net.isIP(host);
   let addresses: readonly VettedAddress[];
@@ -168,7 +172,7 @@ export const assertPublicEndpoint = async (url: URL, options: GuardOptions): Pro
     return adapterError("unavailable", "the endpoint could not be reached: its host name did not resolve");
   }
   if (!options.allowPrivate && addresses.some((entry) => isPrivateAddress(entry.address))) {
-    return adapterError("invalid-input", REFUSED);
+    return adapterError("invalid-input", refused);
   }
   return ok(first);
 };

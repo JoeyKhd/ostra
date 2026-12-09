@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { assertPublicEndpoint, isPrivateAddress } from "./endpoint-guard.ts";
-import type { Resolver } from "./endpoint-guard.ts";
+import type { AddressResolver } from "./endpoint-guard.ts";
 
 const refused = [
   "127.0.0.1",
@@ -82,7 +82,7 @@ describe("the private address check", () => {
 
 describe("assertPublicEndpoint", () => {
   const resolving =
-    (...addresses: readonly string[]): Resolver =>
+    (...addresses: readonly string[]): AddressResolver =>
     () =>
       Promise.resolve(addresses.map((address) => ({ address, family: address.includes(":") ? (6 as const) : (4 as const) })));
 
@@ -106,7 +106,7 @@ describe("assertPublicEndpoint", () => {
     "http://192.168.0.10:8000/v1",
     "http://100.100.100.200/v1",
   ])("refuses %s without a lookup", async (url) => {
-    const resolve: Resolver = () => Promise.reject(new Error("a literal or a refused name needs no lookup"));
+    const resolve: AddressResolver = () => Promise.reject(new Error("a literal or a refused name needs no lookup"));
     const result = await assertPublicEndpoint(new URL(url), { allowPrivate: false, resolve });
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -142,7 +142,7 @@ describe("assertPublicEndpoint", () => {
   });
 
   it("answers unavailable for a name that does not resolve", async () => {
-    const failing: Resolver = () => Promise.reject(new Error("ENOTFOUND"));
+    const failing: AddressResolver = () => Promise.reject(new Error("ENOTFOUND"));
     expect(await assertPublicEndpoint(new URL("https://nope.example.com/v1"), { allowPrivate: false, resolve: failing })).toMatchObject({
       ok: false,
       error: { code: "unavailable" },
