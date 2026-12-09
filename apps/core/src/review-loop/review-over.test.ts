@@ -10,6 +10,7 @@ import {
   recordPullRequestState,
   sendMemberMessageInTx,
   stopTask,
+  reviewHeadsSchema,
   submitReview,
 } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
@@ -54,6 +55,9 @@ beforeEach(async () => {
   h.jobs.jobs.length = 0;
   h.records.length = 0;
   await h.db.project.update({ where: { id: h.world.projectId }, data: { aiReview: true, defaultReviewProfileId: reviewProfileId } });
+  // The earlier tests' boxes give their runner's slots back, as their runner's stops would.
+  await h.db.lease.updateMany({ where: { state: "active" }, data: { state: "ended", endedAt: new Date(), endReason: "test-reset" } });
+  await h.db.box.updateMany({ where: { state: { in: ["creating", "preparing", "ready", "idle"] } }, data: { state: "released" } });
 });
 
 const firstPr = (task: LoopTask): LoopPr => {
@@ -331,5 +335,66 @@ describe("the review loop's fixes (2026-12-09): a post never brings a void round
     expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await stateOf(h, task.taskId)).toBe("in_review/ci_running");
     expect(recorded(h, "round.start")).toEqual([]);
+  });
+});
+
+describe("the review loop's fixes (2026-12-09): a review is of the PRs' heads as they are", () => {
+  /** A code task whose CI passed, in its AI review, its `review.start` recorded and not yet run. */
+  const ciPassed = async (): Promise<{ readonly task: LoopTask; readonly pr: LoopPr }> => {
+    const task = await seedTaskInCi(h);
+    const pr = firstPr(task);
+    checkRun(h, pr, "test", "success");
+    await h.drain(["ci.evaluate"]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
+    return { task, pr };
+  };
+
+  const headsOfRun = async (codeTaskId: string): Promise<readonly string[]> => {
+    const run = await h.db.reviewRun.findFirstOrThrow({ where: { codeTaskId }, orderBy: { round: "desc" } });
+    return reviewHeadsSchema.parse(run.heads).map((head) => head.headSha);
+  };
+
+  it("F-100/c1: a push while the review reads the PR sends the code task back to CI on the new head, and the review that then runs is of the new head", async () => {
+    const { task, pr } = await ciPassed();
+    h.codeHost.beforeCompare = async () => {
+      h.codeHost.beforeCompare = null;
+      pr.head = newHead(h.codeHost, pr.repo);
+      h.codeHost.pushHead(pr.repo, pr.number, pr.head);
+      await recordTaskPrHead({ db: h.db, jobs: h.jobs, notices: postgresChangeNotices, adapters: { codeHost: h.codeHost, secretStore: h.secretStore } }, { organizationId: h.world.organizationId, taskRepoId: pr.taskRepoId, headSha: pr.head });
+    };
+    await h.drain(["review.start"]);
+    // No review of the old head: CI on the new head is waited for first.
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ci_running");
+    expect(await h.db.reviewRun.count({ where: { codeTaskId: task.taskId } })).toBe(0);
+    checkRun(h, pr, "test", "success");
+    await h.drain(["ci.evaluate"]);
+    await h.drain(["review.start"]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
+    expect(await headsOfRun(task.taskId)).toEqual([pr.head]);
+  });
+
+  it("F-100/c1: a head that changes while the review reads the PR is read again, so the run is of the head the PR has", async () => {
+    const { task, pr } = await ciPassed();
+    h.codeHost.beforeCompare = async () => {
+      h.codeHost.beforeCompare = null;
+      pr.head = newHead(h.codeHost, pr.repo);
+      await h.db.taskRepo.update({ where: { id: pr.taskRepoId }, data: { headSha: pr.head } });
+    };
+    await h.drain(["review.start"]);
+    expect(await headsOfRun(task.taskId)).toEqual([pr.head]);
+  });
+
+  it("F-100/c3: a handed-in review of a head the PR no longer has is void at its post, and its code task goes back to CI on the new head", async () => {
+    const { task, pr, reviewTaskId, review } = await reviewing();
+    expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
+    await turnEnds(review, 1);
+    pr.head = newHead(h.codeHost, pr.repo);
+    await h.db.taskRepo.update({ where: { id: pr.taskRepoId }, data: { headSha: pr.head } });
+    await h.drain(["review.post"]);
+    expect(h.codeHost.ci.reviews(pr.repo, pr.number)).toHaveLength(0);
+    expect(await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId } })).toMatchObject({ state: "failed", endReason: "head_moved" });
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ci_running");
+    expect(recorded(h, "ci.evaluate")).toContainEqual(expect.objectContaining({ taskRepoId: pr.taskRepoId, headSha: pr.head }));
   });
 });

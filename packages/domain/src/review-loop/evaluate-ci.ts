@@ -320,6 +320,11 @@ export const recordTaskPrHeadInTx = async (
   }
   const verdict = await tx.ciRun.findUnique({ where: { taskRepoId_headSha: { taskRepoId: row.id, headSha: head.data } }, select: { state: true } });
   if (verdict !== null && verdict.state !== "pending") {
+    // The head's CI is in already (read while the AI review ran): the code task, back in "CI
+    // running", follows it now, as no evaluation is coming (the review loop's 2026-12-09 bug 3).
+    if (moved) {
+      await followCiInTx(deps, tx, input.organizationId, taskId);
+    }
     return { moved, enqueued: false };
   }
   const enqueued = await enqueueCiEvaluationInTx(deps.jobs, tx, { organizationId: input.organizationId, taskRepoId: row.id, headSha: head.data, connectionId: row.repo.connectionId });

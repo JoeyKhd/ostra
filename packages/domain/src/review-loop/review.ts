@@ -35,9 +35,9 @@ import { appendServerEvent } from "../use-cases/server-events.ts";
 import { closeItemsOfEndedTaskInTx } from "../use-cases/needs-you-items.ts";
 import { endSessionTimersInTx } from "../use-cases/sessions-m2.ts";
 import type { SessionTimers } from "../use-cases/sessions-m2.ts";
-import { openTaskPrsInTx, reviewRoundsInTx } from "./loop.ts";
+import { enterReviewLoopInTx, openTaskPrsInTx, reviewRoundsInTx } from "./loop.ts";
 import { placeFindings, REVIEW_FINDINGS_MAX, reviewBody } from "./place-findings.ts";
-import { releaseRestedReviewInTx, stopReviewSessionsInTx } from "./review-over.ts";
+import { releaseRestedReviewInTx, restReviewTaskInTx, stopReviewSessionsInTx } from "./review-over.ts";
 import { acceptedCriteriaOfTicketInTx } from "./review-settings.ts";
 import { countReviewRerun, DEFAULT_ROUND_LIMITS, reviewRerunAllowed } from "./rounds.ts";
 import type { RoundLimits } from "./rounds.ts";
@@ -85,7 +85,7 @@ const isRerunOf = (previous: { readonly state: DbEnum.ReviewRunState; readonly e
 
 export type StartReviewResult = UseCaseResult<
   { readonly reviewRunId: ReviewRunId; readonly reviewTaskId: TaskId; readonly created: boolean; readonly held: boolean },
-  "not-found" | "ai-review-off" | "already-started" | "not-in-review" | "round-cap"
+  "not-found" | "ai-review-off" | "already-started" | "not-in-review" | "round-cap" | "head-moved"
 >;
 
 /** The profile a review runs on: the project's default for reviews, the built-in Review profile, else the code task's. */
@@ -122,13 +122,31 @@ export const startReview = async (deps: ReviewDeps, input: { readonly organizati
   if (code?.kind !== "code") {
     return { ok: false, error: "not-found", message: "no such code task" };
   }
-  // Each open PR at its head, with the base it's compared to.
+  // The review loop's 2026-12-09 bug 3: the PRs are read outside the transaction, so a head that
+  // moved meanwhile is read again rather than reviewed stale.
+  for (let attempt = 1; attempt <= HEAD_READS; attempt += 1) {
+    const { heads, pullRequests } = await readReviewHeads(deps, input.organizationId, code.id);
+    const started = await db.$transaction((tx) => startReviewInTx(deps, tx, input, heads, pullRequests), { timeout: 20_000 });
+    if (started.ok || started.error !== "head-moved") {
+      return started;
+    }
+    deps.logger?.info("review.start-head-moved", { codeTaskId: code.id, round: input.round, attempt });
+  }
+  throw new Error("review.start: the PRs' heads kept moving while the review read them");
+};
+
+/** How many times `review.start` reads PRs whose heads move under it before the queue retries it. */
+const HEAD_READS = 3;
+
+/** Each open PR of the code task at its head, with the base it's compared to, read on the code host. */
+const readReviewHeads = async (deps: ReviewDeps, organizationId: OrganizationId, codeTaskId: string): Promise<{ readonly heads: readonly ReviewHead[]; readonly pullRequests: readonly PullRequestForReview[] }> => {
+  const { db } = deps;
   const heads: ReviewHead[] = [];
   const pullRequests: PullRequestForReview[] = [];
-  for (const pr of await openTaskPrsInTx(db, code.id)) {
+  for (const pr of await openTaskPrsInTx(db, codeTaskId)) {
     const repoId = repoIdSchema.parse(pr.repoId);
     const taskRepo = await db.taskRepo.findUniqueOrThrow({ where: { id: pr.taskRepoId }, select: { branchName: true, baseBranch: true, prUrl: true, repo: { select: { fullName: true } } } });
-    const access = await repoAccessFor(db, deps.adapters.secretStore, input.organizationId, repoId);
+    const access = await repoAccessFor(db, deps.adapters.secretStore, organizationId, repoId);
     if (!access.ok) {
       throw new Error(`review.start: ${access.reason}`);
     }
@@ -155,8 +173,12 @@ export const startReview = async (deps: ReviewDeps, input: { readonly organizati
       deletions: files.reduce((sum, file) => sum + file.deletions, 0),
     });
   }
-  return db.$transaction((tx) => startReviewInTx(deps, tx, input, heads, pullRequests), { timeout: 20_000 });
+  return { heads, pullRequests };
 };
+
+/** Whether the heads read are the code task's open PRs at their heads now. */
+const sameHeads = (read: readonly ReviewHead[], now: readonly { readonly repoId: string; readonly prNumber: number; readonly headSha: string }[]): boolean =>
+  read.length === now.length && now.every((pr) => read.some((head) => head.repoId === pr.repoId && head.prNumber === pr.prNumber && head.headSha === pr.headSha));
 
 const startReviewInTx = async (
   deps: ReviewDeps,
@@ -181,6 +203,9 @@ const startReviewInTx = async (
   }
   if ((await tx.reviewRun.findUnique({ where: { codeTaskId_round: { codeTaskId: code.id, round: input.round } }, select: { id: true } })) !== null) {
     return { ok: false, error: "already-started", message: "this review round was started already" };
+  }
+  if (!sameHeads(heads, await openTaskPrsInTx(tx, code.id))) {
+    return { ok: false, error: "head-moved", message: "a PR's head moved while the review read it" };
   }
   if (heads.length === 0) {
     return { ok: false, error: "not-in-review", message: "the code task has no open PR" };
@@ -508,7 +533,9 @@ export const postReview = async (deps: ReviewDeps, input: { readonly organizatio
     return { ok: false, error: "already-posted", message: "this PR's review was posted" };
   }
   if (taskRepo.headSha !== head.headSha) {
-    // A person pushed while the review read the old head: the run is void (`failReviewOnHeadMoveInTx`).
+    // A person pushed while the review read the old head: the run is void, as
+    // `failReviewOnHeadMoveInTx` leaves it, and its code task follows the new head's CI (bug 3).
+    await db.$transaction((tx) => voidRunOnHeadMoveInTx(deps, tx, run.id));
     return { ok: false, error: "head-moved", message: "the PR's head moved since the review" };
   }
   const access = await repoAccessFor(db, deps.adapters.secretStore, input.organizationId, input.repoId);
@@ -639,9 +666,36 @@ const finishRunIfPostedInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: stri
 // ---------- a head that moves during the review ----------
 
 /**
+ * A submitted run whose PR's head moved under it without voiding it (its review read the PR while
+ * a head was recorded): void now, in the code task's lock. A code task still in its AI review goes
+ * back to "CI running" on the new heads and evaluates their CI again; out of it, the review task
+ * waiting for this post rests.
+ */
+const voidRunOnHeadMoveInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: string): Promise<void> => {
+  const run = await tx.reviewRun.findUniqueOrThrow({ where: { id: reviewRunId }, select: { codeTaskId: true, reviewTaskId: true, organizationId: true } });
+  await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${run.codeTaskId} FOR UPDATE`;
+  const voided = await tx.reviewRun.updateMany({ where: { id: reviewRunId, state: "submitted" }, data: { state: "failed", endReason: "head_moved" } });
+  if (voided.count === 0) {
+    return;
+  }
+  const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: run.codeTaskId } }));
+  const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, outbox: deps.outbox, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
+  if (code.kind === "code" && code.state === "in_review" && code.subState === "ai_review") {
+    const rounds = await reviewRoundsInTx(tx, code.projectId, deps.adapters.codeHost.capabilities);
+    await moveTaskInTx(moveDeps, code, { type: "head_moved", rounds });
+    await enterReviewLoopInTx(deps, tx, organizationIdSchema.parse(run.organizationId), code.id);
+  } else if (run.reviewTaskId !== null) {
+    await restReviewTaskInTx(moveDeps, run.reviewTaskId, deps.clock.now());
+  }
+  deps.logger?.info("review.head-moved", { taskId: code.id, reviewRunId, at: "post" });
+};
+
+/**
  * A PR's head moved (a person pushed) while the code task's AI review read the old one: the
  * running or submitted run is void (`failed`), and the code task goes back to "CI running" on the
- * new head, whose `ci.evaluate` the caller sends. In the task's lock, in the caller's transaction.
+ * new head, whose `ci.evaluate` the caller sends. With no run yet (`review.start` still reading the
+ * PR), the review about to start is of the old head: the code task goes back all the same, so CI
+ * on the new head is waited for (bug 3). In the task's lock, in the caller's transaction.
  */
 export const failReviewOnHeadMoveInTx = async (
   deps: Pick<ReviewDeps, "jobs" | "notices" | "adapters" | "logger">,
@@ -654,10 +708,11 @@ export const failReviewOnHeadMoveInTx = async (
     return false;
   }
   const runs = await tx.reviewRun.findMany({ where: { codeTaskId: code.id, state: { in: ["running", "submitted"] } }, select: { id: true, heads: true } });
-  const moved = runs.filter((run) => (reviewHeadsSchema.safeParse(run.heads).data ?? []).some((head) => head.repoId === input.repoId && head.headSha !== input.headSha));
-  if (moved.length === 0) {
+  const atNewHead = runs.some((run) => (reviewHeadsSchema.safeParse(run.heads).data ?? []).some((head) => head.repoId === input.repoId && head.headSha === input.headSha));
+  if (atNewHead) {
     return false;
   }
+  const moved = runs.filter((run) => (reviewHeadsSchema.safeParse(run.heads).data ?? []).some((head) => head.repoId === input.repoId && head.headSha !== input.headSha));
   await tx.reviewRun.updateMany({ where: { id: { in: moved.map((run) => run.id) } }, data: { state: "failed", endReason: "head_moved" } });
   const rounds = await reviewRoundsInTx(tx, code.projectId, deps.adapters.codeHost.capabilities);
   await moveTaskInTx({ tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) }, code, { type: "head_moved", rounds });
