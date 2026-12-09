@@ -38,7 +38,7 @@ Read from the code on `main` on 2026-11-19, and from milestones 2 to 6's specs f
 **Not in** (and when it comes):
 - Claude Code on keys: F-018, after v1 (moved out of this milestone on 2026-11-19). Its adapter, installing agents on runners and building agent images, its profiles, its subagents on the task page, reopening a task on another agent, and its proof jobs are this spec's `wontfix` tickets (section 8), kept for then
 - Codex on keys: F-038, right after v1. Copilot CLI, Cursor CLI and the rest: F-022, later
-- a Claude subscription login, anywhere: never (Q45, Q47)
+- a Claude subscription login, anywhere: never (Q45, Q47). *Changed 2026-12-09: Claude Code comes back in milestone 12, before this milestone's gate, and a member's own Claude subscription may pay for it (ADR 0062)*
 - providers that sign each request (Bedrock, Vertex): F-130, after v1
 - other languages than English: v1 ships the message files and the pseudo-locale that proves a new file is enough (F-083)
 - signed runner binaries: F-085, after v1

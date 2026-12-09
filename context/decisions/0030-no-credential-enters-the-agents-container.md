@@ -39,7 +39,7 @@ No model key and no GitHub token is ever in the agent's container. They live in 
 - **`host` in a pool:** there's no box. The runner process does the sidecar's work, and the agent runs as a separate OS user from it.
 - **A personal runner:** one user. The key proxy still keeps the key out of the agent's environment and files, but the member controls the machine and can read the key.
 
-**Keys everywhere** (Q47). Every runner, a member's own laptop included, runs on model provider keys through the key proxy. No subscription login is used, stored or passed on anywhere. An organization's provider is usable on personal runners only when an admin switches that on for the provider. It's off by default.
+**Keys everywhere** (Q47). Every runner, a member's own laptop included, runs on model provider keys through the key proxy. No subscription login is used, stored or passed on anywhere. An organization's provider is usable on personal runners only when an admin switches that on for the provider. It's off by default. *Changed 2026-12-09 (ADR 0062, on the maintainer's word): for Claude Code, a member's own Claude subscription may pay instead of a key. Core keeps its token like a model key and gives it only to the key proxy of the runner that runs that member's task, never to the box, so the rule of this ADR holds.*
 
 **Accepted limits.**
 - The agent can use its fake key while the task runs, but only through the proxy, only for model calls, and only until it's revoked. That allows spend, not theft, and the spend cap per task limits it.

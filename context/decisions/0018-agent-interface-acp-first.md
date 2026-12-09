@@ -11,7 +11,7 @@
 
 ## v1: OpenCode through ACP
 
-v1 ships OpenCode, the default and the only agent from milestone 1 (Q45, F-019). It goes through the ACP driver, which runs in the box's sidecar and speaks ACP to `opencode acp`. OpenCode takes any model through a base URL, a key and a model ID, which is how ostra treats every model provider (ADR 0033).
+v1 ships OpenCode, the default and the only agent from milestone 1 (Q45, F-019). *Changed 2026-12-09: Claude Code joins it before launch, as milestone 12, through the same driver (ADR 0062).* It goes through the ACP driver, which runs in the box's sidecar and speaks ACP to `opencode acp`. OpenCode takes any model through a base URL, a key and a model ID, which is how ostra treats every model provider (ADR 0033).
 
 - The base image pins OpenCode's version and verifies its checksum.
 - OpenCode 2.3.2 steers mid-turn over ACP, through the `_session/steering` extension that `initialize` advertises as `_meta.steering.supported`. The adapter declares `steerMidTurn` only when that flag is true, and the contract suite runs a steer probe on every OpenCode bump, because the extension is undocumented (spike 1, ADR 0032). OpenCode's own HTTP API can steer too, and stays the fallback.
