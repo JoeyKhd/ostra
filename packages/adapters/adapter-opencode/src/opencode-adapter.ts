@@ -1,13 +1,15 @@
 import path from "node:path";
 
-import { adapterError, AgentAdapter, createAcpDriver, describeStandardPermission, ok } from "@ostra/adapter-sdk";
+import { adapterError, AgentAdapter, createAcpDriver, describeStandardPermission, noAgentOptions, ok } from "@ostra/adapter-sdk";
 import type {
   AcpUpdate,
   AdapterContext,
   AdapterResult,
   AgentCapabilities,
   AgentCommand,
+  AgentInstall,
   AgentLaunch,
+  AgentRequirements,
   AgentSession,
   DriverPort,
   EffortModel,
@@ -140,7 +142,18 @@ export class OpenCodeAdapter extends AgentAdapter {
     // free-text case, on the pinned binary). The panel reads the same declaration
     // (`@ostra/adapter-opencode/question-free-text`).
     questionFreeText: OPENCODE_QUESTION_FREE_TEXT,
+    // Milestone 12 (F-018, ADR 0062): a provider's key pays OpenCode's model calls, never a
+    // member's own subscription.
+    memberSubscription: false,
   };
+
+  /**
+   * Milestone 12 (F-018, ADR 0062): OpenCode comes with the runner and the base image (ADR 0046),
+   * speaks either API format, and takes no options of a profile's.
+   */
+  override readonly install: AgentInstall = { kind: "bundled" };
+  override readonly requires: AgentRequirements = { apiFormats: ["openai-compatible", "anthropic-messages"] };
+  override readonly optionsSchema = noAgentOptions;
 
   /** The repo files OpenCode reads its project config from, hidden without `projectConfigOverride` (Q171). */
   override readonly repoConfigPaths: readonly string[] = ["opencode.json", "opencode.jsonc", ".opencode"];

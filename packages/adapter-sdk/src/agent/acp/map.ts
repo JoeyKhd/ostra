@@ -4,7 +4,8 @@ import { runnerLimits, segmentIdSchema, subagentIdSchema, toolCallIdSchema } fro
 import type { ApprovalOption, ContentBlock, PlanEntry, SegmentId, TaskEvent, ToolCallId, ToolKind } from "@ostra/protocol";
 import { z } from "zod";
 
-import type { AcpUpdate, MapContext, PermissionRequest, SubagentNotice } from "../base.ts";
+import { inlineSubagentId } from "../base.ts";
+import type { AcpUpdate, MapContext, PermissionRequest, SubagentNotice, SubagentRef } from "../base.ts";
 
 // The ACP-to-ostra event mapping every agent shares (ADR 0018, ADR 0036, Q124), by the table in
 // `research/agent-ui-stream.md`. Ported from spikes/live-stream-and-task-view/src/producer/
@@ -28,6 +29,12 @@ import type { AcpUpdate, MapContext, PermissionRequest, SubagentNotice } from ".
 //   8   tool_call_update completed     `tool.completed`
 //   9   tool_call_update failed        `tool.failed`
 //   14  plan                           `plan.updated`
+//   -   plan_update, plan_removed      milestone 12 (F-018): ACP's plan operations, per `planId`. An
+//                                      `items` plan is `plan.updated`: the session's own (`plan`) the
+//                                      task's, a subagent's (`plan:<call>`) that subagent's, or nothing
+//                                      when no subagent is named for it; removed, an empty one. A
+//                                      `markdown` plan (Claude Code's `plan-mode`) is an `agent.message`
+//                                      of its own, which F-063's plan card reads
 //   15  available_commands_update      ignored (task state, not a message)
 //   16  current_mode_update,           `session.config_changed`
 //       config_option_update
@@ -46,6 +53,12 @@ import type { AcpUpdate, MapContext, PermissionRequest, SubagentNotice } from ".
 // session's and are left out. A call whose input names a subagent (OpenCode's `subagent` tool:
 // `agent`, `description`, `prompt`) and whose output names the session it started
 // (`rawOutput.metadata.sessionID`) is followed by `subagent.started`.
+//
+// Inline subagents (milestone 12, F-018, `MapContext.inlineSubagents`). A subagent runs inside the
+// call that started it (Claude Code's Task tool: `subagent_type`, `description`, `prompt`), its
+// updates stamped with that call, which the adapter reads into `MapContext.subagent`. Once the call
+// carries the subagent's prompt it's followed by `subagent.started`, named `inlineSubagentId` of the
+// call; its completion or failure by `subagent.status`; and a turn that ends first, by `interrupted`.
 
 // ---------- the ACP shapes ostra reads ----------
 
@@ -73,15 +86,26 @@ type ToolCallFields = z.infer<typeof toolCallFields>;
 
 const chunkFields = z.looseObject({ content: z.looseObject({ type: z.string() }), messageId: z.string().nullish() });
 
-const planFields = z.looseObject({
-  entries: z.array(
-    z.looseObject({
-      content: z.string(),
-      priority: z.enum(["high", "medium", "low"]).catch("medium"),
-      status: z.enum(["pending", "in_progress", "completed"]).catch("pending"),
-    }),
-  ),
+const planEntries = z.array(
+  z.looseObject({
+    content: z.string(),
+    priority: z.enum(["high", "medium", "low"]).catch("medium"),
+    status: z.enum(["pending", "in_progress", "completed"]).catch("pending"),
+  }),
+);
+const planFields = z.looseObject({ entries: planEntries });
+
+/** Milestone 12 (F-018): ACP's plan operations, which an agent sends a client that advertises `plan`. */
+const planUpdateFields = z.looseObject({
+  plan: z.union([
+    z.looseObject({ type: z.literal("items"), planId: z.string().min(1), entries: planEntries }),
+    z.looseObject({ type: z.literal("markdown"), planId: z.string().min(1), content: z.string() }),
+  ]),
 });
+const planRemovedFields = z.looseObject({ planId: z.string().min(1) });
+
+/** A subagent's plan ID: `plan:<the call that started it>`. The session's own is `plan`. */
+const SUBAGENT_PLAN_PREFIX = "plan:";
 
 const modeFields = z.looseObject({ currentModeId: z.string().min(1) });
 
@@ -111,6 +135,16 @@ const resourceLinkContent = z.looseObject({
 const subagentInput = z.looseObject({ agent: z.string().min(1), description: z.string().nullish(), prompt: z.string() });
 /** Its output, once it ended: the session it started. */
 const startedOutput = z.looseObject({ metadata: z.looseObject({ sessionID: z.string().min(1) }) });
+
+/** Milestone 12 (F-018): a call that starts an inline subagent, by its input (Claude Code's Task tool). */
+const inlineSubagentInput = z
+  .looseObject({
+    subagent_type: z.string().min(1).optional().catch(undefined),
+    agent: z.string().min(1).optional().catch(undefined),
+    description: z.string().nullish().catch(null),
+    prompt: z.string(),
+  })
+  .refine((input) => input.subagent_type !== undefined || input.agent !== undefined);
 
 /** What an update the table doesn't place carries away, capped (the event schema allows 4000). */
 const RAW_MAX_CHARS = 4000;
@@ -318,6 +352,13 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
   const held = new Map<string, { readonly context: MapContext; readonly fields: ToolCallFields }>();
   /** F-138: the calls that start a subagent, with what they asked, until their output names it. */
   const subagentCalls = new Map<string, z.infer<typeof subagentInput>>();
+  /** F-018: an inline agent's calls this turn, their input as it came so far, and the subagent that made each. */
+  const inlineCalls = new Map<string, { readonly input: Record<string, unknown>; readonly caller: SubagentRef | undefined }>();
+  /** F-018: the inline subagents started, and those still running. */
+  const inlineStarted = new Set<string>();
+  const inlineOpen = new Set<string>();
+  /** F-018: the plan IDs the agent wrote a markdown plan under: their removal takes nothing back. */
+  const markdownPlans = new Set<string>();
 
   const calledEvent = (context: MapContext, toolCallId: z.infer<typeof toolCallIdSchema>, fields: ToolCallFields): TaskEvent => {
     const toolKind = kindsById.get(toolCallId) ?? toToolKind(fields.kind);
@@ -332,8 +373,21 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
     };
   };
 
+  /** F-018: an inline agent's call, its input merged as it streams in, and the subagent that made it. */
+  const noteInlineCall = (context: MapContext, fields: ToolCallFields): void => {
+    const known = inlineCalls.get(fields.toolCallId);
+    inlineCalls.set(fields.toolCallId, {
+      input: { ...(known?.input ?? {}), ...recordOf(fields.rawInput) },
+      caller: known === undefined ? context.subagent : known.caller,
+    });
+  };
+
   /** F-138: remembers a call that starts a subagent, by its input. */
   const noteSubagentCall = (context: MapContext, fields: ToolCallFields): void => {
+    if (context.inlineSubagents === true) {
+      noteInlineCall(context, fields);
+      return;
+    }
     if (context.reportsSubagents !== true) {
       return;
     }
@@ -373,6 +427,7 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
       const toolCallId = toolCallIdSchema.safeParse(id);
       if (toolCallId.success) {
         out.push(calledEvent(call.context, toolCallId.data, call.fields));
+        inlineStart(toolCallId.data, out);
       }
     }
   };
@@ -403,6 +458,61 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
   /** Closes the open segment of the update's speaker: the main agent's, or the subagent's the context names. */
   const flush = (context: MapContext, out: TaskEvent[]): void => {
     flushSpeaker(speakerOf(context), context.turnId, out);
+  };
+
+  /**
+   * F-018: an inline agent's call that carries a subagent's prompt starts the subagent, once, after
+   * its `tool.called`. `named`: the subagent's own update came first, so it starts with what its
+   * call asked so far.
+   */
+  const inlineStart = (toolCallId: ToolCallId, out: TaskEvent[], named = false): void => {
+    const subagentId = inlineSubagentId(toolCallId);
+    const call = inlineCalls.get(toolCallId);
+    if (subagentId === null || call === undefined || inlineStarted.has(subagentId)) {
+      return;
+    }
+    const input = inlineSubagentInput.safeParse(call.input);
+    if (!input.success && !named) {
+      return;
+    }
+    const raw = recordOf(call.input);
+    inlineStarted.add(subagentId);
+    inlineOpen.add(subagentId);
+    const parent = call.caller;
+    out.push({
+      kind: "subagent.started",
+      toolCallId,
+      subagentId,
+      ...(parent === undefined ? {} : { parentSubagentId: parent.id }),
+      depth: Math.min(64, (parent?.depth ?? 0) + 1),
+      type: (input.success ? (input.data.subagent_type ?? input.data.agent ?? "subagent") : (firstString(raw["subagent_type"], raw["agent"]) ?? "subagent")).slice(0, 200),
+      description: (input.success ? (input.data.description ?? "") : (firstString(raw["description"]) ?? "")).slice(0, runnerLimits.subagentDescriptionMaxChars),
+      prompt: (input.success ? input.data.prompt : (firstString(raw["prompt"]) ?? "")).slice(0, runnerLimits.subagentPromptMaxChars),
+    });
+  };
+
+  /** F-018: an inline subagent's call ended: its last words, then its state. */
+  const inlineEnd = (context: MapContext, toolCallId: ToolCallId, status: "completed" | "failed", error: string | undefined, out: TaskEvent[]): void => {
+    const subagentId = inlineSubagentId(toolCallId);
+    if (subagentId === null || !inlineOpen.has(subagentId)) {
+      return;
+    }
+    inlineOpen.delete(subagentId);
+    flushSpeaker(subagentId, context.turnId, out);
+    out.push({ kind: "subagent.status", subagentId, status, ...(error === undefined ? {} : { error: error.slice(0, 4000) }) });
+  };
+
+  /** F-018: whether a plan operation is the one the context names: the task's own, or the subagent's it's stamped with. */
+  const plansFor = (context: MapContext, planId: string): boolean => context.subagent !== undefined || !planId.startsWith(SUBAGENT_PLAN_PREFIX);
+
+  /** F-018: a plan the agent wrote out, said whole as a message of its own: F-063's plan card reads the turn's last one. */
+  const planMessage = (context: MapContext, text: string, out: TaskEvent[]): void => {
+    if (text.trim() === "") {
+      return;
+    }
+    startTurnIfNew(context);
+    segments += 1;
+    out.push({ kind: "agent.message", turnId: context.turnId, segmentId: segmentIdSchema.parse(`${context.turnId}-s${String(segments)}`), text, ...subagentOf(context) });
   };
 
   /** The one way an update the table has no row for leaves: visible, never dropped (ADR 0018). */
@@ -481,6 +591,13 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
     if (kind !== "tool_call" && kind !== "tool_call_update") {
       releaseHeld(out);
     }
+    // F-018: an inline subagent whose own update comes before its call carried its prompt starts now.
+    if (context.inlineSubagents === true && context.subagent !== undefined) {
+      const startedBy = toolCallIdSchema.safeParse(context.subagent.id);
+      if (startedBy.success) {
+        inlineStart(startedBy.data, out, true);
+      }
+    }
     switch (kind) {
       case "agent_message_chunk":
         text("message", update, context, out);
@@ -504,6 +621,7 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
           return out;
         }
         out.push(calledEvent(context, toolCallId.data, call.data));
+        inlineStart(toolCallId.data, out);
         return out;
       }
       case "tool_call_update": {
@@ -524,6 +642,7 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
           }
           out.push(calledEvent(waiting.context, toolCallId.data, merged));
         }
+        inlineStart(toolCallId.data, out);
         const toolKind = kindsById.get(toolCallId.data) ?? toToolKind(call.data.kind);
         if (call.data.status === "completed") {
           out.push({ kind: "tool.completed", toolCallId: toolCallId.data, output: normalizeOutput(toolKind, call.data, 0, context.cwd) });
@@ -531,8 +650,11 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
           if (started !== undefined) {
             out.push(started);
           }
+          inlineEnd(context, toolCallId.data, "completed", undefined, out);
         } else if (call.data.status === "failed") {
-          out.push({ kind: "tool.failed", toolCallId: toolCallId.data, error: (textOf(call.data) || "tool failed").slice(0, 4000) });
+          const error = (textOf(call.data) || "tool failed").slice(0, 4000);
+          out.push({ kind: "tool.failed", toolCallId: toolCallId.data, error });
+          inlineEnd(context, toolCallId.data, "failed", error, out);
         } else if (call.data.status === "in_progress" && (call.data.content?.length ?? 0) > 0) {
           out.push({ kind: "tool.progress", toolCallId: toolCallId.data, output: normalizeOutput(toolKind, call.data, null, context.cwd) });
         }
@@ -552,6 +674,38 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
           status: entry.status,
         }));
         out.push({ kind: "plan.updated", turnId: context.turnId, entries, ...subagentOf(context) });
+        return out;
+      }
+      case "plan_update": {
+        const parsed = planUpdateFields.safeParse(update);
+        if (!parsed.success) {
+          unknown(context, out, kind, update);
+          return out;
+        }
+        flush(context, out);
+        const plan = parsed.data.plan;
+        if (plan.type === "markdown") {
+          markdownPlans.add(plan.planId);
+          planMessage(context, plan.content, out);
+          return out;
+        }
+        if (plansFor(context, plan.planId)) {
+          const entries: PlanEntry[] = plan.entries.map((entry) => ({ content: entry.content, priority: entry.priority, status: entry.status }));
+          out.push({ kind: "plan.updated", turnId: context.turnId, entries, ...subagentOf(context) });
+        }
+        return out;
+      }
+      case "plan_removed": {
+        const parsed = planRemovedFields.safeParse(update);
+        if (!parsed.success) {
+          unknown(context, out, kind, update);
+          return out;
+        }
+        flush(context, out);
+        // A markdown plan was said as a message, which stays said.
+        if (!markdownPlans.delete(parsed.data.planId) && plansFor(context, parsed.data.planId)) {
+          out.push({ kind: "plan.updated", turnId: context.turnId, entries: [], ...subagentOf(context) });
+        }
         return out;
       }
       case "current_mode_update":
@@ -652,6 +806,16 @@ export const createAcpMapper = (options: { readonly onLiveText?: (delta: LiveTex
   const finishTurn = (context: MapContext): readonly TaskEvent[] => {
     const out: TaskEvent[] = [];
     releaseHeld(out);
+    // F-018: an inline subagent still running when its turn ended was cut short with it.
+    for (const subagentId of [...inlineOpen]) {
+      inlineOpen.delete(subagentId);
+      flushSpeaker(subagentId, context.turnId, out);
+      const id = subagentIdSchema.safeParse(subagentId);
+      if (id.success) {
+        out.push({ kind: "subagent.status", subagentId: id.data, status: "interrupted" });
+      }
+    }
+    inlineCalls.clear();
     // Each subagent's open words first, as their own, then the main agent's.
     for (const speaker of [...opens.keys()]) {
       if (speaker !== "") {

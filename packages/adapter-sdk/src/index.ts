@@ -23,6 +23,7 @@ export * from "./code-host/tree.ts";
 export * from "./code-host/tar.ts";
 export * from "./agent/capabilities.ts";
 export * from "./agent/base.ts";
+export * from "./agent/install.ts";
 export * from "./agent/permission-subject.ts";
 export * from "./agent/plan-mode.ts";
 export * from "./agent/repo-config.ts";

@@ -49,6 +49,8 @@ export * from "./tracker-parity.ts";
 export * from "./agent-files-cases.ts";
 // Milestone 10 (ticket 07, F-151): an enum question answered in a member's own words.
 export * from "./agent-question-cases.ts";
+// Milestone 12 (F-018): a member's subscription, inline subagents, plan operations, the limit, another agent.
+export * from "./agent-subscription-cases.ts";
 // Changing a signed token so it's always a real change, and its lenient decoder's twins.
 export * from "./tamper-token.ts";
 // Milestone 9 (ticket 12): the tiny tracker, whose `ticketFiles` is `none`, for core's start from a ticket's text.

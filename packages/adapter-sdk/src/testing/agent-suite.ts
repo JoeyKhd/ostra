@@ -28,6 +28,8 @@ import type { AgentTeamProbes } from "./agent-team-cases.ts";
 import type { AgentParityProbes } from "./agent-parity-cases.ts";
 import type { AgentCanaryProbe, AgentMemoryProbes } from "./agent-memory-cases.ts";
 import { defineAgentProfileCases } from "./agent-profile-cases.ts";
+import { defineAgentSubscriptionCases } from "./agent-subscription-cases.ts";
+import type { AgentSubscriptionProbes } from "./agent-subscription-cases.ts";
 import type { AgentProfileProbes } from "./agent-profile-cases.ts";
 import { defineCommonCases, useSubject } from "./common-cases.ts";
 import type { ContractSuiteOptions } from "./common-cases.ts";
@@ -160,6 +162,12 @@ export type AgentFixture = {
   readonly files?: AgentFilesProbes;
   /** Milestone 10 (F-151): a question's enum field answered in a member's own words. Absent: skipped. */
   readonly questions?: AgentQuestionProbes;
+  /**
+   * Milestone 12 (F-018): a member's subscription, inline subagents, plan operations, the auth
+   * status, the turn at a usage limit and a reopen on another agent. Absent: those cases are skipped,
+   * but the refusal of a subscription's launch on an adapter without `memberSubscription`.
+   */
+  readonly subscription?: AgentSubscriptionProbes;
 };
 
 const turn = (n: number) => turnIdSchema.parse(`contract-turn-${String(n)}`);
@@ -197,12 +205,14 @@ export const defineAgentContractSuite = (options: ContractSuiteOptions<AgentAdap
       subagents: "string",
       promptImages: "boolean",
       questionFreeText: "boolean",
+      memberSubscription: "boolean",
     });
 
     const launch = async (): Promise<AgentLaunch> => {
-      const prepared = await subject().adapter.prepareLaunch(subject().fixture.launchInput);
+      // Milestone 12 (F-018): through `launch`, as the runner launches an agent.
+      const prepared = await subject().adapter.launch(subject().fixture.launchInput);
       if (!prepared.ok) {
-        throw new Error(`prepareLaunch failed: ${prepared.error.message}`);
+        throw new Error(`launch failed: ${prepared.error.message}`);
       }
       return prepared.value;
     };
@@ -741,6 +751,8 @@ export const defineAgentContractSuite = (options: ContractSuiteOptions<AgentAdap
     defineAgentFilesCases(subject);
     // Milestone 10 (F-151): an enum question answered in a member's own words, where the agent takes them.
     defineAgentQuestionCases(subject);
+    // Milestone 12 (F-018): a member's subscription, inline subagents, plan operations, the limit, another agent.
+    defineAgentSubscriptionCases(subject);
   });
 };
 

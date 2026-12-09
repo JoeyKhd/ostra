@@ -376,3 +376,94 @@ describe("the ACP mapping of subagents (F-138)", () => {
     expect(events).toEqual([{ kind: "plan.updated", turnId: "turn-1", entries: [{ content: "Look", priority: "high", status: "pending" }], subagentId: "ses_child" }]);
   });
 });
+
+// Milestone 12 (F-018): ACP's plan operations, and a subagent run inline, as Claude Code sends them.
+describe("the ACP mapping of plan operations and inline subagents (F-018)", () => {
+  const CALL = "toolu_task_1";
+  const subagentId = subagentIdSchema.parse(CALL);
+  const inline = (subagent?: string): MapContext => ({
+    ...context(),
+    reportsSubagents: true,
+    inlineSubagents: true,
+    ...(subagent === undefined ? {} : { subagent: { id: subagentIdSchema.parse(subagent), parentId: null, depth: 1 } }),
+  });
+  const items = (planId: string, ...entries: string[]): AcpUpdate => ({
+    sessionUpdate: "plan_update",
+    plan: { type: "items", planId, entries: entries.map((content) => ({ content, priority: "medium", status: "pending" })) },
+  });
+  const entry = (content: string) => ({ content, priority: "medium", status: "pending" });
+
+  it("F-018/c2: plan_update and plan_removed map per planId: the session's own to the task's plan, a subagent's only when it's named, a markdown plan to a message", () => {
+    const mapper = createAcpMapper();
+    const events = [
+      ...mapper.map(items("plan", "Read", "Fix"), context()),
+      // A subagent's plan no subagent is named for never replaces the task's.
+      ...mapper.map(items(`plan:${CALL}`, "Search"), context()),
+      ...mapper.map(items(`plan:${CALL}`, "Search"), inline(CALL)),
+      ...mapper.map({ sessionUpdate: "plan_removed", planId: "plan" }, context()),
+      ...mapper.map({ sessionUpdate: "plan_update", plan: { type: "markdown", planId: "plan-mode", content: "# Plan\n1. Fix" } }, context()),
+      // Removing a markdown plan takes nothing back: it was said.
+      ...mapper.map({ sessionUpdate: "plan_removed", planId: "plan-mode" }, context()),
+      ...mapper.finishTurn(context()),
+    ];
+    expect(events.filter((event) => event.kind === "agent.unknown")).toEqual([]);
+    expect(events).toEqual([
+      { kind: "plan.updated", turnId: "turn-1", entries: [entry("Read"), entry("Fix")] },
+      { kind: "plan.updated", turnId: "turn-1", entries: [entry("Search")], subagentId },
+      { kind: "plan.updated", turnId: "turn-1", entries: [] },
+      { kind: "agent.message", turnId: "turn-1", segmentId: "turn-1-s1", text: "# Plan\n1. Fix" },
+    ]);
+  });
+
+  it("F-018/c2: a plan operation that doesn't parse is visible as agent.unknown, never dropped", () => {
+    const events = run([{ sessionUpdate: "plan_update", plan: { type: "items" } }]);
+    expect(events).toEqual([expect.objectContaining({ kind: "agent.unknown", acpKind: "plan_update" })]);
+  });
+
+  it("F-018/c2: an inline subagent starts once its call carries its prompt; its thought, call, plan and answer carry its subagentId; its call's completion ends it", () => {
+    const mapper = createAcpMapper();
+    const stamp = { _meta: { claudeCode: { parentToolUseId: CALL } } };
+    const events = [
+      ...mapper.map(items("plan", "Find it"), inline()),
+      ...mapper.map({ sessionUpdate: "tool_call", toolCallId: CALL, title: "Task", kind: "think", status: "pending", rawInput: {} }, inline()),
+      ...mapper.map({ sessionUpdate: "tool_call_update", toolCallId: CALL, status: "in_progress", rawInput: { subagent_type: "Explore", description: "Find it", prompt: "Find the version." } }, inline()),
+      ...mapper.map(text("agent_thought_chunk", "Looking.", stamp), inline(CALL)),
+      ...mapper.map({ sessionUpdate: "tool_call", toolCallId: "toolu_read_1", title: "Read", kind: "read", status: "pending", rawInput: { file_path: "package.json" }, ...stamp }, inline(CALL)),
+      ...mapper.map(items(`plan:${CALL}`, "Search"), inline(CALL)),
+      ...mapper.map(text("agent_message_chunk", "In package.json.", stamp), inline(CALL)),
+      ...mapper.map({ sessionUpdate: "tool_call_update", toolCallId: CALL, status: "completed" }, inline()),
+      ...mapper.finishTurn(inline()),
+    ];
+    const kinds = events.map((event) => event.kind);
+    expect(kinds).toEqual(["plan.updated", "tool.called", "subagent.started", "agent.thought", "tool.called", "plan.updated", "tool.completed", "agent.message", "subagent.status"]);
+    expect(events[2]).toEqual({ kind: "subagent.started", toolCallId: CALL, subagentId, depth: 1, type: "Explore", description: "Find it", prompt: "Find the version." });
+    for (const at of [3, 4, 5, 7]) {
+      expect(events[at], kinds[at]).toMatchObject({ subagentId });
+    }
+    // The call that started it is the main agent's, and so is the task's plan.
+    expect(events[0]).not.toHaveProperty("subagentId");
+    expect(events[1]).not.toHaveProperty("subagentId");
+    expect(events[8]).toEqual({ kind: "subagent.status", subagentId, status: "completed" });
+  });
+
+  it("F-018/c2: an inline subagent still running when the turn ends is interrupted; a failed call fails it", () => {
+    const mapper = createAcpMapper();
+    const start = (call: string): AcpUpdate => ({ sessionUpdate: "tool_call", toolCallId: call, title: "Task", kind: "think", status: "pending", rawInput: { subagent_type: "general-purpose", prompt: "Go." } });
+    const events = [
+      ...mapper.map(start("toolu_a"), inline()),
+      ...mapper.map(start("toolu_b"), inline()),
+      ...mapper.map({ sessionUpdate: "tool_call_update", toolCallId: "toolu_b", status: "failed", content: [{ type: "content", content: { type: "text", text: "no luck" } }] }, inline()),
+      ...mapper.finishTurn(inline()),
+    ];
+    const states = events.flatMap((event) => (event.kind === "subagent.status" ? [[event.subagentId, event.status, event.error ?? null]] : []));
+    expect(states).toEqual([
+      ["toolu_b", "failed", "no luck"],
+      ["toolu_a", "interrupted", null],
+    ]);
+  });
+
+  it("F-018/c2: without inline subagents, the same Task call starts nothing", () => {
+    const events = run([{ sessionUpdate: "tool_call", toolCallId: CALL, title: "Task", kind: "think", status: "pending", rawInput: { subagent_type: "Explore", prompt: "Go." } }]);
+    expect(events.map((event) => event.kind)).toEqual(["tool.called"]);
+  });
+});

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { TinyTracker } from "../test-adapters/tiny-adapters.ts";
 import { FakeAgentAdapter } from "./fake-acp-agent/fake-agent-adapter.ts";
 import { createJiraSite, JiraFakeAdapter } from "./jira-fake.ts";
-import { checkParity, parityFeatures, parityTable, pendingParity, suiteCases } from "./parity.ts";
+import { capabilityCases, checkParity, declares, parityFeatures, parityTable, pendingParity, suiteCases } from "./parity.ts";
 import type { ParitySubject } from "./parity.ts";
 import { checkTrackerParity, trackerParityRows, trackerParityTable } from "./tracker-parity.ts";
 
@@ -18,6 +18,7 @@ const fakes: readonly ParitySubject[] = [
   new FakeAgentAdapter("plain", undefined, undefined, "index-only", "none", { unknownNotification: true }),
   new FakeAgentAdapter("rich", undefined, undefined, "mcp", "session-option"),
   new FakeAgentAdapter("plain", undefined, undefined, "index-only", "none", { noMcp: true }),
+  new FakeAgentAdapter("rich", undefined, undefined, "mcp", "none", { subscription: true }),
 ];
 
 describe("adapter parity, the scripted fakes", () => {
@@ -28,6 +29,7 @@ describe("adapter parity, the scripted fakes", () => {
       "fake-acp-agent-plain-index-only-unknown-notification",
       "fake-acp-agent-rich-effort",
       "fake-acp-agent-plain-index-only-no-mcp",
+      "fake-acp-agent-rich-subscription",
     ]);
     expect(await checkParity(fakes)).toEqual([]);
     // What still waits is milestone 6's rows alone, each naming its ticket.
@@ -82,7 +84,7 @@ describe("adapter parity, the scripted fakes", () => {
         expect(proof, fake.name).toEqual({ kind: "fallback", capability: "promptImages", cases: [suiteCases.imagesAsFiles, suiteCases.filesOnDisk] });
       }
     }
-    expect(fakes.filter((fake) => fake.capabilities.promptImages).map((fake) => fake.name)).toEqual(["fake-acp-agent-rich", "fake-acp-agent-rich-effort"]);
+    expect(fakes.filter((fake) => fake.capabilities.promptImages).map((fake) => fake.name)).toEqual(["fake-acp-agent-rich", "fake-acp-agent-rich-effort", "fake-acp-agent-rich-subscription"]);
     // A fake that takes images but names only the fallback is refused.
     const [rich] = fakes;
     if (rich === undefined) throw new Error("the fakes are listed");
@@ -104,7 +106,7 @@ describe("adapter parity, the scripted fakes", () => {
       }
     }
     // The scripted fakes come with it and without it.
-    expect(fakes.filter((fake) => fake.capabilities.questionFreeText).map((fake) => fake.name)).toEqual(["fake-acp-agent-rich", "fake-acp-agent-rich-effort"]);
+    expect(fakes.filter((fake) => fake.capabilities.questionFreeText).map((fake) => fake.name)).toEqual(["fake-acp-agent-rich", "fake-acp-agent-rich-effort", "fake-acp-agent-rich-subscription"]);
     // A fake that takes words but names only milestone 3's form is refused.
     const [rich] = fakes;
     if (rich === undefined) throw new Error("the fakes are listed");
@@ -115,9 +117,47 @@ describe("adapter parity, the scripted fakes", () => {
     ]);
   });
 
+  it("F-018/c2: the table names every capability and feature for each fake, memberSubscription and inline subagents included, and a fake shaped as Claude Code proves them", async () => {
+    expect(parityFeatures).toContain("F-018 A member's subscription");
+    expect(Object.keys(capabilityCases)).toContain("memberSubscription");
+    expect(await checkParity(fakes)).toEqual([]);
+    const row = "F-018 A member's subscription";
+    for (const fake of fakes) {
+      const proof = parityTable[fake.name]?.[row];
+      if (fake.capabilities.memberSubscription) {
+        expect(proof, fake.name).toEqual({ kind: "cases", cases: [suiteCases.subscriptionLaunch, suiteCases.replyReadings, suiteCases.limited] });
+      } else {
+        expect(proof, fake.name).toEqual({ kind: "fallback", capability: "memberSubscription", cases: [suiteCases.subscriptionRefused] });
+      }
+      // Plan operations and a reopen on another agent are proved on every fake.
+      const live = parityTable[fake.name]?.["F-023 Live activity"];
+      expect(live?.kind === "waits" ? [] : live?.cases, fake.name).toContain(suiteCases.planOperations);
+      const reopen = parityTable[fake.name]?.["F-032, F-033, F-096 Reopen anywhere"];
+      expect(reopen?.kind === "waits" ? [] : reopen?.cases, fake.name).toContain(suiteCases.otherAgent);
+    }
+    // The fake shaped as Claude Code runs its subagents inline, which counts as reporting them.
+    const shaped = fakes.filter((fake) => fake.capabilities.memberSubscription);
+    expect(shaped.map((fake) => [fake.name, fake.capabilities.subagents])).toEqual([["fake-acp-agent-rich-subscription", "inline"]]);
+    const [claudeShaped] = shaped;
+    if (claudeShaped === undefined) throw new Error("the fake is listed");
+    expect(declares(claudeShaped.capabilities, "subagents")).toBe(true);
+    // Without its inline case, the shaped fake proves nothing of its subagents; without its
+    // subscription cases, nothing of the capability.
+    const entries = parityTable[claudeShaped.name] ?? {};
+    const withoutInline = { ...entries, "F-023 Live activity": { kind: "cases" as const, cases: [suiteCases.turn, suiteCases.plan, suiteCases.planOperations] } };
+    expect(await checkParity([claudeShaped], { [claudeShaped.name]: withoutInline })).toEqual([
+      `${claudeShaped.name}: declares subagents on, and no case among its entries runs that way`,
+    ]);
+    const refusedOnly = { ...entries, [row]: { kind: "fallback" as const, capability: "memberSubscription" as const, cases: [suiteCases.subscriptionRefused] } };
+    expect(await checkParity([claudeShaped], { [claudeShaped.name]: refusedOnly })).toEqual([
+      `${claudeShaped.name}: ${row} names a fallback for memberSubscription, which it declares: it must prove the capability itself`,
+      `${claudeShaped.name}: declares memberSubscription on, and no case among its entries runs that way`,
+    ]);
+  });
+
   it("lists every row of spec section 6 once", () => {
     expect(new Set(parityFeatures).size).toBe(parityFeatures.length);
-    expect(parityFeatures).toHaveLength(33);
+    expect(parityFeatures).toHaveLength(34);
   });
 });
 
