@@ -155,7 +155,14 @@ export type TaskInput =
    * message after it was answered. It rests as done (the stuck review and the stuck refine,
    * 2026-11-23).
    */
-  | { readonly type: "nothing_to_hand_in" };
+  | { readonly type: "nothing_to_hand_in" }
+  /**
+   * A review task's round is over before it handed anything in: its code task left "AI review" (a
+   * member's message, a stop, a merge, a close, changes requested, a head that moved), or a new
+   * round took its place. Queued, preparing, running or waiting for a person, it rests as done, its
+   * items dismissed with it (the review loop's 2026-12-09 bugs 4 and 5).
+   */
+  | { readonly type: "round_over" };
 
 type Common = CommonTaskState;
 
@@ -234,6 +241,7 @@ const commonTransition = (status: Common, input: TaskInput): Transition<Common> 
     case "draft_accepted":
     case "findings_posted":
     case "nothing_to_hand_in":
+    case "round_over":
       return undefined;
     default:
       return input satisfies never;
@@ -346,6 +354,7 @@ const transitionCode = (status: CodeTaskState, input: TaskInput): Transition<Cod
     case "draft_accepted":
     case "findings_posted":
     case "nothing_to_hand_in":
+    case "round_over":
       return refuse(input, from);
     case "approve":
     case "reject":
@@ -392,6 +401,7 @@ const transitionRefine = (status: RefineTaskState, input: TaskInput): Transition
     case "pr_reopened":
     case "findings_posted":
     case "reopen_after_merge":
+    case "round_over":
       return refuse(input, from);
     case "approve":
     case "reject":
@@ -421,6 +431,8 @@ const transitionReview = (status: ReviewTaskState, input: TaskInput): Transition
     case "findings_posted":
     case "nothing_to_hand_in":
       return from === "running" ? moveTo({ state: "done" }) : refuse(input, from);
+    case "round_over":
+      return from === "queued" || from === "preparing" || from === "running" || from === "needs_you" ? moveTo({ state: "done" }) : refuse(input, from);
     case "reopen":
       return from === "done" ? moveTo({ state: "queued" }) : isCommon(status) ? (commonTransition(status, input) ?? refuse(input, from)) : refuse(input, from);
     case "stop":

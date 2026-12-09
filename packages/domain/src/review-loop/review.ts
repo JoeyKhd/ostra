@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { DiffFileLines, Logger, ReviewLineComment } from "@ostra/adapter-sdk";
 import { mapTask } from "@ostra/db";
-import type { Db, Tx } from "@ostra/db";
+import type { Db, DbEnum, Tx } from "@ostra/db";
 import {
   clientMessageIdSchema,
   findingIdSchema,
@@ -32,10 +32,12 @@ import type { UseCaseResult } from "../use-cases/common.ts";
 import { moveSessionInTx, moveTaskInTx } from "../use-cases/moves.ts";
 import { repoAccessFor } from "../use-cases/repo-access.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
+import { closeItemsOfEndedTaskInTx } from "../use-cases/needs-you-items.ts";
 import { endSessionTimersInTx } from "../use-cases/sessions-m2.ts";
 import type { SessionTimers } from "../use-cases/sessions-m2.ts";
 import { openTaskPrsInTx, reviewRoundsInTx } from "./loop.ts";
 import { placeFindings, REVIEW_FINDINGS_MAX, reviewBody } from "./place-findings.ts";
+import { releaseRestedReviewInTx, stopReviewSessionsInTx } from "./review-over.ts";
 import { acceptedCriteriaOfTicketInTx } from "./review-settings.ts";
 import { countReviewRerun, DEFAULT_ROUND_LIMITS, reviewRerunAllowed } from "./rounds.ts";
 import type { RoundLimits } from "./rounds.ts";
@@ -71,6 +73,15 @@ export type ReviewDeps = Pick<Ports, "jobs" | "outbox" | "notices" | "audit" | "
 };
 
 // ---------- review.start ----------
+
+/**
+ * Whether the review about to start runs again what the loop's last one never posted (ADR 0058 as
+ * amended 2026-11-21): a head moved under it, or a new round took its place. A round that ended as
+ * its code task left the review (a person acted, a stop, a merge) or whose post was refused isn't
+ * one: the next review is the first of a loop (the review loop's 2026-12-09 bug 4).
+ */
+const isRerunOf = (previous: { readonly state: DbEnum.ReviewRunState; readonly endReason: DbEnum.ReviewRunEndReason | null }): boolean =>
+  previous.state !== "posted" && previous.endReason !== "left_review" && previous.endReason !== "post_failed";
 
 export type StartReviewResult = UseCaseResult<
   { readonly reviewRunId: ReviewRunId; readonly reviewTaskId: TaskId; readonly created: boolean; readonly held: boolean },
@@ -178,8 +189,8 @@ const startReviewInTx = async (
   // run never posted (a head moved under it) is one of the task's review rounds. Past their cap, the
   // new head gets no automatic review, and the task needs its driver, as at any round cap.
   const limits = deps.limits ?? DEFAULT_ROUND_LIMITS;
-  const previous = await tx.reviewRun.findFirst({ where: { codeTaskId: code.id }, orderBy: { round: "desc" }, select: { state: true } });
-  if (previous !== null && previous.state !== "posted") {
+  const previous = await tx.reviewRun.findFirst({ where: { codeTaskId: code.id }, orderBy: { round: "desc" }, select: { state: true, endReason: true } });
+  if (previous !== null && isRerunOf(previous)) {
     const counters = await roundCountersInTx(tx, code.id);
     if (reviewRerunAllowed(counters, limits).kind === "capped") {
       await reviewRerunCappedInTx(deps, tx, code, limits);
@@ -225,21 +236,25 @@ const startReviewInTx = async (
       },
     });
   } else {
-    // Reopened: the old session and its grant end, so the round runs in a box of its own again.
+    // Reopened: the old session and its grant end, so the round runs in a box of its own again. The
+    // runner holding the old box is told to stop it (suspicion S3), not left to its lease's fence.
     const reviewTask = mapTask(review);
     const sessions = await tx.session.findMany({ where: { taskId: review.id, state: { in: ["starting", "running", "waiting", "idle"] } } });
+    await stopReviewSessionsInTx(deps, tx, review.id, now, { leasedOnly: true });
     for (const old of sessions) {
       await moveSessionInTx(moveDeps, old, { type: "stop" });
       await endSessionTimersInTx(deps, tx, { organizationId, taskId: reviewTask.id, sessionId: sessionIdSchema.parse(old.id) });
     }
     await tx.lease.updateMany({ where: { taskId: review.id, state: "active" }, data: { state: "ended", endedAt: new Date(now), endReason: "superseded" } });
+    // Its earlier round's items (a stalled review, a question) mean nothing to this one (bug 5).
+    await closeItemsOfEndedTaskInTx(deps, tx, review.id, { at: new Date(now), byMemberId: null });
     const reopened = await moveTaskInTx(moveDeps, reviewTask, { type: "reopen" });
     if (!reopened && reviewTask.state !== "queued") {
       // Still running an earlier round (it never handed in): that round is void, and this one starts over.
       await moveTaskInTx(moveDeps, reviewTask, { type: "stop", reason: "requested" });
       await moveTaskInTx(moveDeps, mapTask(await tx.task.findUniqueOrThrow({ where: { id: review.id } })), { type: "reopen" });
     }
-    await tx.reviewRun.updateMany({ where: { reviewTaskId: review.id, state: { in: ["running", "submitted"] } }, data: { state: "failed" } });
+    await tx.reviewRun.updateMany({ where: { reviewTaskId: review.id, state: { in: ["running", "submitted"] } }, data: { state: "failed", endReason: "superseded" } });
     await tx.task.update({ where: { id: review.id }, data: { prompt, queuedAt: null } });
   }
   const reviewTaskId = taskIdSchema.parse(review.id);
@@ -596,6 +611,8 @@ const finishRunIfPostedInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: stri
   if (run.reviewTaskId !== null) {
     const reviewTask = await tx.task.findUniqueOrThrow({ where: { id: run.reviewTaskId } });
     await moveTaskInTx(moveDeps, mapTask(reviewTask), { type: "findings_posted" });
+    // Suspicion S2: rested, with no turn of it left running, it lets its box go now.
+    await releaseRestedReviewInTx(deps, tx, run.reviewTaskId, now);
   }
   await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${run.codeTaskId} FOR UPDATE`;
   const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: run.codeTaskId } }));
@@ -630,7 +647,7 @@ export const failReviewOnHeadMoveInTx = async (
   if (moved.length === 0) {
     return false;
   }
-  await tx.reviewRun.updateMany({ where: { id: { in: moved.map((run) => run.id) } }, data: { state: "failed" } });
+  await tx.reviewRun.updateMany({ where: { id: { in: moved.map((run) => run.id) } }, data: { state: "failed", endReason: "head_moved" } });
   const rounds = await reviewRoundsInTx(tx, code.projectId, deps.adapters.codeHost.capabilities);
   await moveTaskInTx({ tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) }, code, { type: "head_moved", rounds });
   deps.logger?.info("review.head-moved", { taskId: code.id, repoId: input.repoId, failedRuns: moved.length });

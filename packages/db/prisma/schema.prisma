@@ -1785,6 +1785,9 @@ model ReviewRun {
   /// A JSON array of `{ repoId, prNumber, baseSha, headSha }`.
   heads          Json           @default("[]")
   state          ReviewRunState @default(running)
+  /// 2026-12-09 (the review loop's fixes): why a `failed` run ended without posting. `null` while it
+  /// runs, once it posts, and on a row from before.
+  endReason      ReviewRunEndReason?
   /// The agent's summary. Untrusted: never logged.
   summary        String?
   blocking       Int            @default(0)
@@ -3179,6 +3182,18 @@ enum ReviewRunState {
   submitted
   posted
   failed
+}
+
+/// Why a review run ended without posting (2026-12-09, ADR 0058 amended).
+enum ReviewRunEndReason {
+  /// A PR's head moved under it: the review of the new head is a rerun (ADR 0058, amended 2026-11-21).
+  head_moved
+  /// Its code task left "AI review": a person acted, or its PRs merged or closed. The next review is a loop's first.
+  left_review
+  /// A new round of its review task took its place.
+  superseded
+  /// The code host refused its review for good, or the post's tries ran out.
+  post_failed
 }
 
 enum FindingSeverity {

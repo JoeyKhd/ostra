@@ -5,6 +5,8 @@ import {
   attachedBoardWhere,
   boardsOnSameTeam,
   closeItemsOfEndedTaskInTx,
+  endReviewRoundInTx,
+  leavesAiReview,
   sendMemberMessageInTx,
   taskFromColumns,
   taskPageUrl,
@@ -392,9 +394,14 @@ const stopFromTrackerInTx = async (
   if (!moved.ok) {
     return false;
   }
-  await tx.task.update({ where: { id: taskId }, data: taskToColumns(moved.state) });
+  const columns = taskToColumns(moved.state);
+  await tx.task.update({ where: { id: taskId }, data: columns });
   const now = deps.clock.now();
   await closeItemsOfEndedTaskInTx(deps, tx, taskId, { at: new Date(now), byMemberId: null });
+  // The review loop's 2026-12-09 bug 4: a code task stopped in its AI review ends that review.
+  if (leavesAiReview(task, columns)) {
+    await endReviewRoundInTx({ tx, notices: deps.notices, jobs: deps.jobs, outbox: deps.outbox, logger: deps.logger }, taskId, "left_review", now);
+  }
   const projectId = projectIdSchema.parse(task.projectId);
   const lease = await tx.lease.findFirst({
     where: { taskId, state: "active" },

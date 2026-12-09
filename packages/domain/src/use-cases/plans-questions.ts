@@ -25,6 +25,7 @@ import { requireProjectAccess } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import type { Ports } from "../ports.ts";
 import { lateQuestionAnswerPrompt } from "../prompts/index.ts";
+import { stopReviewSessionsInTx } from "../review-loop/review-over.ts";
 import type { ApprovalEffectDeps } from "./approvals.ts";
 import { checkBudget, holdTurnInTx, sessionModelIdInTx } from "./budgets.ts";
 import type { UseCaseResult } from "./common.ts";
@@ -93,6 +94,13 @@ export const recordQuestionAskedInTx = async (
   const { task, session, event } = input;
   const existing = await tx.needsYouItem.findFirst({ where: { taskId: task.id, reason: "question", questionId: event.questionId }, select: { id: true } });
   if (existing !== null) {
+    return;
+  }
+  if (task.kind === "review" && (task.state === "done" || task.state === "stopped")) {
+    // The review loop's 2026-12-09 bug 5: a review whose round is over asks nobody. No item opens on
+    // a done review task; its session, which has nothing left to do, is stopped.
+    const stopped = await stopReviewSessionsInTx(deps, tx, task.id, deps.clock.now());
+    deps.logger?.info("review.question-after-done", { reviewTaskId: task.id, sessionId: session.id, stopped });
     return;
   }
   await createNeedsYouItemInTx(deps, tx, {

@@ -130,6 +130,8 @@ describe("every write of a needs-you item enqueues its fan-out", () => {
       "packages/domain/src/previews/environment-app.ts",
       // F-099/F-100 (f541b67f, b8beac70): a review or refine task whose session ended owing its hand-in stalls, with its item.
       "packages/domain/src/use-cases/hand-in-rests.ts",
+      // The review loop's fixes (2026-12-09, bug 5): a new round's review closes its review task's earlier round's items.
+      "packages/domain/src/review-loop/review.ts",
     ];
     const unknown = callers.filter((caller) => !known.includes(caller));
     expect(unknown).toEqual([]);

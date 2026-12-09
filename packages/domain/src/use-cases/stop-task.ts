@@ -10,6 +10,7 @@ import { transitionTask } from "../lifecycles/task.ts";
 import type { Ports } from "../ports.ts";
 import type { UseCaseResult } from "./common.ts";
 import { closeItemsOfEndedTaskInTx } from "./needs-you-items.ts";
+import { endReviewRoundInTx, leavesAiReview } from "../review-loop/review-over.ts";
 import { NEXT_KEY, recordAgentSessionMomentInTx, TASK_URL_TOKEN } from "../linear/agent-session-moments.ts";
 
 // F-025: a member stops a task. In the panel's transaction: the task moves to stopped, a `stop`
@@ -68,9 +69,14 @@ export const stopTask: StopTask = async (deps, input) => {
   if (!moved.ok) {
     return refuse("already-stopped", "The task is already stopped");
   }
-  await tx.task.update({ where: { id: task.id }, data: taskToColumns(moved.state) });
+  const columns = taskToColumns(moved.state);
+  await tx.task.update({ where: { id: task.id }, data: columns });
 
   const now = deps.clock.now();
+  // The review loop's 2026-12-09 bug 4: a code task stopped in its AI review ends that review.
+  if (leavesAiReview(task, columns)) {
+    await endReviewRoundInTx({ tx, notices: deps.notices, jobs: deps.jobs, outbox: deps.outbox }, taskIdSchema.parse(task.id), "left_review", now);
+  }
   // A stopped task waits on nobody: its open items (no changes, a crash, an approval…) close with it.
   await closeItemsOfEndedTaskInTx(deps, tx, task.id, { at: new Date(now), byMemberId: scope.memberId });
   // Milestone 6 (F-012, ticket 13): a task Linear started hears the stop as its session's final

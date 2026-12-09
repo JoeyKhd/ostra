@@ -9,6 +9,7 @@ import type { TaskInput } from "../lifecycles/task.ts";
 import type { ChangeNotices, JobQueue } from "../ports.ts";
 import { recordTicketProgressInTx } from "../tickets/ticket-writes.ts";
 import { momentOfMove, recordAgentSessionMomentInTx } from "../linear/agent-session-moments.ts";
+import { endReviewRoundInTx, leavesAiReview, roundEndOf } from "../review-loop/review-over.ts";
 import { closeItemsOfEndedTaskInTx, createNeedsYouItemInTx, isEndedTaskState, resolveNeedsYouItemsInTx } from "./needs-you-items.ts";
 
 // Moving a task or a session by its lifecycle's transition, in the caller's transaction: the row is
@@ -66,6 +67,10 @@ export const moveTaskInTx = async (deps: TaskMoveDeps, task: TaskRow, input: Tas
     await closeItemsOfEndedTaskInTx(deps, deps.tx, task.id, { at: new Date(), byMemberId: null });
   } else {
     await followReviewerWaitInTx(deps, task, columns);
+  }
+  // The review loop's 2026-12-09 bug 4: a code task that leaves its AI review ends that review round.
+  if (leavesAiReview(task, columns)) {
+    await endReviewRoundInTx(deps, task.id, roundEndOf(input), Date.now());
   }
   // Milestone 6 (F-012, ticket 13): a task Linear started tells its agent session, in this move's transaction.
   await tellAgentSessionOfMoveInTx(deps, task, columns);
