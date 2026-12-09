@@ -1,6 +1,7 @@
 "use client";
 
 import type { AppRouter } from "@ostra/api";
+import { PANEL_TRPC_MAX_BATCH_SIZE } from "@ostra/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createTRPCClient, httpBatchLink, httpSubscriptionLink, splitLink } from "@trpc/client";
 import type { TRPCClientErrorLike } from "@trpc/client";
@@ -36,7 +37,8 @@ export const ApiProvider = ({ children }: { readonly children: ReactNode }) => {
         splitLink({
           condition: (op) => op.type === "subscription",
           true: httpSubscriptionLink({ url: endpoint }),
-          false: httpBatchLink({ url: endpoint }),
+          // The server refuses a longer batch (the security review's L-4).
+          false: httpBatchLink({ url: endpoint, maxItems: PANEL_TRPC_MAX_BATCH_SIZE }),
         }),
       ],
     }),
