@@ -21,6 +21,7 @@ import { ticketFilesCapabilities, trackerRichTexts } from "../tracker/capabiliti
 import type { TicketFilesCapability } from "../tracker/capabilities.ts";
 import { defineCommonCases, useSubject } from "./common-cases.ts";
 import type { ContractSuiteOptions } from "./common-cases.ts";
+import { defineTrackerAuthorCases, defineTrackerCapabilityAbsenceCases, defineTrackerLabelCases } from "./tracker-label-cases.ts";
 import { defineTrackerBoardSettingsCases, defineTrackerTwoSitesCases, defineTrackerWebhookRegistrationCases, defineTrackerWorkflowCases } from "./tracker-workflow-cases.ts";
 import type { TrackerSecondSubject, TrackerWorkflowHooks } from "./tracker-workflow-cases.ts";
 
@@ -116,6 +117,64 @@ export type TrackerSuiteFixture = {
    * another site or workspace. Absent: the two-site case is skipped.
    */
   readonly second?: TrackerSecondSubject;
+  /**
+   * Milestone 13 (F-154/c4): `board` narrowed by a label, and its step labels. Absent: the adapter
+   * ignores label filters and step labels (Linear, Jira, the tiny tracker), and the case checks
+   * that a ref carrying them changes nothing.
+   */
+  readonly labels?: TrackerLabelHooks;
+  /**
+   * Milestone 13 (F-154/c8): tickets whose authors' access the tracker reports. Absent: the adapter
+   * reports none, and the case checks that `outside` is absent on tickets and comments.
+   */
+  readonly authors?: TrackerAuthorHooks;
+  /**
+   * Milestone 13 (F-154/c9, ADR 0076): who verifies the tracker's deliveries. `adapter` (default):
+   * its own `verifyWebhook`, with the connection's secret. `route`: a route ahead of it, with
+   * another connection's secret (GitHub Issues' come through its App's webhook), so the adapter's
+   * `verifyWebhook` refuses every delivery as `bad-signature`, and `signedDelivery`'s body, signed
+   * as the route checks it, goes to `parseWebhook` as the route hands it on.
+   */
+  readonly webhookVerification?: "adapter" | "route";
+  /** Milestone 13 (F-154/c5): what a ticket made on `board` has its key start with. Default `<boardKey>-`. */
+  readonly ticketKeyPrefix?: string;
+  /**
+   * Milestone 13 (F-154/c7): where `linkTask` and `linkPullRequest` leave their links. `attachments`
+   * (default): the ticket's attachments, once per URL. `comment`: ostra's one comment on the ticket,
+   * which names each URL once (a tracker with no link attachments, GitHub Issues).
+   */
+  readonly links?: "attachments" | "comment";
+};
+
+/**
+ * Milestone 13 (F-154/c4, ADR 0076): a board narrowed by a label, whose started and in-review
+ * steps are labels on an open ticket.
+ */
+export type TrackerLabelHooks = {
+  /** `fixture.board` with its label filter and its two step labels, earliest first. */
+  readonly board: BoardRef & { readonly labelFilter: string; readonly stepLabels: readonly [string, string] };
+  /** The board's mapping: started and in review to the two step labels' statuses, done to a closed one. */
+  readonly mapping: StatusMapping;
+  /** The board's open status: what an open ticket with no step label reports. */
+  readonly openStatusId: string;
+};
+
+/** Milestone 13 (F-154/c8): a ticket a person made, with comments, and what the tracker says of each author. */
+export type AuthoredTicket = {
+  readonly board: BoardRef;
+  readonly ticket: SeededTicket;
+  /** The ticket's author, as the adapter names them (`TicketAuthor.id`). */
+  readonly authorId: string;
+  /** What the adapter must report of the ticket's author's access. */
+  readonly outside: boolean;
+  /** Its comments, oldest first, each with what the adapter must report of its author. */
+  readonly comments: readonly { readonly body: string; readonly outside: boolean }[];
+};
+
+/** Milestone 13 (F-154/c8): tickets whose authors the tracker says are, or aren't, outside the board. */
+export type TrackerAuthorHooks = {
+  /** Seeds the cases the tracker distinguishes (a public board's outsider, a private board's), each once. */
+  readonly seedAuthored: () => Promise<readonly AuthoredTicket[]>;
 };
 
 /**
@@ -231,6 +290,9 @@ const must = <T>(result: AdapterResult<T>, what: string): T => {
   }
   return result.value;
 };
+
+/** A delivery's body as a route that verified it hands it on: its JSON, parsed (milestone 13, `webhookVerification: "route"`). */
+export const deliveryBody = (rawBody: Uint8Array): unknown => JSON.parse(new TextDecoder().decode(rawBody));
 
 const allTickets = async (adapter: TrackerAdapter, board: BoardRef, since: number, pageSize: number): Promise<Ticket[]> => {
   const tickets: Ticket[] = [];
@@ -753,6 +815,9 @@ export const defineTrackerContractSuite = (options: ContractSuiteOptions<Tracker
     defineTrackerBoardSettingsCases(subject);
     defineTrackerWebhookRegistrationCases(subject);
     defineTrackerTwoSitesCases(subject);
+    defineTrackerLabelCases(subject);
+    defineTrackerAuthorCases(subject);
+    defineTrackerCapabilityAbsenceCases(subject);
 
     it("declares milestone 11's words: magicWords, richText and jqlFilter", () => {
       const { capabilities } = subject().adapter;
@@ -854,6 +919,13 @@ export const defineTrackerContractSuite = (options: ContractSuiteOptions<Tracker
       expect(context.ticket).toMatchObject({ externalId: seeded.externalId, labels: ["bug"] });
       expect(context.ticket.description).toContain("Fix the `$(whoami)` banner");
       expect(context.comments.map((comment) => comment.body)).toEqual(["First comment", "Second comment"]);
+      if (adapter.capabilities.ticketFiles === "none") {
+        // Milestone 13 (F-154/c6): no file is fetched, images included, and the ticket's text is all a task gets.
+        expect(context.images).toEqual([]);
+        expect(context.files).toEqual([]);
+        expect((await fixture.other.getTicketContext(fixture.board, { externalId: seeded.externalId })).ok).toBe(false);
+        return;
+      }
       expect(context.images).toHaveLength(1);
       const image = context.images[0];
       if (image === undefined) throw new Error("no image");
@@ -917,6 +989,16 @@ export const defineTrackerContractSuite = (options: ContractSuiteOptions<Tracker
       must(await adapter.linkPullRequest(fixture.board, seeded.key, pr), "linkPullRequest");
       must(await adapter.linkPullRequest(fixture.board, seeded.key, pr), "linkPullRequest again");
       const context = must(await adapter.getTicketContext(fixture.board, ref), "getTicketContext");
+      if (fixture.links === "comment") {
+        // Milestone 13 (F-154/c7): one comment of ostra's names the task and the PR, each once.
+        const occurrences = (text: string, part: string): number => text.split(part).length - 1;
+        const naming = context.comments.filter((comment) => comment.body.includes(link.url) || comment.body.includes(pr));
+        expect(naming).toHaveLength(1);
+        expect(occurrences(naming[0]?.body ?? "", link.url)).toBe(1);
+        expect(occurrences(naming[0]?.body ?? "", pr)).toBe(1);
+        expect((await fixture.other.linkTask(fixture.board, ref, link)).ok).toBe(false);
+        return;
+      }
       expect(context.attachments.filter((attachment) => attachment.url === link.url)).toHaveLength(1);
       expect(context.attachments.filter((attachment) => attachment.url === pr)).toHaveLength(1);
       expect((await fixture.other.linkTask(fixture.board, ref, link)).ok).toBe(false);
@@ -925,7 +1007,7 @@ export const defineTrackerContractSuite = (options: ContractSuiteOptions<Tracker
     it("creates a ticket on the board", async () => {
       const { adapter, fixture } = subject();
       const created = must(await adapter.createTicket(fixture.board, { title: "From a prompt task", description: "Made by ostra" }), "createTicket");
-      expect(created.key.startsWith(`${fixture.boardKey}-`)).toBe(true);
+      expect(created.key.startsWith(fixture.ticketKeyPrefix ?? `${fixture.boardKey}-`)).toBe(true);
       expect(must(await adapter.getTicket(fixture.board, { externalId: created.externalId }), "getTicket").title).toBe("From a prompt task");
       await otherSeesNothing(created);
     });
@@ -953,6 +1035,15 @@ export const defineTrackerContractSuite = (options: ContractSuiteOptions<Tracker
         expect(adapter.verifyWebhook(request).ok).toBe(false);
         return;
       }
+      if (fixture.webhookVerification === "route") {
+        // Milestone 13 (ADR 0076): the route verifies with another connection's secret; the adapter
+        // never does, whatever it's given, and reads the body the route hands on.
+        expect(adapter.verifyWebhook(request)).toEqual({ ok: false, reason: "bad-signature" });
+        expect(adapter.verifyWebhook({ ...request, headers: {} }).ok).toBe(false);
+        const hint = must(adapter.parseWebhook({ body: deliveryBody(delivery.rawBody), ownUserId: fixture.ownUserId }), "parseWebhook");
+        expect(hint).toMatchObject({ ticketExternalId: seeded.externalId, byOwnUser: false });
+        return;
+      }
       const verified = adapter.verifyWebhook(request);
       expect(verified.ok).toBe(true);
       if (!verified.ok) return;
@@ -974,10 +1065,16 @@ export const defineTrackerContractSuite = (options: ContractSuiteOptions<Tracker
       const seeded = await fixture.seedTicket({ title: "Echo" });
       const sentAt = fixture.now();
       const delivery = await fixture.signedDelivery({ ticket: seeded, byOwnUser: true, sentAt });
-      const verified = adapter.verifyWebhook({ rawBody: delivery.rawBody, headers: delivery.headers, callbackUrl: fixture.callbackUrl, secret: fixture.webhookSecret, now: sentAt });
-      if (!verified.ok) throw new Error(`the delivery was refused: ${verified.reason}`);
-      expect(must(adapter.parseWebhook({ body: verified.body, ownUserId: fixture.ownUserId }), "parseWebhook").byOwnUser).toBe(true);
-      expect(must(adapter.parseWebhook({ body: verified.body, ownUserId: null }), "parseWebhook").byOwnUser).toBe(false);
+      let body: unknown;
+      if (fixture.webhookVerification === "route") {
+        body = deliveryBody(delivery.rawBody);
+      } else {
+        const verified = adapter.verifyWebhook({ rawBody: delivery.rawBody, headers: delivery.headers, callbackUrl: fixture.callbackUrl, secret: fixture.webhookSecret, now: sentAt });
+        if (!verified.ok) throw new Error(`the delivery was refused: ${verified.reason}`);
+        body = verified.body;
+      }
+      expect(must(adapter.parseWebhook({ body, ownUserId: fixture.ownUserId }), "parseWebhook").byOwnUser).toBe(true);
+      expect(must(adapter.parseWebhook({ body, ownUserId: null }), "parseWebhook").byOwnUser).toBe(false);
     });
 
     it("turns a 429 into rate-limited, with the time to wait", async () => {

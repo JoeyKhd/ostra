@@ -37,7 +37,24 @@ export type BoardRef = {
    * caller and the ticket cache see the admin's category, and no caller overrides it.
    */
   readonly statusCategories?: Readonly<Record<string, TicketStatusCategory>>;
+  /**
+   * Milestone 13 (F-154, ADR 0076): for a tracker whose boards may be narrowed by a label, the
+   * label a ticket must carry to be the board's (GitHub Issues' label filter). Only tickets carrying
+   * it are listed, read and made on the board; one without it is `not-found`. Absent: every ticket
+   * of the board. Every other adapter ignores it.
+   */
+  readonly labelFilter?: string;
+  /**
+   * Milestone 13 (F-154, ADR 0076): for a tracker whose step statuses are labels on an open ticket,
+   * the board's step labels in step order, earliest first (GitHub Issues' started and in-review
+   * labels). An open ticket's status is the last of them it carries; a move to one writes it and
+   * removes the others. Absent: no step labels. Every other adapter ignores it.
+   */
+  readonly stepLabels?: readonly string[];
 };
+
+/** Milestone 13 (F-154): who may see a board, where the tracker says (a GitHub repo's visibility). */
+export type TrackerBoardVisibility = "public" | "private" | "internal";
 
 /** A board the credential can see (`listBoards`). */
 export type TrackerBoard = {
@@ -45,6 +62,23 @@ export type TrackerBoard = {
   /** The key tickets on it start with, such as `OST`. */
   readonly key: string;
   readonly name: string;
+  /**
+   * Milestone 13 (F-154): who may see the board, for the Boards page's public-repo line. Absent on
+   * a tracker that doesn't say (Linear, Jira).
+   */
+  readonly visibility?: TrackerBoardVisibility;
+};
+
+/**
+ * Milestone 13 (F-154, ADR 0076): who wrote a ticket or a comment. `outside` is what the tracker
+ * says of the author's access to the board: `true` without it (an outsider on a public GitHub
+ * repo), `false` with it, `null` or absent when it doesn't say (Linear, Jira). The adapter only
+ * reports: the domain decides who is an outside author, with members' linked accounts.
+ */
+export type TicketAuthor = {
+  readonly id: string;
+  readonly name: string;
+  readonly outside?: boolean | null;
 };
 
 /** The four categories every tracker's statuses map to (Linear's types, Jira's categories). */
@@ -111,6 +145,11 @@ export type Ticket = {
    * `ticketFields.acceptanceCriteria` is true. Missing on any other. Untrusted text.
    */
   readonly acceptanceCriteria?: string | null;
+  /**
+   * Milestone 13 (F-154): who wrote the ticket, with what the tracker says of their access.
+   * `null`: the tracker doesn't name one. Missing: the adapter doesn't say (Linear, Jira).
+   */
+  readonly author?: TicketAuthor | null;
 };
 
 /** Another ticket, as the context names it: a parent, a child or a linked one. */
@@ -126,8 +165,11 @@ export type TicketComment = {
   readonly id: string;
   /** Markdown. Untrusted text. */
   readonly body: string;
-  /** The person or app that wrote it; `null` when the tracker doesn't say. */
-  readonly author: { readonly id: string; readonly name: string } | null;
+  /**
+   * The person or app that wrote it; `null` when the tracker doesn't say. Milestone 13 (F-154):
+   * with `outside` where the tracker reports the author's access.
+   */
+  readonly author: TicketAuthor | null;
   /** The comment it replies to, in a threaded tracker. */
   readonly parentId: string | null;
   readonly createdAt: number;
