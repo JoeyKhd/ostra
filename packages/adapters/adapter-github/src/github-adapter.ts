@@ -1,15 +1,13 @@
-import { createHmac, createHash, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { pipeline, Readable } from "node:stream";
 import { createGunzip } from "node:zlib";
 
-import { createAppAuth } from "@octokit/auth-app";
-import { Octokit } from "@octokit/rest";
+import type { Octokit } from "@octokit/rest";
 import {
   adapterError,
   CodeHostAdapter,
   createTreeCollector,
   err,
-  idempotencyKey,
   lineInRanges,
   logTail,
   ok,
@@ -87,6 +85,8 @@ import type { GitPerson, GitSha, RepoFullName } from "@ostra/protocol";
 import { z } from "zod";
 
 import { isPlanLimit, readHttpFailure, retryDecision, statusOf, toAdapterError } from "./errors.ts";
+import { createGitHubAppClient, GITHUB_RETRY, repoBudgetKey, splitRepo } from "./github-client.ts";
+import type { GitHubAppClient } from "./github-client.ts";
 import { buildAppManifest, missingAppEvents } from "./manifest.ts";
 import {
   appSchema,
@@ -181,9 +181,6 @@ export const webUrlOf = (apiUrl: string): string => {
   return api.replace(/\/api\/v3$/, "");
 };
 
-/** Re-mint a cached token when it has less than this left. */
-const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
-const RETRY = { attempts: 3, baseMs: 250, maxMs: 4000 } as const;
 const MAX_TITLE_CHARS = 256;
 const MAX_BODY_CHARS = 65_536;
 const FILE_READ_CONCURRENCY = 4;
@@ -305,30 +302,12 @@ const isHttpUrl = (url: string): boolean => {
   return protocol === "https:" || protocol === "http:";
 };
 
-const quietLog = {
-  debug: () => undefined,
-  info: () => undefined,
-  warn: () => undefined,
-  error: () => undefined,
-};
-
-const stringifyPermissions = (permissions: Readonly<Partial<Record<RepoPermission, PermissionLevel>>>): string =>
-  Object.entries(permissions)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, level]) => `${name}=${level}`)
-    .join(",");
-
 const isSafeRepoPath = (path: string): boolean =>
   path.length > 0 &&
   path.length <= 1024 &&
   !path.startsWith("/") &&
   !path.includes("\\") &&
   !path.split("/").some((part) => part === ".." || part === "." || part === "");
-
-const splitRepo = (repo: string): { readonly owner: string; readonly name: string } => {
-  const [owner = "", name = ""] = repo.split("/");
-  return { owner, name };
-};
 
 export class GitHubAdapter extends CodeHostAdapter {
   readonly name = "github";
@@ -338,8 +317,8 @@ export class GitHubAdapter extends CodeHostAdapter {
   readonly #webUrl: string;
   readonly #oauthUrl: string;
   readonly #userAgent: string;
-  /** Minted tokens, in memory only, until they near their expiry. */
-  readonly #tokens = new Map<string, RepoToken>();
+  /** The App's JWT, its narrowed tokens, the rate budget and the retries, shared with the GitHub Issues adapter (ADR 0076). */
+  readonly #client: GitHubAppClient;
   readonly #botIdentities = new Map<string, GitPerson>();
 
   constructor(options: GitHubAdapterOptions = {}, context?: AdapterContext) {
@@ -348,6 +327,7 @@ export class GitHubAdapter extends CodeHostAdapter {
     this.#webUrl = (options.webUrl ?? webUrlOf(this.#apiUrl)).replace(/\/+$/, "");
     this.#oauthUrl = (options.oauthUrl ?? this.#webUrl).replace(/\/+$/, "");
     this.#userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
+    this.#client = createGitHubAppClient({ apiUrl: this.#apiUrl, userAgent: this.#userAgent, plumbing: () => this.plumbing });
     // Where an LFS batch answer may send the git proxy (Q119, spike 4).
     // Milestone 3 (ticket 09): compare, drafts, PR comments with reactions, and the verified link.
     this.capabilities = {
@@ -380,7 +360,7 @@ export class GitHubAdapter extends CodeHostAdapter {
 
   async health(): Promise<HealthReport> {
     try {
-      await this.#anonymous().request("GET /rate_limit");
+      await this.#client.anonymous().request("GET /rate_limit");
       return { status: "ok" };
     } catch (error) {
       const failed = toAdapterError("the GitHub health check", error, this.plumbing.clock.now());
@@ -400,7 +380,7 @@ export class GitHubAdapter extends CodeHostAdapter {
     }
     try {
       // Octokit's request log would print the path, and the path carries the one-time code.
-      const response = await this.#anonymous().rest.apps.createFromManifest({ code });
+      const response = await this.#client.anonymous().rest.apps.createFromManifest({ code });
       const parsed = parseVendor(conversionSchema, response.data, "GitHub's manifest conversion");
       if (!parsed.ok) {
         // GitHub made the App by now, and its key exists nowhere else.
@@ -427,8 +407,8 @@ export class GitHubAdapter extends CodeHostAdapter {
   }
 
   async readApp(app: CodeHostAppCredentials): Promise<AdapterResult<AppInfo>> {
-    return this.#guarded("reading the App", `app:${app.appId}`, async () => {
-      const response = await this.#asApp(app).request("GET /app");
+    return this.#client.guarded("reading the App", `app:${app.appId}`, async () => {
+      const response = await this.#client.asApp(app).request("GET /app");
       const parsed = parseVendor(appSchema, response.data, "GitHub's App");
       if (!parsed.ok) {
         return parsed;
@@ -462,8 +442,8 @@ export class GitHubAdapter extends CodeHostAdapter {
   }
 
   async listInstallations(app: CodeHostAppCredentials): Promise<AdapterResult<readonly Installation[]>> {
-    return this.#guarded("listing installations", `app:${app.appId}`, async () => {
-      const octokit = this.#asApp(app);
+    return this.#client.guarded("listing installations", `app:${app.appId}`, async () => {
+      const octokit = this.#client.asApp(app);
       const raw = await octokit.paginate(octokit.rest.apps.listInstallations, { per_page: 100 });
       const parsed = parseVendor(z.array(installationSchema), raw, "GitHub's installations");
       if (!parsed.ok) {
@@ -494,16 +474,16 @@ export class GitHubAdapter extends CodeHostAdapter {
     }
     // "Uninstalls a GitHub App on a user, organization, or enterprise account" (F-136, ADR 0065),
     // with the App's JWT. An unknown installation answers 404: not-found.
-    return this.#guarded("removing an installation", `app:${app.appId}`, async () => {
-      await this.#asApp(app).request("DELETE /app/installations/{installation_id}", { installation_id: Number(installationId) });
+    return this.#client.guarded("removing an installation", `app:${app.appId}`, async () => {
+      await this.#client.asApp(app).request("DELETE /app/installations/{installation_id}", { installation_id: Number(installationId) });
       this.plumbing.logger.info("github.installation.removed", { appId: app.appId, installationId });
       return ok(undefined);
     });
   }
 
   async listRepos(app: CodeHostAppCredentials, installationId: string): Promise<AdapterResult<readonly HostRepo[]>> {
-    return this.#guarded("listing repos", `inst:${app.appId}:${installationId}`, async () => {
-      const octokit = this.#asInstallation(app, installationId);
+    return this.#client.guarded("listing repos", `inst:${app.appId}:${installationId}`, async () => {
+      const octokit = this.#client.asInstallation(app, installationId);
       const raw = await octokit.paginate(octokit.rest.apps.listReposAccessibleToInstallation, { per_page: 100 });
       const parsed = parseVendor(z.array(repoSchema), raw, "GitHub's repos");
       if (!parsed.ok) {
@@ -537,9 +517,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (names.length === 0) {
       return adapterError("invalid-input", "a repo token needs at least one permission");
     }
-    const { name } = splitRepo(access.repo);
     try {
-      const token = await this.#mint(access, name, permissions, true);
+      const token = await this.#client.mint(access, permissions, true);
       this.plumbing.logger.info("github.token.minted", {
         repo: access.repo,
         installationId: access.installationId,
@@ -554,8 +533,8 @@ export class GitHubAdapter extends CodeHostAdapter {
   // ---------- reading a repo ----------
 
   async getDefaultBranch(access: RepoAccess): Promise<AdapterResult<string>> {
-    return this.#guarded("reading the default branch", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { contents: "read", metadata: "read" });
+    return this.#client.guarded("reading the default branch", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { contents: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const response = await octokit.request("GET /repos/{owner}/{repo}", { owner, repo: name });
       const parsed = parseVendor(branchSchema, response.data, "GitHub's repo");
@@ -568,8 +547,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (unsafe !== undefined) {
       return adapterError("invalid-input", "a path to read must be repo-relative, with no `..`");
     }
-    return this.#guarded("reading files", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { contents: "read", metadata: "read" });
+    return this.#client.guarded("reading files", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { contents: "read", metadata: "read" });
       const found: RepoFile[] = [];
       const missing: string[] = [];
       const results = new Map<string, string | null>();
@@ -593,8 +572,8 @@ export class GitHubAdapter extends CodeHostAdapter {
   }
 
   override async listTree(access: RepoAccess, ref: string): Promise<AdapterResult<readonly string[]>> {
-    return this.#guarded("listing a repo's files", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { contents: "read", metadata: "read" });
+    return this.#client.guarded("listing a repo's files", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { contents: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const response = await octokit.request("GET /repos/{owner}/{repo}/git/trees/{tree_sha}", {
         owner,
@@ -634,7 +613,7 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (cached !== undefined) {
       return ok(cached);
     }
-    return this.#guarded("reading the App's bot", `app:${app.appId}`, async () => {
+    return this.#client.guarded("reading the App's bot", `app:${app.appId}`, async () => {
       const info = await this.readApp(app);
       if (!info.ok) {
         return info;
@@ -644,7 +623,7 @@ export class GitHubAdapter extends CodeHostAdapter {
       // share 60 an hour per address; an App with no install yet can still name its bot.
       const installations = await this.listInstallations(app);
       const first = installations.ok ? installations.value[0] : undefined;
-      const reader = first === undefined ? this.#anonymous() : this.#asInstallation(app, first.installationId);
+      const reader = first === undefined ? this.#client.anonymous() : this.#client.asInstallation(app, first.installationId);
       const response = await reader.request("GET /users/{username}", { username: login });
       const parsed = parseVendor(userSchema, response.data, "GitHub's bot user");
       if (!parsed.ok) {
@@ -665,8 +644,8 @@ export class GitHubAdapter extends CodeHostAdapter {
   // ---------- pull requests ----------
 
   async findPullRequest(access: RepoAccess, head: string): Promise<AdapterResult<PullRequest | null>> {
-    return this.#guarded("finding a PR", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "read", metadata: "read" });
+    return this.#client.guarded("finding a PR", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const response = await octokit.request("GET /repos/{owner}/{repo}/pulls", {
         owner,
@@ -705,7 +684,7 @@ export class GitHubAdapter extends CodeHostAdapter {
     }
     // Not retried: a second POST after a lost answer could open a second PR.
     try {
-      const octokit = await this.#asRepo(access, { pull_requests: "write", contents: "read", metadata: "read" });
+      const octokit = await this.#client.asRepo(access, { pull_requests: "write", contents: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       // The body is the agent's text: untrusted, sent as data in the JSON body.
       const response = await octokit.request("POST /repos/{owner}/{repo}/pulls", {
@@ -731,8 +710,8 @@ export class GitHubAdapter extends CodeHostAdapter {
   override async updatePullRequestBody(input: UpdatePullRequestBodyInput): Promise<AdapterResult<PullRequest>> {
     const { access } = input;
     // A PATCH that sets the same body twice is the same PR: safe to retry.
-    return this.#guarded("changing a PR's body", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "write", metadata: "read" });
+    return this.#client.guarded("changing a PR's body", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       // The body holds the agent's text: untrusted, sent as data in the JSON body.
       const response = await octokit.request("PATCH /repos/{owner}/{repo}/pulls/{pull_number}", {
@@ -757,8 +736,8 @@ export class GitHubAdapter extends CodeHostAdapter {
       return adapterError("invalid-input", "a PR needs a title");
     }
     // A PATCH that sets the same title twice is the same PR: safe to retry.
-    return this.#guarded("changing a PR's title", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "write", metadata: "read" });
+    return this.#client.guarded("changing a PR's title", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       // The title is the agent's text: untrusted, sent as data in the JSON body.
       const response = await octokit.request("PATCH /repos/{owner}/{repo}/pulls/{pull_number}", { owner, repo: name, pull_number: input.number, title });
@@ -777,9 +756,9 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (branch.length === 0 || branch.length > 255 || /[\u0000-\u001f\u007f]/.test(branch)) {
       return adapterError("invalid-input", "a branch name to check is empty, too long or has control characters");
     }
-    return this.#guarded<BranchRules>("reading a branch's rules", this.#budgetKey(access), async () => {
+    return this.#client.guarded<BranchRules>("reading a branch's rules", repoBudgetKey(access), async () => {
       // No `administration` permission: classic protection's signed-commit rule is out of reach (ADR 0040).
-      const octokit = await this.#asRepo(access, { contents: "read", metadata: "read" });
+      const octokit = await this.#client.asRepo(access, { contents: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const branchResponse = await octokit.request("GET /repos/{owner}/{repo}/branches/{branch}", { owner, repo: name, branch });
       const branchInfo = parseVendor(branchProtectionSchema, branchResponse.data, "GitHub's branch");
@@ -839,8 +818,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!Number.isSafeInteger(number) || number < 1) {
       return adapterError("invalid-input", "a PR number is a positive whole number");
     }
-    return this.#guarded("reading a PR", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "read", metadata: "read" });
+    return this.#client.guarded("reading a PR", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const response = await octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { owner, repo: name, pull_number: number });
       const parsed = parseVendor(pullRequestDetailsSchema, response.data, "GitHub's PR");
@@ -906,8 +885,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!DELETABLE_REF.test(ref)) {
       return adapterError("invalid-input", "only a ref under refs/ostra/ can be deleted");
     }
-    return this.#guarded<DeleteRefResult>("deleting a ref", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { contents: "write", metadata: "read" });
+    return this.#client.guarded<DeleteRefResult>("deleting a ref", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { contents: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       try {
         await octokit.request("DELETE /repos/{owner}/{repo}/git/refs/{ref}", { owner, repo: name, ref: ref.slice("refs/".length) });
@@ -931,8 +910,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!isSafeRefName(base) || !isSafeRefName(head)) {
       return adapterError("invalid-input", "a ref to compare is empty, too long, or holds `...` or control characters");
     }
-    return this.#guarded<CompareResult>("comparing two refs", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { contents: "read", metadata: "read" });
+    return this.#client.guarded<CompareResult>("comparing two refs", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { contents: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       // The files come on the first page only, up to GitHub's 300, whatever the page size: paging
       // walks the commits, which ostra doesn't read, so one page of one commit is asked for.
@@ -980,10 +959,10 @@ export class GitHubAdapter extends CodeHostAdapter {
       return adapterError("invalid-input", "a PR number is a positive whole number");
     }
     const operation = draft ? "making a PR a draft" : "marking a PR ready for review";
-    return this.#guarded<PullRequest>(operation, this.#budgetKey(access), async () => {
+    return this.#client.guarded<PullRequest>(operation, repoBudgetKey(access), async () => {
       // GitHub's two draft mutations need `contents: write` too: with `pull_requests: write` alone
       // they answer FORBIDDEN, "Resource not accessible by integration" (live on the test App, 2026-11-19).
-      const octokit = await this.#asRepo(access, { contents: "write", pull_requests: "write", metadata: "read" });
+      const octokit = await this.#client.asRepo(access, { contents: "write", pull_requests: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const read = async (): Promise<AdapterResult<z.infer<typeof pullRequestNodeSchema>>> => {
         const response = await octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { owner, repo: name, pull_number: number });
@@ -1030,8 +1009,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!/^[1-9]\d{0,19}$/.test(comment.commentId)) {
       return adapterError("invalid-input", "a comment ID is GitHub's number");
     }
-    return this.#guarded("reacting to a PR comment", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "write", metadata: "read" });
+    return this.#client.guarded("reacting to a PR comment", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const route =
         comment.kind === "issue"
@@ -1129,8 +1108,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!Number.isSafeInteger(number) || number < 1) {
       return adapterError("invalid-input", "a PR number is a positive whole number");
     }
-    return this.#guarded("listing a PR's reviews", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "read", metadata: "read" });
+    return this.#client.guarded("listing a PR's reviews", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       // Every page, oldest first, as GitHub lists them: a dismissed review stays, as `DISMISSED`.
       const raw = await octokit.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", { owner, repo: name, pull_number: number, per_page: 100 });
@@ -1160,8 +1139,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     }
     // Idempotent by `(headSha, name)`: this App's runs on the head under the name are read first, so
     // a retry after a lost answer finds the run it made (ADR 0040).
-    return this.#guarded("publishing a check run", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { checks: "write", metadata: "read" });
+    return this.#client.guarded("publishing a check run", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { checks: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const listed = await octokit.request("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", {
         owner,
@@ -1209,8 +1188,8 @@ export class GitHubAdapter extends CodeHostAdapter {
       return adapterError("invalid-input", refused);
     }
     // A PATCH that writes the same state twice is the same run: safe to retry.
-    return this.#guarded("updating a check run", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { checks: "write", metadata: "read" });
+    return this.#client.guarded("updating a check run", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { checks: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const response = await octokit.request("PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}", {
         owner,
@@ -1234,8 +1213,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!SHA.test(headSha)) {
       return adapterError("invalid-input", "a head is a 40-character commit SHA");
     }
-    return this.#guarded<CiResults>("reading a head's CI", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { checks: "read", statuses: "read", metadata: "read" });
+    return this.#client.guarded<CiResults>("reading a head's CI", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { checks: "read", statuses: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const checkRuns: CiCheckRun[] = [];
       // Every app's runs, paged: GitHub answers 100 at most per page.
@@ -1275,11 +1254,11 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (ref.kind === "status" && (!SHA.test(ref.headSha) || ref.context === "")) {
       return adapterError("invalid-input", "a status is named by a 40-character head SHA and its context");
     }
-    return this.#guarded<CiLog>("reading a CI log", this.#budgetKey(access), async () => {
+    return this.#client.guarded<CiLog>("reading a CI log", repoBudgetKey(access), async () => {
       const { owner, name } = splitRepo(access.repo);
       switch (ref.kind) {
         case "status": {
-          const octokit = await this.#asRepo(access, { statuses: "read", metadata: "read" });
+          const octokit = await this.#client.asRepo(access, { statuses: "read", metadata: "read" });
           const statuses = await this.#statusesOf(octokit, owner, name, ref.headSha);
           if (!statuses.ok) {
             return statuses;
@@ -1290,7 +1269,7 @@ export class GitHubAdapter extends CodeHostAdapter {
         }
         case "check-run": {
           // `actions: read` reads an Actions job's log (ADR 0040); the run itself, any app's.
-          const octokit = await this.#asRepo(access, { checks: "read", actions: "read", metadata: "read" });
+          const octokit = await this.#client.asRepo(access, { checks: "read", actions: "read", metadata: "read" });
           const response = await octokit.request("GET /repos/{owner}/{repo}/check-runs/{check_run_id}", { owner, repo: name, check_run_id: Number(ref.checkRunId) });
           const run = parseVendor(ciCheckRunSchema, response.data, "GitHub's check run");
           if (!run.ok) {
@@ -1328,8 +1307,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (review.comments.some((comment) => !isSafeRepoPath(comment.path) || !Number.isSafeInteger(comment.line) || comment.line < 1)) {
       return adapterError("invalid-input", "a line comment needs a repo-relative path and a positive line");
     }
-    const posted = await this.#guarded<{ readonly review: CreatedReview } | { readonly refused: "line-outside-diff" }>("posting a review", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "write", metadata: "read" });
+    const posted = await this.#client.guarded<{ readonly review: CreatedReview } | { readonly refused: "line-outside-diff" }>("posting a review", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "write", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       // A retry after a review that posted and lost its answer finds it: a bot's review of this
       // commit with this body is the marker (F-046), so it's never posted twice.
@@ -1407,8 +1386,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!Number.isSafeInteger(number) || number < 1 || !/^[1-9]\d{0,19}$/.test(reviewId)) {
       return adapterError("invalid-input", "a PR number and a review ID are GitHub's numbers");
     }
-    return this.#guarded("reading a review's comments", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "read", metadata: "read" });
+    return this.#client.guarded("reading a review's comments", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       // `GET /pulls/{n}/reviews/{id}/comments` answers each comment's diff position only, with no
       // `line` or `side` (seen live on test1, 2026-11-20); the PR's review comments carry both, and
@@ -1440,8 +1419,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!Number.isSafeInteger(number) || number < 1) {
       return adapterError("invalid-input", "a PR number is a positive whole number");
     }
-    return this.#guarded("reading a PR's requested reviewers", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "read", metadata: "read" });
+    return this.#client.guarded("reading a PR's requested reviewers", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const response = await octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers", { owner, repo: name, pull_number: number });
       const parsed = parseVendor(requestedReviewersSchema, response.data, "GitHub's requested reviewers");
@@ -1495,9 +1474,9 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!Number.isSafeInteger(number) || number < 1 || (since !== null && (!Number.isSafeInteger(since) || since < 0))) {
       return adapterError("invalid-input", "a PR number is a positive whole number, and a time is ms since the epoch");
     }
-    return this.#guarded("listing a PR's comments", this.#budgetKey(access), async () => {
+    return this.#client.guarded("listing a PR's comments", repoBudgetKey(access), async () => {
       // A PR's conversation comments are its issue comments; GitHub takes the PR permission for them, as for a reaction.
-      const octokit = await this.#asRepo(access, { pull_requests: "read", metadata: "read" });
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const comments: ListedPullRequestComment[] = [];
       // Ascending by ID, those changed at or after `since` ("only show results that were last updated after the given time").
@@ -1537,8 +1516,8 @@ export class GitHubAdapter extends CodeHostAdapter {
     if (!Number.isSafeInteger(since) || since < 0) {
       return adapterError("invalid-input", "a time is ms since the epoch");
     }
-    return this.#guarded("listing a repo's open PRs", this.#budgetKey(access), async () => {
-      const octokit = await this.#asRepo(access, { pull_requests: "read", metadata: "read" });
+    return this.#client.guarded("listing a repo's open PRs", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", metadata: "read" });
       const { owner, name } = splitRepo(access.repo);
       const open: PullRequestDetails[] = [];
       // The most recently updated first, paged until one is older than `since`: a reopen updates the PR.
@@ -1750,8 +1729,8 @@ export class GitHubAdapter extends CodeHostAdapter {
    */
   async #readAtCommit<T>(operation: string, access: InstallationAccess | null, repo: RepoFullName, call: (octokit: Octokit) => Promise<AdapterResult<T>>): Promise<AdapterResult<T>> {
     const budgetKey = access === null ? ANONYMOUS_BUDGET_KEY : `inst:${access.app.appId}:${access.installationId}`;
-    const result = await this.#guarded(operation, budgetKey, async () => {
-      const octokit = access === null ? this.#anonymousReader() : await this.#asRepo({ ...access, repo }, { contents: "read", metadata: "read" });
+    const result = await this.#client.guarded(operation, budgetKey, async () => {
+      const octokit = access === null ? this.#anonymousReader() : await this.#client.asRepo({ ...access, repo }, { contents: "read", metadata: "read" });
       return call(octokit);
     });
     if (result.ok || access !== null) {
@@ -1772,7 +1751,7 @@ export class GitHubAdapter extends CodeHostAdapter {
    * GitHub says the limit is used up, the next read waits for the reset without asking it again.
    */
   #anonymousReader(): Octokit {
-    const octokit = this.#newOctokit({}, ANONYMOUS_BUDGET_KEY);
+    const octokit = this.#client.newOctokit({}, ANONYMOUS_BUDGET_KEY);
     const guard = this.plumbing.rateBudget;
     if (guard !== undefined) {
       octokit.hook.error("request", async (error: unknown) => {
@@ -1874,105 +1853,12 @@ export class GitHubAdapter extends CodeHostAdapter {
     }
   }
 
-  #budgetKey(access: RepoAccess): string {
-    return `inst:${access.app.appId}:${access.installationId}`;
-  }
-
-  /** `budgetKey`: the credential whose rate limit this client's answers report. */
-  #newOctokit(options: ConstructorParameters<typeof Octokit>[0] = {}, budgetKey?: string): Octokit {
-    const octokit = new Octokit({ baseUrl: this.#apiUrl, userAgent: this.#userAgent, log: quietLog, ...options });
-    const guard = this.plumbing.rateBudget;
-    if (guard !== undefined && budgetKey !== undefined) {
-      octokit.hook.after("request", async (response) => {
-        const header = (name: string): string | null => {
-          const value: unknown = response.headers[name];
-          return typeof value === "string" || typeof value === "number" ? String(value) : null;
-        };
-        await guard.record(budgetKey, {
-          remaining: header("x-ratelimit-remaining"),
-          limit: header("x-ratelimit-limit"),
-          reset: header("x-ratelimit-reset"),
-        });
-      });
-    }
-    return octokit;
-  }
-
-  /** No credentials: the manifest exchange (the code is the credential) and public reads. */
-  #anonymous(): Octokit {
-    return this.#newOctokit();
-  }
-
-  /** Authenticated as the App itself, with a JWT: `GET /app` and the installations. */
-  #asApp(app: CodeHostAppCredentials): Octokit {
-    return this.#newOctokit(
-      { authStrategy: createAppAuth, auth: { appId: app.appId, privateKey: app.privateKey, log: quietLog } },
-      `app:${app.appId}`,
-    );
-  }
-
-  /** Authenticated as one installation, with every permission it was granted. */
-  #asInstallation(app: CodeHostAppCredentials, installationId: string): Octokit {
-    return this.#newOctokit(
-      { authStrategy: createAppAuth, auth: { appId: app.appId, privateKey: app.privateKey, installationId, log: quietLog } },
-      `inst:${app.appId}:${installationId}`,
-    );
-  }
-
-  /** A client holding a token narrowed to this one repo and these permissions (ADR 0030). */
-  async #asRepo(access: RepoAccess, permissions: Readonly<Partial<Record<RepoPermission, PermissionLevel>>>): Promise<Octokit> {
-    const { name } = splitRepo(access.repo);
-    const token = await this.#mint(access, name, permissions, false);
-    return this.#newOctokit({ auth: token.token }, this.#budgetKey(access));
-  }
-
-  async #mint(
-    access: RepoAccess,
-    repoName: string,
-    permissions: Readonly<Partial<Record<RepoPermission, PermissionLevel>>>,
-    fresh: boolean,
-  ): Promise<RepoToken> {
-    // The key hash keeps a token minted with one private key from answering for another's.
-    const keyHash = createHash("sha256").update(access.app.privateKey).digest("hex").slice(0, 16);
-    const cacheKey = idempotencyKey(access.app.appId, keyHash, access.installationId, access.repo, stringifyPermissions(permissions));
-    const cached = this.#tokens.get(cacheKey);
-    if (!fresh && cached !== undefined && cached.expiresAt - this.plumbing.clock.now() > TOKEN_REFRESH_MARGIN_MS) {
-      return cached;
-    }
-    const auth = createAppAuth({
-      appId: access.app.appId,
-      privateKey: access.app.privateKey,
-      request: this.#anonymous().request,
-      log: quietLog,
-    });
-    const granted: Record<string, PermissionLevel> = {};
-    for (const [permission, level] of Object.entries(permissions)) {
-      granted[permission] = level;
-    }
-    const result = await auth({
-      type: "installation",
-      installationId: access.installationId,
-      repositoryNames: [repoName],
-      permissions: granted,
-      refresh: true,
-    }).catch((error: unknown): never => {
-      // GitHub answers 422 when the repo isn't one of the installation's: to a caller, not found.
-      if (readHttpFailure(error, this.plumbing.clock.now())?.status === 422) {
-        throw Object.assign(new Error("the repo is not part of the installation"), { status: 404 });
-      }
-      throw error;
-    });
-    const token: RepoToken = { token: result.token, expiresAt: Date.parse(result.expiresAt) };
-    this.#tokens.set(cacheKey, token);
-    return token;
-  }
-
   async #readFile(octokit: Octokit, access: RepoAccess, ref: string, path: string): Promise<string | null> {
     const { owner, name } = splitRepo(access.repo);
     try {
       const response = await this.plumbing.retry(
         () => octokit.request("GET /repos/{owner}/{repo}/contents/{path}", { owner, repo: name, path, ref }),
-        { ...RETRY, retryError: (error) => retryDecision(error, this.plumbing.clock.now()) },
+        { ...GITHUB_RETRY, retryError: (error) => retryDecision(error, this.plumbing.clock.now()) },
       );
       // A directory answers with a list: not a file.
       const file = contentFileSchema.safeParse(response.data);
@@ -1997,26 +1883,6 @@ export class GitHubAdapter extends CodeHostAdapter {
         return null;
       }
       throw error;
-    }
-  }
-
-  /** Runs a read with the rate budget checked first and failures retried, and maps what it throws. */
-  async #guarded<T>(operation: string, budgetKey: string, call: () => Promise<AdapterResult<T>>): Promise<AdapterResult<T>> {
-    const budget = this.plumbing.rateBudget;
-    if (budget !== undefined) {
-      const decision = await budget.check(budgetKey);
-      if (!decision.go) {
-        return adapterError("rate-limited", `${operation} waits for GitHub's rate limit to reset`, decision.waitMs);
-      }
-    }
-    try {
-      return await this.plumbing.retry(call, {
-        ...RETRY,
-        retryError: (error) => retryDecision(error, this.plumbing.clock.now()),
-      });
-    } catch (error) {
-      this.plumbing.logger.warn("github.call.failed", { operation });
-      return toAdapterError(operation, error, this.plumbing.clock.now());
     }
   }
 }
