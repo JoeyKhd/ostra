@@ -28,12 +28,41 @@ export const normalizeNetworkRule = (rule: NetworkRule): NetworkRule => {
 };
 
 /**
+ * The IPv6 prefixes that carry an IPv4 address in their last 32 bits, which a socket sends as that
+ * IPv4 address: IPv4-mapped (`::ffff:a.b.c.d`) and the old IPv4-compatible form (`::a.b.c.d`).
+ * NAT64's prefix needs no reading here: the baseline lists each blocked IPv4 range under it.
+ */
+const V4_CARRYING_PREFIXES = ["::ffff:0:0/96", "::/96"] as const;
+
+/** The IPv4 range an IPv6 CIDR under one of those prefixes stands for, or `null` when it is under none. */
+const embeddedV4 = (cidr: string): string | null => {
+  const [address = "", bitsText = ""] = cidr.split("/");
+  const bits = Number(bitsText);
+  if (!address.includes(":") || bits < 96 || !V4_CARRYING_PREFIXES.some((prefix) => inCidr(address, prefix))) {
+    return null;
+  }
+  const groups = address.split("::");
+  const tail = (groups[1] ?? groups[0] ?? "").split(":").filter((group) => group !== "");
+  // The last two 16-bit groups are the IPv4 address; a dotted tail is refused by the schema already.
+  const high = Number.parseInt(tail.at(-2) ?? "0", 16);
+  const low = Number.parseInt(tail.at(-1) ?? "0", 16);
+  const octets = [high >> 8, high & 0xff, low >> 8, low & 0xff];
+  return `${octets.join(".")}/${String(bits - 96)}`;
+};
+
+/**
  * Whether a CIDR meets the egress baseline: it is inside a blocked range, or it contains one (a
  * `/0` is not inside `10.0.0.0/8`, but it opens it). Either way the rule would widen the baseline.
+ * An IPv6 spelling of an IPv4 range, mapped or compatible, is read as that range (the pre-launch
+ * security review's F9), and a CIDR that contains a whole carrying prefix opens every IPv4 range.
  */
 const meetsBaseline = (cidr: string): boolean => {
+  const v4 = embeddedV4(cidr);
+  if (v4 !== null) {
+    return meetsBaseline(v4);
+  }
   const [address = ""] = cidr.split("/");
-  const ranges = address.includes(":") ? EGRESS_BLOCKED_V6 : EGRESS_BLOCKED_V4;
+  const ranges = address.includes(":") ? [...EGRESS_BLOCKED_V6, ...V4_CARRYING_PREFIXES] : EGRESS_BLOCKED_V4;
   return ranges.some((range) => inCidr(address, range) || inCidr(range.split("/")[0] ?? "", cidr));
 };
 

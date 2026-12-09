@@ -25,12 +25,37 @@ describe("what a rule may not say (F-052/c1)", () => {
   });
 
   it("F-052/c1: allows a public CIDR, and a public host, exact or with a wildcard", () => {
-    for (const cidr of ["140.82.112.0/20", "140.82.112.34/32", "2001:4860::/32", "::2/128"]) {
+    for (const cidr of ["140.82.112.0/20", "140.82.112.34/32", "2001:4860::/32", "2606:4700::6810:84e5/128", "64:ff9b::8c52:7000/116"]) {
       expect(networkRuleProblem(rule({ kind: "cidr", cidr, ports: [443] })), cidr).toBeNull();
     }
     for (const host of ["registry.npmjs.org", "*.githubusercontent.com", "api.example.co.uk"]) {
       expect(networkRuleProblem(rule({ kind: "host", host, ports: [443] })), host).toBeNull();
     }
+  });
+
+  it("F-052/c1: refuses every other spelling of a baseline range: IPv4-mapped, IPv4-compatible and NAT64 addresses, \"this network\", the unspecified address and Azure's WireServer (security review F6, F9)", () => {
+    for (const cidr of [
+      "::ffff:a9fe:a9fe/128",
+      "::ffff:0:0/96",
+      "::ffff:0:0/80",
+      "::ffff:a00:0/104",
+      "0:0:0:0:0:ffff:a9fe:a9fe/128",
+      "::a9fe:a9fe/128",
+      "64:ff9b::a9fe:a9fe/128",
+      "64:ff9b::a00:1/128",
+      "64:ff9b::/96",
+      "0.0.0.0/8",
+      "0.0.0.0/32",
+      "::/128",
+      "::2/128",
+      "168.63.129.16/32",
+      "168.63.129.0/24",
+    ]) {
+      expect(networkRuleProblem(rule({ kind: "cidr", cidr, ports: [443] })), cidr).toBe(BASELINE);
+    }
+    // A public address in a mapped spelling is the public address, allowed in either spelling.
+    expect(networkRuleProblem(rule({ kind: "cidr", cidr: "140.82.112.34/32", ports: [443] }))).toBeNull();
+    expect(networkRuleProblem(rule({ kind: "cidr", cidr: "::ffff:8c52:7022/128", ports: [443] }))).toBeNull();
   });
 
   it("F-052/c1: refuses localhost, a name under it, and a single-label name, and says why", () => {
