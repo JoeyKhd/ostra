@@ -7,7 +7,16 @@
 // carrier-grade NAT, link-local with the cloud metadata address, loopback, and the reserved blocks a
 // pod or a container could route.
 
-/** IPv4: RFC 1918, carrier-grade NAT, link-local (the metadata address), loopback, IETF protocol assignments, benchmarking, multicast. */
+/**
+ * IPv4: RFC 1918, carrier-grade NAT, link-local (the metadata address), loopback, IETF protocol
+ * assignments, benchmarking, multicast, "this network", and Azure's WireServer.
+ *
+ * The last two were added after the pre-launch security review (2026-12-09, box F6 and F9):
+ * `0.0.0.0/8` is another spelling of the machine itself, and `168.63.129.16` is a public address
+ * that every Azure VM and AKS node answers on with the platform's own agent channel (its TLS
+ * bootstrap, its health probes and its DNS). A `kubernetes` box keeps the pod's direct public
+ * egress (ADR 0029's fourth difference), so without this an agent on AKS could talk to it.
+ */
 export const EGRESS_BLOCKED_V4 = [
   "10.0.0.0/8",
   "172.16.0.0/12",
@@ -18,13 +27,39 @@ export const EGRESS_BLOCKED_V4 = [
   "192.0.0.0/24",
   "198.18.0.0/15",
   "224.0.0.0/4",
+  "0.0.0.0/8",
+  "168.63.129.16/32",
 ] as const;
 
-/** IPv6: unique-local, link-local, loopback, multicast. */
-export const EGRESS_BLOCKED_V6 = ["fc00::/7", "fe80::/10", "::1/128", "ff00::/8"] as const;
+/** NAT64's well-known prefix (RFC 6052): `64:ff9b::<an IPv4 address>` reaches that IPv4 address through a NAT64 gateway. */
+export const NAT64_PREFIX = "64:ff9b::/96";
+
+/**
+ * An IPv4 range as NAT64's well-known prefix carries it: `10.0.0.0/8` is `64:ff9b::a00:0/104`. On an
+ * IPv6-only network with NAT64, these reach the IPv4 range itself, the gateway's own private
+ * network included, so the baseline closes each blocked IPv4 range under the prefix too.
+ */
+export const nat64Of = (range: string): string => {
+  const [base = "", bits = "32"] = range.split("/");
+  const value = base.split(".").reduce((sum, part) => sum * 256 + Number(part), 0);
+  const high = Math.floor(value / 65_536);
+  const low = value % 65_536;
+  return `64:ff9b::${high.toString(16)}:${low.toString(16)}/${String(96 + Number(bits))}`;
+};
+
+/**
+ * IPv6: unique-local, link-local, loopback, multicast, the unspecified address, and every blocked
+ * IPv4 range under NAT64's well-known prefix (the security review's F9). IPv4-mapped addresses
+ * (`::ffff:0:0/96`) never leave a machine as IPv6: a socket sends them as IPv4, which the IPv4 list
+ * closes, so they aren't a range here; an environment's network rule is read as the IPv4 it maps.
+ */
+export const EGRESS_BLOCKED_V6: readonly string[] = ["fc00::/7", "fe80::/10", "::1/128", "ff00::/8", "::/128", ...EGRESS_BLOCKED_V4.map(nat64Of)];
 
 /** The cloud metadata address, inside `169.254.0.0/16`. */
 export const METADATA_ADDRESS = "169.254.169.254";
+
+/** Azure's WireServer, a public address every Azure VM reaches its platform on (blocked since the security review). */
+export const WIRESERVER_ADDRESS = "168.63.129.16";
 
 /** Whether an address or a CIDR is IPv6. */
 export const isIpv6 = (address: string): boolean => address.includes(":");
