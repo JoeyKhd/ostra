@@ -165,6 +165,8 @@ const setUp = async (settings: M5Settings, baseEnv: NodeJS.ProcessEnv, logDir: s
       OSTRA_DEV_HOST_POOL_SAME_USER: "true",
       OSTRA_BOX_IDLE_MINUTES: "1",
       OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE: "true",
+      // `pnpm dev:registry` listens on loopback, which the registry's check refuses unless listed.
+      OSTRA_REGISTRY_PRIVATE_HOSTS: "127.0.0.1",
       OSTRA_CATALOG_FETCH: "false",
       OSTRA_RECONCILE_MINUTES: "1",
     },

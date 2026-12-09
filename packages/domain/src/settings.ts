@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { PRIVATE_HOST_PATTERN } from "@ostra/adapter-sdk";
 import type { Logger } from "@ostra/adapter-sdk";
 import { devDatabaseUrl, devDataDir, devPgPort, DEV_PG_PORT_DEFAULT } from "@ostra/db/dev";
 import { describeIssues, runnerEnvNames, runnerLimits } from "@ostra/protocol";
@@ -111,6 +112,8 @@ export const settingNames = [
   "OSTRA_PERSONAL_RUNNER_CAPACITY",
   "OSTRA_QUEUE_SWEEP_SECONDS",
   "OSTRA_DEV_HOST_POOL_SAME_USER",
+  // The pre-launch security review (M-4): the snapshot registry's check on a private network.
+  "OSTRA_REGISTRY_PRIVATE_HOSTS",
   // Milestone 7 (spec section 5.4).
   "OSTRA_DOCS_URL",
   // Milestone 6 (spec section 5.4).
@@ -138,6 +141,8 @@ export const settingNames = [
   "OSTRA_LIBRARY_UPDATE_HOURS",
   "OSTRA_MARKETPLACE_SEARCH",
   "OSTRA_SKILLS_SEARCH_URL",
+  // The pre-launch security review (L-7): the library's sources on a private network.
+  "OSTRA_LIBRARY_PRIVATE_HOSTS",
   // Milestone 8 (spec section 5.4, ADR 0068): previews.
   "OSTRA_PREVIEW_DOMAIN",
   "OSTRA_PREVIEW_WARM_MINUTES",
@@ -592,6 +597,16 @@ export const settingFields = {
     default: "https://skills.sh/api/search",
     description: "Where the library's skill search asks, from core, with the admin's words and nothing else (F-146). It's the skills CLI's search endpoint, not a documented public API: when it fails, the page says search is unavailable.",
   },
+  OSTRA_REGISTRY_PRIVATE_HOSTS: {
+    default: "none: the registry's check refuses every private address",
+    description:
+      "The hosts on your own network that core's check of the snapshot registry (F-120) may call: comma-separated host names or IP addresses (IPv6 in brackets), each with an optional :port, or * for every host. A registry, its token service or its upload address at a private, loopback, link-local or cloud metadata address is refused unless its host is listed, so an organization admin can't point core at the internal network. List an internal registry here, and its token service's host when that is another one.",
+  },
+  OSTRA_LIBRARY_PRIVATE_HOSTS: {
+    default: "none: the library calls public addresses only",
+    description:
+      "The hosts on your own network the library (F-145) may call: an internal MCP server, MCP registry or skills site. Comma-separated host names or IP addresses (IPv6 in brackets), each with an optional :port, or * for every host. Any other source at a private, loopback, link-local or cloud metadata address is refused, and the library says so.",
+  },
   OSTRA_DOCS_URL: {
     default: DOCS_SITE_URL,
     description: "The docs site's address, which the panel's help links point at. Set it to a copy you host yourself, such as one for your own version.",
@@ -663,6 +678,13 @@ const decodeKey32 = (text: string): Buffer =>
 const port = z.coerce.number().pipe(z.number().int().min(1).max(65_535));
 const whole = (min: number, max: number) => z.coerce.number().pipe(z.number().int().min(min).max(max));
 const url = z.url({ protocol: /^https?$/ });
+
+/** An operator's own internal hosts a call out may reach (the security review's M-4 and L-7): `*`, or names and addresses with an optional port. */
+const privateHostList = z
+  .string()
+  .transform((text) => text.split(",").map((host) => host.trim().toLowerCase()).filter((host) => host !== ""))
+  .pipe(z.array(z.string().regex(PRIVATE_HOST_PATTERN, "host names or IP addresses (IPv6 in brackets), each with an optional :port, or *, comma-separated")).max(50))
+  .default([]);
 
 /** A preview domain: two labels or more, lower-case, no scheme, port or wildcard. `preview.localhost` is one. */
 const previewDomainPattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -761,6 +783,7 @@ const rawSettingsSchema = z.strictObject({
   OSTRA_PERSONAL_RUNNER_CAPACITY: whole(1, 64).default(2).describe(describe("OSTRA_PERSONAL_RUNNER_CAPACITY")),
   OSTRA_QUEUE_SWEEP_SECONDS: whole(1, 3600).default(5).describe(describe("OSTRA_QUEUE_SWEEP_SECONDS")),
   OSTRA_DEV_HOST_POOL_SAME_USER: flag.default(false).describe(describe("OSTRA_DEV_HOST_POOL_SAME_USER")),
+  OSTRA_REGISTRY_PRIVATE_HOSTS: privateHostList.describe(describe("OSTRA_REGISTRY_PRIVATE_HOSTS")),
   // Milestone 7.
   OSTRA_DOCS_URL: url.default(DOCS_SITE_URL).describe(describe("OSTRA_DOCS_URL")),
   // Milestone 6.
@@ -787,6 +810,7 @@ const rawSettingsSchema = z.strictObject({
   OSTRA_LIBRARY_UPDATE_HOURS: whole(1, 24 * 30).default(24).describe(describe("OSTRA_LIBRARY_UPDATE_HOURS")),
   OSTRA_MARKETPLACE_SEARCH: flag.default(true).describe(describe("OSTRA_MARKETPLACE_SEARCH")),
   OSTRA_SKILLS_SEARCH_URL: url.default(SKILLS_SEARCH_URL).describe(describe("OSTRA_SKILLS_SEARCH_URL")),
+  OSTRA_LIBRARY_PRIVATE_HOSTS: privateHostList.describe(describe("OSTRA_LIBRARY_PRIVATE_HOSTS")),
   OSTRA_PREVIEW_DOMAIN: z
     .string()
     .transform((domain) => domain.trim().toLowerCase().replace(/\.$/, ""))
@@ -923,6 +947,10 @@ export type ServerSettings = {
   readonly queueSweepSeconds: number;
   /** OSTRA_DEV_HOST_POOL_SAME_USER: only ever true in development and tests. */
   readonly devHostPoolSameUser: boolean;
+  /** OSTRA_REGISTRY_PRIVATE_HOSTS: the internal hosts core's registry check may call; `*` for every host. */
+  readonly registryPrivateHosts: readonly string[];
+  /** OSTRA_LIBRARY_PRIVATE_HOSTS: the internal hosts the library's calls out may reach; `*` for every host. */
+  readonly libraryPrivateHosts: readonly string[];
   /** OSTRA_DOCS_URL: the docs site, always ending in one slash, so a page's path is appended to it. */
   readonly docsUrl: string;
   /** Milestone 6's working values (spec section 5.4): automations, Linear's agent mode and the review loop. */
@@ -1235,6 +1263,8 @@ export const parseServerSettings = (env: Readonly<Record<string, string | undefi
       personalRunnerCapacity: value.OSTRA_PERSONAL_RUNNER_CAPACITY,
       queueSweepSeconds: value.OSTRA_QUEUE_SWEEP_SECONDS,
       devHostPoolSameUser: value.OSTRA_DEV_HOST_POOL_SAME_USER,
+      registryPrivateHosts: value.OSTRA_REGISTRY_PRIVATE_HOSTS,
+      libraryPrivateHosts: value.OSTRA_LIBRARY_PRIVATE_HOSTS,
       docsUrl: `${value.OSTRA_DOCS_URL.replace(/\/+$/, "")}/`,
       team: {
         scheduleMinIntervalMinutes: value.OSTRA_SCHEDULE_MIN_INTERVAL_MINUTES,

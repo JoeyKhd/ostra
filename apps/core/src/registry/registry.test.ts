@@ -98,7 +98,7 @@ const setTo = async (
 /** Runs the queued `registry.check` as the worker would, and reads what it stored. */
 const runCheck = async (registryId: RegistryId) => {
   const row = await test.db.registry.findUniqueOrThrow({ where: { id: registryId } });
-  await registryCheckHandler({ db: test.db, notices: postgresChangeNotices, clock: systemClock, secretStore, probe: createRegistryProbe({ timeoutMs: 5_000 }) })({
+  await registryCheckHandler({ db: test.db, notices: postgresChangeNotices, clock: systemClock, secretStore, probe: createRegistryProbe({ timeoutMs: 5_000, privateHosts: ["127.0.0.1"] }) })({
     job: "registry.check",
     jobId: jobIdSchema.parse(randomUUID()),
     key: null,

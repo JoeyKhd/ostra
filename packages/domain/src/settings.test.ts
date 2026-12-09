@@ -59,6 +59,17 @@ describe("the server's settings", () => {
     expect(off.ok && off.settings.modelEndpointAllowPrivate).toBe(false);
   });
 
+  it("keeps the registry's check and the library off private networks unless their hosts are listed", () => {
+    const none = parseServerSettings({});
+    expect(none.ok && [none.settings.registryPrivateHosts, none.settings.libraryPrivateHosts]).toEqual([[], []]);
+    const listed = parseServerSettings({ OSTRA_REGISTRY_PRIVATE_HOSTS: " Harbor.Corp.Example:5000, 10.0.0.5 ,[fd00::1]", OSTRA_LIBRARY_PRIVATE_HOSTS: "*" });
+    expect(listed.ok && [listed.settings.registryPrivateHosts, listed.settings.libraryPrivateHosts]).toEqual([["harbor.corp.example:5000", "10.0.0.5", "[fd00::1]"], ["*"]]);
+    for (const bad of ["http://harbor.corp.example", "*.corp.example", "harbor/v2", "fd00::1"]) {
+      expect(parseServerSettings({ OSTRA_REGISTRY_PRIVATE_HOSTS: bad }).ok, bad).toBe(false);
+      expect(parseServerSettings({ OSTRA_LIBRARY_PRIVATE_HOSTS: bad }).ok, bad).toBe(false);
+    }
+  });
+
   it("points GitHub at OSTRA_GITHUB_API_URL, without a trailing slash, and refuses a URL that isn't http(s)", () => {
     const custom = parseServerSettings({ OSTRA_GITHUB_API_URL: "https://ghe.example.com/api/v3/" });
     expect(custom.ok && custom.settings.githubApiUrl).toBe("https://ghe.example.com/api/v3");

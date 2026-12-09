@@ -43,6 +43,17 @@ export const devPublicUrls = (env: Readonly<Record<string, string | undefined>>)
   ...(isSet(env, "OSTRA_CORE_PUBLIC_URL") ? {} : { OSTRA_CORE_PUBLIC_URL: coreAddress(env) }),
 });
 
+/**
+ * `pnpm dev:registry`'s fake registry listens on loopback, which core's check of the snapshot
+ * registry refuses unless OSTRA_REGISTRY_PRIVATE_HOSTS lists it (the pre-launch security review's
+ * M-4). The dev stack lists loopback for core, unless the setting is set already; an install's
+ * default stays none.
+ */
+export const DEV_REGISTRY_PRIVATE_HOSTS = "127.0.0.1,localhost";
+
+const devRegistryHosts = (env: Readonly<Record<string, string | undefined>>): Readonly<Record<string, string>> =>
+  isSet(env, "OSTRA_REGISTRY_PRIVATE_HOSTS") ? {} : { OSTRA_REGISTRY_PRIVATE_HOSTS: DEV_REGISTRY_PRIVATE_HOSTS };
+
 /** How many core replicas `pnpm dev` starts: `OSTRA_DEV_CORE_REPLICAS`, 1 to 8, default 1; `null` when it's set to anything else. */
 export const coreReplicas = (env: Readonly<Record<string, string | undefined>>): number | null => {
   const raw = env["OSTRA_DEV_CORE_REPLICAS"];
@@ -63,7 +74,7 @@ export const devApps = (repoRoot: string, replicas = 1): readonly DevApp[] => [
       label: index === 0 ? "core" : `core${String(index + 1)}`,
       dir: path.join(repoRoot, "apps", "core"),
       address: (env) => `http://localhost:${String(replicaPort(env))}`,
-      extraEnv: (env) => ({ ...devPublicUrls(env), ...(index === 0 ? {} : { OSTRA_CORE_PORT: String(replicaPort(env)) }) }),
+      extraEnv: (env) => ({ ...devPublicUrls(env), ...devRegistryHosts(env), ...(index === 0 ? {} : { OSTRA_CORE_PORT: String(replicaPort(env)) }) }),
     };
   }),
   {

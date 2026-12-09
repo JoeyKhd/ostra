@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   coreReplicas,
+  DEV_REGISTRY_PRIVATE_HOSTS,
   devApps,
   hasDevScript,
   isDatabaseUrlLine,
@@ -54,6 +55,13 @@ describe("pnpm dev's pieces", () => {
     expect(core?.extraEnv({ OSTRA_WEB_PORT: "3401" })["PORT"]).toBeUndefined();
   });
 
+  it("lists loopback for core's registry check, so `pnpm dev:registry` can be checked, unless OSTRA_REGISTRY_PRIVATE_HOSTS is set", () => {
+    const [core, web] = devApps("/repo");
+    expect(core?.extraEnv({})["OSTRA_REGISTRY_PRIVATE_HOSTS"]).toBe("127.0.0.1,localhost");
+    expect(core?.extraEnv({ OSTRA_REGISTRY_PRIVATE_HOSTS: "harbor.corp.example" })["OSTRA_REGISTRY_PRIVATE_HOSTS"]).toBeUndefined();
+    expect(web?.extraEnv({})["OSTRA_REGISTRY_PRIVATE_HOSTS"]).toBeUndefined();
+  });
+
   it("F-013: OSTRA_DEV_CORE_REPLICAS starts that many cores, each on the next port and told it, and one panel", () => {
     expect(coreReplicas({})).toBe(1);
     expect(coreReplicas({ OSTRA_DEV_CORE_REPLICAS: "3" })).toBe(3);
@@ -83,7 +91,7 @@ describe("pnpm dev's pieces", () => {
     // stack's own environment, so it must not send one at all.
     const own = { ...env, OSTRA_PUBLIC_URL: "https://panel.example", OSTRA_CORE_PUBLIC_URL: "https://core.example" };
     expect(web?.extraEnv(own)).toEqual({ PORT: "3710" });
-    expect(core?.extraEnv(own)).toEqual({});
+    expect(core?.extraEnv(own)).toEqual({ OSTRA_REGISTRY_PRIVATE_HOSTS: DEV_REGISTRY_PRIVATE_HOSTS });
     // The first admin is told to sign in where the panel is.
     expect(firstAdminSignIn(env).join(" ")).toContain("Sign in at http://localhost:3710");
   });

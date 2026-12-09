@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 
-import { systemClock as adapterClock } from "@ostra/adapter-sdk";
+import { createGuardedFetch, systemClock as adapterClock } from "@ostra/adapter-sdk";
 import type { AdapterContext, Logger } from "@ostra/adapter-sdk";
 import { S3BlobStore } from "@ostra/adapter-blob-s3";
 import { GitHubAdapter } from "@ostra/adapter-github";
@@ -331,7 +331,7 @@ export const startCore = async (
   // Milestone 5 (F-120, ticket 17): an admin's registry, checked with core's own calls; nothing is pushed.
   await jobs.work(
     "registry.check",
-    registryCheckHandler({ db, notices, clock: systemClock, secretStore: adapters.secretStore, probe: createRegistryProbe() }),
+    registryCheckHandler({ db, notices, clock: systemClock, secretStore: adapters.secretStore, probe: createRegistryProbe({ privateHosts: settings.registryPrivateHosts }) }),
     { localConcurrency: 1 },
   );
   // Runaway protection on the server (ticket 19): the maximum duration and the stall sweep.
@@ -643,7 +643,8 @@ export const startCore = async (
     audit: postgresAuditLog,
     clock: systemClock,
     adapters,
-    fetch: globalThis.fetch,
+    // An admin's sources: resolved, refused at a private address unless listed, and called at the address checked.
+    fetch: createGuardedFetch({ privateHosts: settings.libraryPrivateHosts, setting: "OSTRA_LIBRARY_PRIVATE_HOSTS" }),
     settings: settings.library,
     blobs: libraryBlobs(blobs),
     serverVersion: CORE_VERSION,

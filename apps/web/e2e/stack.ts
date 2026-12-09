@@ -156,6 +156,9 @@ const main = async (): Promise<void> => {
       ...emailSettings,
       // The stub model endpoint above listens on loopback, which the server refuses unless told.
       OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE: "true",
+      // The library's fake hosts resolve nowhere: listed, they're called through the platform's
+      // fetch, which `library-fetch.ts` sends to the in-memory fakes, as it did before the guard.
+      OSTRA_LIBRARY_PRIVATE_HOSTS: "*",
       // Core as the panel reaches it: the panel hands core the files a member uploads (a skill's files, ticket 42).
       OSTRA_CORE_INTERNAL_URL: coreUrl,
       ...previewSettings,
@@ -182,6 +185,8 @@ const main = async (): Promise<void> => {
       OSTRA_RESEND_API_URL: resend.url,
       ...emailSettings,
       OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE: "true",
+      // `16-registry-waiting.spec.ts`'s fake registry listens on loopback, which the check refuses unless listed.
+      OSTRA_REGISTRY_PRIVATE_HOSTS: "127.0.0.1",
       ...previewSettings,
     },
   });
