@@ -14,7 +14,7 @@ With `OSTRA_PREVIEW_DOMAIN` set to `previews.example.com`, each preview is serve
 
 **Use a registrable domain of its own,** such as `example-previews.com` for a panel on `ostra.example.com`. A preview runs code the agent wrote, and a separate site keeps the browser's own rules between that code and the panel: no shared cookies, and no request that counts as same-site.
 
-A subdomain of the panel's site, such as `previews.example.com` beside `ostra.example.com`, works too. ostra keeps the panel's own cookies to its exact host, refuses a change to the panel from any other origin, and refuses every WebSocket core serves that names an `Origin`. The instance's Previews page warns when the domain shares the panel's site.
+A subdomain of the panel's site, such as `previews.example.com` beside `ostra.example.com`, works too, but it isn't the layout to choose. Over `https` the panel's cookies are `__Host-` ones, which no other host can set or shadow, and ostra refuses a change to the panel from any other origin and every WebSocket core serves that names an `Origin`. The instance's Previews page warns when the domain shares the panel's site.
 
 The panel's and core's own hosts must not be under the preview domain: core would answer them with the preview proxy alone, so the server refuses to start that way.
 

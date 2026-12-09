@@ -1164,7 +1164,9 @@ export const parseServerSettings = (env: Readonly<Record<string, string | undefi
   if (previewDomain !== null && (panelHost === previewDomain || panelHost.endsWith(`.${previewDomain}`))) {
     return {
       ok: false,
-      errors: ["OSTRA_PREVIEW_DOMAIN can't hold the panel's own host (OSTRA_PUBLIC_URL): give previews a domain of their own, or a subdomain beside the panel's"],
+      // The security review's M-3: the words name a registrable domain apart from the panel's, the
+      // safe layout, and no longer suggest a subdomain beside it, which shares the panel's site.
+      errors: ["OSTRA_PREVIEW_DOMAIN can't hold the panel's own host (OSTRA_PUBLIC_URL): give previews a registrable domain of their own, apart from the panel's"],
     };
   }
   // Nor can core's own: core answers a host under the preview domain with the preview proxy alone,

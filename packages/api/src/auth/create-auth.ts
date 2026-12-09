@@ -103,6 +103,16 @@ const SERVED_ONLY_TO_SERVER_CODE: readonly string[] = ["/organization/", "/admin
 /** Whether better-auth's route at `path` is one the panel never calls over HTTP. */
 export const isServerOnlyAuthPath = (path: string): boolean => SERVED_ONLY_TO_SERVER_CODE.some((prefix) => path.startsWith(prefix));
 
+/**
+ * The cookie names' prefix where the panel is served over https (M-3): `__Host-ostra.session_token`
+ * and the rest. A browser keeps a `__Host-` cookie only from its own host, Secure, with `Path=/`
+ * and no `Domain`, so no other host can set or shadow it.
+ */
+export const HOST_COOKIE_PREFIX = "__Host-ostra";
+
+/** Whether the panel's cookies are `__Host-` ones: its address (`OSTRA_PUBLIC_URL`) is https. */
+export const panelCookiesAreHostOnly = (baseUrl: string): boolean => new URL(baseUrl).protocol === "https:";
+
 const ONE_DAY_SECONDS = 24 * 60 * 60;
 const ONE_HOUR_SECONDS = 60 * 60;
 
@@ -232,6 +242,16 @@ export const createAuth = (input: CreateAuthInput) => {
     baseURL: input.baseUrl,
     secret: input.secret,
     trustedOrigins: [input.baseUrl],
+    advanced: {
+      // The pre-launch security review's M-3: over https every cookie of better-auth's is `__Host-`
+      // (Secure, `Path=/`, no `Domain`), so a page on another host of the panel's site, such as a
+      // preview's, can't set one the panel would read (cookie tossing). Over http (development, a
+      // one-machine install on `localhost`) browsers take no `__Host-` cookie, so the names stay
+      // better-auth's own. `useSecureCookies` is off only because the prefix is set here instead.
+      ...(panelCookiesAreHostOnly(input.baseUrl)
+        ? { useSecureCookies: false, cookiePrefix: HOST_COOKIE_PREFIX, defaultCookieAttributes: { secure: true, path: "/" } }
+        : {}),
+    },
     // ADR 0021: no telemetry.
     telemetry: { enabled: false },
     logger: { level: input.logLevel ?? "warn" },

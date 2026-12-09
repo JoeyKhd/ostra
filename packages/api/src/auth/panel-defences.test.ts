@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import { previewCheckMark, previewHost } from "@ostra/domain";
 import type { PreviewDomainProbe } from "@ostra/domain";
 import { previewIdSchema } from "@ostra/protocol";
@@ -7,6 +9,7 @@ import { createBareHarness, cookieHeaderFrom, PREVIEW_SECRET, TEST_PASSWORD } fr
 import type { BareHarness } from "../testing/index.ts";
 import { createContext } from "../trpc/context.ts";
 import { handleTrpcRequest } from "../trpc/http.ts";
+import { createAuth, HOST_COOKIE_PREFIX } from "./create-auth.ts";
 import { ensureFirstAdmin } from "./first-admin.ts";
 import { handleAuthRequest } from "./http.ts";
 
@@ -82,6 +85,31 @@ describe("the panel's own defences", () => {
         expect(sentTo(line, "localhost", host), host).toBe(false);
       }
     }
+  });
+
+  it("F-144/c7: over https the panel's cookies are __Host- ones (Secure, Path=/, no Domain), so a preview host on the panel's site can't set one the panel reads (M-3)", async () => {
+    const panel = "https://ostra.acme.dev";
+    const auth = createAuth({ db: harness.test.db, baseUrl: panel, secret: randomBytes(32).toString("hex"), logLevel: "error" });
+    const { headers } = await auth.api.signInUsername({ body: { username: "ada", password: TEST_PASSWORD }, returnHeaders: true });
+    const cookies = headers.getSetCookie();
+    expect(cookies.some((line) => line.startsWith(`${HOST_COOKIE_PREFIX}.session_token=`))).toBe(true);
+    for (const line of cookies) {
+      const [name = "", ...attributes] = line.split(";").map((part) => part.trim());
+      expect(name, line).toMatch(/^__Host-/);
+      const lower = attributes.map((attribute) => attribute.toLowerCase());
+      expect(lower, line).toContain("secure");
+      expect(lower, line).toContain("path=/");
+      expect(lower.some((attribute) => attribute.startsWith("domain=")), line).toBe(false);
+    }
+    // The cookie a preview on `previews.acme.dev` could toss onto `acme.dev` under the old name is
+    // never read: beside the real one the session stands, and on its own it's no session.
+    const real = cookieHeaderFrom(headers).get("cookie") ?? "";
+    const tossed = "__Secure-better-auth.session_token=tossed.value";
+    expect(await auth.api.getSession({ headers: new Headers({ cookie: `${tossed}; ${real}` }) })).toMatchObject({ user: { username: "ada" } });
+    expect(await auth.api.getSession({ headers: new Headers({ cookie: tossed }) })).toBeNull();
+    // Over http (development, a one-machine install) the names stay better-auth's own: a browser
+    // takes no `__Host-` cookie without https.
+    expect(session.getSetCookie().some((line) => line.startsWith("better-auth.session_token="))).toBe(true);
   });
 
   it("F-144/c7: a tRPC mutation from a preview host's origin is refused with the member's cookie, and the same one from the panel's goes through", async () => {
