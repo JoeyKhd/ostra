@@ -16,7 +16,7 @@ Source-available, self-hostable control panel that connects an organization's tr
 | Meeting something undecided | `context/open-questions.md`: add it there and settle it with the maintainer |
 | Wanting the reasoning behind a settled question | `context/history/`: the answers that settled it, and why |
 | Researching an agent, tracker, vendor or similar tool | `context/research/` first: it may be answered there |
-| Building or restyling anything visual (a screen, a component, the docs site, a launch image) | `context/brand/brief.md` (palette, logo, type, voice) and `context/brand/app-design.md` (the console layout), then the `ui-taste` skill, image first |
+| Any UI or UX work: designing, building, restyling, polishing or reviewing a screen, a component, the docs site or a launch image, or changing a screen's words | **Load the `ui-taste` skill first, every time, with no exceptions** (the maintainer, 2026-12-09). Then `context/brand/brief.md` (palette, logo, type, voice), `context/brand/app-design.md` (the console layout) and the screen's approved target in `context/brand/app-targets/`, image first |
 | Making or changing a brand file (logo, icon, social image) | `context/brand/assets.md`; made with the `higgsfield-brandkit` skill, whose state lives in `context/brand/kit/` |
 
 ## Definition of done
