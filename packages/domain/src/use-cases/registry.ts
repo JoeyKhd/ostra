@@ -22,7 +22,14 @@ import type { CheckRegistry, IssuePullCredential, IssuePushCredential, RegistryC
 //   (core's `src/registry/`): nothing is pushed. The result is stored with the time.
 // - `issuePushCredential`: for the one runner a build was given to, while it builds.
 // - `issuePullCredential`: for the runner holding the task's current lease, when the lease's box
-//   names a registry image. Each issuance is one `registry.credential-issued` audit entry.
+//   names a registry image, and for a personal runner only while the registry allows personal
+//   runners. Each issuance is one `registry.credential-issued` audit entry.
+//
+// Personal runners (the pre-launch security review's M-1): the pull credential is the
+// organization's own, static, and reads every project's repository under the prefix, restricted
+// projects included. A personal runner is the member's own machine, and what it's handed stays
+// there whatever the TTL says. So, like a model provider's key (`allowOnPersonalRunners`, Q47), it
+// goes to personal runners only when an admin allows it; until then their boxes run the full setup.
 //
 // No credential's value is logged, stored in a row or put in an audit entry.
 
@@ -100,10 +107,23 @@ export const setRegistry = (async (deps: RegistryDeps, scope: MemberScope, input
   }
   const pushSecretId = pushRef ?? existing?.pushSecretId ?? null;
   const pullSecretId = input.auth === "node" ? null : (pullRef ?? existing?.pullSecretId ?? null);
+  // Left out: the stored choice is kept; a new registry starts with personal runners not pulling (M-1).
+  const allowOnPersonalRunners = input.allowOnPersonalRunners ?? existing?.allowOnPersonalRunners ?? false;
   const now = deps.clock.now();
   const registryId = await deps.db.$transaction(async (tx) => {
     // `updatedAt` is the settings' version: the check this queues, and one an admin asks for later, share its key.
-    const data = { url, repositoryPrefix, auth: input.auth, pushSecretId, pullSecretId, updatedByMemberId: scope.memberId, checkedAt: null, checkResult: Prisma.DbNull, updatedAt: new Date(now) };
+    const data = {
+      url,
+      repositoryPrefix,
+      auth: input.auth,
+      pushSecretId,
+      pullSecretId,
+      allowOnPersonalRunners,
+      updatedByMemberId: scope.memberId,
+      checkedAt: null,
+      checkResult: Prisma.DbNull,
+      updatedAt: new Date(now),
+    };
     const row = await tx.registry.upsert({
       where: { organizationId },
       create: { organizationId, ...data },
@@ -118,7 +138,7 @@ export const setRegistry = (async (deps: RegistryDeps, scope: MemberScope, input
       action: "registry.set",
       entity: "registry",
       entityId: id,
-      data: { url, repositoryPrefix, auth: input.auth, pushChanged: input.push !== undefined, pullChanged: pullRef !== null },
+      data: { url, repositoryPrefix, auth: input.auth, pushChanged: input.push !== undefined, pullChanged: pullRef !== null, allowOnPersonalRunners },
     });
     await deps.jobs.enqueueInTx(tx, "registry.check", { organizationId, registryId: id, version: now });
     await deps.notices.emitInTx(tx, { organizationId, projectId: null, entity: "organization", entityId: organizationId });
@@ -245,7 +265,9 @@ export const issuePushCredential = (async (deps: CredentialDeps, input) => {
 /**
  * `POST /runner/v1/tasks/:taskId/pull-credential`: for the runner holding the task's current lease
  * at this epoch, when the lease's box names a registry image. With `node` auth there's none: the
- * cluster pulls with its own identity.
+ * cluster pulls with its own identity. A personal runner gets it only while the registry allows
+ * personal runners (M-1), whatever its box names: a box granted before an admin turned that off
+ * gets nothing more.
  */
 export const issuePullCredential = (async (deps: CredentialDeps, input) => {
   const task = await deps.tx.task.findFirst({ where: { id: input.taskId, organizationId: input.organizationId }, select: { id: true, projectId: true, leaseEpoch: true } });
@@ -254,14 +276,20 @@ export const issuePullCredential = (async (deps: CredentialDeps, input) => {
   }
   const lease = await deps.tx.lease.findFirst({
     where: { taskId: task.id, organizationId: input.organizationId, epoch: input.leaseEpoch, runnerId: input.runnerId, state: "active" },
-    select: { box: { select: { imageRef: true, imageDigest: true } } },
+    select: { box: { select: { imageRef: true, imageDigest: true } }, runner: { select: { kind: true } } },
   });
   if (task.leaseEpoch !== input.leaseEpoch || lease === null) {
     return { ok: false, error: "stale-lease", message: "this runner doesn't hold the task's current lease at that epoch" } as const;
   }
-  const registry = await deps.tx.registry.findUnique({ where: { organizationId: input.organizationId }, select: { id: true, url: true, auth: true, pullSecretId: true } });
+  const registry = await deps.tx.registry.findUnique({
+    where: { organizationId: input.organizationId },
+    select: { id: true, url: true, auth: true, pullSecretId: true, allowOnPersonalRunners: true },
+  });
   if (lease.box.imageDigest === null || lease.box.imageRef === null || registry === null) {
     return { ok: false, error: "no-image", message: "the lease's box names no registry image" } as const;
+  }
+  if (lease.runner.kind === "personal" && !registry.allowOnPersonalRunners) {
+    return { ok: false, error: "no-image", message: "the registry's pull credential isn't allowed on personal runners" } as const;
   }
   if (registry.auth === "node") {
     return { ok: false, error: "no-image", message: "the registry is pulled with the cluster's own identity: there's no pull credential" } as const;
@@ -282,13 +310,25 @@ export const issuePullCredential = (async (deps: CredentialDeps, input) => {
   } as const;
 }) satisfies (deps: CredentialDeps, input: Parameters<IssuePullCredential>[1]) => ReturnType<IssuePullCredential>;
 
-/** The image a box of the project starts from, when the chosen runner pulls from the registry: its ready snapshot, pushed. */
+/**
+ * The image a box of the project starts from, when the chosen runner pulls from the registry: its
+ * ready snapshot, pushed. None for a personal runner unless the registry allows personal runners
+ * (M-1): its box then runs the full setup, as a runner without the snapshot does (ADR 0038).
+ */
 export const registryImageForProject = async (
   tx: Tx,
   scope: { readonly organizationId: OrganizationId; readonly projectId: ProjectId },
+  runner: { readonly kind: "pool" | "personal" },
 ): Promise<{ readonly ref: string; readonly digest: string } | null> => {
   const ready = await tx.snapshot.findFirst({
-    where: { ...scope, state: "ready", registryId: { not: null }, pushedAt: { not: null }, digest: { not: null } },
+    where: {
+      ...scope,
+      state: "ready",
+      registryId: { not: null },
+      pushedAt: { not: null },
+      digest: { not: null },
+      ...(runner.kind === "personal" ? { registry: { is: { allowOnPersonalRunners: true } } } : {}),
+    },
     orderBy: { readyAt: "desc" },
     select: { id: true, digest: true, registry: { select: { url: true, repositoryPrefix: true } } },
   });

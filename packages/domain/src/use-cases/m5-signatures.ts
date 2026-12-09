@@ -220,6 +220,11 @@ export type SetRegistry = (
     /** Left out: the stored one is kept. */
     readonly push?: RegistryCredentialInput;
     readonly pull?: RegistryCredentialInput;
+    /**
+     * Whether personal runners pull snapshots with the pull credential (the pre-launch security
+     * review's M-1). Left out: the stored choice is kept, off for a new registry.
+     */
+    readonly allowOnPersonalRunners?: boolean;
   },
 ) => Promise<UseCaseResult<{ readonly registryId: RegistryId }, "forbidden" | "invalid-input">>;
 

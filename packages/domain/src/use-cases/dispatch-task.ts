@@ -209,13 +209,17 @@ export const TASK_BUSY = "the task is locked by another transaction; the job ret
 type Candidate = { readonly id: RunnerId; readonly executor: "docker" | "host" | "kubernetes"; readonly freeSlots: number };
 
 /** The runner a dispatch goes to: its pool (`null` for a personal runner or a kept box), and whether it applies sizes. */
-/** The runner a task goes to. `pullsFromRegistry`: its executor starts boxes from the registry's images (F-120). */
+/**
+ * The runner a task goes to. `pullsAs`: its executor starts boxes from the registry's images
+ * (F-120), as a pool runner or as a personal one, which pulls only when the registry allows it (the
+ * pre-launch security review's M-1); `null` when it doesn't pull.
+ */
 type Chosen = {
   readonly id: RunnerId;
   readonly executor: "docker" | "host" | "kubernetes";
   readonly poolId: PoolId | null;
   readonly sizes: boolean;
-  readonly pullsFromRegistry: boolean;
+  readonly pullsAs: "pool" | "personal" | null;
 };
 
 type RunnerScope = { readonly ids?: readonly RunnerId[]; readonly poolIds?: readonly PoolId[] };
@@ -516,7 +520,7 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
       plan = await withoutKeptBox(tx, task, session, profile.adapter, deps.reopen, now);
     } else {
       // The kept box's runner, already chosen: the box it holds is the task's.
-      runner = { id: kept.id, executor: kept.executor, poolId: null, sizes: false, pullsFromRegistry: false };
+      runner = { id: kept.id, executor: kept.executor, poolId: null, sizes: false, pullsAs: null };
     }
   }
 
@@ -558,7 +562,7 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
           executor: row.executor,
           poolId: choice.poolId,
           sizes: row.capabilities?.boxSizes === true,
-          pullsFromRegistry: row.capabilities !== null && row.capabilities.registry !== "none",
+          pullsAs: row.capabilities !== null && row.capabilities.registry !== "none" ? row.kind : null,
         };
   };
 
@@ -731,8 +735,11 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
   // Milestone 5 (F-120): a runner that pulls from the registry starts the box from the project's ready
   // snapshot there, by digest. The pull credential is fetched for this lease, never put in the command.
   // Milestone 6 (F-113, ADR 0038): an onboarding task tests the environment from the base image, so
-  // it never starts from a snapshot, on any executor.
-  const image = runner.pullsFromRegistry && plan.step !== "resumed" && !task.onboarding ? await registryImageForProject(tx, { organizationId, projectId }) : null;
+  // it never starts from a snapshot, on any executor. A personal runner starts from it only when the
+  // registry allows personal runners (M-1); otherwise its box runs the full setup, as a runner
+  // without the snapshot does (ADR 0038).
+  const image =
+    runner.pullsAs !== null && plan.step !== "resumed" && !task.onboarding ? await registryImageForProject(tx, { organizationId, projectId }, { kind: runner.pullsAs }) : null;
   // `resumed`: the same box, on the runner that kept it. Every other step makes a fresh one.
   const boxId =
     plan.step === "resumed"

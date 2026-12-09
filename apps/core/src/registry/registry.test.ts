@@ -136,6 +136,19 @@ const poolRunner = async (executor: "docker" | "kubernetes", pool: string = pool
   return registered;
 };
 
+/** A personal `docker` runner of `fixture.a.member`, online at minor 4, as a member's own machine runs one. */
+const personalRunner = async (): Promise<RegisteredRunner> => {
+  const registered = await registerPersonal(harness, test.db, fixture.a.member);
+  await test.db.runner.update({
+    where: { id: registered.runnerId },
+    data: { executor: "docker", state: "online", capacity: 4, slots: 4, cpuMillis: 16_000, memoryMiB: 32_768, minor: 4, capabilities: dockerCaps },
+  });
+  await test.db.runnerPresence.create({
+    data: { runnerId: registered.runnerId, organizationId: world.organizationId, replicaId: "test", connectionEpoch: 1, carrier: "websocket", minor: 4 },
+  });
+  return registered;
+};
+
 const tokenOf = async (runner: RegisteredRunner): Promise<string> => (await accessToken(harness, runner)).accessToken;
 
 const pushCredential = async (snapshotId: string, runner: RegisteredRunner) =>
@@ -408,6 +421,89 @@ describe("the snapshot registry (F-120)", () => {
     expect(nodeAuth.status).toBe(409);
     expect(nodeAuth.body).toMatchObject({ error: { code: "no-image" } });
     expect(JSON.stringify(records)).not.toContain(registry.pull.password);
+  });
+
+  // The pre-launch security review's M-1: the pull credential is the organization's own and reads
+  // every project's repository under the prefix, so a member's personal runner gets it only when an
+  // admin allows personal runners on the registry, as a model provider's key (Q47).
+  it("F-120/c2: a personal runner pulls nothing until the registry allows personal runners: its box runs the full setup, and the pull credential is refused", async () => {
+    const registryId = await setTo(registry, { push: registry.push, pull: registry.pull });
+    expect(await test.db.registry.findUniqueOrThrow({ where: { id: registryId } })).toMatchObject({ allowOnPersonalRunners: false });
+    await pushedSnapshot(registryId, digest("a"));
+    const mine = await personalRunner();
+    const task = await seedQueuedTask(test.db, world, fixture.a.member, mine.runnerId);
+    const offered = await test.db.$transaction((tx) =>
+      dispatchTask({ tx, jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: systemClock, logger }, dispatchPayload(task, 1)),
+    );
+    expect(offered).toMatchObject({ ok: true, runnerId: mine.runnerId });
+    // The box names no image: the runner starts it with the full setup, as one without the snapshot does.
+    const dispatch = await test.db.command.findFirstOrThrow({ where: { organizationId: world.organizationId, kind: "dispatch", taskId: task.taskId } });
+    expect(dispatchBodySchema.parse(dispatch.body).box?.image ?? null).toBeNull();
+    const lease = await test.db.lease.findFirstOrThrow({ where: { taskId: task.taskId, state: "active" }, select: { boxId: true } });
+    expect(await test.db.box.findUniqueOrThrow({ where: { id: lease.boxId } })).toMatchObject({ imageRef: null, imageDigest: null });
+    const refused = await pullCredential(task.taskId, 1, mine);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ error: { code: "no-image" } });
+
+    // A box that names the image anyway (granted before an admin turned personal runners off): still refused.
+    await test.db.box.update({ where: { id: lease.boxId }, data: { imageRef: `${registry.host}/ostra/${world.projectId}:pushed`, imageDigest: digest("a") } });
+    const stillRefused = await pullCredential(task.taskId, 1, mine);
+    expect(stillRefused.status).toBe(409);
+    expect(stillRefused.body).toMatchObject({ error: { code: "no-image" } });
+    expect((await credentialAudits()).filter((entry) => JSON.stringify(entry.data).includes(task.taskId))).toEqual([]);
+    expect(JSON.stringify(stillRefused.body)).not.toContain(registry.pull.password);
+
+    // A pool runner is unaffected: its box starts from the snapshot, and it gets the credential.
+    await test.db.runner.update({ where: { id: mine.runnerId }, data: { state: "offline" } });
+    const holder = await poolRunner("docker");
+    const pooled = await seedQueuedTask(test.db, world, fixture.a.member, null);
+    expect(
+      await test.db.$transaction((tx) =>
+        dispatchTask({ tx, jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: systemClock, logger }, dispatchPayload(pooled, 1)),
+      ),
+    ).toMatchObject({ ok: true, runnerId: holder.runnerId });
+    const pooledDispatch = await test.db.command.findFirstOrThrow({ where: { organizationId: world.organizationId, kind: "dispatch", taskId: pooled.taskId } });
+    expect(dispatchBodySchema.parse(pooledDispatch.body).box?.image?.digest).toBe(digest("a"));
+    expect((await pullCredential(pooled.taskId, 1, holder)).status).toBe(200);
+  });
+
+  it("F-120/c2: once an admin allows personal runners on the registry, a personal runner's box starts from the snapshot and it gets the pull credential; a set that leaves it out keeps it", async () => {
+    const result = await setRegistry(registryDeps(), admin(), {
+      url: registry.url,
+      repositoryPrefix: "ostra",
+      auth: "basic",
+      push: asCredential(registry.push),
+      pull: asCredential(registry.pull),
+      allowOnPersonalRunners: true,
+    });
+    if (!result.ok) {
+      throw new Error(result.message);
+    }
+    const audit = await test.db.auditEntry.findFirstOrThrow({ where: { organizationId: world.organizationId, action: "registry.set", entityId: result.registryId }, orderBy: { createdAt: "desc" } });
+    expect(audit.data).toMatchObject({ allowOnPersonalRunners: true });
+    // Saved again without the choice, as an older form or another field's change does: it stays on.
+    expect((await setRegistry(registryDeps(), admin(), { url: registry.url, repositoryPrefix: "ostra", auth: "basic" })).ok).toBe(true);
+    expect(await test.db.registry.findUniqueOrThrow({ where: { id: result.registryId } })).toMatchObject({ allowOnPersonalRunners: true });
+
+    const snapshotId = await pushedSnapshot(result.registryId, digest("b"));
+    const mine = await personalRunner();
+    const task = await seedQueuedTask(test.db, world, fixture.a.member, mine.runnerId);
+    expect(
+      await test.db.$transaction((tx) =>
+        dispatchTask({ tx, jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: systemClock, logger }, dispatchPayload(task, 1)),
+      ),
+    ).toMatchObject({ ok: true, runnerId: mine.runnerId });
+    const dispatch = await test.db.command.findFirstOrThrow({ where: { organizationId: world.organizationId, kind: "dispatch", taskId: task.taskId } });
+    expect(dispatchBodySchema.parse(dispatch.body).box?.image).toEqual({ ref: `${registry.host}/ostra/${world.projectId}:${snapshotId}`, digest: digest("b") });
+    const issued = await pullCredential(task.taskId, 1, mine);
+    expect(issued.status).toBe(200);
+    expect(registryCredentialSchema.parse(issued.body)).toMatchObject({ registry: registry.host, username: registry.pull.username });
+
+    // Turned off again: the same lease's box gets nothing more.
+    await test.db.registry.update({ where: { id: result.registryId }, data: { allowOnPersonalRunners: false } });
+    const off = await pullCredential(task.taskId, 1, mine);
+    expect(off.status).toBe(409);
+    expect(off.body).toMatchObject({ error: { code: "no-image" } });
   });
 
   it("F-113/c1: an onboarding task's box starts from the base image on a pool that pulls from the registry, never the project's snapshot", async () => {
