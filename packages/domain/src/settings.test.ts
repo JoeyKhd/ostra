@@ -281,6 +281,21 @@ describe("the first admin's settings (F-001)", () => {
     }
   });
 
+  // The security review's L-9: compose.yaml publishes the panel on OSTRA_PANEL_BIND_ADDRESS, read
+  // from the `.env` the server gets too, so the server must start with it set, and refuse a value
+  // Docker wouldn't take.
+  it("F-001: take OSTRA_PANEL_BIND_ADDRESS, the compose file's address for the panel, as an IP address only", () => {
+    for (const value of ["127.0.0.1", "0.0.0.0", "192.168.1.20", "::1", "::"]) {
+      expect(parseServerSettings({ OSTRA_PANEL_BIND_ADDRESS: value }).ok, value).toBe(true);
+    }
+    for (const value of ["localhost", "0.0.0.0:3000", "ostra.example.com"]) {
+      const result = parseServerSettings({ OSTRA_PANEL_BIND_ADDRESS: value });
+      expect(result.ok, value).toBe(false);
+      expect(result.ok ? "" : result.errors.join("\n")).toContain("OSTRA_PANEL_BIND_ADDRESS");
+    }
+    expect(settingFields.OSTRA_PANEL_BIND_ADDRESS.default).toBe("127.0.0.1");
+  });
+
   it("refuse the old setup token: Q117 is superseded", () => {
     expect(parseServerSettings({ OSTRA_SETUP_TOKEN: "ostra-setup-0123456789abcdef" }).ok).toBe(false);
   });

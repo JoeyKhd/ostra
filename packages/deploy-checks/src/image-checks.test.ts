@@ -143,12 +143,33 @@ describe("the compose file and the build", () => {
     const compose = parseYaml(files.compose);
     expect(Object.keys(yamlAt(compose, "services") ?? {}).sort()).toEqual(["base", "postgres", "runner", "server"]);
     expect(yamlAt(compose, "services", "server", "command")).toEqual(["all"]);
-    expect(yamlAt(compose, "services", "server", "ports")).toEqual(["3000:3000", "8787:8787"]);
+    expect(yamlAt(compose, "services", "server", "ports")).toEqual(["${OSTRA_PANEL_BIND_ADDRESS:-127.0.0.1}:3000:3000", "8787:8787"]);
     expect(yamlAt(compose, "services", "runner", "environment", "OSTRA_RUNNER_EXECUTOR")).toBe("docker");
     expect(yamlAt(compose, "services", "runner", "environment", "OSTRA_JOIN_TOKEN_FILE")).toBe("/var/lib/ostra-server/bootstrap-join-token");
     expect(yamlAt(compose, "services", "runner", "volumes")).toContain("/var/run/docker.sock:/var/run/docker.sock");
     expect(yamlAt(compose, "services", "runner", "volumes")).toContain("server-data:/var/lib/ostra-server:ro");
     expect(yamlAt(compose, "services", "server", "environment", "OSTRA_DATA_DIR")).toBe("/var/lib/ostra");
+  });
+
+  // The security review's L-9, the maintainer's decision: a fresh install's admin keeps `demo` until
+  // the first sign-in, so the panel is on this machine only until the operator moves it.
+  it("F-001: publishes the panel's port on 127.0.0.1 by default, and core's on every address for runners, sidecars and webhooks", () => {
+    expect(checkCompose(files.compose, files.releaseVersion, files.imageNamespace).filter((problem) => problem.rule === "compose-ports")).toEqual([]);
+    const withPorts = (...ports: readonly string[]): string => {
+      const changed = files.compose.replace(/ {6}- "\$\{OSTRA_PANEL_BIND_ADDRESS:-127\.0\.0\.1\}:3000:3000"\n/, ports.map((port) => `      - "${port}"\n`).join(""));
+      expect(changed).not.toBe(files.compose);
+      return changed;
+    };
+    for (const open of ["3000:3000", "0.0.0.0:3000:3000", "3000", "${OSTRA_PANEL_BIND_ADDRESS}:3000:3000", "${OSTRA_PANEL_BIND_ADDRESS:-0.0.0.0}:3000:3000", "[::]:3000:3000"]) {
+      expect(rulesOf({ compose: withPorts(open) }), open).toContain("compose-ports");
+    }
+    // Two entries for the panel: each must stay on loopback.
+    expect(rulesOf({ compose: withPorts("127.0.0.1:3000:3000", "3000:3000") })).toContain("compose-ports");
+    expect(rulesOf({ compose: withPorts() })).toContain("compose-ports");
+    for (const loopback of ["127.0.0.1:3000:3000", "${OSTRA_PANEL_BIND_ADDRESS-127.0.0.1}:3000:3000", "127.0.0.1:3100:3000/tcp"]) {
+      expect(rulesOf({ compose: withPorts(loopback) }), loopback).not.toContain("compose-ports");
+    }
+    expect(files.compose).toMatch(/OSTRA_PANEL_BIND_ADDRESS=0\.0\.0\.0/);
   });
 
   it("says the Docker socket is root on the host, and where pools belong", () => {

@@ -58,7 +58,14 @@ services:
       # Holds the generated keys and the bootstrap join token. Back it up (docs/configuration.md).
       OSTRA_DATA_DIR: /var/lib/ostra
     ports:
-      - "3000:3000"
+      # The panel, on this machine only until you choose otherwise: a fresh install's admin is
+      # `demo` / `demo` until the first sign-in changes it, so whoever reaches the panel first could
+      # claim it. Once the password is changed (or OSTRA_ADMIN_PASSWORD set before the first start),
+      # put a TLS proxy on this host in front of 127.0.0.1:3000, or set OSTRA_PANEL_BIND_ADDRESS=0.0.0.0
+      # in .env to serve it on every address (docs/configuration.md).
+      - "${OSTRA_PANEL_BIND_ADDRESS:-127.0.0.1}:3000:3000"
+      # Core, on every address: runners on other machines, the boxes' sidecars (host.docker.internal)
+      # and the webhooks reach it here, and nothing on it signs anyone in.
       - "8787:8787"
     volumes:
       - server-data:/var/lib/ostra
