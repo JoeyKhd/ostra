@@ -1,0 +1,77 @@
+/*
+ * Optional AI review's targets (../README.md): the parts this set adds to approved pages. Loaded after
+ * milestone 8's `../../m8/html/m8.css` (tokens for both themes, fonts, the shell), and on the task page
+ * after milestones 9 and 10's thread CSS, on the settings page after `../../m10-gaps/html/gaps.css`.
+ * Tokens only: no new colour. Every size is a CSS px the build copies. All data is demo data.
+ */
+
+/* ── The AI review's line: the code task's thread ends with it (follow-up.tsx's AiReviewLine) ─────
+   One line, flush with the thread as milestone 10's result lines are: a 14px icon, 14px --muted
+   words, ` · ` in --faint, teal links that navigate, and a .btn.xs for the one action. */
+.arl { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 6px; min-height: 28px; margin: 6px 0 10px; font-size: 14px; color: var(--muted); }
+.arl > svg.lucide { width: 14px; height: 14px; color: var(--faint); flex: none; }
+.arl > .spin { width: 12px; height: 12px; flex: none; }
+.arl .sep { color: var(--faint); }
+.arl .teal { color: var(--teal); white-space: nowrap; }
+.arl .f { color: var(--faint); }
+.arl .mono { font: 400 13px var(--mono); color: var(--text-2); }
+.arl .btn.xs { margin-left: 4px; color: var(--text); }
+.arl .btn.xs.focus { outline: 2px solid var(--teal); outline-offset: 2px; }
+.arl .btn.xs.busy { color: var(--faint); }
+.arl .btn.xs .spin { width: 10px; height: 10px; }
+
+/* The button's tooltip: milestone 10's .ttip, in flow on the state board. */
+.arl-tip { position: relative; display: inline-block; max-width: 340px; margin: 2px 0 6px 150px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raise); box-shadow: var(--shadow-pop); font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.arl-tip::before { content: ''; position: absolute; top: -5px; left: 40px; width: 8px; height: 8px; background: var(--raise); border-left: 1px solid var(--line-2); border-top: 1px solid var(--line-2); transform: rotate(45deg); }
+
+/* ── A project's Review settings (review-settings-view.tsx), as the live page draws it ──────────── */
+.ptabs { display: flex; gap: 24px; margin: -4px 0 24px; border-bottom: 1px solid var(--line); }
+.ptabs span { margin-bottom: -1px; padding: 4px 0 8px; border-bottom: 2px solid transparent; color: var(--muted); font: 500 14px var(--sans); white-space: nowrap; }
+.ptabs span.on { border-color: var(--text); color: var(--text); }
+.rsec { padding: 20px 0; border-top: 1px solid var(--line); }
+.rsec .hd { display: flex; align-items: flex-start; gap: 16px; }
+.rsec .hd .tx { flex: 1; min-width: 0; }
+.rsec h2 { display: flex; align-items: center; gap: 8px; font: 600 15px var(--sans); color: var(--text); }
+.rsec h2 .lk { display: inline-flex; align-items: center; gap: 4px; font: 400 12px var(--sans); color: var(--faint); }
+.rsec h2 .lk svg.lucide { width: 13px; height: 13px; }
+.rsec .ds { margin-top: 4px; max-width: 600px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.rsec .ds p + p { margin-top: 6px; }
+.rsec .ds b { font-weight: 500; color: var(--text-2); }
+.rsec .ds .note { margin-top: 4px; font-size: 12px; color: var(--faint); }
+.rsec .ds .note.lock { display: flex; align-items: center; gap: 4px; }
+.rsec .ds .note.lock svg.lucide { width: 12px; height: 12px; }
+.rsec .hd > .sw { margin-top: 2px; }
+.rsec .rows { margin-top: 8px; }
+.rsec .row { display: grid; align-items: center; gap: 12px; min-height: 40px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.rsec .row:last-child { border-bottom: 0; }
+.rsec .row.prof { grid-template-columns: 228px minmax(0, 1fr); }
+.rsec .row.lim { grid-template-columns: 360px 120px minmax(0, 1fr); }
+.rsec .row.ci { grid-template-columns: 300px 150px minmax(0, 1fr); padding: 6px 0; }
+.rsec .row .k { color: var(--muted); }
+.rsec .row .v { font: 400 14px var(--mono); color: var(--text); }
+.rsec .row .v.off, .rsec .row .s.off { color: var(--faint); }
+.rsec .row .s { font: 400 12px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rsec .row .select { width: 100%; height: 34px; }
+.rsec .row .select .chip { height: 20px; padding: 0 6px; font: 400 11px var(--mono); }
+.rsec .row .repo { font: 400 14px var(--mono); color: var(--text); }
+.rsec .row .verdict { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); }
+.rsec .row .verdict svg.lucide { width: 15px; height: 15px; color: var(--green); }
+.rsec .row .det { font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rsec .row .det .mono { font: 400 12.5px var(--mono); }
+.rsec .foot { margin-top: 8px; font-size: 12px; color: var(--faint); }
+.rsec .foot.info { display: flex; align-items: center; gap: 6px; margin-top: 14px; }
+.rsec .foot.info svg.lucide { width: 13px; height: 13px; }
+/* The switch's own note after a change, for 6 seconds (aiOnNote / aiOffNote). */
+.rsec .ds .said { margin-top: 4px; font-size: 12px; color: var(--faint); }
+
+/* The panel's "How a pull request goes". */
+.how { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.how li { display: grid; grid-template-columns: 24px minmax(0, 1fr); list-style: none; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.how li .n { font: 400 12px/20px var(--mono); color: var(--faint); }
+.props .prop.k124 { grid-template-columns: 124px minmax(0, 1fr); }
+.props .prop.k140 { grid-template-columns: 140px minmax(0, 1fr); }
+.sw.dis { opacity: 0.45; }
+.sw.focus { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+/* A switch's tooltip for a member who isn't a project admin. */
+.swtip { position: absolute; padding: 6px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--raise); box-shadow: var(--shadow-pop); font-size: 12.5px; color: var(--text-2); white-space: nowrap; z-index: 5; }
