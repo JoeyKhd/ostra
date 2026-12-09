@@ -1,0 +1,207 @@
+// Milestone 12's targets (../README.md): the parts as HTML, shared by every page here. Loaded before
+// `../../m8/html/shell.js`; `CC.settingsNav()` runs after it. All data is demo data: Acme Corp,
+// calculator, CALC-…, Sam Rivera (the member who views), Alex Kim (an admin), Priya Shah, Dana Wu.
+window.CC = (() => {
+  const ic = (name, cls = "") => `<i data-lucide="${name}"${cls ? ` class="${cls}"` : ""}></i>`;
+  const m = (t) => `<span class="mono">${t}</span>`;
+
+  // ── The Claude mark ──────────────────────────────────────────────────────────────────────
+  // Simple Icons 16.30.0, `claude` (source: claude.ai), brand colour #D97757. Anthropic's trademark,
+  // used only to name the integration: unaltered, in its own colour or in the current colour.
+  const CLAUDE = "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z";
+  // Anthropic's own mark, Simple Icons 16.30.0 `anthropic`, for its provider's key row.
+  const ANTHROPIC = "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z";
+  const mark = (size = 16, mono = false) =>
+    `<svg class="cm${mono ? " mono" : ""}" width="${size}" height="${size}" viewBox="0 0 24 24" role="img" aria-label="Claude"><path fill="${mono ? "currentColor" : "#D97757"}" d="${CLAUDE}"/></svg>`;
+  const anthropic = (size = 16) =>
+    `<svg class="cm mono" width="${size}" height="${size}" viewBox="0 0 24 24" role="img" aria-label="Anthropic" style="color:var(--text)"><path fill="currentColor" d="${ANTHROPIC}"/></svg>`;
+
+  // ── The shell: the Settings space's panel, with Claude as its third row ─────────────────
+  /** The viewer is Sam Rivera: the rail's avatar shows their initials. Runs after shell.js. */
+  const me = (initials = "SR") => { for (const el of document.querySelectorAll(".rail .me")) el.textContent = initials; };
+  const settingsNav = (active = "claude") => {
+    me();
+    for (const el of document.querySelectorAll("aside.ctx")) {
+      const row = (id, icon, label) => `<div class="nav${id === active ? " on" : ""}">${icon}<span>${label}</span></div>`;
+      el.innerHTML = `
+        <div class="head"><h2>Settings</h2><span class="acts"><span class="ib">${ic("panel-left-close")}</span></span></div>
+        <div class="body">
+          ${row("account", ic("user"), "Account")}
+          ${row("notifications", ic("bell"), "Notifications")}
+          ${row("claude", mark(16, true), "Claude")}
+          ${row("device", ic("monitor-smartphone"), "Approve a runner")}
+        </div><span class="resize"></span>`;
+    }
+  };
+
+  // ── Account › Claude ─────────────────────────────────────────────────────────────────────
+  const head = (eyebrow) => `
+    <div class="cpage-head">${mark(36)}<div><div class="eyebrow">${eyebrow}</div><h1>Claude</h1></div></div>
+    <p class="lede" style="margin-top:10px">Your own Claude subscription pays for the Claude Code tasks you start. Only you see this page.</p>`;
+
+  /**
+   * The connection's one row: whose account, the plan when Claude names it, the state, one action.
+   * The sign-in's token exchange returns the account's email; a token with only `user:inference`
+   * can't read the profile, so the plan is usually unknown and the row says "Claude subscription".
+   * A pasted token carries no email: the row says "Pasted token" instead.
+   */
+  const connRow = ({ state = "ok", plan = null, pasted = false } = {}) => {
+    const who = pasted
+      ? `${mark(16, true)}<span class="who2">Claude subscription<span class="faint">· pasted token, no account shown</span></span>`
+      : `${mark(16, true)}<span class="who">sam.rivera@acme.dev</span>${plan === null ? `<span class="plan0">Claude subscription</span>` : `<span class="chip plan">${plan}</span>`}`;
+    switch (state) {
+      case "ok": return `<div class="conn-row">${who}<span class="st"><span class="dot green"></span>Connected</span><span class="btn sm ghost">Disconnect</span></div>`;
+      case "expiring": return `<div class="conn-row">${who}<span class="st"><span class="redi">${ic("triangle-alert")}</span>Token ends 23 Dec</span><span class="btn sm">${mark(14, true)}Renew</span></div>`;
+      case "expired": return `<div class="conn-row">${who}<span class="st" style="color:var(--red)"><span class="dot red"></span>Token ended 9 Dec</span><span class="btn sm primary">${mark(14, true)}Sign in with Claude</span></div>`;
+      case "off": return `<div class="conn-row">${who}<span class="st"><span class="dot grey"></span>Turned off by Acme Corp</span><span class="btn sm ghost">Disconnect</span></div>`;
+      default: throw new Error(state);
+    }
+  };
+
+  const bar = (pct, full = false) => `<span class="bar6${full ? " full" : ""}"><i style="width:${pct}%"></i></span>`;
+  const urow = (label, pct, reset, { full = false } = {}) =>
+    `<div class="urow${full ? " full" : ""}"><span class="lb">${label}</span>${bar(pct, full)}<span class="pc">${pct}%</span><span class="rs">${reset}</span></div>`;
+  /**
+   * The two windows Claude reports on every reply to a task (`anthropic-ratelimit-unified-5h-*` and
+   * `-7d-*`), then whether extra usage is being used (`-overage-*`). No Opus-only window: that one
+   * is only in `/api/oauth/usage`, which ostra's token can't read.
+   */
+  const usageRows = ({ session = 62, week = 38, extra = "no" } = {}) => `
+    <div class="urows">
+      ${urow("5-hour session", session, session >= 100 ? `Limit reached · resets ${m("15:40")}` : `resets ${m("15:40")}`, { full: session >= 100 })}
+      ${urow("This week (all models)", week, `resets Mon 14 Dec, ${m("09:00")}`)}
+      <div class="urow ext"><span class="lb">Extra usage</span><span class="v">${extra === "using"
+        ? `<span class="on"><span class="dot grey"></span>Using extra usage</span><span class="ex">You're past the 5-hour limit, so Claude bills you for what you use, ostra's tasks included, and they don't pause. You turn it off at claude.ai.</span>`
+        : `<span class="on"><span class="dot grey"></span>Not in use</span><span class="ex">Past a limit, your tasks pause until the window resets. If you turn extra usage on at claude.ai, Claude bills you for that use instead.</span>`}</span></div>
+    </div>`;
+  const asOf = () => `<span class="asof">${ic("clock")}<span>As of ${m("14:32")}, from your last ostra task</span></span>`;
+  const usageSection = ({ fresh = false, ...opts } = {}) => `
+    <div class="section">
+      <div class="shead"><h3>Usage</h3><span class="sec-note">your plan's limits</span>${fresh ? "" : asOf()}</div>
+      ${fresh ? `<div class="urows"><div class="nousage">${ic("gauge")}<span>Usage shows after your first task on this subscription.</span></div></div>` : usageRows(opts)}
+      <div class="foot-note">${ic("lock")}<span>Claude reports these with each reply to one of your ostra tasks, so they change only while your tasks run. They count your use of Claude everywhere, not only ostra's, so only you see them. Admins see ostra's turns and tokens, never these.</span></div>
+    </div>`;
+  const shareSection = () => `
+    <div class="section">
+      <div class="shead"><h3>ostra in this week's window</h3><span class="sec-note">since Mon 7 Dec, 09:00</span></div>
+      <div class="fig2"><span class="n">41</span><span class="u">turns</span><span class="sep faint">·</span><span class="n">3.2M</span><span class="u">tokens, across 13 tasks you started</span></div>
+      <table class="t top">
+        <colgroup><col><col style="width:150px"><col style="width:80px"><col style="width:96px"></colgroup>
+        <thead><tr><th>The tasks that used the most</th><th>Project</th><th class="num">Turns</th><th class="num">Tokens</th></tr></thead>
+        <tbody>
+          <tr><td class="tt"><span class="k">CALC-204</span>Search the history panel</td><td><span class="pj"><span class="psq" style="background:#6FB8AA"></span>calculator</span></td><td class="num">14</td><td class="num">1.4M</td></tr>
+          <tr><td class="tt"><span class="k">BIL-88</span>Prorate seat changes</td><td><span class="pj"><span class="psq" style="background:#8C7CF0"></span>billing-platform</span></td><td class="num">9</td><td class="num">820k</td></tr>
+          <tr><td class="tt"><span class="k">WEB-311</span>Fix cart badge count</td><td><span class="pj"><span class="psq" style="background:#D9826B"></span>web-storefront</span></td><td class="num">6</td><td class="num">410k</td></tr>
+        </tbody>
+      </table>
+      <div class="more2">and 10 more tasks · 12 turns · 570k tokens<span class="teal">All your tasks →</span></div>
+    </div>`;
+
+  const acctPanel = () => `
+    <div class="group">
+      <h5>Your subscription</h5>
+      <div class="prop k96"><span class="k">Account</span><span class="v mono">sam.rivera@acme.dev</span></div>
+      <div class="prop k96"><span class="k">Plan</span><span class="v faint">Claude doesn't share it</span></div>
+      <div class="prop k96"><span class="k">Connected</span><span class="v">9 Dec<span class="faint">· Sign in with Claude</span></span></div>
+      <div class="prop k96"><span class="k">Token</span><span class="v">until 9 Dec 2027</span></div>
+      <div class="prop k96"><span class="k">Profiles</span><span class="v">2 are paid by it</span></div>
+    </div>
+    <div class="group">
+      <h5>Running on it now</h5>
+      <div class="prop k96"><span class="k">Tasks</span><span class="v"><span class="mono">2</span><span class="muted">running</span><span class="faint">· CALC-204, BIL-88</span></span></div>
+    </div>
+    <div class="group">
+      <h5>Where the token goes</h5>
+      <ul class="plist2">
+        <li>${ic("lock")}<span>Encrypted in ostra's secret store, as model keys are. Nobody can read it back, admins included.</span></li>
+        <li>${ic("server")}<span>Only the runner of a task you started gets it, for its key proxy. The agent sees a placeholder.</span></li>
+        <li>${ic("refresh-cw")}<span>It lasts about a year. ostra reminds you two weeks before it ends.</span></li>
+      </ul>
+    </div>`;
+
+  const connectPanel = () => `
+    <div class="group">
+      <h5>What it's for</h5>
+      <p class="pnote">Claude Code profiles paid by each member's own subscription. Acme Corp has 2: <span style="color:var(--text-2)">Claude Code</span> and <span style="color:var(--text-2)">Claude Code · plan first</span>.</p>
+    </div>
+    <div class="group">
+      <h5>What ostra reads</h5>
+      <ul class="plist2">
+        <li>${ic("at-sign")}<span>Your Claude account's email, from the sign-in</span></li>
+        <li>${ic("calendar")}<span>When the token ends</span></li>
+        <li>${ic("gauge")}<span>Your 5-hour and weekly use, from Claude's replies to your tasks, for this page and New task</span></li>
+      </ul>
+    </div>
+    <div class="group">
+      <h5>Where the token goes</h5>
+      <ul class="plist2">
+        <li>${ic("lock")}<span>Encrypted in ostra's secret store, as model keys are. Nobody can read it back, admins included.</span></li>
+        <li>${ic("server")}<span>Only the runner of a task you started gets it, for its key proxy. The agent sees a placeholder.</span></li>
+      </ul>
+    </div>`;
+
+  // The two connect steps: Claude's own sign-in in a new tab, then the code it shows.
+  const step1 = (look) => look === "done"
+    ? `<div class="stp settled"><span class="tick done">${ic("check")}</span><div><div class="st1">Sign in with Claude<span class="r">Open it again ${ic("arrow-up-right")}</span></div><div class="sb">claude.ai's sign-in opened in a new tab at ${m("13:02")}.</div></div></div>`
+    : `<div class="stp"><span class="tick cur">1</span><div>
+        <div class="st1">Sign in with Claude</div>
+        <div class="sb">Claude's own sign-in opens in a new tab: the one <code>claude setup-token</code> uses. ostra never sees your password.</div>
+        <div class="hand"><span class="btn primary">${mark(15, true)}Sign in with Claude${ic("arrow-up-right")}</span><span class="or">or</span><span class="teal">Paste a token from <span class="mono" style="font-size:13px">claude setup-token</span></span></div>
+      </div></div>`;
+  const step2 = (look, { refused = false } = {}) => look === "later"
+    ? `<div class="stp"><span class="tick later">2</span><div><div class="st1" style="color:var(--muted)">Paste the code Claude shows</div></div></div>`
+    : `<div class="stp"><span class="tick ${refused ? "fail" : "cur"}">2</span><div>
+        <div class="st1">Paste the code Claude shows</div>
+        <div class="sb">Once you approve ostra at claude.ai, Claude shows a code. It works once.</div>
+        <div class="form codefield">
+          <div class="fl"><span class="lb">Code<span class="f">from claude.ai, after you approve</span></span><span class="inp ${refused ? "err" : "focus"}">Vt8kQ2mZr4…#a91c7e…${refused ? "" : '<span class="caret"></span>'}</span></div>
+          ${refused ? `<div class="redline">${ic("circle-x")}<span>Anthropic refused the code: it was used already, or it expired. Sign in with Claude again for a new one.</span></div>` : ""}
+          <div class="acts-row"><span class="btn ${refused ? "" : "primary"}">Connect</span><span class="help">ostra trades it for Claude Code's long-lived token, then shows the account it belongs to.</span></div>
+        </div>
+      </div></div>`;
+  const pasteStep = () => `<div class="stp"><span class="tick cur">1</span><div>
+        <div class="st1">Paste a token from <code style="font:500 13.5px var(--mono)">claude setup-token</code><span class="r">Sign in with Claude instead</span></div>
+        <div class="sb">Run <code>claude setup-token</code> where Claude Code is installed, sign in, and paste the token it prints. It starts <code>sk-ant-oat01-</code>.</div>
+        <div class="form">
+          <div class="fl"><span class="lb">Token<span class="f">shown once by claude setup-token</span></span><span class="inp focus">••••••••••••••••••••••••••••••••••••••<span class="end">${ic("eye-off")}</span></span></div>
+          <div class="acts-row"><span class="btn primary">Connect</span><span class="help">ostra checks it with Claude before it keeps it. A pasted token doesn't say whose account it is.</span></div>
+        </div>
+      </div></div>`;
+
+  // ── New task: the line under the box, by state ─────────────────────────────────────────────
+  const subLine = (state = "ok") => {
+    switch (state) {
+      case "ok": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Your Claude:</span> 62% of this session<span class="sep faint"> · </span>resets ${m("15:40")}</span></div>`;
+      case "near": return `<div class="subl warn">${ic("gauge")}<span><span class="w">Nearly used:</span> this task may pause until ${m("15:40")}<span class="faint"> · 94% of this session</span></span></div>`;
+      case "limit": return `<div class="subl hold">${ic("pause")}<span><span class="w">Limit reached:</span> the task starts at ${m("15:40")}, when this session resets.</span></div>`;
+      case "week": return `<div class="subl hold">${ic("pause")}<span><span class="w">Weekly limit reached:</span> the task starts on Monday 14 Dec at ${m("09:00")}.</span></div>`;
+      case "none": return `<div class="subl">${mark(14, true)}<span>Connect your Claude subscription to use this profile.</span><span class="teal">Connect it →</span></div>`;
+      case "expired": return `<div class="subl">${mark(14, true)}<span>Your Claude token ended on 9 Dec. Sign in with Claude again to use this profile.</span><span class="teal">Renew it →</span></div>`;
+      case "off": return `<div class="subl">${ic("ban")}<span>Acme Corp turned members' Claude subscriptions off. Pick a profile paid by a key.</span></div>`;
+      default: throw new Error(state);
+    }
+  };
+  /** The panel's row that says what pays: a member's subscription, or a provider's key. */
+  const paidBy = (who = "you", { k = "Paid by" } = {}) => `<div class="prop"><span class="k">${k}</span><span class="v">${
+    who === "you" ? `${mark(15)}Your Claude subscription`
+    : who === "key" ? `${anthropic(14)}<span class="mono">Anthropic</span><span class="faint">· key</span>`
+    : `${mark(15)}<span title="Sam Rivera's Claude subscription">${who}'s Claude subscription</span>`}</span></div>`;
+
+  // ── Agent profiles: what pays, two rows ───────────────────────────────────────────────────
+  const payRows = ({ chosen = "sub", off = false, connected = "5 of 24" } = {}) => `
+    <div class="pays" role="radiogroup" aria-label="Paid by">
+      <div class="pay${chosen === "sub" ? " on" : ""}${off ? " dis" : ""}"><span class="rdo"></span><div>
+        <div class="t1">${mark(16, off)}Each member's own Claude subscription</div>
+        <div class="t2">A task is paid by the subscription of the member who started it, for its whole life. Members connect theirs in <b>Account › Claude</b>.</div>
+        ${off
+          ? `<div class="t3">${ic("ban")}<span>Off for Acme Corp: an admin turns members' subscriptions on in <span class="teal">Models</span>.</span></div>`
+          : `<div class="t3">${ic("users")}${connected} members have connected one</div>`}
+      </div></div>
+      <div class="pay${chosen === "key" ? " on" : ""}"><span class="rdo"></span><div>
+        <div class="t1">${ic("key-round", "i15")}A provider's key</div>
+        <div class="t2">An Anthropic-format provider pays, as for any profile: ${m("Anthropic")} or ${m("Acme gateway")}. Its spend counts in budgets.</div>
+      </div></div>
+    </div>`;
+
+  return { ic, m, mark, anthropic, me, settingsNav, head, connRow, usageRows, asOf, usageSection, shareSection, acctPanel, connectPanel, step1, step2, pasteStep, subLine, paidBy, payRows, bar };
+})();

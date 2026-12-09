@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- Organization › Agent profiles (../README.md, screen 4): the profile editor's "Agent and model"
+     section for a Claude Code profile. New: "Paid by", two radio rows, shown only when the agent is
+     Claude Code; with "Each member's own Claude subscription" chosen, the Provider select gives way
+     and the model comes from Claude's models. The key choice, the OpenCode profile, the setting
+     turned off and the model menu are on admin-claude-states.
+       (default)    profile-claude.
+       ?theme=light the light theme.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · a Claude Code profile paid by subscriptions</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .content { grid-template-columns: minmax(0, 1fr) 360px; }
+  .page { padding: 26px 36px 20px; }
+  .page .inner { max-width: 820px; }
+  .props .pset2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: start; }
+  .props .pset2 .t { font-size: 14px; color: var(--text); }
+  .props .pset2 .h { margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--faint); }
+</style>
+</head>
+<body data-space="org" data-panel="org" data-active="agent-profiles">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>Acme Corp</span><i data-lucide="chevron-right" class="chev"></i><span>Agent profiles</span><i data-lucide="chevron-right" class="chev"></i><b>Claude Code</b>
+      <div class="right"><span class="btn sm primary">Save profile</span></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const { ic, m, mark } = CC;
+  const er = (level, hint, on = false) => `<div class="er${on ? " on" : ""}"><span class="a"><span class="rdo"></span>${level}</span><span class="b">${hint}</span></div>`;
+  document.getElementById("content").innerHTML = `
+    <div class="page"><div class="inner">
+      <div class="key">Agent profile · saved 2 days ago</div>
+      <h1>Claude Code</h1>
+      <p class="lede">Its permissions and MCP servers win over a repo's own agent config. Its instructions and skills sit beside the repo's.</p>
+      <div class="ed-sec">
+        <h3>Agent and model</h3>
+        <div class="frow">
+          <div><span class="flab">Name</span><span class="ffield">Claude Code</span></div>
+          <div><span class="flab">Agent</span><span class="ffield">${ic("square-terminal")}Claude Code<i data-lucide="chevron-down" class="chev"></i></span></div>
+        </div>
+        <div class="paidby">
+          <span class="flab">Paid by<span class="h">Claude Code only: OpenCode profiles are paid by a key.</span></span>
+          ${CC.payRows({ chosen: "sub" })}
+        </div>
+        <div class="mfield">
+          <span class="flab">Model</span>
+          <span class="ffield">${mark(15, true)}Claude Opus 5.5<i data-lucide="chevron-down" class="chev"></i></span>
+          <p class="mhelp">Claude's models, as a subscription offers them. A profile paid by a key picks from its provider's models instead.</p>
+        </div>
+        <div style="margin-top:14px">
+          <span class="flab">Effort<span class="h">How long Claude Opus 5.5 thinks before it acts. Its own levels.</span></span>
+          <div class="eff">
+            ${er("Low", "A little thinking. Quick and cheap.")}
+            ${er("Medium", "Balanced speed, cost and depth.")}
+            ${er("High", "Thinks longer on hard steps. Slower, costs more.", true)}
+            ${er("Max", "As much thinking as the model allows. Slowest and costliest.")}
+          </div>
+        </div>
+      </div>
+      <div class="edsec-cut">
+        <h3>Instructions<span class="sec-note">added beside the repo's AGENTS.md, never replacing it</span></h3>
+        <div class="ta">Run the project's own checks before you say a change is done. Keep each pull request to one change, and say in it what you couldn't check.</div>
+      </div>
+    </div></div>
+    <aside class="props">
+      <div class="group">
+        <h5>Profile</h5>
+        <div class="prop"><span class="k">Status</span><span class="v"><span class="dot green"></span>Active</span></div>
+        <div class="prop"><span class="k">Created</span><span class="v">2 Dec by Alex Kim</span></div>
+        <div class="prop"><span class="k">Used by</span><span class="v">38 tasks</span></div>
+        <div class="prop"><span class="k">Paid by</span><span class="v">${mark(15)}Members' subscriptions</span></div>
+      </div>
+      <div class="group">
+        <div class="pset2"><div><div class="t">Plan first</div><div class="h">The first turn only reads and proposes a plan. The driver approves it before anything changes.</div></div><span class="sw"></span></div>
+      </div>
+      <div class="group">
+        <h5>Who may use it</h5>
+        <div class="prop"><span class="k">Members</span><span class="v">Everyone</span></div>
+        <p class="help" style="margin-top:4px">Organization admins can use every profile.</p>
+      </div>
+      <div class="group">
+        <h5>Default for</h5>
+        <div class="prop"><span class="k">calculator</span><span class="v muted">prompt tasks</span></div>
+      </div>
+    </aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

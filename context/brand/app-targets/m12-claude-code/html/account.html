@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- Account › Claude (../README.md, screen 1): /account/claude, a member's own Claude subscription.
+       ?view=connected  claude-connected: connected, the two usage windows and ostra's share.
+       ?view=connect    claude-connect: not connected, step 1, "Sign in with Claude".
+       ?view=code       claude-code: step 2, claude.ai opened in a new tab, the code pasted.
+       ?theme=light     the light theme of any of them.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · Account › Claude</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .page .section { margin-top: 26px; }
+  .page .section.first { margin-top: 22px; }
+</style>
+</head>
+<body data-space="settings" data-panel="home">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>Account</span><i data-lucide="chevron-right" class="chev"></i><b>Claude</b>
+    </div>
+    <div class="content">
+      <div class="page acct"><div class="inner" id="page"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const view = new URLSearchParams(location.search).get("view") ?? "connected";
+  const { ic, m } = CC;
+  let body = "";
+  if (view === "connected") {
+    body = `${CC.head("Account · connected 9 Dec")}
+      <div class="section first">
+        ${CC.connRow()}
+        <p class="help2">Signed in with Claude. The token is good until ${m("9 Dec 2027")}; Disconnect deletes it from ostra.</p>
+      </div>
+      ${CC.usageSection()}
+      ${CC.shareSection()}`;
+    document.getElementById("props").innerHTML = CC.acctPanel();
+  } else {
+    const steps = view === "code" ? [CC.step1("done"), CC.step2("cur")] : [CC.step1("cur"), CC.step2("later")];
+    body = `${CC.head("Account · not connected")}
+      ${view === "code" ? `<p class="started">Started at ${m("13:02")}<span class="teal">Start again</span></p>` : ""}
+      <div class="section first" style="margin-top:${view === "code" ? 12 : 22}px">
+        <div class="shead"><h3>Connect your subscription</h3><span class="n">${view === "code" ? "2" : "1"} of 2</span></div>
+        <div class="steps">${steps.join("")}</div>
+      </div>
+      <div class="foot-note" style="margin-top:16px">${ic("info")}<span>Until you connect, profiles paid by members' subscriptions can't start a task for you. New task says so, and profiles paid by a key work as before.</span></div>`;
+    document.getElementById("props").innerHTML = CC.connectPanel();
+  }
+  document.getElementById("page").innerHTML = body;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>CC.settingsNav("claude");</script>
+</body>
+</html>

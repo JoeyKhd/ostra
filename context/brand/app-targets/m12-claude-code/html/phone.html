@@ -1,0 +1,151 @@
+<!doctype html>
+<!-- Milestone 12 on a phone (390×844), where the layout changes (../README.md, "Phone").
+       ?scene=connected   claude-connected-phone: Account › Claude, the row and the meters stacked.
+       ?scene=code        claude-code-phone: step 2, the code pasted, Connect full width.
+       ?scene=new-task    new-task-claude-phone: New task, the line under the box.
+       &theme=light       the light tokens.
+     Milestone 9's phone New task and milestone 11's connect steps. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · phone</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  html, body { width: 390px; height: 844px; overflow: hidden; }
+  .ph .top { height: 54px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .ph .top .ib { width: 44px; height: 44px; color: var(--muted); position: relative; }
+  .ph .top .ib svg.lucide { width: 20px; height: 20px; }
+  .ph .top .crumb { display: flex; align-items: center; gap: 6px; min-width: 0; font: 500 16px var(--sans); color: var(--muted); white-space: nowrap; }
+  .ph .top .crumb .chev { width: 15px; height: 15px; color: var(--faint); }
+  .ph .top .crumb b { color: var(--text); font-weight: 600; }
+  .ph .pbody { padding: 16px 16px; }
+  .ph .hd { display: flex; align-items: center; gap: 12px; }
+  .ph .hd h1 { margin: 0; font-size: 24px; }
+  .ph .lede { margin-top: 8px; font-size: 14.5px; }
+  /* The connection, two lines: the account, then the state and its action. */
+  .pconn { margin-top: 14px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .pconn .l1 { display: flex; align-items: center; gap: 9px; font: 400 15px var(--mono); color: var(--text); }
+  .pconn .l2 { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .pconn .l2 .btn { margin-left: auto; height: 36px; }
+  /* A meter, stacked: the window and its share on one line, the bar, then the reset. */
+  .pm { padding: 11px 0 12px; border-bottom: 1px solid var(--line); }
+  .pm .a { display: flex; align-items: baseline; font-size: 15px; color: var(--text); }
+  .pm .a .pc { margin-left: auto; font: 500 15px var(--mono); }
+  .pm .bar6 { display: block; margin: 8px 0 6px; }
+  .pm .r { font-size: 13px; color: var(--muted); }
+  .pm .r .mono { font-size: 12.5px; color: var(--text-2); }
+  .pm .ex { margin-top: 3px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+  .ph .shead { margin-top: 18px; flex-wrap: wrap; height: auto; row-gap: 2px; }
+  .ph .shead .asof { margin-left: 0; width: 100%; font-size: 12.5px; }
+  .ph .foot-note { font-size: 13px; }
+  .ph .fig2 .n { font-size: 20px; }
+  .ptask { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .ptask .t { font-size: 15px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ptask .k { font: 400 12.5px var(--mono); color: var(--faint); }
+  .ptask .n { font: 400 13.5px var(--mono); color: var(--text); text-align: right; }
+  .ptask .n .faint { font: 400 12px var(--sans); display: block; }
+  /* The connect steps at phone size: 44px fields and buttons. */
+  .ph .stp { padding: 12px 0; }
+  .ph .stp .st1 { font-size: 15px; }
+  .ph .stp .st1 .r { display: none; }
+  .ph .sb { font-size: 14px; }
+  .ph .codefield .inp { max-width: none; height: 44px; font-size: 14.5px; }
+  .ph .codefield .acts-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .ph .codefield .acts-row .btn { height: 44px; font-size: 15px; justify-content: center; }
+  .ph .started { font-size: 13px; }
+  /* New task, milestone 9's phone layout. */
+  .nt .key { font-size: 13px; }
+  .nt h1 { font-size: 24px; margin: 2px 0 4px; }
+  .nt .ntbox { margin-top: 14px; min-height: 0; padding: 12px; outline: none; }
+  .nt .ntbox .text { font-size: 15.5px; line-height: 1.55; min-height: 96px; flex: none; }
+  .nt .ntool { gap: 6px; margin-top: 8px; }
+  .nt .trig { height: 36px; font-weight: 500; font-size: 14.5px; }
+  .nt .ntbox .go2 { display: flex; justify-content: flex-end; margin-top: 8px; }
+  .nt .ntbox .go2 .btn { height: 40px; font-size: 15px; padding: 0 16px; }
+  .nt .subl { white-space: normal; align-items: flex-start; line-height: 1.5; font-size: 14px; }
+  .nt .subl > .cm, .nt .subl > svg.lucide { margin-top: 3px; }
+  .nt .next li { font-size: 14.5px; align-items: flex-start; }
+  .nt .next li > svg.lucide { margin-top: 3px; }
+</style>
+</head>
+<body class="phone">
+<div class="ph" id="ph"></div>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const scene = q.get("scene") ?? "connected";
+  const { ic, m, mark } = CC;
+  const top = (crumbs) => `<div class="top"><span class="ib">${ic("menu")}</span><span class="crumb">${crumbs}</span></div>`;
+  const hd = (eyebrow) => `<div class="hd">${mark(30)}<div><div class="eyebrow">${eyebrow}</div><h1>Claude</h1></div></div>`;
+  const pm = (label, pct, reset) => `<div class="pm"><div class="a">${label}<span class="pc">${pct}%</span></div>${CC.bar(pct)}<div class="r">${reset}</div></div>`;
+  let html = "";
+  if (scene === "connected") {
+    html = `${top(`<span>Account</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<b>Claude</b>`)}
+      <div class="pbody">
+        ${hd("Account · connected 9 Dec")}
+        <div class="pconn">
+          <div class="l1">${mark(16, true)}sam.rivera@acme.dev</div>
+          <div class="l2"><span>Claude subscription</span><span class="faint">·</span><span class="dot green"></span><span>Connected</span><span class="btn sm ghost">Disconnect</span></div>
+        </div>
+        <div class="shead"><h3>Usage</h3><span class="sec-note">your plan's limits</span>${CC.asOf()}</div>
+        <div style="border-top:1px solid var(--line)">
+          ${pm("5-hour session", 62, `resets ${m("15:40")}`)}
+          ${pm("This week (all models)", 38, `resets Mon 14 Dec, ${m("09:00")}`)}
+          <div class="pm"><div class="a">Extra usage<span class="pc" style="font:400 14px var(--sans);color:var(--muted)">Not in use</span></div><div class="ex">Past a limit, your tasks pause until the window resets.</div></div>
+        </div>
+        <div class="foot-note">${ic("lock")}<span>Your plan's figures, from Claude's replies to your tasks. Only you see them.</span></div>
+        <div class="shead"><h3>ostra this week</h3></div>
+        <div class="fig2" style="margin-top:0"><span class="n">41</span><span class="u">turns</span><span class="sep faint">·</span><span class="n">3.2M</span><span class="u">tokens</span></div>
+        <div style="margin-top:8px;border-top:1px solid var(--line)">
+          <div class="ptask"><div><div class="t">Search the history panel</div><div class="k">CALC-204 · calculator</div></div><div class="n">1.4M<span class="faint">14 turns</span></div></div>
+          <div class="ptask"><div><div class="t">Prorate seat changes</div><div class="k">BIL-88 · billing-platform</div></div><div class="n">820k<span class="faint">9 turns</span></div></div>
+        </div>
+      </div>`;
+  }
+  if (scene === "code") {
+    html = `${top(`<span>Account</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<b>Claude</b>`)}
+      <div class="pbody">
+        ${hd("Account · not connected")}
+        <p class="started">Started at ${m("13:02")}<span class="teal">Start again</span></p>
+        <div class="steps" style="margin-top:10px">${CC.step1("done")}${CC.step2("cur")}</div>
+        <div class="foot-note" style="margin-top:12px">${ic("info")}<span>Claude's sign-in opened in another tab. Approve ostra there, then copy the code back here.</span></div>
+      </div>`;
+  }
+  if (scene === "new-task") {
+    html = `${top(`<span>calculator</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<b>New task</b>`)}
+      <div class="pbody nt">
+        <div class="key">calculator · prompt task</div>
+        <h1>New task</h1>
+        <p class="lede">Type what the agent should do. It works on its own branch and opens a pull request.</p>
+        <div class="ntbox">
+          <div class="text">The history panel needs a search box: filter past results by expression or value as you type, and show "No results" when nothing matches.</div>
+          <div class="ntool">
+            <span class="clip" style="width:36px;height:36px">${ic("paperclip")}</span>
+            <span class="tog"><span class="on">Code</span><span>Refine</span></span>
+            <span class="trig"><span class="pdot" style="background:#6FB8AA"></span>calculator<i data-lucide="chevron-down" class="chev"></i></span>
+            <span class="trig">${ic("sliders-horizontal")}Claude Code<i data-lucide="chevron-down" class="chev"></i></span>
+          </div>
+          <div class="go2"><span class="btn primary">${ic("arrow-up")} Start task</span></div>
+        </div>
+        ${CC.subLine("near")}
+        <div class="section" style="margin-top:20px">
+          <div class="shead" style="margin-top:0"><h3>What happens next</h3></div>
+          <ul class="next">
+            <li>${ic("git-branch")}<span>Claude Code works on its own branch, paid by your Claude subscription.</span></li>
+            <li>${ic("git-pull-request")}<span>It opens a pull request. Steer it while it runs.</span></li>
+          </ul>
+        </div>
+      </div>`;
+  }
+  document.getElementById("ph").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

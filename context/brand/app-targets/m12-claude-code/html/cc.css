@@ -1,0 +1,281 @@
+/*
+ * Milestone 12's targets (../README.md): Claude Code on members' own Claude subscriptions. The parts
+ * this set adds to approved pages. Loaded after `../../m8/html/m8.css` (the panel's tokens for both
+ * themes, its fonts, its shell) and `../../m10-gaps/html/gaps.css` (select, menu, dialog, the setting
+ * row, the 6px bar, copy fields); the account, admin and New task pages also load
+ * `../../m11-trackers/html/tr.css` (the connect steps, inputs, read-back, the phone shell), the task
+ * page milestone 9's and 10's thread parts. Tokens only, plus Claude's own colour inside its mark.
+ * All data is demo data.
+ */
+
+/* ── The Claude mark: Simple Icons 16.30.0's, in Claude's colour or the current colour ──────── */
+.cm { flex: none; display: inline-block; vertical-align: middle; }
+.cm.mono { color: inherit; }
+
+/* The Settings space is lit when an account page is open (shell.js marks the tool `on`). */
+.rail .tool.on { background: var(--sel); color: var(--text); }
+.nav .cm.mono { color: var(--faint); }
+.nav.on .cm.mono { color: var(--text); }
+
+/* ── Account › Claude ───────────────────────────────────────────────────────────────────── */
+.page .inner { max-width: 760px; }
+.page .lede { max-width: 700px; }
+.conn-row { gap: 12px; min-height: 48px; padding: 0 2px; }
+.conn-row .who { font: 400 14px var(--mono); color: var(--text); }
+.conn-row .plan { height: 22px; font: 500 12.5px var(--sans); color: var(--text-2); }
+.conn-row .btn { margin-left: auto; }
+.conn-row .plan0 { font-size: 14px; color: var(--muted); }
+.conn-row .who2 { font-size: 14px; color: var(--text); display: inline-flex; gap: 6px; }
+.conn-row .redi { display: inline-flex; color: var(--red); }
+.conn-row .redi svg.lucide { width: 14px; height: 14px; }
+.conn-row .st { font-weight: 400; color: var(--muted); font-size: 14px; }
+.acct .help2 { margin-top: 9px; font-size: 13px; color: var(--faint); max-width: 700px; line-height: 1.5; }
+.acct .help2 .mono { font-size: 12.5px; color: var(--muted); }
+.shead .asof { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.shead .asof svg.lucide { width: 14px; height: 14px; color: var(--faint); }
+.shead .asof .teal { margin-left: 6px; }
+
+/* Usage: one row per window, as Claude Code's /usage lists them. */
+.urows { border-top: 1px solid var(--line); }
+.urow { display: grid; grid-template-columns: 206px minmax(0, 1fr) 50px 200px; align-items: center; column-gap: 16px; min-height: 46px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.urow .lb { color: var(--text); white-space: nowrap; }
+.urow .pc { font: 500 14px var(--mono); text-align: right; color: var(--text); }
+.urow .rs { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.urow .rs .mono { font-size: 12.5px; color: var(--text-2); }
+.urow .bar6 { flex: none; }
+.urow.ext { grid-template-columns: 206px minmax(0, 1fr); align-items: start; padding: 12px 0; }
+.urow.ext .v { display: flex; flex-direction: column; gap: 2px; }
+.urow.ext .v .on { display: inline-flex; align-items: center; gap: 7px; color: var(--text); }
+.urow.ext .v .ex { font-size: 13px; color: var(--muted); line-height: 1.5; max-width: 470px; }
+.urow .hit { color: var(--text); }
+.nousage { display: flex; align-items: center; gap: 8px; min-height: 46px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.nousage svg.lucide { width: 15px; height: 15px; color: var(--faint); }
+.urow.full .pc { color: var(--text); }
+.bar6.full > i { background: var(--text-2); }
+
+/* ostra's share of the week: one figure, then the tasks that used the most. */
+.fig2 { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+.fig2 .n { font: 600 22px/1.2 var(--mono); color: var(--text); }
+.fig2 .u { font-size: 14px; color: var(--muted); }
+.fig2 .sep { margin: 0 2px; }
+table.t.top { table-layout: fixed; margin-top: 10px; }
+table.t.top th { height: 30px; font-size: 12.5px; }
+table.t.top td { height: 38px; font-size: 14px; }
+table.t.top td .k { font: 400 13px var(--mono); color: var(--faint); margin-right: 8px; }
+table.t.top td.tt { overflow: hidden; text-overflow: ellipsis; }
+table.t.top td .pj { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); }
+.more2 { margin-top: 8px; font-size: 13px; color: var(--faint); }
+.more2 .teal { margin-left: 6px; }
+
+/* The panel: the subscription's facts, then where the token goes. */
+.props .prop.k96 { grid-template-columns: 96px minmax(0, 1fr); }
+.props .prop .v .cm { margin-right: 1px; }
+.pnote { font-size: 13px; line-height: 1.5; color: var(--muted); }
+.pnote .mono { font-size: 12.5px; color: var(--text-2); }
+.plist2 { margin-top: 2px; }
+.plist2 li { list-style: none; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; padding: 3px 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.plist2 li svg.lucide { width: 13px; height: 13px; margin-top: 3px; color: var(--faint); }
+
+/* Connecting: Claude's sign-in hand-off, then the code. */
+.hand { margin-top: 12px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.hand .btn.primary .cm { color: var(--on-primary); }
+.hand .teal { font-size: 14px; }
+.hand .or { font-size: 13px; color: var(--faint); }
+.started { margin-top: 12px; font-size: 13px; color: var(--faint); }
+.started .teal { margin-left: 4px; }
+.codefield .inp { max-width: 470px; }
+.codefield .inp .caret { display: inline-block; width: 1.5px; height: 16px; background: var(--text); margin-left: 1px; }
+.okline2 { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--green); }
+.okline2 svg.lucide { width: 14px; height: 14px; stroke-width: 2; }
+.okline2 .t { color: var(--text-2); }
+.okline2 .t .mono { font-size: 12.5px; color: var(--text); }
+.redline { display: flex; align-items: flex-start; gap: 7px; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+.redline svg.lucide { width: 14px; height: 14px; color: var(--red); margin-top: 3px; flex: none; }
+.redline .mono { font-size: 12.5px; }
+.quiet { display: flex; align-items: flex-start; gap: 8px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.quiet svg.lucide { width: 14px; height: 14px; color: var(--faint); margin-top: 3px; flex: none; }
+.quiet b { font-weight: 500; color: var(--text); }
+
+/* ── New task: the quiet line under the box ─────────────────────────────────────────────── */
+.subl { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+.subl .cm { color: var(--faint); }
+.subl svg.lucide { width: 14px; height: 14px; color: var(--faint); flex: none; }
+.subl .mono { font-size: 12.5px; color: var(--text-2); }
+.subl .teal { margin-left: 4px; }
+.subl .sep { margin: 0 1px; }
+.subl.warn { color: var(--text-2); }
+.subl.warn .w, .subl.warn svg.lucide { color: var(--amber-text); }
+.subl.warn .w { font-weight: 500; }
+.subl .w { color: var(--text); font-weight: 500; }
+.subl.hold svg.lucide { color: var(--muted); }
+
+/* The New task page (as milestone 9 and the m10 gaps drew it). */
+.ntbox { margin-top: 24px; min-height: 236px; display: flex; flex-direction: column; border: 1px solid var(--control-line); border-radius: 10px; background: var(--surface); padding: 14px 16px 10px; }
+.ntbox.focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+.ntbox .text { flex: 1; min-height: 80px; font-size: 15.5px; line-height: 1.6; color: var(--text); }
+.ntbox .text .caret { display: inline-block; width: 1.5px; height: 18px; margin: 0 0 -3px 1px; background: var(--text); }
+.ntool { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 10px; }
+.ntool .clip { width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); margin-right: 2px; }
+.ntool .clip svg.lucide { width: 16px; height: 16px; }
+.tog { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; height: 28px; margin-right: 4px; }
+.tog span { display: grid; place-items: center; padding: 0 12px; font: 500 13px var(--sans); color: var(--muted); }
+.tog span.on { background: var(--sel); color: var(--text); }
+.trig { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 8px; border-radius: 6px; font: 600 14px var(--sans); color: var(--text); white-space: nowrap; }
+.trig svg.lucide { width: 15px; height: 15px; color: var(--muted); }
+.trig .chev { width: 13px; height: 13px; color: var(--faint); }
+.trig .faint { font-weight: 400; }
+.trig.open { background: var(--sel); }
+.ntool .go { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.ntool .go .k { font: 400 12px var(--mono); color: var(--faint); display: flex; align-items: center; gap: 4px; }
+.ntool .go .k svg.lucide { width: 12px; height: 12px; }
+.btn.dimmed { background: var(--surface); border-color: var(--line-2); color: var(--faint); }
+.next li { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14.5px; list-style: none; }
+.next li:last-child { border-bottom: 1px solid var(--line); }
+.next li > svg.lucide { width: 15px; height: 15px; color: var(--muted); }
+.next li > .cm { color: var(--muted); }
+.next .mono { font-size: 14px; }
+.props .prop .v svg.lucide { width: 15px; height: 15px; color: var(--muted); }
+
+/* The profile menu, open over the box. */
+.pmenu { width: 316px; padding: 4px; }
+.pmenu .po { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 6px; padding: 6px 8px 7px; border-radius: 6px; }
+.pmenu .po.on { background: var(--sel); }
+.pmenu .po > svg.lucide { width: 15px; height: 15px; margin-top: 3px; color: var(--faint); }
+.pmenu .po .n1 { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+.pmenu .po .n2 { font-size: 13px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 5px; }
+.pmenu .po .n2 .cm { color: var(--faint); }
+.pmenu .po .chip { height: 19px; font-size: 11.5px; padding: 0 5px; }
+
+/* ── Agent profiles: what pays ──────────────────────────────────────────────────────────── */
+.ed-sec { margin-top: 24px; }
+.ed-sec > h3 { font: 600 15px var(--sans); margin-bottom: 12px; display: flex; align-items: baseline; gap: 8px; }
+.ed-sec > h3 .sec-note { font-weight: 400; }
+.flab { display: block; margin-bottom: 6px; font: 500 13px var(--sans); color: var(--muted); }
+.frow { display: grid; grid-template-columns: 212px 190px; column-gap: 12px; }
+.ffield { display: flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid var(--control-line); border-radius: 7px; background: var(--surface); font-size: 14px; color: var(--text); gap: 8px; }
+.ffield .chev { margin-left: auto; width: 14px; height: 14px; color: var(--faint); }
+.ffield svg.lucide { width: 15px; height: 15px; color: var(--muted); }
+.ffield .f { color: var(--faint); font-size: 13px; }
+.ffield.dis { color: var(--faint); border-color: var(--line-2); }
+.paidby { margin-top: 16px; }
+.pays { border-top: 1px solid var(--line); }
+.pay { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 12px; padding: 10px 8px 11px; border-bottom: 1px solid var(--line); }
+.pay .rdo { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--control-line); margin-top: 3px; }
+.pay.on { background: var(--sel); }
+.pay.on .rdo { border: 5px solid var(--text); }
+.pay .t1 { display: flex; align-items: center; gap: 8px; font: 500 14.5px/22px var(--sans); color: var(--text); }
+.pay .t2 { margin-top: 1px; font-size: 13.5px; line-height: 1.5; color: var(--muted); max-width: 600px; }
+.pay .t2 b { font-weight: 500; color: var(--text-2); }
+.pay .t2 .mono { font-size: 12.5px; color: var(--text-2); }
+.pay.dis .t1 { color: var(--muted); }
+.pay.dis .rdo { opacity: 0.45; }
+.pay .t3 { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--faint); }
+.pay .t3 svg.lucide { width: 13px; height: 13px; }
+.mfield { margin-top: 16px; max-width: 520px; }
+.mfield .ffield .cm { margin-right: -1px; }
+.mhelp { margin-top: 6px; font-size: 12.5px; color: var(--faint); }
+.edsec-cut { margin-top: 26px; }
+.edsec-cut h3 { font: 600 15px var(--sans); display: flex; align-items: baseline; gap: 8px; }
+.edsec-cut .ta { margin-top: 10px; height: 92px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); padding: 10px 12px; font-size: 14px; line-height: 1.55; color: var(--text-2); overflow: hidden; }
+
+/* ── Models › Keys: members' subscriptions ─────────────────────────────────────────────── */
+.krows { border-top: 1px solid var(--line); }
+.krow { display: grid; grid-template-columns: 22px minmax(0, 1fr) 150px 120px; align-items: center; column-gap: 12px; min-height: 44px; padding: 0 8px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.krow.on { background: var(--sel); border-radius: 6px; }
+.krow > img, .krow > .lg { width: 16px; height: 16px; }
+.krow .nm { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+.krow .nm .a { font: 400 14px var(--mono); color: var(--text); }
+.krow .nm .b { font: 400 12.5px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.krow .m { font: 400 13.5px var(--mono); color: var(--text); text-align: right; }
+.krow .m .faint { font-family: var(--sans); font-size: 12.5px; }
+.krow .u { font-size: 13px; color: var(--muted); text-align: right; white-space: nowrap; }
+.vl { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: var(--line-2); font: 700 10px var(--title); color: var(--text); }
+.pset .meta3 { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; color: var(--faint); white-space: nowrap; }
+.pset .meta3 .mono { font-size: 12.5px; color: var(--text-2); }
+.pset .meta3 .teal { font-size: 13.5px; }
+.pset .lb .cm { margin: -2px 6px 0 0; }
+
+/* ── Insights: subscription use per member ─────────────────────────────────────────────── */
+.figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 18px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.figs .c { padding: 13px 16px 12px; min-height: 92px; border-left: 1px solid var(--line); }
+.figs .c:nth-child(3n + 1) { border-left: 0; padding-left: 0; }
+.figs .c:nth-child(n + 4) { border-top: 1px solid var(--line); }
+.figs .l { font-size: 13px; color: var(--muted); }
+.figs .f { margin-top: 5px; font: 700 26px/1.15 var(--title); color: var(--text); font-variant-numeric: tabular-nums; }
+.figs .no { margin-top: 3px; font-size: 13px; color: var(--muted); }
+.period { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.period .range { font: 400 13px var(--mono); color: var(--faint); }
+.period .cmp { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.period .cmp svg.lucide { width: 14px; height: 14px; }
+.subchip { height: 21px; padding: 0 7px; font: 500 12px var(--sans); color: var(--text-2); gap: 5px; }
+.subchip .cm { color: var(--muted); }
+table.t.mem { table-layout: fixed; margin-top: 4px; }
+table.t.mem th { height: 30px; font-size: 12.5px; }
+table.t.mem td { height: 38px; }
+table.t.mem td .pn { display: flex; align-items: center; gap: 9px; }
+table.t.mem td .bar6 { display: block; width: 100%; }
+table.t.mem tr.sum td { color: var(--muted); font-size: 13.5px; border-bottom: 0; }
+table.t.mem tr.sum td.num { color: var(--text-2); }
+.chartcut { margin-top: 24px; }
+.chartcut .bars { position: relative; height: 120px; margin-top: 8px; display: flex; align-items: flex-end; gap: 6px; border-bottom: 1px solid var(--line); }
+.chartcut .bars i { flex: 1; background: #cfd8d4; border-radius: 3px 3px 0 0; }
+.chartcut .bars i.o { background: var(--line-3); }
+[data-theme="light"] .chartcut .bars i { background: #9aa5a1; }
+[data-theme="light"] .chartcut .bars i.o { background: #c9ccd1; }
+.mrow2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 26px; font-size: 13.5px; }
+.mrow2 .a { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-2); }
+.mrow2 .b { font: 400 13px var(--mono); color: var(--text); }
+.mrow2 .b .faint { font-family: var(--sans); font-size: 12.5px; }
+.bigm { font: 700 26px/1.2 var(--title); }
+
+/* ── Home: the setup step ──────────────────────────────────────────────────────────────── */
+.chk { border-top: 1px solid var(--line); }
+.chk li { list-style: none; display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.chk .tx { flex: 1; min-width: 0; }
+.chk .tt { font-weight: 500; }
+.chk .settled .tt { color: var(--muted); }
+.chk .bd { font-size: 13.5px; color: var(--muted); }
+.chk .bd .kd { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); vertical-align: -2px; }
+.chk .docs { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); margin-left: 4px; }
+.chk .docs svg.lucide { width: 12px; height: 12px; }
+.chk .acts { display: flex; align-items: center; gap: 10px; flex: none; }
+.chk .btn svg.lucide { width: 12px; height: 12px; }
+.chk .btn .cm { color: inherit; }
+.chk .tick.done svg.lucide { width: 13px; height: 13px; }
+.stat .big { font: 600 28px/1.2 var(--mono); }
+
+/* ── State boards: labelled cells, each piece at its own scale ──────────────────────────── */
+.board { position: relative; width: 1440px; height: 956px; padding: 26px 34px; background: var(--bg); overflow: hidden; }
+.board .bcap { font: 600 17px var(--sans); color: var(--text); }
+.board .bcap .faint { font-weight: 400; font-size: 14px; margin-left: 8px; }
+.bgrid { display: grid; gap: 18px 28px; margin-top: 18px; align-items: start; }
+.bcell .lbl2 { display: block; margin-bottom: 8px; font: 500 13px var(--sans); color: var(--faint); line-height: 1.45; }
+.bcell .lbl2 b { font: 500 13px var(--mono); color: var(--text); margin-right: 6px; }
+.bcell .fr { position: relative; border: 1px dashed var(--line-2); border-radius: 8px; padding: 12px 14px; background: var(--bg); }
+.bcell .fr.panel { padding: 14px 16px; }
+.bcell .fr .conn-row:first-child { border-top: 0; }
+.bcell .fr .conn-row:last-child { border-bottom: 0; }
+.bcell .fr .urows { border-top: 0; }
+.bcell .fr .urow:last-child { border-bottom: 0; }
+.bcell .dlg { position: relative; width: auto; box-shadow: none; }
+.bcell .menu { position: relative; box-shadow: none; }
+
+/* ── The task page: the limit's line, with Stop ─────────────────────────────────────────── */
+.notice .btn.xs { margin-left: 6px; gap: 5px; color: var(--text-2); }
+.notice .btn.xs svg.lucide { width: 11px; height: 11px; color: var(--muted); }
+.notice .mono { font-size: 13px; color: var(--text-2); }
+.ny .acts .btn .cm { color: inherit; }
+
+/* The effort rows, as the live editor draws them: a radio, the level, its hint; the chosen one lit. */
+.eff { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.eff .er { display: flex; align-items: center; min-height: 34px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.eff .er:last-child { border-bottom: 0; }
+.eff .er.on { background: var(--sel); }
+.eff .er .a { display: flex; align-items: center; gap: 12px; width: 220px; flex: none; font-size: 14.5px; color: var(--text); }
+.eff .er .b { font-size: 13.5px; color: var(--muted); }
+.eff .rdo { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--control-line); }
+.eff .er.on .rdo { border: 5px solid var(--text); }
+.flab .h { font-weight: 400; font-size: 12.5px; color: var(--faint); margin-left: 10px; }
+.menu .mi .cm { color: var(--faint); }
+.pay.dis .t1 .cm { color: var(--faint); }
+.mfield .ffield .cm { color: var(--muted); }

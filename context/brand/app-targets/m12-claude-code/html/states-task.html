@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- Milestone 12's task-page states (../README.md, screen 3, "States"): milestone 10's thread parts,
+     at the panel's scale, for a task paid by a member's own Claude subscription.
+       (default)     task-claude-states.
+       ?theme=light  the light tokens.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · the task page's states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .sheet { height: auto; min-height: 956px; }
+  .sheet .bcap { grid-column: 1 / -1; margin-bottom: 18px; font: 600 17px var(--sans); color: var(--text); }
+  .sheet .bcap .faint { font-weight: 400; font-size: 14px; margin-left: 8px; }
+  .cell .props { width: auto; border-left: 0; padding: 0; background: none; height: auto; overflow: visible; }
+  .cell .props .group { padding: 4px 0 8px; border-bottom: 0; }
+  .cell .ttip { position: relative; left: auto; top: auto; display: inline-block; }
+  .cell .doing { margin: 4px 0; }
+  .cell .live { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 8px; padding: 6px 8px; border-radius: 6px; width: 300px; background: var(--sel); }
+  .cell .live .t { color: var(--text); font-size: 14px; }
+  .cell .live .d { grid-column: 2; font: 400 12.5px var(--mono); color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="sheet" id="sheet"></div>
+<script src="../../m8/html/app-fixture.js"></script>
+<script src="../../m9/html/m9.js"></script>
+<script src="../../m10-thread/html/m10.js"></script>
+<script src="cc.js"></script>
+<script src="task-scenes.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const { ic, mark } = CC;
+  const { mono, faint, sep, um, prose, fold, step, steps, gfoot, kv, prop, group, av, dot } = m10.parts;
+  const cell = (n, cap, body) => `<div class="cell"><div class="cap"><b>${n}</b><span>${cap}</span></div><div class="frame">${body}</div></div>`;
+
+  const colA = [
+    cell(1, "The weekly limit: the line says the day; a message sent meanwhile is held until then", `
+      ${CCT.limitLine({ week: true })}
+      ${um("Sam Rivera", "Wed 15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "held until Monday" })}`),
+    cell(2, "When the window resets: the line in the past tense, the held message sent, the turn carries on", `
+      ${CCT.resumedLine()}
+      ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "sent at 15:40" })}
+      ${fold("Edited 2 files, ran 2 commands", { at: "15:40" })}
+      ${prose("<p>The match is highlighted in the expression too, and Esc clears the search. <code>pnpm test history</code> passes.</p>")}`),
+    cell(3, "Status, at the limit and queued at the reset: waiting, never failed", `
+      <p class="doing"><span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">continues at <span class="mono">15:40</span></span></p>
+      <p class="doing"><span class="st">${dot("grey")}Queued</span><span class="sep">·</span><span class="muted">starts at <span class="mono">15:40</span>, when your Claude session resets</span></p>
+      <div class="live" style="margin-top:8px"><span class="st"><span class="dot grey"></span></span><span class="t">Search the history panel</span><span class="d">CALC-204 · Waiting · usage limit</span></div>`),
+    cell(4, "Q366: the payer's subscription is gone. A needs-you for that member, in amber; the work is saved", `${CCT.goneNy()}`),
+  ];
+  const colB = [
+    cell(5, "A subscription turn's numbers: tokens and what paid, never a cost", `
+      ${fold("Edited 2 files", { at: "14:41", open: true })}
+      ${CCT.run14}
+      <div class="ttip" style="margin-top:10px"><div class="h">Turn 14 · 14:41 to 14:52</div>${kv("Effort", "High")}${kv("Tokens", mono("118k in · 8.9k out"))}${kv("Reasoning", mono("2.4k"))}${kv("Paid by", "Your Claude subscription")}${kv("Saved", `archive ${mono("211 kB")}`)}</div>`),
+    cell(6, "The same task to an admin: whose subscription pays, by first name; the full name on hover", `
+      <aside class="props">${group("Properties", [prop("Status", `${dot("grey")}Waiting · usage limit`), prop("Driver", `${av("SR")}Sam Rivera`), prop("Agent", "Claude Code"), prop("Model", "Claude Opus 5.5"), CC.paidBy("Sam")])}${group("Usage", [prop("Tokens", mono("1.31M in · 92.4k out")), prop("Spend", `None<span class="faint">· a subscription</span>`)])}</aside>`),
+    cell(7, "A Claude Code task on a key, for comparison: the provider pays, and the turn has a cost", `
+      <aside class="props">${group("Properties", [prop("Agent", "Claude Code"), prop("Model", "Claude Sonnet 5.5"), CC.paidBy("key")])}</aside>
+      ${gfoot(["Turn 3", "High", "41.2k in", "6.3k out", "2.1k reasoning", "$0.62 so far"])}`),
+  ];
+  document.getElementById("sheet").innerHTML = `<div class="bcap">The task page<span class="faint">a task paid by a member's own Claude subscription</span></div><div class="colm">${colA.join("")}</div><div class="colm">${colB.join("")}</div>`;
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.body.dataset.ready = "1";
+  });
+})();
+</script>
+</body>
+</html>
