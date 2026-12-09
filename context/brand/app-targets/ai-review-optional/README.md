@@ -2,7 +2,7 @@
 
 Design targets for making the AI review (F-100) optional. The maintainer decided it on 2026-12-09: "make it optional".
 
-- The AI review is **off by default**.
+- The AI review is **off by default**, on the projects that exist today as well as new ones (choice 9).
 - A project admin can turn on **automatic** review of every task's pull request, in the project's Review settings.
 - **Any member who can drive** a code task with an open pull request can start a review on demand, from the task's page.
 
@@ -43,6 +43,7 @@ The same way as `../m12-claude-code/` and `../m11-trackers/`: real HTML on the p
   ```
 
 - **No Higgsfield credits were used.**
+- **A `ui-taste` pass (2026-12-09)** went over every picture, dark, light and phone, against its polish, product-screen and craft playbooks, with no Uizze references. It fixed: the panel's Status, which was cut mid-word (`In review · waiting for a rev`) and now wraps (rule 12); the CI row's detail on the settings page, cut to `2 h a…`; the read-only switch's tooltip on `review-settings-states`, which covered the section's first line and now sits above the switch; and the Review rounds row's `used only by automatic review`, now in sans (see "The copy").
 - **All data is demo data:**
   - Acme Corp's project `calculator`, its repos `acme/calculator-web` and `acme/calculator-docs`;
   - CALC-192 "Add a history panel" and PR #483, from milestone 10's thread;
@@ -88,7 +89,7 @@ New words are marked *new*; the others are today's.
 | `aiOffBody` *new* | | `Off by default. While it's off, a review runs only when a member who can drive the task asks for one on the task's page, with Review with AI.` (the button's name in 500 `--text-2`) |
 | `aiOnNote` | `On. The next push on an open pull request gets a review.` | unchanged |
 | `aiOffNote` | `Off. Open pull requests go straight to their reviewers after CI. A review already running finishes.` | `Off. Open pull requests go straight to their reviewers after CI, and a review runs only when a member asks for one. A review already running finishes.` |
-| `unused` | `not used while AI review is off` | `used only by automatic review` |
+| `unused` | `not used while AI review is off` | `used only by automatic review`, in 12.5px sans `--faint`: it's words, not a setting's name like the rows' `OSTRA_*` (the live page sets it in mono) |
 | `profilesNote` | `Both are read-only: they fetch the code and never push.` | `Both are read-only: they fetch the code and never push. A review a member asks for runs on the review profile too.` |
 | `how2Off` | `The AI review is off here, so this step is skipped.` (`--faint`) | `An AI review runs when a member asks for one on the task's page.` (`--muted`, like the other steps) |
 | `lede` | | unchanged |
@@ -114,6 +115,7 @@ New words are marked *new*; the others are today's.
 9. **On a phone,** the line wraps. The button goes under the words, at their x, 44px tall.
 10. **The switch** is a project admin's, as today. Others see it read-only, with the tooltip `A project admin of calculator can change this.` Its note stays for 6 seconds after a change.
 11. **Unchanged:** the status words (`In review · AI review` while a review runs), Home's board, the review task's page, the review screen's Fix this, and the outside-task switch.
+12. **The panel's Status** wraps to a second line when it's long (`In review · waiting for a reviewer` in the 320px panel), breaking after its ` · ` when it can, as `task-properties.tsx` lets it (`break-words`). It's never cut off.
 
 ## The choices to settle
 
@@ -145,8 +147,8 @@ New words are marked *new*; the others are today's.
    **Recommended:** as drawn. The switch is titled **Automatic AI review**, and the line `Off by default…` names the on-demand way. The Rounds row reads `used only by automatic review`. The panel's step 2 is rewritten and no longer `--faint`, since a review can still happen.
    **Other answer:** keep the title `AI review` and label the switch `Run automatically`.
 9. **Projects that exist today.**
-   **Recommended:** they keep their switch as it is, on for every project so far, since an upgrade shouldn't quietly drop a step a team relies on. Only the column's default changes, so new projects start off. The maintainer turns the test projects off by hand.
-   **Other answer:** a one-time migration turns it off everywhere, since nothing outside the test workspaces runs ostra before v1.
+   **Settled by the maintainer (2026-12-09):** automatic review is off for them too, not only for new projects. The migration that changes the column's default also turns it off on every existing project. Nothing is released yet, so no team's install changes: the only projects are the test workspaces', and a project admin turns it on where it's wanted.
+   **Not taken:** each existing project keeps its switch as it is (on for every project so far), and only the column's default changes.
 10. **The review screen.**
     **Recommended:** no second button there. The task page is the one place to ask, and the review screen's `AI review` row says `None yet`.
     **Other answer:** also offer Review with AI in the review screen's PR group.
@@ -157,15 +159,15 @@ New words are marked *new*; the others are today's.
   - An amendment to ADR 0028 (task kinds: refine, code and review) recording that automatic review is opt-in and that a member can ask for a review.
   - F-100's "done when" changes from "a project admin can switch AI review off" to "it's off by default, a project admin turns on automatic review, and any member who can drive the task asks for one". It gains a condition key for the on-demand review.
   - F-101 notes the asked-for round (rule 4).
-- **Schema:** these are additions only, so they follow the "add first" rule.
-  - `Project.aiReview` defaults to `false`. Existing rows keep their value, as choice 9 recommends.
+- **Schema:** nothing is dropped or renamed, so it follows the "add first" rule.
+  - `Project.aiReview` defaults to `false`, and the same migration sets it to `false` on every existing project (choice 9). Nothing is released, so no team's install changes.
   - A review run records `askedBy`, a nullable member ID.
 - **API:**
   - `tasks.requestReview({ taskId })`, refused per rule 6.
   - `capabilities.requestReview` on `tasks.get`.
   - `aiReview.askedBy` and the pushes since the round, for the line.
 - **Words:** the keys under "The copy", in `apps/web/messages/en.json`.
-- **Tests:** named with F-100's new condition key, covering the button's rule (rule 2), who can press it (rule 5), the single round (rule 4), and the switch's default on a fresh install.
+- **Tests:** named with F-100's new condition key, covering the button's rule (rule 2), who can press it (rule 5), the single round (rule 4), and the switch's default on a fresh install and on a project that existed before the migration.
 
 ## Files
 

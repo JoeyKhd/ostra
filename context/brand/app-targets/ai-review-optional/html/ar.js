@@ -61,8 +61,10 @@ window.AR = (() => {
   const count = (used, limit) => `${mono(String(used))}<span class="muted">of ${limit}</span>`;
   // The Rounds group's labels are 124px wide, as task-rounds.tsx draws them.
   const rprop = (k, v) => prop(k, v).replace('class="prop"', 'class="prop k124"');
+  // The status wraps, as task-properties.tsx lets it (`break-words`), at its ` · ` when it can.
+  const sprop = (k, v) => prop(k, v).replace('class="prop"', 'class="prop wrap"');
   const props = ({ again = false } = {}) => [
-    group("Properties", [prop("Status", `${dot("green")}In review · waiting for a reviewer`), prop("Driver", `${av("SR")}Sam Rivera<span class="faint">· you</span>`), prop("Agent", "OpenCode"), prop("Model", "Claude Sonnet 5.5"), prop("Effort", "High"), prop("Runner", mono("build-fleet-03"))]),
+    group("Properties", [sprop("Status", `${dot("green")}<span>In review · <span class="nw">waiting for a reviewer</span></span>`), prop("Driver", `${av("SR")}Sam Rivera<span class="faint">· you</span>`), prop("Agent", "OpenCode"), prop("Model", "Claude Sonnet 5.5"), prop("Effort", "High"), prop("Runner", mono("build-fleet-03"))]),
     group("Usage", [prop("Tokens", mono(again ? "212k in · 29.8k out" : "168k in · 24.1k out")), prop("Reasoning", mono(again ? "7.4k" : "6.2k")), prop("Spend", `${mono(again ? "$2.71" : "$2.14")}<span class="muted" style="margin-left:-2px">of $25.00</span>`), prop("Time", mono(again ? "61 min" : "48 min"))]),
     group("Code", [prop("Repo", mono("acme/calculator-web")), prop("Branch", mono("ostra/calc-192-history-panel")), prop("PR", `<span class="teal">#483</span><span class="muted">· open</span>`), prop("Checks", `<span class="ck">${ic("circle-check")}</span>3 of 3 passed<span class="faint">· in the box</span>`), prop("CI", `<span class="ck">${ic("circle-check")}</span>Passed<span class="faint">· 4 jobs</span>`)]),
     group("Rounds", again

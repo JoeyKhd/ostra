@@ -279,3 +279,18 @@ table.t.mem tr.sum td.num { color: var(--text-2); }
 .menu .mi .cm { color: var(--faint); }
 .pay.dis .t1 .cm { color: var(--faint); }
 .mfield .ffield .cm { color: var(--muted); }
+
+/* ── Polish (ui-taste pass, 2026-12-09) ─────────────────────────────────────────────────── */
+/* A section whose head carries a chip: the title and chip on one line, the note under them. */
+.shead h3 { white-space: nowrap; }
+.sec-sub { margin: -2px 0 6px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+/* The connection row never breaks a phrase: the plan and the state stay on one line each. */
+.conn-row .who, .conn-row .plan0, .conn-row .st { white-space: nowrap; }
+.conn-row .btn { flex: none; }
+/* A pasted code is longer than the field: the field shows its end and the caret, as an input does. */
+.codefield .inp { gap: 0; }
+.codefield .inp .val { min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; }
+.fl .lb .f code { font: 400 12px var(--mono); }
+/* Short notes and list items in the panel and the steps: no one-word last line. */
+.plist2 li, .pnote, .stp .sb, .quiet, .help2, .pay .t2, .urow.ext .v .ex { text-wrap: pretty; }
+.nw { white-space: nowrap; }

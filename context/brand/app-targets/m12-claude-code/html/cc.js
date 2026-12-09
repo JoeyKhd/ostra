@@ -52,7 +52,7 @@ window.CC = (() => {
     switch (state) {
       case "ok": return `<div class="conn-row">${who}<span class="st"><span class="dot green"></span>Connected</span><span class="btn sm ghost">Disconnect</span></div>`;
       case "expiring": return `<div class="conn-row">${who}<span class="st"><span class="redi">${ic("triangle-alert")}</span>Token ends 23 Dec</span><span class="btn sm">${mark(14, true)}Renew</span></div>`;
-      case "expired": return `<div class="conn-row">${who}<span class="st" style="color:var(--red)"><span class="dot red"></span>Token ended 9 Dec</span><span class="btn sm primary">${mark(14, true)}Sign in with Claude</span></div>`;
+      case "expired": return `<div class="conn-row">${who}<span class="st"><span class="dot red"></span>Token ended 9 Dec</span><span class="btn sm primary">${mark(14, true)}Sign in with Claude</span></div>`;
       case "off": return `<div class="conn-row">${who}<span class="st"><span class="dot grey"></span>Turned off by Acme Corp</span><span class="btn sm ghost">Disconnect</span></div>`;
       default: throw new Error(state);
     }
@@ -127,7 +127,7 @@ window.CC = (() => {
     <div class="group">
       <h5>What ostra reads</h5>
       <ul class="plist2">
-        <li>${ic("at-sign")}<span>Your Claude account's email, from the sign-in</span></li>
+        <li>${ic("at-sign")}<span>Your Claude account's email, from the <span class="nw">sign-in</span></span></li>
         <li>${ic("calendar")}<span>When the token ends</span></li>
         <li>${ic("gauge")}<span>Your 5-hour and weekly use, from Claude's replies to your tasks, for this page and New task</span></li>
       </ul>
@@ -154,7 +154,7 @@ window.CC = (() => {
         <div class="st1">Paste the code Claude shows</div>
         <div class="sb">Once you approve ostra at claude.ai, Claude shows a code. It works once.</div>
         <div class="form codefield">
-          <div class="fl"><span class="lb">Code<span class="f">from claude.ai, after you approve</span></span><span class="inp ${refused ? "err" : "focus"}">Vt8kQ2mZr4…#a91c7e…${refused ? "" : '<span class="caret"></span>'}</span></div>
+          <div class="fl"><span class="lb">Code<span class="f">from claude.ai, after you approve</span></span><span class="inp ${refused ? "err" : "focus"}"><span class="val">Vt8kQ2mZr4pLx7NwHc3BfY9sKd2qR6tJ0uMeXa5Wg1#a91c7e4f0b6d2c8e1f5a3b7d9c0e4f2a6b8d</span>${refused ? "" : '<span class="caret"></span>'}</span></div>
           ${refused ? `<div class="redline">${ic("circle-x")}<span>Anthropic refused the code: it was used already, or it expired. Sign in with Claude again for a new one.</span></div>` : ""}
           <div class="acts-row"><span class="btn ${refused ? "" : "primary"}">Connect</span><span class="help">ostra trades it for Claude Code's long-lived token, then shows the account it belongs to.</span></div>
         </div>
@@ -163,7 +163,7 @@ window.CC = (() => {
         <div class="st1">Paste a token from <code style="font:500 13.5px var(--mono)">claude setup-token</code><span class="r">Sign in with Claude instead</span></div>
         <div class="sb">Run <code>claude setup-token</code> where Claude Code is installed, sign in, and paste the token it prints. It starts <code>sk-ant-oat01-</code>.</div>
         <div class="form">
-          <div class="fl"><span class="lb">Token<span class="f">shown once by claude setup-token</span></span><span class="inp focus">••••••••••••••••••••••••••••••••••••••<span class="end">${ic("eye-off")}</span></span></div>
+          <div class="fl"><span class="lb">Token<span class="f">shown once by <code>claude setup-token</code></span></span><span class="inp focus">••••••••••••••••••••••••••••••••••••••<span class="end">${ic("eye-off")}</span></span></div>
           <div class="acts-row"><span class="btn primary">Connect</span><span class="help">ostra checks it with Claude before it keeps it. A pasted token doesn't say whose account it is.</span></div>
         </div>
       </div></div>`;

@@ -38,7 +38,7 @@ window.RS = (() => {
       <h2>Rounds <span class="lk">${ic("lock")}set by the install</span></h2>
       <div class="rows">
         <div class="row lim"><span class="k">CI rounds</span><span class="v">2</span><span class="s">OSTRA_CI_ROUNDS</span></div>
-        <div class="row lim"><span class="k">Review rounds</span><span class="v${on ? "" : " off"}">2</span><span class="s">${on ? "OSTRA_REVIEW_ROUNDS" : "used only by automatic review"}</span></div>
+        <div class="row lim"><span class="k">Review rounds</span><span class="v${on ? "" : " off"}">2</span>${on ? '<span class="s">OSTRA_REVIEW_ROUNDS</span>' : '<span class="s note">used only by automatic review</span>'}</div>
         <div class="row lim"><span class="k">Automatic turns</span><span class="v">4</span><span class="s">OSTRA_AUTOMATIC_TURNS</span></div>
       </div>
       <p class="foot">Counted since a person last acted on the task. At a limit, the driver decides.</p>

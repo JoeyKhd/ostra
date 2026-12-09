@@ -46,11 +46,13 @@
 .rsec .row:last-child { border-bottom: 0; }
 .rsec .row.prof { grid-template-columns: 228px minmax(0, 1fr); }
 .rsec .row.lim { grid-template-columns: 360px 120px minmax(0, 1fr); }
-.rsec .row.ci { grid-template-columns: 300px 150px minmax(0, 1fr); padding: 6px 0; }
+.rsec .row.ci { grid-template-columns: 280px 150px minmax(0, 1fr); padding: 6px 0; }
 .rsec .row .k { color: var(--muted); }
 .rsec .row .v { font: 400 14px var(--mono); color: var(--text); }
 .rsec .row .v.off, .rsec .row .s.off { color: var(--faint); }
 .rsec .row .s { font: 400 12px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The unused limit's note is words, not a setting's name: the sans, at the same size. */
+.rsec .row .s.note { font: 400 12.5px var(--sans); }
 .rsec .row .select { width: 100%; height: 34px; }
 .rsec .row .select .chip { height: 20px; padding: 0 6px; font: 400 11px var(--mono); }
 .rsec .row .repo { font: 400 14px var(--mono); color: var(--text); }
@@ -75,3 +77,12 @@
 
 /* A switch's tooltip for a member who isn't a project admin. */
 .swtip { position: absolute; padding: 6px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--raise); box-shadow: var(--shadow-pop); font-size: 12.5px; color: var(--text-2); white-space: nowrap; z-index: 5; }
+/* Above the switch, pointing down at it, so it covers none of the section's words. */
+.swtip.up::after { content: ''; position: absolute; bottom: -5px; right: 15px; width: 8px; height: 8px; background: var(--raise); border-right: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); transform: rotate(45deg); }
+
+/* The panel's Status wraps when it's long, as the live panel lets it: the dot stays on its first line. */
+.props .prop.wrap { align-items: start; padding: 4px 0; }
+.props .prop.wrap .k { line-height: 20px; }
+.props .prop.wrap .v { align-items: flex-start; white-space: normal; line-height: 20px; }
+.props .prop.wrap .v .dot { margin-top: 6.5px; }
+.nw { white-space: nowrap; }

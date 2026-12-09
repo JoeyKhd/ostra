@@ -82,7 +82,7 @@
         col(
           cell("connected", "The sign-in's exchange names the account, not the plan: the row says <i>Claude subscription</i>.", CC.connRow()),
           cell("plan known", "When Claude names the plan (a token that may read the profile), the plan as a chip.", CC.connRow({ plan: "Max 20x" })),
-          cell("pasted", "A token pasted from <code>claude setup-token</code> carries no email: the row says so.", `${CC.connRow({ pasted: true })}<p class="help2">Pasted on 9 Dec. The token is good until ${m("9 Dec 2027")}.</p>`),
+          cell("pasted", "A token pasted from <code>claude setup-token</code> carries no email: the row says so.", `${CC.connRow({ pasted: true })}<p class="help2">Pasted on 9 Dec. The token is good until 9 Dec 2027.</p>`),
           cell("just connected", "Right after Connect: the account it belongs to, and usage still to come.", `
             <div class="okline2">${ic("circle-check")}<span class="t">Connected as ${m("sam.rivera@acme.dev")} · Claude subscription. The token is good until 9 Dec 2027.</span></div>
             <div class="urows" style="margin-top:10px;border-top:1px solid var(--line)"><div class="nousage" style="border-bottom:0">${ic("gauge")}<span>Usage shows after your first task on this subscription.</span></div></div>`),

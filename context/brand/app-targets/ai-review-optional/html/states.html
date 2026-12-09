@@ -81,7 +81,7 @@
     const colA = [
       cell(1, "Turned on by a project admin: its note, for 6 seconds", RS.aiSection({ on: true, note: "on" })),
       cell(2, "Turned off: its note says a review still runs when a member asks for one", RS.aiSection({ on: false, note: "off" })),
-      cell(3, "A member who isn't a project admin: the switch read-only, with its tooltip", `<div style="position:relative">${RS.aiSection({ admin: false })}<span class="swtip" style="right:46px;top:4px">A project admin of calculator can change this.</span></div>`),
+      cell(3, "A member who isn't a project admin: the switch read-only, with its tooltip", `<div style="position:relative;padding-top:44px">${RS.aiSection({ admin: false })}<span class="swtip up" style="right:-4px;top:12px">A project admin of calculator can change this.</span></div>`),
     ];
     const colB = [
       cell(4, "The panel, with automatic review on and off: step 2 and This project follow the switch", `
