@@ -45,6 +45,13 @@ export const intakeFilterSchema = z
      * offers the names, compared case-folded). Empty: any.
      */
     trackerProjectIds: z.array(idSchema).max(LIST_MAX).default([]),
+    /**
+     * Milestone 13 (F-154, ADR 0076 section 5): whose tickets start work. `with-access` (the default
+     * on a GitHub board, and what an absent value means): linked members and people with access to
+     * the repo; an outside author's ticket is skipped. `anyone`: theirs too, each as an outside task.
+     * Only GitHub Issues reports outside authors, so elsewhere both read the same.
+     */
+    authors: z.enum(["with-access", "anyone"]).optional(),
   })
   .refine(
     (filter) =>
@@ -76,7 +83,12 @@ export type FilterTicket = {
   readonly trackerProjectName: string | null;
   /** Neither done nor cancelled, and still on its board. */
   readonly open: boolean;
+  /** Milestone 13: its author is outside the repo (`isOutsideAuthor`, with the organization's links). */
+  readonly outsideAuthor: boolean;
 };
+
+/** Whether a filter takes an outside author's ticket: only `authors: "anyone"` does. */
+export const takesOutsideAuthors = (filter: Pick<IntakeFilter, "authors">): boolean => filter.authors === "anyone";
 
 /** What the filter needs besides the ticket: ostra's app user in the tracker, when it has one. */
 export type FilterContext = { readonly appUserId: string | null };
@@ -89,6 +101,9 @@ const fold = (label: string): string => label.trim().toLowerCase();
  */
 export const matchesFilter = (ticket: FilterTicket, filter: IntakeFilter, context: FilterContext = { appUserId: null }): boolean => {
   if (!ticket.open) {
+    return false;
+  }
+  if (ticket.outsideAuthor && !takesOutsideAuthors(filter)) {
     return false;
   }
   const labels = new Set(ticket.labels.map(fold));

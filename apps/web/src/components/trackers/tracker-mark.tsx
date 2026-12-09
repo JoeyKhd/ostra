@@ -1,3 +1,4 @@
+import { githubMarkPath } from "@/components/github/github-mark";
 import { cn } from "@/lib/cn";
 
 /*
@@ -7,16 +8,19 @@ import { cn } from "@/lib/cn";
  * owners' trademarks. ostra uses each one only to name the integration (nominative use): unaltered,
  * in its owner's colours or its owner's one-colour version, never as ostra's mark and never implying
  * endorsement. Linear's and Atlassian's guidelines were read on 2026-11-23 (m11 ticket 11).
+ * Milestone 13: GitHub Issues draws the panel's own `GitHubMark` path, in the text colour, as GitHub
+ * asks for its mark in black or white only (app-targets/m13-github-issues/README.md, "The mark").
  */
 
-/** The trackers with a mark: the two ostra connects, and the two the picker shows as Coming soon (F-152/c8). */
-export const trackerMarkKinds = ["linear", "jira", "trello", "notion"] as const;
+/** The trackers with a mark: the three ostra connects, and the two the picker shows as Coming soon (F-152/c8). */
+export const trackerMarkKinds = ["linear", "jira", "github_issues", "trello", "notion"] as const;
 export type TrackerMarkKind = (typeof trackerMarkKinds)[number];
 
 /** Each tracker's name as its owner writes it: the label of a mark that stands alone. */
 export const trackerName = {
   linear: "Linear",
   jira: "Jira",
+  github_issues: "GitHub Issues",
   trello: "Trello",
   notion: "Notion",
 } as const satisfies Record<TrackerMarkKind, string>;
@@ -96,6 +100,13 @@ const MarkPaths = ({ kind, mono }: { readonly kind: TrackerMarkKind; readonly mo
   switch (kind) {
     case "linear":
       return <path fill={mono ? "currentColor" : trackerBrandColour.linear} d={linearPath} />;
+    case "github_issues":
+      // GitHub's 16-unit mark on the 24-unit grid, unaltered; the page's text colour in either theme.
+      return mono ? (
+        <path fill="currentColor" transform="scale(1.5)" d={githubMarkPath} />
+      ) : (
+        <path className="fill-text" transform="scale(1.5)" d={githubMarkPath} />
+      );
     case "notion":
       // Black on light in Notion's own files, so the page's text colour in either theme.
       return mono ? (

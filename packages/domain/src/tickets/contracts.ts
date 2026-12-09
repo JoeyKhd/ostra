@@ -113,9 +113,20 @@ export const isDevelopmentCredential = (kind: ConnectionCredential | null): bool
 /** Whether a status category is open on the tracker, for `Ticket.open`. */
 export const isOpenCategory = (category: TicketStatusCategory): boolean => category === "open" || category === "started";
 
-/** A ticket task's branch (spec section 11, item 5): `ostra/<key, lower case>-<last 8 hex of the task ID>-<slug>`. */
+/**
+ * A ticket key as a branch can carry it (milestone 13, F-154, ADR 0076 section 4): lower case, every
+ * run of characters other than `a-z`, `0-9` and `-` one `-`, trimmed of `-`. `acme/calculator#42`
+ * is `acme-calculator-42`; Linear's and Jira's keys (`OST-12`, `CALC-170`) are only lower-cased.
+ */
+export const ticketKeyBranchForm = (key: TicketKey): string =>
+  key
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+/** A ticket task's branch (spec section 11, item 5): `ostra/<the key's branch form>-<last 8 hex of the task ID>-<slug>`. */
 export const ticketBranchNameFor = (key: TicketKey, taskId: TaskId, title: string): string =>
-  `ostra/${key.toLowerCase()}-${taskId.replaceAll("-", "").slice(-8)}-${branchSlugFor(title)}`;
+  `ostra/${ticketKeyBranchForm(key)}-${taskId.replaceAll("-", "").slice(-8)}-${branchSlugFor(title)}`;
 
 /** A ticket task's PR title: `<KEY>: <ticket title>`, at most 256 characters. */
 export const ticketPullRequestTitle = (key: TicketKey, title: string): string => {

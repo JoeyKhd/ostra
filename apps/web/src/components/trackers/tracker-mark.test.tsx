@@ -12,6 +12,7 @@ import {
   trackerName,
 } from "./tracker-mark";
 import type { TrackerMarkKind, TrackerMarkSize } from "./tracker-mark";
+import { githubMarkPath } from "../github/github-mark";
 
 // F-152/c4 and c8 (m11 ticket 11, app-targets/m11-trackers/README.md "The marks"): every place a
 // tracker shows carries its mark, in the vendor's colours where it names the tracker once and in one
@@ -35,6 +36,13 @@ const logoPaths = async (file: string): Promise<string[]> =>
 /** The targets' file for each kind and treatment. */
 const logoFile = (kind: TrackerMarkKind, mono: boolean): string =>
   mono && (kind === "jira" || kind === "trello") ? `${kind}-mono.svg` : `${kind}.svg`;
+
+/**
+ * The vendor's drawing of each kind: the targets' logo files, and for GitHub Issues the panel's own
+ * `GitHubMark` path, which the m13 targets reuse (app-targets/m13-github-issues/README.md, "The mark").
+ */
+const vendorPaths = (kind: TrackerMarkKind, mono: boolean): Promise<string[]> =>
+  kind === "github_issues" ? Promise.resolve([githubMarkPath]) : logoPaths(logoFile(kind, mono));
 
 type Painted = {
   readonly d: string;
@@ -100,7 +108,7 @@ describe("a tracker's mark", () => {
   it("F-152/c4: each kind's mark renders in both treatments and both themes, the vendor's own drawing in its colours or its one-colour version", async () => {
     for (const kind of trackerMarkKinds) {
       for (const mono of [false, true]) {
-        const vendor = await logoPaths(logoFile(kind, mono));
+        const vendor = await vendorPaths(kind, mono);
         const drawn = themes.map((theme) => render(theme, { kind, size: 16, mono }));
         // The theme is the page's: the mark's markup is the same in both, and follows it only by tokens.
         expect(
@@ -126,6 +134,8 @@ describe("a tracker's mark", () => {
               expect(paths).toEqual([{ d: vendor[0], fill: "#5E6AD2", className: undefined }]);
               break;
             case "notion":
+            // GitHub's: black or white only, so the page's text colour (m13 README, "The mark").
+            case "github_issues":
               expect(paths).toEqual([{ d: vendor[0], fill: undefined, className: "fill-text" }]);
               break;
             case "jira":
@@ -193,6 +203,7 @@ describe("a tracker's mark", () => {
     expect(trackerName).toEqual({
       linear: "Linear",
       jira: "Jira",
+      github_issues: "GitHub Issues",
       trello: "Trello",
       notion: "Notion",
     });

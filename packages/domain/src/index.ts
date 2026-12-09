@@ -293,3 +293,8 @@ export * from "./use-cases/tracker-connections.ts";
 export * from "./use-cases/jira-connection.ts";
 export * from "./use-cases/tracker-connection-changes.ts";
 export * from "./setup/tracker-step.ts";
+// Milestone 13 (F-154, ADR 0076): GitHub Issues, its connection, a repo board's ref and its people.
+export * from "./use-cases/github-issues-connection.ts";
+export * from "./tickets/board-ref.ts";
+export * from "./tickets/authors.ts";
+export * from "./tickets/context-comments.ts";

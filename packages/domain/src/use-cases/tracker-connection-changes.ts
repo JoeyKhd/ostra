@@ -4,6 +4,7 @@ import type { ConnectionId } from "@ostra/protocol";
 import type { MemberScope } from "../access.ts";
 import type { Ports } from "../ports.ts";
 import type { UseCaseResult } from "./common.ts";
+import { disconnectGitHubIssues } from "./github-issues-connection.ts";
 import { disconnectJira, startJiraConnection } from "./jira-connection.ts";
 import { disconnectLinear, startLinearConnection } from "./linear-connection.ts";
 import type { LinearAddressProblem, LinearAppKit, StartLinearConnectionResult } from "./linear-connection.ts";
@@ -29,7 +30,14 @@ export type TrackerConnectionChangeDeps = Pick<Ports, "audit" | "notices" | "clo
   readonly linear: LinearAppKit;
 };
 
-export type StartTrackerConnectionInput = { readonly kind: TrackerKind; readonly name?: string };
+/**
+ * The kinds a connection starts empty and pending for: Linear's and Jira's steps follow. GitHub
+ * Issues starts from a chosen installation instead (`connectGitHubIssues`).
+ */
+export const startableTrackerKinds = ["linear", "jira"] as const satisfies readonly TrackerKind[];
+export type StartableTrackerKind = (typeof startableTrackerKinds)[number];
+
+export type StartTrackerConnectionInput = { readonly kind: StartableTrackerKind; readonly name?: string };
 
 export type StartTrackerConnectionResult =
   | ({ readonly kind: "linear" } & Extract<StartLinearConnectionResult, { readonly ok: true }>)
@@ -104,6 +112,11 @@ export const disconnectTracker = async (deps: TrackerConnectionChangeDeps, input
     case "jira": {
       const done = await disconnectJira(deps, input);
       return done.ok ? { ok: true, connectionId: input.connectionId, kind: "jira", revokedAtTracker: false } : done;
+    }
+    case "github_issues": {
+      // Milestone 13: nothing to revoke on GitHub; the App and its permissions stay for the code host.
+      const done = await disconnectGitHubIssues(deps, input);
+      return done.ok ? { ok: true, connectionId: input.connectionId, kind: "github_issues", revokedAtTracker: false } : done;
     }
     default:
       return row.kind satisfies never;

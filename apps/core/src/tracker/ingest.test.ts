@@ -161,8 +161,8 @@ describe("a webhook hint", () => {
     // The project as the editor offers it (its name) and by its ID: the copy matches, the other doesn't.
     for (const wanted of ["Payments", "project-payments"]) {
       const filter = intakeFilterSchema.parse({ trackerProjectIds: [wanted] });
-      expect(matchesFilter(filterTicketOf(row), filter)).toBe(true);
-      expect(matchesFilter(filterTicketOf(other), filter)).toBe(false);
+      expect(matchesFilter(filterTicketOf(row, new Map()), filter)).toBe(true);
+      expect(matchesFilter(filterTicketOf(other, new Map()), filter)).toBe(false);
     }
   });
 

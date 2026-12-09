@@ -85,7 +85,11 @@ const linearCapabilities: TrackerCapabilities = {
   richText: "markdown",
   jqlFilter: false,
 };
-const capabilities: TrackerKindCapabilities = { linear: linearCapabilities, jira: new JiraFakeAdapter({ site: createJiraSite() }).capabilities };
+const capabilities: TrackerKindCapabilities = {
+  linear: linearCapabilities,
+  jira: new JiraFakeAdapter({ site: createJiraSite() }).capabilities,
+  github_issues: { ...linearCapabilities, agentSessions: false, mentions: false, attachments: false },
+};
 
 /** A fake Linear app kit: the manifest link names the webhook URL; nothing else is called here. */
 const linearKit: LinearAppKit = {

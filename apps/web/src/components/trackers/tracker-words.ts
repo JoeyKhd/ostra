@@ -17,10 +17,10 @@ export type TrackerCapabilities = TrackerItem["capabilities"];
 
 /** What the picker's tiles show of each kind's adapter: the declared capabilities, read on the server. */
 export type KindCapabilities = Pick<TrackerCapabilities, "agentSessions" | "subIssues" | "magicWords" | "transitions" | "jqlFilter">;
-export type PickerKinds = Readonly<Record<TrackerKind, KindCapabilities>>;
-
-/** The kinds the picker offers, in its order: Linear, then Jira. */
+/** The kinds the picker offers, in its order: Linear, then Jira (GitHub Issues joins with m13 ticket 10). */
 export const pickerKinds = ["linear", "jira"] as const satisfies readonly TrackerKind[];
+export type PickerKind = (typeof pickerKinds)[number];
+export type PickerKinds = Readonly<Record<PickerKind, KindCapabilities>>;
 
 /** The two the picker shows as Coming soon (choice 1, F-152/c8): no link, no form. */
 export const comingSoonKinds = ["trello", "notion"] as const;

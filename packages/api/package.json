@@ -18,6 +18,7 @@
     "test": "vitest run --maxWorkers=4 --passWithNoTests"
   },
   "dependencies": {
+    "@ostra/adapter-github": "workspace:*",
     "@ostra/adapter-jira": "workspace:*",
     "@ostra/adapter-linear": "workspace:*",
     "@ostra/adapter-model-endpoint": "workspace:*",
@@ -33,7 +34,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@ostra/adapter-github": "workspace:*",
     "@ostra/docs": "workspace:*",
     "@ostra/runner": "workspace:*",
     "@types/pg": "8.23.1",

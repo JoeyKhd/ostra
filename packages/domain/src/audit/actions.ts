@@ -155,6 +155,13 @@ export const auditActions = {
   "tracker.failed": "connection",
   /** Ticket 07: a Jira token's date is 14 days or less away; recorded once per connection and date. */
   "tracker.token-expiring": "connection",
+  // Milestone 13 (F-154, ADR 0076): a GitHub Issues connection's access, read from its installation.
+  /** A pending or failed GitHub Issues connection found Issues write (Check again, or the owner's approval). */
+  "tracker.access-granted": "connection",
+  /** A GitHub Issues connection lost its installation's access (the permission, the installation, or the App). */
+  "tracker.access-lost": "connection",
+  /** "Create step labels" made a repo board's step labels. */
+  "tracker.step-labels-created": "project",
   "board.attached": "project",
   "board.mapping-saved": "project",
   "board.detached": "project",

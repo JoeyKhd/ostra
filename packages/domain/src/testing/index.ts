@@ -185,6 +185,11 @@ export { createFakeJiraConnectKit, fakeJiraReadBack, FAKE_JIRA_PROJECTS } from "
 export type { FakeJiraConnectCall, FakeJiraConnectKit, FakeJiraSite, FakeJiraTokenProfile } from "./jira-connect.ts";
 export { FakeSecretStore } from "./fake-adapters.ts";
 
+// ---------- milestone 13: connecting GitHub Issues (spec section 8, "The access kit") ----------
+
+export { createFakeGitHubIssuesAccessKit } from "./github-issues-access.ts";
+export type { FakeGitHubIssuesAccessKit, FakeGitHubIssuesInstallation, FakeInstallationProfile } from "./github-issues-access.ts";
+
 /** An audit entry whose time a fixture controls: the e2e thread seed's `budget.set` has its own date. */
 export const seedAuditEntry = async (db: Db, entry: Prisma.AuditEntryUncheckedCreateInput): Promise<void> => {
   await db.auditEntry.create({ data: entry });

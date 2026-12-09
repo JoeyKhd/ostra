@@ -9,6 +9,7 @@ import { attachedBoardWhere, isBoardAttached } from "../lifecycles/m11-trackers.
 import { startTask } from "../starts/start-task-body.ts";
 import type { StartPorts } from "../starts/start-task-body.ts";
 import { startRuleFor } from "../starts/start-task.ts";
+import { isTicketAuthorOutside, linkedMembersByGitHubIdInTx } from "../tickets/authors.ts";
 import { budgetAudienceInTx } from "../use-cases/budget-notices.ts";
 import type { DryRunAutomation, DryRunRow, M6TxDeps, MatchIntakeRules, StartTaskOptions } from "../use-cases/m6-signatures.ts";
 import { activeRulesWhere } from "./intake-enqueue.ts";
@@ -31,18 +32,26 @@ export const INTAKE_STARTS_PER_HOUR_DEFAULT = 20;
 /** The cache's labels column (external data: storage). */
 const labelsSchema = z.array(z.string()).catch([]);
 
-/** What a filter reads of a cached ticket. The cache has no column for the tracker's own project yet. */
-export const filterTicketOf = (row: {
-  readonly boardId: string;
-  readonly labels: unknown;
-  readonly statusId: string | null;
-  readonly statusCategory: FilterTicket["statusCategory"];
-  readonly assigneeId: string | null;
-  readonly trackerProjectId: string | null;
-  readonly trackerProjectName: string | null;
-  readonly open: boolean;
-  readonly removedAt: Date | null;
-}): FilterTicket => ({
+/**
+ * What a filter reads of a cached ticket. `linked` is the organization's members linked to the
+ * authors' GitHub users (`linkedMembersByGitHubIdInTx`): with it, an outside author is told apart.
+ */
+export const filterTicketOf = (
+  row: {
+    readonly boardId: string;
+    readonly labels: unknown;
+    readonly statusId: string | null;
+    readonly statusCategory: FilterTicket["statusCategory"];
+    readonly assigneeId: string | null;
+    readonly trackerProjectId: string | null;
+    readonly trackerProjectName: string | null;
+    readonly open: boolean;
+    readonly removedAt: Date | null;
+    readonly authorExternalId: string | null;
+    readonly authorOutside: boolean | null;
+  },
+  linked: ReadonlyMap<string, string>,
+): FilterTicket => ({
   boardId: boardIdSchema.parse(row.boardId),
   labels: labelsSchema.parse(row.labels),
   statusId: row.statusId,
@@ -51,6 +60,7 @@ export const filterTicketOf = (row: {
   trackerProjectId: row.trackerProjectId,
   trackerProjectName: row.trackerProjectName,
   open: row.open && row.removedAt === null,
+  outsideAuthor: isTicketAuthorOutside(row, linked),
 });
 
 /** The rule's limits and the start's options. */
@@ -121,9 +131,10 @@ export const matchIntakeRules = async (deps: Parameters<MatchIntakeRules>[0] & I
   const context: FilterContext = { appUserId: ticket.connection.appUserId };
   const projectId = projectIdSchema.parse(ticket.projectId);
   const limit = deps.intakeStartsPerHour ?? INTAKE_STARTS_PER_HOUR_DEFAULT;
+  const filterTicket = filterTicketOf(ticket, await linkedMembersByGitHubIdInTx(tx, input.organizationId, [ticket.authorExternalId]));
   for (const rule of rules) {
     const filter = parseIntakeFilter(rule.filter);
-    if (!filter.ok || !matchesFilter(filterTicketOf(ticket), filter.filter, context)) {
+    if (!filter.ok || !matchesFilter(filterTicket, filter.filter, context)) {
       continue;
     }
     const automationId = automationIdSchema.parse(rule.id);
@@ -155,7 +166,8 @@ export const matchIntakeRules = async (deps: Parameters<MatchIntakeRules>[0] & I
     const result = await startTask(deps, {
       organizationId: input.organizationId,
       projectId,
-      origin: { kind: "intake-rule", automationId, requireApproval: rule.requireApproval },
+      // An outside author's ticket reaches here only through `authors: "anyone"`: an outside task.
+      origin: { kind: "intake-rule", automationId, requireApproval: rule.requireApproval, outsideAuthor: filterTicket.outsideAuthor },
       kind: rule.taskKind,
       ticketId: ticketIdSchema.parse(ticket.id),
       prompt: null,
@@ -223,7 +235,8 @@ export const dryRunAutomation = async (deps: Pick<StartPorts, "db">, scope: Para
     requireApproval = automation.requireApproval;
   }
   const tickets = await openAttachedTicketsInTx(deps.db, { organizationId: scope.organizationId, projectId: project.id, order: "desc" });
-  const matching = tickets.filter((ticket) => matchesFilter(filterTicketOf(ticket), input.filter, { appUserId: ticket.connection.appUserId }));
+  const linked = await linkedMembersByGitHubIdInTx(deps.db, scope.organizationId, tickets.map((ticket) => ticket.authorExternalId));
+  const matching = tickets.filter((ticket) => matchesFilter(filterTicketOf(ticket, linked), input.filter, { appUserId: ticket.connection.appUserId }));
   const ids = matching.map((ticket) => ticket.id);
   const [active, matched] = await Promise.all([
     deps.db.task.findMany({ where: { ticketId: { in: ids }, kind: "code", state: { notIn: ["stopped", "merged", "done"] } }, select: { ticketId: true } }),
@@ -233,10 +246,9 @@ export const dryRunAutomation = async (deps: Pick<StartPorts, "db">, scope: Para
   ]);
   const hasTask = new Set(active.map((row) => row.ticketId));
   const before = new Set(matched.map((row) => row.ticketId));
-  const rule = startRuleFor(
-    input.automationId === null ? { kind: "intake-rule", automationId: automationIdSchema.parse("dry-run"), requireApproval } : { kind: "intake-rule", automationId: input.automationId, requireApproval },
-    { outsideApproval: project.outsideApproval },
-  );
+  const automationId = input.automationId ?? automationIdSchema.parse("dry-run");
+  // An outside author's ticket (taken only with `authors: "anyone"`) would start an outside task.
+  const ruleOf = (outsideAuthor: boolean) => startRuleFor({ kind: "intake-rule", automationId, requireApproval, outsideAuthor }, { outsideApproval: project.outsideApproval });
   const rows: DryRunRow[] = matching.slice(0, DRY_RUN_MAX).map((ticket) => ({
     ticketId: ticketIdSchema.parse(ticket.id),
     key: ticketKeySchema.parse(ticket.key),
@@ -244,7 +256,7 @@ export const dryRunAutomation = async (deps: Pick<StartPorts, "db">, scope: Para
       ? { kind: "would-skip", reason: "has-task" }
       : before.has(ticket.id)
         ? { kind: "would-skip", reason: "matched-before" }
-        : { kind: "would-start", rule },
+        : { kind: "would-start", rule: ruleOf(filterTicketOf(ticket, linked).outsideAuthor) },
   }));
   return { ok: true, rows, total: matching.length };
 };

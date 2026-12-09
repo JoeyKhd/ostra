@@ -29,7 +29,9 @@ export const subTicketWords = (kind: TrackerKind | null): SubTicketWords => {
         title: t("taskPage.subTasks"),
         count: (n) => plural(n, "inbox.subTasks.one", "inbox.subTasks.other"),
       };
+    // GitHub says sub-issues too.
     case "linear":
+    case "github_issues":
       return {
         one: t("subTicketWords.linear.one"),
         other: t("subTicketWords.linear.other"),

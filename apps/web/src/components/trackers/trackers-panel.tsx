@@ -85,6 +85,9 @@ const detailOf = (detail: TrackerDetail | undefined): { readonly since: number |
         ticketKey: detail.linear?.lastEvent?.ticketKey ?? null,
         lastEventAt: detail.linear?.lastEvent?.at ?? null,
       };
+    case "github_issues":
+      // Its page is ticket 10's: the list's own last event until then.
+      return { since: null, ticketKey: null, lastEventAt: detail.lastEventAt };
     default:
       return detail satisfies never;
   }
