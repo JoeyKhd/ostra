@@ -2,7 +2,7 @@
 
 Design targets for milestone 13: GitHub Issues as a tracker beside Linear and Jira, read and written through the organization's own GitHub App, with no new credential. They draw ADR 0076 (`../../../decisions/0076-github-issues-through-the-organizations-github-app.md`), ADR 0071 (several tracker connections), F-154 (`../../../features.md`), the spec's section 13 (`../../../specs/m13-trackers-github-issues/spec.md`) and its tickets 10 and 12, and the open questions' recommendations Q367 (the Project permission is asked for only when someone picks a Project), Q372 (no read-only mode: the connection waits for Issues write) and Q373 (who's outside: linked members and the repo's owners, members and collaborators).
 
-**Status: proposed: waiting for the maintainer's approval.** Tickets 10 and 12 don't start until the maintainer approves these targets. Every choice at the end has a recommendation, and the pictures follow it.
+**Status: approved 2026-12-09 by the maintainer** ("i approve if its the best thing", after the `ui-taste` pass). Every choice at the end is settled as recommended. Tickets 10 and 12 build from these targets.
 
 **Milestone 13's web tickets (10 and 12) start by loading `ui-taste` and end with a side-by-side screenshot comparison against these targets.**
 

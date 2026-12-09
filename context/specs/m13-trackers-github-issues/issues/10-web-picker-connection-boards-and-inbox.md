@@ -1,6 +1,6 @@
 # 10: Web: GitHub Issues in the picker, its page, a repo's board, the Inbox
 
-Status: ready-for-agent (held: waits for the maintainer to approve the design targets in `context/brand/app-targets/m13-github-issues/`, drawn by a separate agent from the spec's section 13)
+Status: ready-for-agent (the targets in `context/brand/app-targets/m13-github-issues/` were approved 2026-12-09)
 Builder: web
 Blocked by: 09; the approved targets
 Features: F-154 (c10, and the panel's part of c2, c4, c7 and c8), F-152, F-007

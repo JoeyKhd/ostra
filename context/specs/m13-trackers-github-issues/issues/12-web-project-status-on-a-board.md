@@ -1,6 +1,6 @@
 # 12: Web: a Project's Status on a board
 
-Status: ready-for-agent (held: waits for the maintainer to approve the design targets in `context/brand/app-targets/m13-github-issues/`, `boards-github-project`)
+Status: ready-for-agent (the targets in `context/brand/app-targets/m13-github-issues/`, `boards-github-project`, were approved 2026-12-09)
 Builder: web
 Blocked by: 10, 11; the approved targets
 Features: F-154 (c11)
