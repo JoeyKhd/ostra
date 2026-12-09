@@ -229,6 +229,11 @@ export const defineTrackerWebhookRegistrationCases = (subject: Subject): void =>
     const sentAt = fixture.now();
     const delivery = await fixture.signedDelivery({ ticket: seeded, byOwnUser: false, sentAt });
     const request = { rawBody: delivery.rawBody, headers: delivery.headers, callbackUrl: fixture.callbackUrl, secret: fixture.webhookSecret, now: sentAt };
+    if (fixture.webhookVerification === "route") {
+      // Milestone 13 (ADR 0076): a route ahead of the adapter verifies; the adapter refuses every delivery.
+      expect(adapter.verifyWebhook(request)).toEqual({ ok: false, reason: "bad-signature" });
+      return;
+    }
     expect(adapter.verifyWebhook(request).ok).toBe(true);
     // The doc's rule: a tracker that needs the URL refuses a delivery without it, and a different
     // URL is a bad signature; the others ignore it, and both are accepted.
@@ -283,7 +288,8 @@ export const defineTrackerTwoSitesCases = (subject: Subject): void => {
     }
     const first = await fixture.seedTicket({ title: "On the first site" });
     const other = await second.seedTicket({ title: "On the second site" });
-    if (adapter.capabilities.webhooks) {
+    // A subject whose route verifies its deliveries (milestone 13) is kept apart by the route.
+    if (adapter.capabilities.webhooks && fixture.webhookVerification !== "route") {
       const firstNow = fixture.now();
       const secondNow = second.now();
       const toFirst = await fixture.signedDelivery({ ticket: first, byOwnUser: false, sentAt: firstNow });
