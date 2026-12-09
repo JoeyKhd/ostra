@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- Account › Claude (../README.md, screen 1): /account/claude, a member's own Claude subscription.
-       ?view=connected  claude-connected: connected, the two usage windows and ostra's share.
+       ?view=connected  claude-connected: three subscriptions, in the order tasks try them, each with
+                        its own two windows, what it's used for and ostra's share of its week.
        ?view=connect    claude-connect: not connected, step 1, "Sign in with Claude".
        ?view=code       claude-code: step 2, claude.ai opened in a new tab, the code pasted.
        ?theme=light     the light theme of any of them.
@@ -40,14 +41,14 @@
   const { ic, m } = CC;
   let body = "";
   if (view === "connected") {
-    body = `${CC.head("Account · connected 9 Dec")}
-      <div class="section first">
-        ${CC.connRow()}
-        <p class="help2">Signed in with Claude. The token is good until 9 Dec 2027; Disconnect deletes it from ostra.</p>
-      </div>
-      ${CC.usageSection()}
-      ${CC.shareSection()}`;
-    document.getElementById("props").innerHTML = CC.acctPanel();
+    body = `${CC.head("Account · 3 subscriptions", { several: true })}
+      ${CC.subsSection([
+        CC.subRow("northwind", { pos: 1 }),
+        CC.subRow("work", { pos: 2 }),
+        CC.subRow("personal", { pos: 3 }),
+      ])}
+      <div class="foot-note">${ic("lock")}<span>Claude reports each one's figures with its replies to your ostra tasks, so they change only while your tasks run on it. They count your use of that account everywhere, not only ostra's, so only you see them. Admins see ostra's turns and tokens, never these.</span></div>`;
+    document.getElementById("props").innerHTML = CC.acctPanelMulti();
   } else {
     const steps = view === "code" ? [CC.step1("done"), CC.step2("cur")] : [CC.step1("cur"), CC.step2("later")];
     body = `${CC.head("Account · not connected")}

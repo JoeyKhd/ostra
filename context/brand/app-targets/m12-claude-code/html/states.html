@@ -1,8 +1,10 @@
 <!doctype html>
 <!-- Milestone 12's state boards (../README.md, "States"), the parts at the panel's own scale, each in
      a labelled cell. The task page's states are on states-task.html (milestone 10's thread).
-       ?sheet=account    claude-states: Account › Claude, every state of the connection and its usage.
-       ?sheet=new-task   new-task-claude-states: the line under New task's box, the profile menu, Paid by.
+       ?sheet=account    claude-states: Account › Claude's list: each subscription's states, then adding,
+                         naming, ordering, Use for and disconnecting one.
+       ?sheet=new-task   new-task-claude-states: the line under New task's box, the profile menu, Paid by;
+                         then, with several subscriptions, the box's Paid by and the line's states.
        ?sheet=admin      admin-claude-states: the profile editor, the organization's setting, setup.
        &theme=light      the light tokens.
      Demo data. -->
@@ -42,6 +44,17 @@
   .mfield .menu { margin-top: 6px; width: 100%; max-width: 520px; }
   .frow3 { display: grid; grid-template-columns: 212px 190px minmax(0, 1fr); column-gap: 12px; }
   .frow2b { display: grid; grid-template-columns: 212px minmax(0, 1fr); column-gap: 12px; margin-top: 14px; }
+  /* Several subscriptions: the rows in a cell, the menus under their controls. */
+  .bcell .fr .subs { border-top: 0; }
+  .bcell .fr .srow:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .bcell .fr .srow:first-child { padding-top: 2px; }
+  .bcell .fr .srow.lifted { padding-top: 10px; padding-left: 6px; margin-left: -6px; }
+  .bcell .quiet { margin-top: 8px; }
+  .bcell .usemenu { margin: 6px 0 0 87px; }
+  .bcell .paymenu { margin: 6px 0 0 150px; }
+  .bcap2 { margin-top: 34px; padding-top: 22px; border-top: 1px solid var(--line); }
+  .ntbox.mini .trig.payt { font-weight: 500; }
+  .bcell .props-like .prop.two { align-items: start; }
 </style>
 </head>
 <body>
@@ -67,6 +80,18 @@
         <span class="go"><span class="k">Ctrl ${ic("corner-down-left")}</span><span class="btn ${start === "primary" ? "primary" : "dimmed"}">${ic("arrow-up")} Start task</span></span>
       </div>
     </div>`;
+  // The same slice with several subscriptions: the project, the profile, then Paid by.
+  const box2 = ({ start = "primary", pay = "auto", open = false, project = "calculator" } = {}) => `
+    <div class="ntbox mini">
+      <div class="text">Add a search box to the history panel: filter past results as you type…</div>
+      <div class="ntool">
+        <span class="trig"><span class="pdot" style="background:${project === "calculator" ? "#6FB8AA" : "#5FA8E8"}"></span>${project}<i data-lucide="chevron-down" class="chev"></i></span>
+        <span class="trig">${ic("sliders-horizontal")}Claude Code<i data-lucide="chevron-down" class="chev"></i></span>
+        ${pay === null ? "" : CC.payTrig(pay, { open })}
+        <span class="go"><span class="btn ${start === "primary" ? "primary" : "dimmed"}">${ic("arrow-up")} Start task</span></span>
+      </div>
+    </div>`;
+  const rows = (...r) => `<div class="subs">${r.join("")}</div>`;
   const po = (name, facts, { on = false, def = false, sub = false } = {}) => `
     <div class="po${on ? " on" : ""}">${ic("sliders-horizontal")}<div style="min-width:0">
       <div class="n1">${name}${def ? '<span class="chip">default</span>' : ""}</div>
@@ -76,31 +101,62 @@
   const sheets = {
     // ── Account › Claude ─────────────────────────────────────────────────────────────
     account: () => ({
-      cap: `Account › Claude<span class="faint">every state of the connection, then the usage section's</span>`,
+      cap: `Account › Claude<span class="faint">each subscription's states, then adding, naming, ordering, Use for and disconnecting one</span>`,
       cols: "minmax(0, 1fr) minmax(0, 1fr)",
       body: [
         col(
-          cell("connected", "The sign-in's exchange names the account, not the plan: the row says <i>Claude subscription</i>.", CC.connRow()),
-          cell("plan known", "When Claude names the plan (a token that may read the profile), the plan as a chip.", CC.connRow({ plan: "Max 20x" })),
-          cell("pasted", "A token pasted from <code>claude setup-token</code> carries no email: the row says so.", `${CC.connRow({ pasted: true })}<p class="help2">Pasted on 9 Dec. The token is good until 9 Dec 2027.</p>`),
-          cell("just connected", "Right after Connect: the account it belongs to, and usage still to come.", `
-            <div class="okline2">${ic("circle-check")}<span class="t">Connected as ${m("sam.rivera@acme.dev")} · Claude subscription. The token is good until 9 Dec 2027.</span></div>
-            <div class="urows" style="margin-top:10px;border-top:1px solid var(--line)"><div class="nousage" style="border-bottom:0">${ic("gauge")}<span>Usage shows after your first task on this subscription.</span></div></div>`),
-          cell("expiring soon", "Two weeks before the token ends: a red icon here, and a needs-you for the member.", `${CC.connRow({ state: "expiring" })}<p class="help2">Your token ends on 23 Dec. Sign in with Claude again to renew it; your tasks run as before until then.</p>`),
-          cell("expired", "The token ended: profiles paid by subscriptions can't start a task for this member.", `${CC.connRow({ state: "expired" })}<p class="help2">Your token ended on 9 Dec. Tasks on profiles paid by members' subscriptions can't start for you until you sign in again.</p>`),
-          cell("turned off", "An admin turned members' subscriptions off: the token stays, unused.", `${CC.connRow({ state: "off" })}<p class="help2">Acme Corp turned members' Claude subscriptions off. Your token stays here, unused, until an admin turns them on again or you disconnect.</p>`),
+          cell("one at its limit", "Work is at its 5-hour limit: a task that would start on it starts on Personal, and one running on it moves there from its next turn.", rows(
+            CC.subRow("work", { pos: 1, state: "limit", sub: { s: 100 } }),
+            CC.subRow("personal", { pos: 2, compact: true }))),
+          cell("all at their limits", "Every one at a limit: tasks wait for the earliest reset, then continue on that one.", `${rows(
+            CC.subRow("work", { pos: 1, state: "limit", sub: { s: 100 }, share: false }),
+            CC.subRow("personal", { pos: 2, state: "limit", sub: { s: 100, asOf: "14:58" }, share: false }))}
+            <div class="quiet">${ic("circle-pause")}<span>Your Claude Code tasks wait until ${m("15:40")}, when Work resets, then continue on it.</span></div>`),
+          cell("one ended", "An ended token is skipped, and tasks use the others. Sign in with Claude is the page's one primary.", rows(
+            CC.subRow("work", { pos: 1, state: "expired", msg: "Its token ended on 9 Dec. Tasks skip Work and use Personal until you sign in again." }),
+            CC.subRow("personal", { pos: 2, compact: true }))),
+          cell("ends soon", "Two weeks before a token ends: a red icon on its row, Renew, and a needs-you for the member.", `${rows(CC.subRow("work", { pos: 1, state: "expiring", compact: true }))}
+            <p class="help2">Work's token ends on 23 Dec. Sign in with Claude again to renew it; tasks use it as before until then.</p>`),
+          cell("only one", "One subscription: no handle and no number, nothing to order. Until it's named, its email is its name.", rows(CC.subRow("work", { unnamed: true }))),
+          cell("plan known", "When Claude names the plan, it's a chip in place of <i>Claude subscription</i>.", rows(CC.subRow("work", { pos: 2, plan: "Max 20x", compact: true }))),
+          cell("pasted", "A token pasted from <code>claude setup-token</code> carries no email: it's named <i>Claude subscription</i> until renamed.", rows(
+            CC.subRow("personal", { pos: 3, pasted: true, fresh: true, sub: { name: "Claude subscription" }, share: false }))),
+          cell("turned off", "An admin turned members' subscriptions off: every token stays, unused.", `${rows(
+            CC.subRow("northwind", { pos: 1, state: "off", compact: true }),
+            CC.subRow("work", { pos: 2, state: "off", compact: true }),
+            CC.subRow("personal", { pos: 3, state: "off", compact: true }))}
+            <p class="help2">Acme Corp turned members' Claude subscriptions off. Your tokens stay here, unused, until an admin turns them on again or you disconnect them.</p>`),
+          cell("refused", "Anthropic refused the code: used already, or expired.", `<div class="steps">${CC.step1("done")}${CC.step2("cur", { refused: true })}</div>`),
         ),
         col(
-          cell("refused", "Anthropic refused the code: used already, or expired.", `<div class="steps">${CC.step1("done")}${CC.step2("cur", { refused: true })}</div>`),
-          cell("paste a token", "The fallback, from step 1's link: the token <code>claude setup-token</code> prints.", `<div class="steps">${CC.pasteStep()}</div>`),
-          cell("using extra usage", "Past the 5-hour limit with extra usage on at claude.ai: tasks don't pause, and Claude bills the member.", `${CC.usageRows({ session: 100, week: 64, extra: "using" })}`),
-          cell("disconnect", "Disconnect asks first, names what's running on it, and links to revoke the token at claude.ai.", `
+          cell("already connected", "Connect another, under the list: the same two steps. Core reads the account the code belongs to and refuses one that's already in the list.",
+            `<div class="steps">${CC.step1("done")}${CC.step2("cur", { dup: true })}</div>`),
+          cell("just connected", "The new one goes last, its name field open with the email in it, ready to type over.", `
+            <div class="okline2">${ic("circle-check")}<span class="t">Connected as ${m("sam.rivera@mail.example")} · Claude subscription. Tasks try it after Work.</span></div>
+            <div style="margin-top:10px;border-top:1px solid var(--line)">${rows(CC.subRow("personal", { pos: 3, naming: true, fresh: true }))}</div>`),
+          cell("Use for chosen projects", "Kept to the projects chosen: tasks elsewhere never use it, even when your others are at their limits.",
+            `${rows(CC.subRow("northwind", { pos: 1, useOpen: true }))}${CC.useMenu()}`),
+          cell("moving one", "From the keyboard: the handle lifts the row, ↑ and ↓ move it, Space drops it and saves. Read out: <i>Personal moved to position 2 of 3.</i>", rows(
+            CC.subRow("northwind", { pos: 1, compact: true }),
+            CC.subRow("personal", { pos: 2, compact: true, lifted: true }),
+            CC.subRow("work", { pos: 3, compact: true }))),
+          cell("using extra usage", "Past the 5-hour limit with extra usage on at claude.ai: tasks stay on it, and Claude bills the member.", rows(
+            CC.subRow("work", { pos: 1, state: "extra", sub: { s: 100, w: 64 }, share: false }))),
+          cell("disconnect one", "Each row has its own Disconnect. It asks first, and says where the tasks running on it go.", `
             <div class="dlg">
-              <h4>Disconnect your Claude subscription?</h4>
-              <p>ostra deletes your token. ${m("CALC-204")} and ${m("BIL-88")}, running on it, wait until you connect again or reopen them on a profile paid by a key.</p>
+              <h4>Disconnect Work?</h4>
+              <p>ostra deletes its token. ${m("CALC-204")}, running on it, moves to Personal from its next turn.</p>
               <p>The token itself still works until you revoke it at <span class="teal">claude.ai ${ic("arrow-up-right")}</span></p>
               <div class="acts"><span class="btn">Keep it</span><span class="btn danger">Disconnect</span></div>
             </div>`),
+          cell("disconnect the last", "The last one a task may use: its tasks wait with Q366's needs-you, on the task page.", `
+            <div class="dlg">
+              <h4>Disconnect your last Claude subscription?</h4>
+              <p>ostra deletes its token. ${m("CALC-204")} and ${m("BIL-88")}, running on it, wait until you connect one again or reopen them on a profile paid by a key.</p>
+              <p>The token itself still works until you revoke it at <span class="teal">claude.ai ${ic("arrow-up-right")}</span></p>
+              <div class="acts"><span class="btn">Keep it</span><span class="btn danger">Disconnect</span></div>
+            </div>`),
+          cell("paste a token", "The fallback, from step 1's link: the token <code>claude setup-token</code> prints.", `<div class="steps">${CC.pasteStep()}</div>`),
         ),
       ],
     }),
@@ -137,6 +193,30 @@
             </div>`),
         ),
       ],
+      more: {
+        cap: `With several subscriptions<span class="faint">Work and Personal may pay for calculator; Northwind is kept to billing-platform. With one, nothing above changes.</span>`,
+        cols: "minmax(0, 1fr) minmax(0, 1fr)",
+        body: [
+          col(
+            cell("Automatic", "The default: Paid by in the box, in Account › Claude's order. The line names the one the task starts on, and its nearer window.", `${box2()}${CC.subLine2("auto")}`),
+            cell("the first at its limit", "Work is at its limit, so the task starts on Personal, and the line says why.", `${box2()}${CC.subLine2("next")}`),
+            cell("near, on Automatic", "No amber: at the limit the next turn moves to Personal, so nothing pauses.", `${box2()}${CC.subLine2("near-auto")}`),
+            cell("all at their limits", "The task starts now, queued, and takes its first turn at the earliest reset.", `${box2()}${CC.subLine2("all")}`),
+            cell("none for this project", "Every subscription is kept to other projects: Start task dimmed, and the way to change it. No Paid by.", `${box2({ start: "dimmed", pay: null, project: "mobile-app" })}${CC.subLine2("none-here")}`),
+          ),
+          col(
+            cell("the Paid by menu", "Automatic, or one pinned, each with its nearer window. One kept to other projects isn't offered, and the menu says so.", `${box2({ open: true })}${CC.payMenu()}`),
+            cell("pinned", "One chosen: the task uses only it.", `${box2({ pay: "Personal" })}${CC.subLine2("pin")}`),
+            cell("pinned, near", "Amber only where the task may really pause: pinned, or on the last one it may use.", `${box2({ pay: "Work" })}${CC.subLine2("near-pin")}`),
+            cell("pinned, at its limit", "It starts at that one's reset; the line says Automatic would start it now.", `${box2({ pay: "Personal" })}${CC.subLine2("pin-limit")}`),
+            cell("Paid by, in the panel", "The payer, then how it picks: Automatic in the list's order, or the pinned one.", `
+              <div class="props-like">
+                ${CC.paidBy("you", { mode: "Automatic", order: true })}
+                ${CC.paidBy("you", { mode: "Personal" })}
+              </div>`),
+          ),
+        ],
+      },
     }),
 
     // ── The admin's side: the profile editor, the setting, setup ────────────────────
@@ -185,7 +265,8 @@
   };
 
   const s = sheets[q.get("sheet") ?? "account"]();
-  document.getElementById("board").innerHTML = `<div class="bcap">${s.cap}</div><div class="bgrid" style="grid-template-columns:${s.cols}">${s.body.join("")}</div>`;
+  document.getElementById("board").innerHTML = `<div class="bcap">${s.cap}</div><div class="bgrid" style="grid-template-columns:${s.cols}">${s.body.join("")}</div>${
+    s.more ? `<div class="bcap bcap2">${s.more.cap}</div><div class="bgrid" style="grid-template-columns:${s.more.cols}">${s.more.body.join("")}</div>` : ""}`;
   window.addEventListener("load", () => {
     lucide.createIcons();
     document.body.dataset.ready = "1";

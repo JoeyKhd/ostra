@@ -35,9 +35,11 @@ window.CC = (() => {
   };
 
   // ── Account › Claude ─────────────────────────────────────────────────────────────────────
-  const head = (eyebrow) => `
+  const head = (eyebrow, { several = false } = {}) => `
     <div class="cpage-head">${mark(36)}<div><div class="eyebrow">${eyebrow}</div><h1>Claude</h1></div></div>
-    <p class="lede" style="margin-top:10px">Your own Claude subscription pays for the Claude Code tasks you start. Only you see this page.</p>`;
+    <p class="lede" style="margin-top:10px">${several
+      ? "Your own Claude subscriptions pay for the Claude Code tasks you start. Only you see this page."
+      : "Your own Claude subscription pays for the Claude Code tasks you start. Only you see this page."}</p>`;
 
   /**
    * The connection's one row: whose account, the plan when Claude names it, the state, one action.
@@ -148,15 +150,16 @@ window.CC = (() => {
         <div class="sb">Claude's own sign-in opens in a new tab: the one <code>claude setup-token</code> uses. ostra never sees your password.</div>
         <div class="hand"><span class="btn primary">${mark(15, true)}Sign in with Claude${ic("arrow-up-right")}</span><span class="or">or</span><span class="teal">Paste a token from <span class="mono" style="font-size:13px">claude setup-token</span></span></div>
       </div></div>`;
-  const step2 = (look, { refused = false } = {}) => look === "later"
+  const step2 = (look, { refused = false, dup = false } = {}) => look === "later"
     ? `<div class="stp"><span class="tick later">2</span><div><div class="st1" style="color:var(--muted)">Paste the code Claude shows</div></div></div>`
-    : `<div class="stp"><span class="tick ${refused ? "fail" : "cur"}">2</span><div>
+    : `<div class="stp"><span class="tick ${refused || dup ? "fail" : "cur"}">2</span><div>
         <div class="st1">Paste the code Claude shows</div>
         <div class="sb">Once you approve ostra at claude.ai, Claude shows a code. It works once.</div>
         <div class="form codefield">
-          <div class="fl"><span class="lb">Code<span class="f">from claude.ai, after you approve</span></span><span class="inp ${refused ? "err" : "focus"}"><span class="val">Vt8kQ2mZr4pLx7NwHc3BfY9sKd2qR6tJ0uMeXa5Wg1#a91c7e4f0b6d2c8e1f5a3b7d9c0e4f2a6b8d</span>${refused ? "" : '<span class="caret"></span>'}</span></div>
+          <div class="fl"><span class="lb">Code<span class="f">from claude.ai, after you approve</span></span><span class="inp ${refused || dup ? "err" : "focus"}"><span class="val">Vt8kQ2mZr4pLx7NwHc3BfY9sKd2qR6tJ0uMeXa5Wg1#a91c7e4f0b6d2c8e1f5a3b7d9c0e4f2a6b8d</span>${refused || dup ? "" : '<span class="caret"></span>'}</span></div>
           ${refused ? `<div class="redline">${ic("circle-x")}<span>Anthropic refused the code: it was used already, or it expired. Sign in with Claude again for a new one.</span></div>` : ""}
-          <div class="acts-row"><span class="btn ${refused ? "" : "primary"}">Connect</span><span class="help">ostra trades it for Claude Code's long-lived token, then shows the account it belongs to.</span></div>
+          ${dup ? `<div class="redline">${ic("circle-x")}<span>This Claude account is already connected, as <b>Work</b>. Switch accounts at claude.ai, then sign in with Claude again.</span></div>` : ""}
+          <div class="acts-row"><span class="btn ${refused || dup ? "" : "primary"}">Connect</span><span class="help">ostra trades it for Claude Code's long-lived token, then shows the account it belongs to.</span></div>
         </div>
       </div></div>`;
   const pasteStep = () => `<div class="stp"><span class="tick cur">1</span><div>
@@ -182,10 +185,23 @@ window.CC = (() => {
     }
   };
   /** The panel's row that says what pays: a member's subscription, or a provider's key. */
-  const paidBy = (who = "you", { k = "Paid by" } = {}) => `<div class="prop"><span class="k">${k}</span><span class="v">${
-    who === "you" ? `${mark(15)}Your Claude subscription`
-    : who === "key" ? `${anthropic(14)}<span class="mono">Anthropic</span><span class="faint">· key</span>`
-    : `${mark(15)}<span title="Sam Rivera's Claude subscription">${who}'s Claude subscription</span>`}</span></div>`;
+  /**
+   * The panel's row that says what pays: a member's subscription, or a provider's key. With several,
+   * `mode` is "Automatic" or the pinned one's name, and `edit` adds the chevron of a row that opens a menu.
+   */
+  const paidBy = (who = "you", { k = "Paid by", mode = null, edit = false, order = false } = {}) => {
+    if (mode !== null && who !== "key") {
+      // Several: the payer on the first line; Automatic (and the order) or the pinned one under it.
+      // The task page's panel leaves about 180px for a value, so the first line drops "Claude": the mark carries it.
+      const whose = who === "you" ? "Your subscriptions" : `<span title="Sam Rivera's Claude subscriptions">${who}'s subscriptions</span>`;
+      const how = mode === "Automatic" ? `Automatic${order ? `<span class="faint">· Work, then Personal</span>` : ""}` : `${mode}<span class="faint">· pinned</span>`;
+      return `<div class="prop two"><span class="k">${k}</span><span class="v2"><span class="v">${mark(15)}${whose}</span><span class="v how${edit ? " pv" : ""}">${how}${edit ? ic("chevron-down", "pchev") : ""}</span></span></div>`;
+    }
+    return `<div class="prop"><span class="k">${k}</span><span class="v">${
+      who === "you" ? `${mark(15)}Your Claude subscription`
+      : who === "key" ? `${anthropic(14)}<span class="mono">Anthropic</span><span class="faint">· key</span>`
+      : `${mark(15)}<span title="Sam Rivera's Claude subscription">${who}'s Claude subscription</span>`}</span></div>`;
+  };
 
   // ── Agent profiles: what pays, two rows ───────────────────────────────────────────────────
   const payRows = ({ chosen = "sub", off = false, connected = "5 of 24" } = {}) => `
@@ -203,5 +219,162 @@ window.CC = (() => {
       </div></div>
     </div>`;
 
-  return { ic, m, mark, anthropic, me, settingsNav, head, connRow, usageRows, asOf, usageSection, shareSection, acctPanel, connectPanel, step1, step2, pasteStep, subLine, paidBy, payRows, bar };
+  // ── Several subscriptions per member (the maintainer, 2026-12-09) ──────────────────────────
+  // Sam's three, in the order tasks try them. Each is its own Claude account, so each has its own
+  // windows, resets and "As of". Northwind is a client's seat, kept to that client's project.
+  const PJ = { calculator: "#6FB8AA", "billing-platform": "#8C7CF0", "web-storefront": "#D9826B", "mobile-app": "#5FA8E8" };
+  const pj = (name) => `<span class="pj2"><span class="psq" style="background:${PJ[name]}"></span>${name}</span>`;
+  const SUBS = {
+    northwind: { name: "Northwind", email: "sam@northwind.example", until: "2 Dec 2027", asOf: "13:48", s: 24, sr: "16:50", w: 51, wrD: "Thu 10 Dec", wrT: "08:00", use: ["billing-platform"], turns: "9", tok: "820k" },
+    work: { name: "Work", email: "sam.rivera@acme.dev", until: "9 Dec 2027", asOf: "14:32", s: 62, sr: "15:40", w: 38, wrD: "Mon 14 Dec", wrT: "09:00", use: "all", turns: "26", tok: "1.97M" },
+    personal: { name: "Personal", email: "sam.rivera@mail.example", until: "9 Dec 2027", asOf: "12:40", s: 18, sr: "17:10", w: 22, wrD: "Fri 11 Dec", wrT: "18:00", use: "all", turns: "6", tok: "410k" },
+  };
+  const useLabel = (use) => use === "all" ? "All projects" : use.map(pj).join('<span class="faint">,</span>');
+  /** A subscription's state, on its first line: ready, at a limit, its token ending or ended, off. */
+  const subState = (state, sub) => {
+    switch (state) {
+      case "ready": return `<span class="sst"><span class="dot green"></span>Ready</span>`;
+      case "limit": return `<span class="sst">${ic("circle-pause")}At its limit until ${m(sub.sr)}</span>`;
+      case "week": return `<span class="sst">${ic("circle-pause")}At its weekly limit until ${sub.wrD}</span>`;
+      case "extra": return `<span class="sst"><span class="dot grey"></span>Using extra usage</span>`;
+      case "expiring": return `<span class="sst"><span class="redi">${ic("triangle-alert")}</span>Token ends 23 Dec</span>`;
+      case "expired": return `<span class="sst"><span class="dot red"></span>Token ended 9 Dec</span>`;
+      case "off": return `<span class="sst"><span class="dot grey"></span>Turned off by Acme Corp</span>`;
+      default: throw new Error(state);
+    }
+  };
+  const subAct = (state) => state === "expiring" ? `<span class="btn sm">${mark(14, true)}Renew</span>`
+    : state === "expired" ? `<span class="btn sm primary">${mark(14, true)}Sign in with Claude</span>`
+    : `<span class="btn sm ghost">Disconnect</span>`;
+  /**
+   * One subscription: its handle and place in the order, its name (the account's email until the
+   * member names it), the account, its own two windows, what it's used for, ostra's share of its week.
+   * `pos` null: the only one, so no handle and no number. `msg` replaces the meters (an ended token,
+   * subscriptions turned off). `naming`: just connected, the name field open.
+   */
+  const subRow = (key, o = {}) => {
+    const sub = { ...SUBS[key], ...(o.sub ?? {}) };
+    const state = o.state ?? "ready";
+    const pos = o.pos === undefined ? null : o.pos;
+    const named = o.unnamed !== true && !o.naming;
+    const head = pos === null ? "" : `<div class="sgrip"><span class="grip${o.lifted ? " lifted" : ""}" role="button" aria-label="Move ${sub.name}" aria-roledescription="sortable">${ic("grip-vertical")}</span><span class="pos">${pos}</span></div>`;
+    const title = o.naming
+      ? `<span class="nmf"><span class="inp focus"><span class="selx">${sub.email}</span><span class="caret"></span></span></span><span class="btn sm">Save</span>`
+      : o.pasted ? `<span class="nm">${sub.name}</span><span class="ren" title="Rename">${ic("pencil")}</span>`
+      : named ? `<span class="nm">${sub.name}</span><span class="ren" title="Rename">${ic("pencil")}</span>`
+      : `<span class="nm em">${sub.email}</span><span class="ren" title="Name it">${ic("pencil")}</span>`;
+    const facts = (o.pasted ? ["pasted token, no account shown", `token until ${sub.until}`] : [
+      named || o.naming ? m(sub.email) : null,
+      o.plan ? `<span class="chip plan">${o.plan}</span>` : "Claude subscription",
+      `token until ${sub.until}`,
+    ]).filter((x) => x !== null).join('<span class="sep">·</span>');
+    const showMeters = o.msg === undefined && !o.fresh && !o.compact;
+    const wk = sub.w >= 100 ? `Limit reached · resets ${sub.wrD}, ${m(sub.wrT)}` : `resets ${sub.wrD}, ${m(sub.wrT)}`;
+    const meters = o.compact ? "" : o.fresh
+      ? `<div class="snone">${ic("gauge")}<span>Usage shows after its first task.</span></div>`
+      : showMeters ? `<div class="smeters">
+        ${urow("5-hour session", sub.s, sub.s >= 100 ? `Limit reached · resets ${m(sub.sr)}` : `resets ${m(sub.sr)}`, { full: sub.s >= 100 })}
+        ${urow("This week (all models)", sub.w, wk, { full: sub.w >= 100 })}
+        ${state === "extra" ? `<div class="urow ext"><span class="lb">Extra usage</span><span class="v"><span class="ex">Past its 5-hour limit, so Claude bills you for what you use on it, ostra's tasks included. Tasks stay on it, and don't move down the list. You turn it off at claude.ai.</span></span></div>` : ""}
+      </div>` : `<p class="smsg">${o.msg}</p>`;
+    const share = o.share === false ? "" : `<span class="share">ostra in this week's window<span class="mono">${sub.turns}</span>turns<span class="sep">·</span><span class="mono">${sub.tok}</span>tokens</span>`;
+    const l5 = o.compact ? "" : o.naming ? `<div class="l5"><span class="help">Name it for New task and the task page, such as <span class="q">Personal</span>. It's the email until you do.</span></div>`
+      : `<div class="l5"><span class="lb">Use for</span><span class="select${o.useOpen ? " open" : ""}">${useLabel(o.use ?? sub.use)}<i data-lucide="${o.useOpen ? "chevron-up" : "chevron-down"}" class="chev"></i></span>${share}</div>`;
+    return `<div class="srow${pos === null ? " solo" : ""}${o.lifted ? " lifted" : ""}${o.dim ? " dim" : ""}">${head}<div class="sb2">
+      <div class="l1">${title}${o.naming ? "" : subState(state, sub)}${o.naming ? "" : subAct(state)}</div>
+      <div class="l2">${facts}${showMeters ? `<span class="asof">${ic("clock")}As of ${m(sub.asOf)}</span>` : ""}</div>
+      ${meters}
+      ${l5}
+    </div></div>`;
+  };
+  /** The list under its head, then the way to add one and what the order means. */
+  const subsSection = (rows, { n = rows.length, add = true } = {}) => `
+    <div class="section first">
+      <div class="shead"><h3>Subscriptions</h3><span class="n">${n}</span><span class="sec-note">in the order tasks try them</span></div>
+      <div class="subs">${rows.join("")}</div>
+      ${add ? `<div class="addsub"><span class="btn sm">${ic("plus")}Connect another subscription</span><span class="help">Claude's own sign-in again, with another Claude account.</span></div>
+      <p class="ohint">A task starts on the first one its project may use that isn't at a limit, and moves down the list when that one reaches a limit. Drag a subscription by its handle, or focus the handle and press ↑ or ↓, to change the order.</p>` : ""}
+    </div>`;
+  /** The Use for menu: every project, or the ones chosen. */
+  const useMenu = () => `
+    <div class="menu usemenu">
+      <div class="mi rdi"><span class="rdo"></span>All projects</div>
+      <div class="mi rdi on"><span class="rdo"></span>Chosen projects</div>
+      <div class="ulist">
+        <div class="mi"><span class="cbx on">${ic("check")}</span>${pj("billing-platform")}</div>
+        <div class="mi"><span class="cbx"></span>${pj("calculator")}</div>
+        <div class="mi"><span class="cbx"></span>${pj("web-storefront")}</div>
+        <div class="mi"><span class="cbx"></span>${pj("mobile-app")}</div>
+      </div>
+      <div class="mnote">Tasks in other projects never use Northwind, even when your others are at their limits.</div>
+    </div>`;
+
+  const acctPanelMulti = () => `
+    <div class="group">
+      <h5>Your subscriptions</h5>
+      <div class="prop k96"><span class="k">Connected</span><span class="v"><span class="mono">3</span><span class="faint">· by Sign in with Claude</span></span></div>
+      <div class="prop k96"><span class="k">Profiles</span><span class="v">2 are paid by them</span></div>
+    </div>
+    <div class="group">
+      <h5>Running on them now</h5>
+      <div class="prop k96"><span class="k mono">CALC-204</span><span class="v">${mark(14, true)}Work</span></div>
+      <div class="prop k96"><span class="k mono">BIL-88</span><span class="v">${mark(14, true)}Northwind</span></div>
+      <div class="plink"><span class="teal">All your tasks this week →</span></div>
+    </div>
+    <div class="group">
+      <h5>How a task picks one</h5>
+      <ul class="plist2">
+        <li>${ic("list-ordered")}<span>It starts on the first in your list that its project may use and that isn't at a limit.</span></li>
+        <li>${ic("circle-arrow-right")}<span>At a limit, its next turn moves to the next one. It doesn't wait.</span></li>
+        <li>${ic("circle-pause")}<span>When every one it may use is at a limit, it waits for the earliest reset.</span></li>
+        <li>${ic("pin")}<span>Pinned to one in New task, it uses only that one, and waits at its limit.</span></li>
+      </ul>
+    </div>
+    <div class="group">
+      <h5>Where the tokens go</h5>
+      <ul class="plist2">
+        <li>${ic("lock")}<span>Encrypted in ostra's secret store, as model keys are. Nobody can read them back, admins included.</span></li>
+        <li>${ic("server")}<span>Only the runner of a task you started gets the token paying for it, for its key proxy.</span></li>
+        <li>${ic("refresh-cw")}<span>Each lasts about a year. ostra reminds you two weeks before one ends.</span></li>
+      </ul>
+    </div>`;
+
+  /** New task's Paid by, in the box: Automatic in the list's order, or one pinned. */
+  const payTrig = (mode = "auto", { open = false } = {}) => `<span class="trig payt${open ? " open" : ""}">${mark(15, true)}${
+    mode === "auto" ? `Automatic<span class="faint">· Work, then Personal</span>` : `${mode}<span class="faint">· pinned</span>`}<i data-lucide="${open ? "chevron-up" : "chevron-down"}" class="chev"></i></span>`;
+  /** The menu it opens: the order, each one's nearer window, and why one isn't offered. */
+  const payMenu = ({ chosen = "auto", note = "project" } = {}) => `
+    <div class="menu paymenu">
+      <div class="ml">Paid by</div>
+      <div class="po${chosen === "auto" ? " on" : ""}"><span class="rdo"></span><div>
+        <div class="n1">Automatic<span class="faint">Work, then Personal</span>${chosen === "auto" ? `<span class="ck">${ic("check")}</span>` : ""}</div>
+        <div class="n2">At a limit, the next turn moves to the next one.</div></div></div>
+      <div class="po${chosen === "Work" ? " on" : ""}"><span class="rdo"></span><div>
+        <div class="n1">Work<span class="faint">62% of this session</span></div>
+        <div class="n2">Only Work: the task waits at its limit.</div></div></div>
+      <div class="po${chosen === "Personal" ? " on" : ""}"><span class="rdo"></span><div>
+        <div class="n1">Personal<span class="faint">18% of this session</span></div>
+        <div class="n2">Only Personal: the task waits at its limit.</div></div></div>
+      <div class="menu-sep"></div>
+      ${note === "project"
+        ? `<div class="mnote">Northwind isn't used for calculator. <span class="teal">Change the order in Account › Claude</span></div>`
+        : `<div class="mnote">Applies from the next turn. The turn running now stays on Personal.</div>`}
+    </div>`;
+  /** The line under the box with several subscriptions: who pays now, and its nearer window. */
+  const subLine2 = (state = "auto") => {
+    switch (state) {
+      case "auto": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Work:</span> 62% of this session<span class="sep faint"> · </span>resets ${m("15:40")}</span></div>`;
+      case "next": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Personal:</span> 18% of this session<span class="sep faint"> · </span>resets ${m("17:10")}<span class="faint"> · Work is at its limit until ${m("15:40")}</span></span></div>`;
+      case "near-auto": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Work:</span> 94% of this session<span class="faint"> · moves to Personal at the limit</span></span></div>`;
+      case "pin": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Pinned to Personal:</span> 18% of this session<span class="sep faint"> · </span>resets ${m("17:10")}</span></div>`;
+      case "near-pin": return `<div class="subl warn">${ic("gauge")}<span><span class="w">Nearly used:</span> pinned to Work, this task may pause until ${m("15:40")}<span class="faint"> · 94% of this session</span></span></div>`;
+      case "pin-limit": return `<div class="subl hold">${ic("pause")}<span><span class="w">Personal is at its limit:</span> the task starts at ${m("17:10")}.<span class="faint"> Automatic would start it now, on Work.</span></span></div>`;
+      case "all": return `<div class="subl hold">${ic("pause")}<span><span class="w">All at their limits:</span> the task starts at ${m("15:40")}, when Work's session resets.</span></div>`;
+      case "none-here": return `<div class="subl">${ic("ban")}<span>None of your Claude subscriptions is used for mobile-app.</span><span class="teal">Choose one in Account › Claude →</span></div>`;
+      default: throw new Error(state);
+    }
+  };
+
+  return { ic, m, mark, anthropic, me, settingsNav, head, connRow, usageRows, asOf, usageSection, shareSection, acctPanel, connectPanel, step1, step2, pasteStep, subLine, paidBy, payRows, bar,
+    SUBS, pj, subRow, subsSection, useMenu, acctPanelMulti, payTrig, payMenu, subLine2 };
 })();

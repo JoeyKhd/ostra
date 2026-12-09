@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- Milestone 12 on a phone (390×844), where the layout changes (../README.md, "Phone").
-       ?scene=connected   claude-connected-phone: Account › Claude, the row and the meters stacked.
+       ?scene=connected   claude-connected-phone: Account › Claude, the three subscriptions stacked, each
+                          with its meters side by side; the order and the rest in each row's menu.
        ?scene=code        claude-code-phone: step 2, the code pasted, Connect full width.
        ?scene=new-task    new-task-claude-phone: New task, the line under the box.
        &theme=light       the light tokens.
@@ -43,6 +44,33 @@
   .ph .shead .asof { margin-left: 0; width: 100%; font-size: 12.5px; }
   .ph .foot-note { font-size: 13px; }
   .ph .fig2 .n { font-size: 20px; }
+  /* Several subscriptions: one block each, in the order tasks try them. No drag handle on a phone:
+     the row's menu moves it up or down (as milestone 6's lists below 760px). */
+  .psubs { border-top: 1px solid var(--line); }
+  .psub { padding: 10px 0 12px; border-bottom: 1px solid var(--line); }
+  .psub .l1 { display: flex; align-items: center; gap: 8px; height: 32px; }
+  .psub .l1 .pos { font: 400 13px var(--mono); color: var(--faint); width: 14px; }
+  .psub .l1 .nm { font: 600 16px var(--sans); color: var(--text); }
+  .psub .l1 .st { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; font-size: 14px; color: var(--muted); }
+  .psub .l1 .st svg.lucide { width: 14px; height: 14px; }
+  .psub .l1 .ib { width: 40px; height: 40px; margin-right: -10px; display: grid; place-items: center; color: var(--muted); }
+  .psub .l1 .ib svg.lucide { width: 18px; height: 18px; }
+  .psub .l2 { display: flex; align-items: center; gap: 6px; margin: 0 0 0 22px; font: 400 13px var(--mono); color: var(--muted); white-space: nowrap; }
+  .psub .l2 .asof { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font: 400 12.5px var(--sans); color: var(--faint); }
+  .psub .l2 .asof svg.lucide { width: 12px; height: 12px; }
+  .psub .l2 .asof .mono { font-size: 12px; color: var(--muted); }
+  .pmm { display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; margin: 10px 0 0 22px; }
+  .pmm .a { display: flex; align-items: baseline; font-size: 13.5px; color: var(--text); white-space: nowrap; }
+  .pmm .a .pc { margin-left: auto; font: 500 13.5px var(--mono); }
+  .pmm .bar6 { display: block; margin: 6px 0 5px; }
+  .pmm .r { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+  .pmm .r .mono { font-size: 12px; color: var(--text-2); }
+  .psub .l5 { display: flex; align-items: center; gap: 8px; margin: 10px 0 0 22px; font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+  .psub .l5 .select { height: 36px; font-size: 14px; gap: 7px; padding: 0 8px 0 10px; }
+  .psub .l5 .share { margin-left: auto; font-size: 12.5px; color: var(--faint); }
+  .psub .l5 .share .mono { font-size: 12px; color: var(--text-2); }
+  .paddsub { display: flex; height: 44px; margin-top: 14px; justify-content: center; font-size: 15px; }
+  .paddsub svg.lucide { width: 15px; height: 15px; }
   .ptask { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
   .ptask .t { font-size: 15px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ptask .k { font: 400 12.5px var(--mono); color: var(--faint); }
@@ -86,26 +114,23 @@
   const pm = (label, pct, reset) => `<div class="pm"><div class="a">${label}<span class="pc">${pct}%</span></div>${CC.bar(pct)}<div class="r">${reset}</div></div>`;
   let html = "";
   if (scene === "connected") {
+    const pm2 = (label, pct, reset) => `<div><div class="a">${label}<span class="pc">${pct}%</span></div>${CC.bar(pct)}<div class="r">${reset}</div></div>`;
+    const psub = (key, pos) => {
+      const u = CC.SUBS[key];
+      return `<div class="psub">
+        <div class="l1"><span class="pos">${pos}</span><span class="nm">${u.name}</span><span class="st"><span class="dot green"></span>Ready</span><span class="ib" title="Move up, move down, rename, disconnect">${ic("ellipsis")}</span></div>
+        <div class="l2">${u.email}<span class="asof">${ic("clock")}As of ${m(u.asOf)}</span></div>
+        <div class="pmm">${pm2("5-hour session", u.s, `resets ${m(u.sr)}`)}${pm2("This week", u.w, `resets ${u.wrD}, ${m(u.wrT)}`)}</div>
+        <div class="l5">Use for<span class="select">${u.use === "all" ? "All projects" : CC.pj(u.use[0])}<i data-lucide="chevron-down" class="chev"></i></span><span class="share">ostra: ${m(u.turns)} turns · ${m(u.tok)}</span></div>
+      </div>`;
+    };
     html = `${top(`<span>Account</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<b>Claude</b>`)}
       <div class="pbody">
-        ${hd("Account · connected 9 Dec")}
-        <div class="pconn">
-          <div class="l1">${mark(16, true)}sam.rivera@acme.dev</div>
-          <div class="l2"><span>Claude subscription</span><span class="faint">·</span><span class="dot green"></span><span>Connected</span><span class="btn sm ghost">Disconnect</span></div>
-        </div>
-        <div class="shead"><h3>Usage</h3><span class="sec-note">your plan's limits</span>${CC.asOf()}</div>
-        <div style="border-top:1px solid var(--line)">
-          ${pm("5-hour session", 62, `resets ${m("15:40")}`)}
-          ${pm("This week (all models)", 38, `resets Mon 14 Dec, ${m("09:00")}`)}
-          <div class="pm"><div class="a">Extra usage<span class="pc" style="font:400 14px var(--sans);color:var(--muted)">Not in use</span></div><div class="ex">Past a limit, your tasks pause until the window resets.</div></div>
-        </div>
-        <div class="foot-note">${ic("lock")}<span>Your plan's figures, from Claude's replies to your tasks. Only you see them.</span></div>
-        <div class="shead"><h3>ostra this week</h3></div>
-        <div class="fig2" style="margin-top:0"><span class="n">41</span><span class="u">turns</span><span class="sep faint">·</span><span class="n">3.2M</span><span class="u">tokens</span></div>
-        <div style="margin-top:8px;border-top:1px solid var(--line)">
-          <div class="ptask"><div><div class="t">Search the history panel</div><div class="k">CALC-204 · calculator</div></div><div class="n">1.4M<span class="faint">14 turns</span></div></div>
-          <div class="ptask"><div><div class="t">Prorate seat changes</div><div class="k">BIL-88 · billing-platform</div></div><div class="n">820k<span class="faint">9 turns</span></div></div>
-        </div>
+        ${hd("Account · 3 subscriptions")}
+        <div class="shead"><h3>Subscriptions</h3><span class="sec-note">in the order tasks try them</span></div>
+        <div class="psubs">${psub("northwind", 1)}${psub("work", 2)}${psub("personal", 3)}</div>
+        <span class="btn paddsub">${ic("plus")}Connect another subscription</span>
+        <div class="foot-note">${ic("lock")}<span>Each one's figures, from Claude's replies to your tasks on it. Only you see them.</span></div>
       </div>`;
   }
   if (scene === "code") {

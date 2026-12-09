@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- Milestone 12's task-page states (../README.md, screen 3, "States"): milestone 10's thread parts,
-     at the panel's scale, for a task paid by a member's own Claude subscription.
+     at the panel's scale, for a task paid by a member's own Claude subscriptions: with several,
+     Automatic (Work, then Personal) or one pinned; with one, as approved.
        (default)     task-claude-states.
        ?theme=light  the light tokens.
      Demo data. -->
@@ -24,6 +25,11 @@
   .cell .live { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 8px; padding: 6px 8px; border-radius: 6px; width: 300px; background: var(--sel); }
   .cell .live .t { color: var(--text); font-size: 14px; }
   .cell .live .d { grid-column: 2; font: 400 12.5px var(--mono); color: var(--faint); }
+  /* The menu's own box (the m10 gaps' .menu, which this page doesn't load). */
+  .cell .menu { position: relative; background: var(--raise); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: none; }
+  .cell .menu .ml { font: 500 12px var(--sans); color: var(--faint); padding: 7px 8px 3px; }
+  .cell .paymenu { margin: 4px 0 0 104px; }
+  .cell .props .prop.two { padding: 5px 0 4px; }
 </style>
 </head>
 <body>
@@ -42,32 +48,43 @@
   const cell = (n, cap, body) => `<div class="cell"><div class="cap"><b>${n}</b><span>${cap}</span></div><div class="frame">${body}</div></div>`;
 
   const colA = [
-    cell(1, "The weekly limit: the line says the day; a message sent meanwhile is held until then", `
-      ${CCT.limitLine({ week: true })}
-      ${um("Sam Rivera", "Wed 15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "held until Monday" })}`),
-    cell(2, "When the window resets: the line in the past tense, the held message sent, the turn carries on", `
-      ${CCT.resumedLine()}
-      ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "sent at 15:40" })}
-      ${fold("Edited 2 files, ran 2 commands", { at: "15:40" })}
-      ${prose("<p>The match is highlighted in the expression too, and Esc clears the search. <code>pnpm test history</code> passes.</p>")}`),
-    cell(3, "Status, at the limit and queued at the reset: waiting, never failed", `
-      <p class="doing"><span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">continues at <span class="mono">15:40</span></span></p>
-      <p class="doing"><span class="st">${dot("grey")}Queued</span><span class="sep">·</span><span class="muted">starts at <span class="mono">15:40</span>, when your Claude session resets</span></p>
+    cell(1, "Several, one at its limit: the next turn moves to the next one. No wait, and the status stays Running", `
+      ${fold("Edited 2 files", { at: "14:41", open: true })}
+      ${CCT.run14w}
+      ${CCT.switchLine()}
+      ${m10.parts.live(`Running ${mono("pnpm test history")}`, `${sep} 3 steps done ${sep} ${mono("1:12")}`)}`),
+    cell(2, "Every one it may use at a limit: it waits for the earliest reset, with Stop; a message sent meanwhile is held", `
+      ${CCT.allLine()}
+      ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "held until 15:40" })}`),
+    cell(3, "Pinned to one, at its limit: it waits for that one, and can be let go to Automatic", `${CCT.pinnedLine()}`),
+    cell(4, "When the reset comes: the line in the past tense, on the one that reset; the held message is sent", `
+      ${CCT.resumedOn()}
+      ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "sent at 15:40" })}`),
+    cell(5, "A token ended mid-task: skipped, as at a limit", `${CCT.switchLine({ ended: true, at: "11:20" })}`),
+    cell(6, "Status, waiting and queued: grey, never failed; each names the one it continues on", `
+      <p class="doing"><span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">continues at <span class="mono">15:40</span> on Work</span></p>
+      <p class="doing"><span class="st">${dot("grey")}Queued</span><span class="sep">·</span><span class="muted">starts at <span class="mono">15:40</span>, when Work's session resets</span></p>
       <div class="live" style="margin-top:8px"><span class="st"><span class="dot grey"></span></span><span class="t">Search the history panel</span><span class="d">CALC-204 · Waiting · usage limit</span></div>`),
-    cell(4, "Q366: the payer's subscription is gone. A needs-you for that member, in amber; the work is saved", `${CCT.goneNy()}`),
+    cell(7, "Q366: the last subscription it may use is gone. A needs-you for that member, in amber; the work is saved", `${CCT.goneNy({ last: true })}`),
   ];
   const colB = [
-    cell(5, "A subscription turn's numbers: tokens and what paid, never a cost", `
-      ${fold("Edited 2 files", { at: "14:41", open: true })}
-      ${CCT.run14}
-      <div class="ttip" style="margin-top:10px"><div class="h">Turn 14 · 14:41 to 14:52</div>${kv("Effort", "High")}${kv("Tokens", mono("118k in · 8.9k out"))}${kv("Reasoning", mono("2.4k"))}${kv("Paid by", "Your Claude subscription")}${kv("Saved", `archive ${mono("211 kB")}`)}</div>`),
-    cell(6, "The same task to an admin: whose subscription pays, by first name; the full name on hover", `
-      <aside class="props">${group("Properties", [prop("Status", `${dot("grey")}Waiting · usage limit`), prop("Driver", `${av("SR")}Sam Rivera`), prop("Agent", "Claude Code"), prop("Model", "Claude Opus 5.5"), CC.paidBy("Sam")])}${group("Usage", [prop("Tokens", mono("1.31M in · 92.4k out")), prop("Spend", `None<span class="faint">· a subscription</span>`)])}</aside>`),
-    cell(7, "A Claude Code task on a key, for comparison: the provider pays, and the turn has a cost", `
+    cell(8, "Paid by can be changed in the panel, from the next turn", `
+      <aside class="props">${group("Properties", [prop("Profile", "Claude Code"), CC.paidBy("you", { mode: "Automatic", edit: true }), prop("Effort", "High")])}</aside>
+      ${CC.payMenu({ note: "turn" })}`),
+    cell(9, "A turn's numbers: tokens, and the subscription that paid, never a cost", `
+      <div class="ttip" style="margin-top:2px"><div class="h">Turn 14 · 14:41 to 14:52</div>${kv("Effort", "High")}${kv("Tokens", mono("118k in · 8.9k out"))}${kv("Reasoning", mono("2.4k"))}${kv("Paid by", "Work, your subscription")}${kv("Saved", `archive ${mono("211 kB")}`)}</div>`),
+    cell(10, "The same task to others: whose subscriptions pay, never which one or its figures", `
+      <aside class="props">${group("Properties", [prop("Status", `${dot("teal")}Running`), prop("Driver", `${av("SR")}Sam Rivera`), CC.paidBy("Sam", { mode: "Automatic" })])}${group("Usage", [prop("Tokens", mono("1.35M in · 94.1k out")), prop("Spend", `None<span class="faint">· subscriptions</span>`)])}</aside>
+      ${gfoot(["Turn 14", "High", "118k in", "8.9k out", "2.4k reasoning", "on Sam's Claude subscription"])}
+      ${CCT.switchLine({ others: true })}`),
+    cell(11, "With one subscription, as approved: its own limit, by the window", `
+      ${CCT.limitLine()}
+      ${CCT.limitLine({ week: true })}`),
+    cell(12, "A Claude Code task on a key, for comparison: the provider pays, and the turn has a cost", `
       <aside class="props">${group("Properties", [prop("Agent", "Claude Code"), prop("Model", "Claude Sonnet 5.5"), CC.paidBy("key")])}</aside>
       ${gfoot(["Turn 3", "High", "41.2k in", "6.3k out", "2.1k reasoning", "$0.62 so far"])}`),
   ];
-  document.getElementById("sheet").innerHTML = `<div class="bcap">The task page<span class="faint">a task paid by a member's own Claude subscription</span></div><div class="colm">${colA.join("")}</div><div class="colm">${colB.join("")}</div>`;
+  document.getElementById("sheet").innerHTML = `<div class="bcap">The task page<span class="faint">a task paid by a member's own Claude subscriptions</span></div><div class="colm">${colA.join("")}</div><div class="colm">${colB.join("")}</div>`;
   window.addEventListener("load", () => {
     lucide.createIcons();
     document.body.dataset.ready = "1";

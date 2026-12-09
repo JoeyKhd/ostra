@@ -1,6 +1,7 @@
 <!doctype html>
-<!-- The task page at Claude's limit on a phone, 390×844 (../README.md, "Phone"): milestone 10's phone
-     thread (s6.md) on CALC-204, waiting for the 5-hour session to reset, a message held.
+<!-- The task page at Claude's limits on a phone, 390×844 (../README.md, "Phone"): milestone 10's phone
+     thread (s6.md) on CALC-204. Work reached its limit and the task moved on to Personal; then
+     Personal reached its own, so it waits for 15:40, when Work resets first, with a message held.
        (default)       task-claude-limit-phone.
        ?theme=light    task-claude-limit-phone-light.
      Demo data. -->
@@ -97,10 +98,13 @@
     ${prose("<p>The search box filters as you type, <b>/</b> focuses it, and an empty match shows “No results”. <code>pnpm test history</code> passes.</p>")}
     ${um("Sam Rivera", "14:41", "<p>Highlight the matched part of the expression too, not only the row.</p>")}
     ${fold("Edited 2 files", { at: "14:41", open: true })}
-    ${CCT.run14}
-    ${CCT.limitLine()}
+    ${CCT.run14w}
+    ${CCT.switchLine()}
+    ${fold("Ran 1 command, edited 1 file", { at: "14:52", open: true })}
+    ${CCT.run15p}
+    ${CCT.allLine()}
     ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "held until 15:40" })}`;
-  document.getElementById("dock").innerHTML = composer({ ph: "Message Claude Code…", hint: "Held until 15:40, when Claude's limit resets.", model: "Opus 5.5" });
+  document.getElementById("dock").innerHTML = composer({ ph: "Message Claude Code…", hint: "Held until 15:40, when Work's limit resets.", model: "Opus 5.5" });
   window.addEventListener("load", () => {
     lucide.createIcons();
     document.fonts.ready.then(() => {

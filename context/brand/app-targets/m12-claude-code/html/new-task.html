@@ -1,8 +1,11 @@
 <!doctype html>
 <!-- New task (../README.md, screen 2): milestone 9's approved page with a profile paid by members'
-     own Claude subscriptions. Two things are new: the quiet line under the box (your session's use
-     and when it resets) and the panel's "Paid by" row, which replaces the "Key" row for every
-     profile. The other states of the line are on new-task-claude-states.
+     own Claude subscriptions. New: the quiet line under the box (who pays now, that one's nearer
+     window and when it resets) and the panel's "Paid by" row, which replaces the "Key" row for every
+     profile. Sam has two subscriptions calculator may use (Northwind is kept to billing-platform), so
+     the box offers Paid by: Automatic, in Account › Claude's order, or one pinned. With one
+     subscription there's no Paid by in the box, and the line reads "Your Claude: …". The other
+     states of the line are on new-task-claude-states.
        (default)    new-task-claude.
      Demo data. -->
 <html lang="en" data-theme="dark">
@@ -48,15 +51,16 @@
           <span class="trig"><span class="pdot" style="background:#6FB8AA"></span>calculator<i data-lucide="chevron-down" class="chev"></i></span>
           <span class="trig">${ic("sliders-horizontal")}Claude Code<i data-lucide="chevron-down" class="chev"></i></span>
           <span class="trig">${ic("server")}build-fleet <span class="faint">· pool</span><i data-lucide="chevron-down" class="chev"></i></span>
+          ${CC.payTrig("auto")}
           <span class="go"><span class="k">Ctrl ${ic("corner-down-left")}</span><span class="btn primary">${ic("arrow-up")} Start task</span></span>
         </div>
       </div>
-      ${CC.subLine("ok")}
+      ${CC.subLine2("auto")}
       <div class="section" style="margin-top:28px">
         <div class="shead"><h3>What happens next</h3></div>
         <ul class="next">
           <li>${ic("box")}<span>A box of ${m("acme/calculator-web")} from ${m("main")}, on one of the project's pools</span></li>
-          <li>${ic("git-branch")}<span>Claude Code works on its own branch, paid by your Claude subscription.</span></li>
+          <li>${ic("git-branch")}<span>Claude Code works on its own branch, paid by Work, or by Personal when Work is at a limit.</span></li>
           <li>${ic("git-pull-request")}<span>It opens a pull request. Steer it while it runs, and reopen it any time.</span></li>
         </ul>
       </div>
@@ -74,7 +78,7 @@
         <div class="prop"><span class="k">Profile</span><span class="v">${ic("sliders-horizontal")}Claude Code</span></div>
         <div class="prop"><span class="k">Agent</span><span class="v">${ic("square-terminal")}Claude Code</span></div>
         <div class="prop"><span class="k">Model</span><span class="v">${ic("sparkles")}Claude Opus 5.5</span></div>
-        ${CC.paidBy("you")}
+        ${CC.paidBy("you", { mode: "Automatic", order: true })}
         <div class="prop"><span class="k">Takes</span><span class="v">text and images</span></div>
       </div>
       <div class="group">

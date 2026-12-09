@@ -1,10 +1,13 @@
 <!doctype html>
 <!-- The task page (../README.md, screen 3): milestone 10's approved thread on a task that Claude Code
-     runs on the starter's own Claude subscription. New: the panel's "Paid by" row, a turn's footer
-     with tokens and no cost, the limit's line in the thread with Stop, the status "Waiting · usage
-     limit", and a message held until the window resets. The weekly pause and the other states are
-     on task-claude-states.
-       ?scene=limit   task-claude-limit: CALC-204 at the 5-hour limit, continuing at 15:40.
+     runs on the starter's own Claude subscriptions, Automatic: Work, then Personal. New: the panel's
+     "Paid by" row (changeable, from the next turn), a turn's footer with tokens, no cost and the
+     subscription that paid, the line when a task moves on at a limit, and, only when every one it
+     may use is at a limit, the wait: its line with Stop, the status "Waiting · usage limit", a
+     message held until the earliest reset. The other states are on task-claude-states.
+       ?scene=moveon  task-claude-limit: Work reached its 5-hour limit; CALC-204 runs on, on Personal.
+       ?scene=all     task-claude-wait: Personal reached its limit too; CALC-204 waits for 15:40.
+       ?scene=limit   the wait with one subscription, as approved (on task-claude-states).
        &theme=light   the light tokens.
      Loads milestone 8's tokens, shell and demo app and milestones 9 and 10's thread. Demo data. -->
 <html lang="en" data-theme="dark">
@@ -34,7 +37,7 @@
 <script src="../../m10-thread/html/m10.js"></script>
 <script src="cc.js"></script>
 <script src="task-scenes.js"></script>
-<script>m10.mount(new URLSearchParams(location.search).get("scene") ?? "limit");</script>
+<script>m10.mount(new URLSearchParams(location.search).get("scene") ?? "moveon");</script>
 <script src="../../m8/html/shell.js"></script>
 </body>
 </html>
