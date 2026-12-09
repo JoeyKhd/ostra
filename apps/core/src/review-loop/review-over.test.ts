@@ -16,6 +16,7 @@ import {
 import type { MemberScope } from "@ostra/domain";
 import { blobIdSchema, clientMessageIdSchema, connectionIdSchema, memberIdSchema, questionIdSchema, segmentIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
 import type { Finding, RepoId, SessionId, TaskId } from "@ostra/protocol";
+import { queueSettings } from "@ostra/jobs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RunnerRef } from "../gateway/context.ts";
@@ -26,6 +27,7 @@ import type { LoopHarness, LoopPr, LoopTask } from "../testing/review-loop.ts";
 import { drive, jobContext } from "../testing/turns.ts";
 import type { DrivenTask } from "../testing/turns.ts";
 import { recordTaskPrHead } from "./ci.ts";
+import { reviewPostHandler } from "./review.ts";
 
 // The end of an AI review round (the review loop's fixes, 2026-12-09: bugs 4 and 5, suspicions S2
 // and S3), against Postgres, core's real ingest and the loop's jobs. Nothing ended a review when
@@ -54,6 +56,8 @@ afterAll(async () => {
 beforeEach(async () => {
   h.jobs.jobs.length = 0;
   h.records.length = 0;
+  h.codeHost.refuseReviewsWith = null;
+  h.codeHost.refuseComparesWith = null;
   await h.db.project.update({ where: { id: h.world.projectId }, data: { aiReview: true, defaultReviewProfileId: reviewProfileId } });
   // The earlier tests' boxes give their runner's slots back, as their runner's stops would.
   await h.db.lease.updateMany({ where: { state: "active" }, data: { state: "ended", endedAt: new Date(), endReason: "test-reset" } });
@@ -396,5 +400,68 @@ describe("the review loop's fixes (2026-12-09): a review is of the PRs' heads as
     expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await stateOf(h, task.taskId)).toBe("in_review/ci_running");
     expect(recorded(h, "ci.evaluate")).toContainEqual(expect.objectContaining({ taskRepoId: pr.taskRepoId, headSha: pr.head }));
+  });
+});
+
+describe("the review loop's fixes (2026-12-09): a review that can't post or start ends its round", () => {
+  /** The reviewers' open item on the code task: what it says. */
+  const reviewerItemOf = async (taskId: string): Promise<string | null> =>
+    (await h.db.needsYouItem.findFirst({ where: { taskId, reason: "waiting_for_reviewer", state: "open" }, select: { summary: true } }))?.summary ?? null;
+
+  it("F-100/c3: a review the code host refuses for good ends its round at once: the run failed, the review task rested, the code task on to its reviewers with the reason", async () => {
+    const { task, pr, reviewTaskId, review } = await reviewing();
+    expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
+    await turnEnds(review, 1);
+    // The PR was closed on the host, say: every review is refused, as every retry's would be.
+    h.codeHost.refuseReviewsWith = "forbidden";
+    const before = h.codeHost.reviewCalls.length;
+    await h.drain(["review.post"]);
+    // Once with its line comment, once with every finding in the body: no retry after that.
+    expect(h.codeHost.reviewCalls.length - before).toBe(2);
+    expect(await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId } })).toMatchObject({ state: "failed", endReason: "post_failed" });
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await reviewerItemOf(task.taskId)).toContain("couldn't post round 1's AI review");
+    expect(await reviewerItemOf(task.taskId)).toContain("forbidden");
+  });
+
+  it("F-100/c3: a post the code host can't take right now is retried, and the queue's last try ends the round", async () => {
+    const { task, pr, reviewTaskId, review } = await reviewing();
+    expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
+    await turnEnds(review, 1);
+    h.codeHost.refuseReviewsWith = "unavailable";
+    const [recordedPost] = recorded(h, "review.post");
+    const payload = jobPayloadSchemas["review.post"].parse(recordedPost);
+    const handler = reviewPostHandler({
+      db: h.db,
+      jobs: h.jobs,
+      outbox: postgresCommandOutbox,
+      notices: postgresChangeNotices,
+      audit: postgresAuditLog,
+      clock: h.clock,
+      adapters: { codeHost: h.codeHost, secretStore: h.secretStore },
+    });
+    // A try before the last throws, so the queue tries again; the round waits.
+    await expect(handler(jobContext("review.post", payload, h.logger))).rejects.toThrow("unavailable");
+    expect(await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId } })).toMatchObject({ state: "submitted" });
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
+    // The last try ends it.
+    await handler({ ...jobContext("review.post", payload, h.logger), retryCount: queueSettings["review.post"].retryLimit });
+    expect(await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId } })).toMatchObject({ state: "failed", endReason: "post_failed" });
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+  });
+
+  it("F-100/c1: a review the code host won't let ostra read sends the code task on to its reviewers with the reason, not into a review that never starts", async () => {
+    const task = await seedTaskInCi(h);
+    const pr = firstPr(task);
+    checkRun(h, pr, "test", "success");
+    await h.drain(["ci.evaluate"]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
+    h.codeHost.refuseComparesWith = "forbidden";
+    await h.drain(["review.start"]);
+    expect(await h.db.reviewRun.count({ where: { codeTaskId: task.taskId } })).toBe(0);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await reviewerItemOf(task.taskId)).toContain("couldn't start the AI review");
   });
 });

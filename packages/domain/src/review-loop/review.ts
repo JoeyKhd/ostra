@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { DiffFileLines, Logger, ReviewLineComment } from "@ostra/adapter-sdk";
+import type { CreateReviewError, DiffFileLines, Logger, ReviewLineComment } from "@ostra/adapter-sdk";
 import { mapTask } from "@ostra/db";
 import type { Db, DbEnum, Tx } from "@ostra/db";
 import {
@@ -32,7 +32,7 @@ import type { UseCaseResult } from "../use-cases/common.ts";
 import { moveSessionInTx, moveTaskInTx } from "../use-cases/moves.ts";
 import { repoAccessFor } from "../use-cases/repo-access.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
-import { closeItemsOfEndedTaskInTx } from "../use-cases/needs-you-items.ts";
+import { closeItemsOfEndedTaskInTx, setNeedsYouSummaryInTx } from "../use-cases/needs-you-items.ts";
 import { endSessionTimersInTx } from "../use-cases/sessions-m2.ts";
 import type { SessionTimers } from "../use-cases/sessions-m2.ts";
 import { enterReviewLoopInTx, openTaskPrsInTx, reviewRoundsInTx } from "./loop.ts";
@@ -85,8 +85,57 @@ const isRerunOf = (previous: { readonly state: DbEnum.ReviewRunState; readonly e
 
 export type StartReviewResult = UseCaseResult<
   { readonly reviewRunId: ReviewRunId; readonly reviewTaskId: TaskId; readonly created: boolean; readonly held: boolean },
-  "not-found" | "ai-review-off" | "already-started" | "not-in-review" | "round-cap" | "head-moved"
+  "not-found" | "ai-review-off" | "already-started" | "not-in-review" | "round-cap" | "head-moved" | "start-failed"
 >;
+
+/**
+ * How a `review.start` or `review.post` job runs (the review loop's 2026-12-09 bug 2): on its
+ * queue's last try, a failure the queue would retry ends the round instead of dead-lettering it.
+ */
+export type ReviewJobTry = { readonly lastTry?: boolean };
+
+/**
+ * Whether a code host's refusal would come back the same on a retry: a credential or a permission
+ * refused, a PR or commit gone, a review it can't take (a line not in the diff, a body too long, a
+ * closed PR's conflict). A rate limit, an outage or an unreadable answer may pass.
+ */
+const refusalLasts = (code: CreateReviewError["code"]): boolean => {
+  switch (code) {
+    case "unauthorized":
+    case "forbidden":
+    case "not-found":
+    case "invalid-input":
+    case "conflict":
+    case "unsupported":
+    case "line-outside-diff":
+      return true;
+    case "rate-limited":
+    case "unavailable":
+    case "invalid-response":
+    case "aborted":
+      return false;
+    default:
+      return code satisfies never;
+  }
+};
+
+/**
+ * The code task, still in its AI review, goes on to its reviewers without it, their item saying
+ * why: what a round that can't start or can't post leaves it (bug 2). In the code task's lock.
+ */
+const onWithoutReviewInTx = async (deps: ReviewDeps, tx: Tx, codeTaskId: string, summary: string): Promise<boolean> => {
+  const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: codeTaskId } }));
+  if (code.kind !== "code" || code.state !== "in_review" || code.subState !== "ai_review") {
+    return false;
+  }
+  const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
+  await moveTaskInTx(moveDeps, code, { type: "ai_review_done", blocking: false, capReached: false });
+  const item = await tx.needsYouItem.findFirst({ where: { taskId: code.id, reason: "waiting_for_reviewer", state: "open" }, orderBy: { createdAt: "desc" }, select: { id: true } });
+  if (item !== null) {
+    await setNeedsYouSummaryInTx(tx, item.id, summary);
+  }
+  return true;
+};
 
 /** The profile a review runs on: the project's default for reviews, the built-in Review profile, else the code task's. */
 const reviewProfileInTx = async (tx: Tx, project: { readonly organizationId: string; readonly defaultReviewProfileId: string | null }, codeProfileId: string | null): Promise<string | null> => {
@@ -116,30 +165,58 @@ const acceptedCriteriaInTx = async (tx: Tx, ticketId: string | null): Promise<st
  * its session and the review run, and sends its dispatch through the budget gate as an automatic
  * round: a closed gate holds it, and the release dispatches it.
  */
-export const startReview = async (deps: ReviewDeps, input: { readonly organizationId: OrganizationId; readonly codeTaskId: TaskId; readonly round: number }): Promise<StartReviewResult> => {
+export const startReview = async (
+  deps: ReviewDeps,
+  input: { readonly organizationId: OrganizationId; readonly codeTaskId: TaskId; readonly round: number },
+  options: ReviewJobTry = {},
+): Promise<StartReviewResult> => {
   const { db } = deps;
   const code = await db.task.findFirst({ where: { id: input.codeTaskId, organizationId: input.organizationId }, select: { id: true, kind: true, projectId: true } });
   if (code?.kind !== "code") {
     return { ok: false, error: "not-found", message: "no such code task" };
   }
+  // A round that can't start (the code host refuses as it would on every retry, or the queue's
+  // last try failed) sends the code task on to its reviewers, never leaves it in its AI review (bug 2).
+  const cantStart = async (why: string, lasting: boolean): Promise<StartReviewResult> => {
+    if (!lasting && options.lastTry !== true) {
+      throw new Error(`review.start: ${why}`);
+    }
+    const moved = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${code.id} FOR UPDATE`;
+      const started = await tx.reviewRun.findUnique({ where: { codeTaskId_round: { codeTaskId: code.id, round: input.round } }, select: { id: true } });
+      return started === null && (await onWithoutReviewInTx(deps, tx, code.id, `ostra couldn't start the AI review: ${why}. The PR goes on to its reviewers without it.`));
+    });
+    deps.logger?.warn("review.start-failed", { codeTaskId: code.id, round: input.round, moved });
+    return { ok: false, error: "start-failed", message: `ostra couldn't start the AI review: ${why}` };
+  };
   // The review loop's 2026-12-09 bug 3: the PRs are read outside the transaction, so a head that
   // moved meanwhile is read again rather than reviewed stale.
   for (let attempt = 1; attempt <= HEAD_READS; attempt += 1) {
-    const { heads, pullRequests } = await readReviewHeads(deps, input.organizationId, code.id);
-    const started = await db.$transaction((tx) => startReviewInTx(deps, tx, input, heads, pullRequests), { timeout: 20_000 });
+    const read = await readReviewHeads(deps, input.organizationId, code.id);
+    if (!read.ok) {
+      return cantStart(read.why, read.lasting);
+    }
+    const started = await db.$transaction((tx) => startReviewInTx(deps, tx, input, read.heads, read.pullRequests), { timeout: 20_000 });
     if (started.ok || started.error !== "head-moved") {
       return started;
     }
     deps.logger?.info("review.start-head-moved", { codeTaskId: code.id, round: input.round, attempt });
   }
-  throw new Error("review.start: the PRs' heads kept moving while the review read them");
+  return cantStart("the PRs' heads kept moving while the review read them", false);
 };
 
 /** How many times `review.start` reads PRs whose heads move under it before the queue retries it. */
 const HEAD_READS = 3;
 
 /** Each open PR of the code task at its head, with the base it's compared to, read on the code host. */
-const readReviewHeads = async (deps: ReviewDeps, organizationId: OrganizationId, codeTaskId: string): Promise<{ readonly heads: readonly ReviewHead[]; readonly pullRequests: readonly PullRequestForReview[] }> => {
+const readReviewHeads = async (
+  deps: ReviewDeps,
+  organizationId: OrganizationId,
+  codeTaskId: string,
+): Promise<
+  | { readonly ok: true; readonly heads: readonly ReviewHead[]; readonly pullRequests: readonly PullRequestForReview[] }
+  | { readonly ok: false; readonly why: string; readonly lasting: boolean }
+> => {
   const { db } = deps;
   const heads: ReviewHead[] = [];
   const pullRequests: PullRequestForReview[] = [];
@@ -148,15 +225,15 @@ const readReviewHeads = async (deps: ReviewDeps, organizationId: OrganizationId,
     const taskRepo = await db.taskRepo.findUniqueOrThrow({ where: { id: pr.taskRepoId }, select: { branchName: true, baseBranch: true, prUrl: true, repo: { select: { fullName: true } } } });
     const access = await repoAccessFor(db, deps.adapters.secretStore, organizationId, repoId);
     if (!access.ok) {
-      throw new Error(`review.start: ${access.reason}`);
+      return { ok: false, why: access.reason, lasting: false };
     }
     const compared = await deps.adapters.codeHost.compare(access.access, taskRepo.baseBranch, pr.headSha);
     if (!compared.ok) {
-      throw new Error(`review.start: the code host couldn't compare the PR (${compared.error.code})`);
+      return { ok: false, why: `the code host couldn't compare the PR (${compared.error.code})`, lasting: refusalLasts(compared.error.code) };
     }
     const baseSha = gitShaSchema.safeParse(compared.value.mergeBase);
     if (!baseSha.success) {
-      throw new Error("review.start: the code host gave no merge base for the PR");
+      return { ok: false, why: "the code host gave no merge base for the PR", lasting: false };
     }
     const headSha = gitShaSchema.parse(pr.headSha);
     heads.push({ repoId, prNumber: pr.prNumber, baseSha: baseSha.data, headSha });
@@ -173,7 +250,7 @@ const readReviewHeads = async (deps: ReviewDeps, organizationId: OrganizationId,
       deletions: files.reduce((sum, file) => sum + file.deletions, 0),
     });
   }
-  return { heads, pullRequests };
+  return { ok: true, heads, pullRequests };
 };
 
 /** Whether the heads read are the code task's open PRs at their heads now. */
@@ -493,7 +570,7 @@ export const submitReview = async (
 
 export type PostReviewResult = UseCaseResult<
   { readonly url: string; readonly lineComments: number; readonly inBody: number; readonly done: boolean },
-  "not-found" | "already-posted" | "head-moved"
+  "not-found" | "already-posted" | "head-moved" | "post-failed"
 >;
 
 const findingOf = (row: { readonly path: string; readonly line: number; readonly side: "new" | "old"; readonly severity: "blocking" | "nit"; readonly title: string; readonly body: string; readonly suggestion: string | null }, repoId: RepoId): Finding => ({
@@ -509,12 +586,17 @@ const findingOf = (row: { readonly path: string; readonly line: number; readonly
 
 /**
  * `review.post`: one comment-type review for one PR of a review run, at the reviewed head. A 422
- * on one line comment (its line left the diff) moves it into the body and tries once more. When
+ * on one line comment (its line left the diff) moves it into the body and tries once more; a
+ * review refused again with line comments goes once more with every finding in its body. When
  * the run's every PR has its review, the run is posted, the review task is done, earlier runs'
  * findings are marked, and the code task moves: blocking findings ask for a findings round,
- * none sends it on to its reviewer.
+ * none sends it on to its reviewer. A post that can't succeed ends the round (`failPostInTx`).
  */
-export const postReview = async (deps: ReviewDeps, input: { readonly organizationId: OrganizationId; readonly reviewRunId: ReviewRunId; readonly repoId: RepoId }): Promise<PostReviewResult> => {
+export const postReview = async (
+  deps: ReviewDeps,
+  input: { readonly organizationId: OrganizationId; readonly reviewRunId: ReviewRunId; readonly repoId: RepoId },
+  options: ReviewJobTry = {},
+): Promise<PostReviewResult> => {
   const { db } = deps;
   const run = await db.reviewRun.findFirst({ where: { id: input.reviewRunId, organizationId: input.organizationId } });
   if (run === null || (run.state !== "submitted" && run.state !== "posted")) {
@@ -538,14 +620,23 @@ export const postReview = async (deps: ReviewDeps, input: { readonly organizatio
     await db.$transaction((tx) => voidRunOnHeadMoveInTx(deps, tx, run.id));
     return { ok: false, error: "head-moved", message: "the PR's head moved since the review" };
   }
+  // A failure the queue retries, or the round's end when a retry would fail the same or this was
+  // the queue's last try (the review loop's 2026-12-09 bug 2).
+  const cantPost = async (why: string, lasting: boolean): Promise<PostReviewResult> => {
+    if (!lasting && options.lastTry !== true) {
+      throw new Error(`review.post: ${why}`);
+    }
+    await db.$transaction((tx) => failPostInTx(deps, tx, run.id, why));
+    return { ok: false, error: "post-failed", message: `ostra couldn't post the AI review: ${why}` };
+  };
   const access = await repoAccessFor(db, deps.adapters.secretStore, input.organizationId, input.repoId);
   if (!access.ok) {
-    throw new Error(`review.post: ${access.reason}`);
+    return cantPost(access.reason, false);
   }
   const { codeHost } = deps.adapters;
   const lines = await codeHost.diffLines(access.access, head.prNumber);
   if (!lines.ok) {
-    throw new Error(`review.post: the code host couldn't read the PR's diff (${lines.error.code})`);
+    return cantPost(`the code host couldn't read the PR's diff (${lines.error.code})`, refusalLasts(lines.error.code));
   }
   const findings = rows.map((row) => findingOf(row, input.repoId));
   const placed = placeFindings(findings, lines.value);
@@ -569,8 +660,15 @@ export const postReview = async (deps: ReviewDeps, input: { readonly organizatio
     }
     posted = await post();
   }
+  if (!posted.ok && comments.length > 0 && refusalLasts(posted.error.code)) {
+    // Refused again with its line comments (a diff read at another head than the review's, say):
+    // every finding in the body, and the review once more.
+    comments = [];
+    inBody = findings.map((_, index) => index);
+    posted = await post();
+  }
   if (!posted.ok) {
-    throw new Error(`review.post: the code host refused the review (${posted.error.code})`);
+    return cantPost(`the code host refused the review (${posted.error.code})`, refusalLasts(posted.error.code));
   }
   const url = posted.value.url;
   const onLine = new Set(comments.map((comment) => comment.findingIndex));
@@ -610,6 +708,25 @@ export const postReview = async (deps: ReviewDeps, input: { readonly organizatio
   });
   deps.logger?.info("review.posted", { reviewRunId: run.id, repoId: input.repoId, prNumber: head.prNumber, lineComments: comments.length, inBody: inBody.length, done });
   return { ok: true, url, lineComments: comments.length, inBody: inBody.length, done };
+};
+
+/**
+ * A review whose post can't succeed: its run ends `failed` (`post_failed`), its review task rests,
+ * and its code task, still in its AI review, goes on to its reviewers, their item saying why (bug
+ * 2). A run voided or posted meanwhile is left as it is. In the code task's lock.
+ */
+const failPostInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: string, why: string): Promise<void> => {
+  const run = await tx.reviewRun.findUniqueOrThrow({ where: { id: reviewRunId }, select: { codeTaskId: true, reviewTaskId: true, round: true } });
+  await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${run.codeTaskId} FOR UPDATE`;
+  const ended = await tx.reviewRun.updateMany({ where: { id: reviewRunId, state: "submitted" }, data: { state: "failed", endReason: "post_failed" } });
+  if (ended.count === 0) {
+    return;
+  }
+  if (run.reviewTaskId !== null) {
+    await restReviewTaskInTx({ tx, notices: deps.notices, jobs: deps.jobs, outbox: deps.outbox, ...(deps.logger === undefined ? {} : { logger: deps.logger }) }, run.reviewTaskId, deps.clock.now());
+  }
+  const moved = await onWithoutReviewInTx(deps, tx, run.codeTaskId, `ostra couldn't post round ${String(run.round)}'s AI review: ${why}. The PR goes on to its reviewers without it.`);
+  deps.logger?.warn("review.post-failed", { reviewRunId, codeTaskId: run.codeTaskId, moved });
 };
 
 /**
