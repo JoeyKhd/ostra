@@ -127,6 +127,8 @@ const DEFAULT_USER_AGENT = "ostra-github-issues/0.0.0";
 const MAX_PAGES = 20;
 /** A lookup by stable ID that missed the cache reads at most this many pages of the repo's issues. */
 const MAX_SEARCH_PAGES = 10;
+/** The color of a step label ostra makes: the panel's graphite. */
+const STEP_LABEL_COLOR = "4b5563";
 const GITHUB_ID = /^[1-9]\d{0,19}$/;
 
 /** A repo of the installation: a board. */
@@ -595,6 +597,47 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       }
       return ok(repoStatuses(names));
     });
+  }
+
+  /**
+   * Makes the step labels "Create step labels" asks for (ADR 0076 section 3), each once: a label the
+   * repo has already, in any case, is kept as it is. Answers each as its `label:` status.
+   */
+  override async createLabels(board: BoardRef, names: readonly string[]): Promise<AdapterResult<readonly TrackerStatus[]>> {
+    const wanted = [...new Map(names.map((name) => [name.trim().toLowerCase(), name.trim()])).values()].filter((name) => name !== "" && name.length <= 50);
+    if (wanted.length === 0 || wanted.length !== names.length) {
+      return adapterError("invalid-input", "a label is 1 to 50 characters, each named once");
+    }
+    const held = await this.listStatuses(board);
+    if (!held.ok) {
+      return held;
+    }
+    const missing = wanted.filter((name) => !held.value.some((status) => status.vendorType === "label" && sameLabel(status.name, name)));
+    if (missing.length > 0) {
+      const written = await this.#onRepo(board, "making a repo's labels", "write", async (on) => {
+        for (const name of missing) {
+          try {
+            await on.octokit.request("POST /repos/{owner}/{repo}/labels", { owner: on.owner, repo: on.name, name, color: STEP_LABEL_COLOR });
+          } catch (error) {
+            // Another writer made it a moment ago: it's there, which is what was asked.
+            if (statusOf(error) !== 422) {
+              throw error;
+            }
+          }
+        }
+        return ok(null);
+      });
+      if (!written.ok) {
+        return written;
+      }
+    }
+    const statuses = missing.length === 0 ? held : await this.listStatuses(board);
+    if (!statuses.ok) {
+      return statuses;
+    }
+    const labels = statuses.value.filter((status) => status.vendorType === "label");
+    const answered = wanted.flatMap((name) => labels.filter((status) => sameLabel(status.name, name)).slice(0, 1));
+    return answered.length === wanted.length ? ok(answered) : adapterError("conflict", "GitHub didn't keep a label ostra made");
   }
 
   async getTicket(board: BoardRef, ref: TicketKey | TicketRef): Promise<AdapterResult<Ticket>> {
