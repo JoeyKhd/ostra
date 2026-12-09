@@ -1,0 +1,66 @@
+{
+  "case": "cli-oauth-noproxy",
+  "startedAt": "2026-12-09T18:09:40.723Z",
+  "via": "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe -p hi --output-format json",
+  "credentialEnv": [
+    "CLAUDE_CODE_OAUTH_TOKEN=<placeholder:oauth>"
+  ],
+  "placeholderShapes": {
+    "oauth": "ostra-fake-<32 random base64url chars>"
+  },
+  "proxyEnv": false,
+  "recorderAnswer": "ok",
+  "envNames": [
+    "ANTHROPIC_BASE_URL",
+    "APPDATA",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_GIT_BASH_PATH",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CONFIG_DIR",
+    "ComSpec",
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_TELEMETRY",
+    "HOME",
+    "LOCALAPPDATA",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "windir"
+  ],
+  "requests": 1,
+  "requestsByKind": {
+    "base-url": 1
+  },
+  "configDirFiles": [
+    ".claude.json",
+    "backups/.claude.json.backup.1796839781976",
+    "plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json",
+    "projects/<encoded workspace path>/938ad8e5-daea-4161-81fd-bd2f61014c67.jsonl"
+  ],
+  "homeFiles": [],
+  "exit": {
+    "code": 0,
+    "timedOut": false
+  },
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "result": "spike reply",
+    "stop_reason": "end_turn",
+    "terminal_reason": "completed",
+    "num_turns": 1,
+    "model": [
+      "claude-sonnet-5-5"
+    ]
+  },
+  "stderr": ""
+}

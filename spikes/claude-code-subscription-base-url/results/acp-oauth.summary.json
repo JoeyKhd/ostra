@@ -1,0 +1,141 @@
+{
+  "case": "acp-oauth",
+  "startedAt": "2026-12-09T18:10:01.717Z",
+  "via": "node node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js --hide-claude-auth",
+  "credentialEnv": [
+    "CLAUDE_CODE_OAUTH_TOKEN=<placeholder:oauth>"
+  ],
+  "placeholderShapes": {
+    "oauth": "ostra-fake-<32 random base64url chars>"
+  },
+  "proxyEnv": true,
+  "recorderAnswer": "ok",
+  "envNames": [
+    "ANTHROPIC_BASE_URL",
+    "APPDATA",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_GIT_BASH_PATH",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CONFIG_DIR",
+    "ComSpec",
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_TELEMETRY",
+    "HOME",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "LOCALAPPDATA",
+    "NO_PROXY",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "windir"
+  ],
+  "requests": 1,
+  "requestsByKind": {
+    "base-url": 1
+  },
+  "configDirFiles": [
+    ".claude.json",
+    "backups/.claude.json.backup.1796839803309",
+    "plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json",
+    "projects/<encoded workspace path>/d9d0f5da-5db4-4ecc-89cf-da5d656c03af.jsonl",
+    "sessions/28364.a094f5c7ea72e99a2058ff830ba5e5a1a87af4788da7d42e35fe4aa30f57e077.key",
+    "sessions/28364.json"
+  ],
+  "homeFiles": [],
+  "exit": {
+    "code": 0,
+    "timedOut": false
+  },
+  "steps": [
+    {
+      "step": "initialize",
+      "error": null,
+      "protocolVersion": 1,
+      "authMethods": [],
+      "agentCapabilities": [
+        "_meta",
+        "auth",
+        "loadSession",
+        "mcpCapabilities",
+        "promptCapabilities",
+        "providers",
+        "sessionCapabilities"
+      ],
+      "agentInfo": {
+        "name": "@agentclientprotocol/claude-agent-acp",
+        "title": "Claude Agent",
+        "version": "0.116.0"
+      }
+    },
+    {
+      "step": "session/new",
+      "error": null,
+      "sessionId": "<present>"
+    },
+    {
+      "step": "session/prompt",
+      "error": null,
+      "stopReason": "end_turn"
+    }
+  ],
+  "notifications": [
+    {
+      "method": "_auth/status_update",
+      "kind": "account",
+      "label": "Claude subscription",
+      "detail": "OAuth token"
+    },
+    {
+      "method": "auth/status_update",
+      "kind": "authenticated",
+      "label": null,
+      "detail": null
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "available_commands_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "available_commands_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "usage_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "agent_message_chunk",
+      "text": "spike reply"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "usage_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "usage_update",
+      "claudeRateLimit": {
+        "status": "allowed",
+        "isUsingOverage": false
+      }
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "usage_update"
+    }
+  ],
+  "stderr": "[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=validate-cwd durationMs=1 totalMs=1\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=settings durationMs=9 totalMs=10\n[session/query] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af resume=none apiType=native baseUrl=native\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=prepare-query durationMs=6 totalMs=16\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=sdk-initialize durationMs=271 totalMs=287\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=cli-settings durationMs=6 totalMs=292\n[authStatus] session account carries no identity signal; keeping probe\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=models durationMs=1 totalMs=293\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=modes durationMs=0 totalMs=293\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=agents durationMs=0 totalMs=293\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=ultracode durationMs=5 totalMs=298\n[session/create] sessionId=d9d0f5da-5db4-4ecc-89cf-da5d656c03af phase=register durationMs=1 totalMs=299\n"
+}

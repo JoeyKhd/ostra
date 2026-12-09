@@ -1,0 +1,21 @@
+{
+  "at": "2026-12-09T18:10:25.764Z",
+  "node": "v24.14.0",
+  "platform": "win32-x64",
+  "adapterVersion": "0.116.0",
+  "sdkVersion": "0.3.337",
+  "claudeVersion": "2.1.337 (Claude Code)",
+  "cases": [
+    "cli-oauth",
+    "cli-oauth-noproxy",
+    "cli-oauth-shaped",
+    "cli-apikey",
+    "cli-both",
+    "acp-oauth",
+    "acp-apikey",
+    "acp-oauth-near-limit",
+    "acp-oauth-limit",
+    "cli-oauth-limit"
+  ],
+  "machineLoginFileUntouched": true
+}

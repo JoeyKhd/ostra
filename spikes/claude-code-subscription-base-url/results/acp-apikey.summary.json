@@ -1,0 +1,133 @@
+{
+  "case": "acp-apikey",
+  "startedAt": "2026-12-09T18:10:07.736Z",
+  "via": "node node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js --hide-claude-auth",
+  "credentialEnv": [
+    "ANTHROPIC_API_KEY=<placeholder:apiKey>"
+  ],
+  "placeholderShapes": {
+    "apiKey": "ostra-fake-<32 random base64url chars>"
+  },
+  "proxyEnv": true,
+  "recorderAnswer": "ok",
+  "envNames": [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_BASE_URL",
+    "APPDATA",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_GIT_BASH_PATH",
+    "CLAUDE_CONFIG_DIR",
+    "ComSpec",
+    "DISABLE_AUTOUPDATER",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_TELEMETRY",
+    "HOME",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "LOCALAPPDATA",
+    "NO_PROXY",
+    "NUMBER_OF_PROCESSORS",
+    "OS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "SystemDrive",
+    "SystemRoot",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "windir"
+  ],
+  "requests": 1,
+  "requestsByKind": {
+    "base-url": 1
+  },
+  "configDirFiles": [
+    ".claude.json",
+    "backups/.claude.json.backup.1796839809240",
+    "plugins/store/cc-plugin-agents-md_builtin-b049b47b3618.json",
+    "projects/<encoded workspace path>/b3c47a40-b979-434b-b3a7-a84d9b447651.jsonl",
+    "sessions/24232.d1d51b9208bfc23d5e1bfb724c178c06fd12c494b3b419544e7fb5b2f91e860f.key",
+    "sessions/24232.json"
+  ],
+  "homeFiles": [],
+  "exit": {
+    "code": 0,
+    "timedOut": false
+  },
+  "steps": [
+    {
+      "step": "initialize",
+      "error": null,
+      "protocolVersion": 1,
+      "authMethods": [],
+      "agentCapabilities": [
+        "_meta",
+        "auth",
+        "loadSession",
+        "mcpCapabilities",
+        "promptCapabilities",
+        "providers",
+        "sessionCapabilities"
+      ],
+      "agentInfo": {
+        "name": "@agentclientprotocol/claude-agent-acp",
+        "title": "Claude Agent",
+        "version": "0.116.0"
+      }
+    },
+    {
+      "step": "session/new",
+      "error": null,
+      "sessionId": "<present>"
+    },
+    {
+      "step": "session/prompt",
+      "error": null,
+      "stopReason": "end_turn"
+    }
+  ],
+  "notifications": [
+    {
+      "method": "_auth/status_update",
+      "kind": "api_key",
+      "label": "Anthropic API key",
+      "detail": "ANTHROPIC_API_KEY"
+    },
+    {
+      "method": "auth/status_update",
+      "kind": "authenticated",
+      "label": null,
+      "detail": null
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "available_commands_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "available_commands_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "usage_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "agent_message_chunk",
+      "text": "spike reply"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "usage_update"
+    },
+    {
+      "method": "session/update",
+      "sessionUpdate": "usage_update"
+    }
+  ],
+  "stderr": "[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=validate-cwd durationMs=1 totalMs=1\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=settings durationMs=8 totalMs=9\n[session/query] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 resume=none apiType=native baseUrl=native\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=prepare-query durationMs=6 totalMs=15\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=sdk-initialize durationMs=560 totalMs=575\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=cli-settings durationMs=5 totalMs=579\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=models durationMs=1 totalMs=580\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=modes durationMs=0 totalMs=580\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=agents durationMs=0 totalMs=580\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=ultracode durationMs=6 totalMs=587\n[session/create] sessionId=b3c47a40-b979-434b-b3a7-a84d9b447651 phase=register durationMs=1 totalMs=588\n"
+}
