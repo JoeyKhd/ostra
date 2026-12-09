@@ -113,9 +113,18 @@ const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
   "proxy-authorization",
 ]);
 
-// Dropped from the request: the meter reads plain bytes, so the provider is asked for an
-// uncompressed answer (spike 1 found every endpoint honours it).
-const REPLACED_HEADERS: ReadonlySet<string> = new Set([...CREDENTIAL_HEADERS, "accept-encoding"]);
+/**
+ * The only request headers passed on (the pre-launch security review's credentials F10): what a
+ * model call needs, the body's type, what the client accepts, its name, and the Anthropic API's
+ * version and beta switches. Everything else stays here: `OpenAI-Organization`, `OpenAI-Project`
+ * and `x-goog-user-project` would let the agent choose which project the real key's calls are
+ * billed to, and a credential header is set by the proxy alone. `accept-encoding` is set by the
+ * proxy too: the meter reads plain bytes, so the provider is asked for an uncompressed answer
+ * (spike 1 found every endpoint honours it). Which beta switches an agent may turn on is
+ * `open-questions.md`'s to settle; they pass, as OpenCode's Anthropic calls need theirs.
+ */
+const FORWARDED_REQUEST_HEADERS: ReadonlySet<string> = new Set(["content-type", "accept", "user-agent", "anthropic-version", "anthropic-beta"]);
+const NOT_FORWARDED: ReadonlySet<string> = new Set([...CREDENTIAL_HEADERS, "accept-encoding"]);
 
 const requestHeadSchema = z.looseObject({ stream: z.boolean().optional() });
 
@@ -145,7 +154,8 @@ const sameSecret = (a: string, b: string): boolean => {
   return left.length === right.length && timingSafeEqual(left, right);
 };
 
-const forwardHeaders = (headers: IncomingHttpHeaders, drop: ReadonlySet<string>): OutgoingHttpHeaders => {
+/** The headers passed on: never a hop-by-hop one or one in `drop`, and, given `only`, none outside it. */
+const forwardHeaders = (headers: IncomingHttpHeaders, drop: ReadonlySet<string>, only?: ReadonlySet<string>): OutgoingHttpHeaders => {
   const out: OutgoingHttpHeaders = {};
   const connectionTokens = new Set(
     (headers.connection ?? "")
@@ -155,7 +165,7 @@ const forwardHeaders = (headers: IncomingHttpHeaders, drop: ReadonlySet<string>)
   );
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase();
-    if (value === undefined || HOP_BY_HOP.has(lower) || connectionTokens.has(lower) || drop.has(lower)) {
+    if (value === undefined || HOP_BY_HOP.has(lower) || connectionTokens.has(lower) || drop.has(lower) || (only !== undefined && !only.has(lower))) {
       continue;
     }
     out[lower] = value;
@@ -364,7 +374,7 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
       }
     }
 
-    const headers = forwardHeaders(request.headers, REPLACED_HEADERS);
+    const headers = forwardHeaders(request.headers, NOT_FORWARDED, FORWARDED_REQUEST_HEADERS);
     headers.host = upstream.host;
     headers["accept-encoding"] = "identity";
     headers["content-length"] = String(body.length);
