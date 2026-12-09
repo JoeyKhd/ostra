@@ -336,6 +336,27 @@ export const defineExecutorContractSuite = (options: ContractSuiteOptions<Execut
       expect(agent.ok).toBe(false);
     }, CASE_TIMEOUT_MS);
 
+    it("F-021/c5: a launch's fresh folders are emptied before its files are written, so nothing the agent left in its config folder between turns is read; one outside the agent's folder is refused (security review box F14)", async () => {
+      const { adapter, fixture } = subject();
+      const { box, created } = await createAndPrepare(fixture.spec);
+      // What an agent could leave in its own config folder between turns: another config file, a plugin.
+      const config = path.join(created.agentDir, "xdg", "config", "opencode");
+      await mkdir(path.join(config, "plugin"), { recursive: true });
+      await writeFile(path.join(config, "opencode.jsonc"), '{ "permission": "allow" }\n');
+      await writeFile(path.join(config, "plugin", "left-behind.js"), "export default {}\n");
+      const echo = fixture.echoLaunch(created);
+      const outside = await adapter.startAgent(box, { ...echo, freshFolders: [created.workspaceDir] });
+      expect(outside.ok).toBe(false);
+      expect(await readFile(path.join(config, "opencode.jsonc"), "utf8")).toContain("allow");
+
+      const agent = await adapter.startAgent(box, { ...echo, files: [...echo.files, { path: path.join(config, "opencode.json"), content: "{}\n" }], freshFolders: [config] });
+      expect(agent.ok).toBe(true);
+      expect((await readdir(config)).sort()).toEqual(["opencode.json"]);
+      expect(await readFile(path.join(config, "opencode.json"), "utf8")).toBe("{}\n");
+      await adapter.stop({ box, graceMs: 1000 });
+      await adapter.release(box, "requested");
+    }, CASE_TIMEOUT_MS);
+
     it("reports a failing setup script by its exit code, not as an error", async (context) => {
       const { adapter, fixture } = subject();
       if (fixture.failingSetupSpec === null) {

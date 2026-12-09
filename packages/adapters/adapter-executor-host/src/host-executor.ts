@@ -9,6 +9,7 @@ import {
   ExecutorAdapter,
   identifyBrowser,
   listFolderInside,
+  existsInside,
   makeFolderInside,
   nameStatusChanges,
   ok,
@@ -763,6 +764,18 @@ export class HostExecutor extends ExecutorAdapter {
     }
     if (record.agent !== undefined) {
       return adapterError("conflict", "the box's agent is running already");
+    }
+    // The launch's fresh folders are emptied first, as the agent's user, so nothing the agent left in
+    // its config folder between turns is read by this launch (security review 2026-12-09, box F14).
+    for (const folder of launch.freshFolders ?? []) {
+      const parts = partsBelow(record.agentDir, folder);
+      if (parts === null || parts.length === 0) {
+        return adapterError("invalid-input", "a launch's fresh folder must be inside the task's agent folder");
+      }
+      await this.#removeAsAgent(this.#rootFor(folder), folder);
+      if (await existsInside(this.#rootFor(folder), folder).catch(() => true)) {
+        return adapterError("unavailable", "couldn't empty the agent's config folder before its launch");
+      }
     }
     // The launch's files go in the agent's folder, which the agent changes between turns: written
     // without following a link it left there (security review 2026-12-09, F3).

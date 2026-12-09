@@ -94,7 +94,7 @@ import type {
 import type { ExecutorCapabilities } from "../executor/capabilities.ts";
 import { writeTaskTokenFile } from "../executor/task-token.ts";
 import { runChecksWith } from "../executor/checks.ts";
-import { makeFolderInside, partsBelow } from "../executor/safe-files.ts";
+import { makeFolderInside, partsBelow, removeFolderInside, writeFileInside } from "../executor/safe-files.ts";
 import type { CheckRunResult, RunChecksInput } from "../executor/checks.ts";
 import { ModelProviderAdapter } from "../model-provider/base.ts";
 import type { CatalogEntry, CatalogMatch, ConnectionTest, EndpointModel, ModelEndpoint } from "../model-provider/base.ts";
@@ -1739,10 +1739,26 @@ export class TinyExecutor extends ExecutorAdapter {
     return ok({ setup: { exitCode, durationMs: Date.now() - started } });
   }
 
-  startAgent(ref: BoxRef, launch: AgentLaunch): Promise<AdapterResult<AgentProcess>> {
+  async startAgent(ref: BoxRef, launch: AgentLaunch): Promise<AdapterResult<AgentProcess>> {
     const box = this.#boxes.get(String(ref.boxId));
     if (box?.state !== "ready") {
-      return Promise.resolve(adapterError("conflict", "the box is not ready"));
+      return adapterError("conflict", "the box is not ready");
+    }
+    // The launch's fresh folders emptied, then its files written, as every executor does.
+    for (const folder of launch.freshFolders ?? []) {
+      const relative = path.relative(box.created.agentDir, folder);
+      if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+        return adapterError("invalid-input", "a launch's fresh folder must be inside the task's agent folder");
+      }
+      await removeFolderInside(box.root, folder);
+    }
+    // Never through a link the agent left in its folder (F-015).
+    try {
+      for (const file of launch.files) {
+        await writeFileInside(box.root, file.path, file.content, 0o600);
+      }
+    } catch {
+      return adapterError("invalid-input", "couldn't write the agent's files");
     }
     const child = spawn(launch.command, [...launch.args], {
       cwd: launch.cwd,
@@ -1758,9 +1774,7 @@ export class TinyExecutor extends ExecutorAdapter {
         resolve({ code, signal });
       });
     });
-    return Promise.resolve(
-      ok({ stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, pid: child.pid ?? null, exited }),
-    );
+    return ok({ stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, pid: child.pid ?? null, exited });
   }
 
   commitAndPush(): Promise<AdapterResult<readonly RepoPushResult[]>> {
