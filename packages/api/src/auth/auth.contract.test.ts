@@ -6,8 +6,11 @@ import { isAPIError } from "better-auth/api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { RUNNER_REGISTRATION_TTL_MS, runnerRegistrationTokenHash } from "@ostra/domain";
+
 import { createBareHarness, cookieHeaderFrom, TEST_PASSWORD } from "../testing/index.ts";
 import type { BareHarness } from "../testing/index.ts";
+import { handleTrpcRequest } from "../trpc/http.ts";
 import { RUNNER_CLIENT_ID } from "./create-auth.ts";
 import { ensureFirstAdmin } from "./first-admin.ts";
 import { resolveSession } from "./scope.ts";
@@ -131,7 +134,7 @@ describe("the first account", () => {
 });
 
 describe("a device sign-in for a personal runner (RFC 8628)", () => {
-  it("ends with a bearer session in the approving member's organization", async () => {
+  it("F-013/c7: ends with a one-time registration grant in the approving member's organization, and no login session: the panel takes the token nowhere (L-2)", async () => {
     const { headers } = await harness.auth.api.signInUsername({ body: { username: "ada", password: TEST_PASSWORD }, returnHeaders: true });
     const browser = cookieHeaderFrom(headers);
 
@@ -149,12 +152,23 @@ describe("a device sign-in for a personal runner (RFC 8628)", () => {
     const granted = await harness.auth.api.deviceToken({
       body: { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: issued.device_code, client_id: RUNNER_CLIENT_ID },
     });
-    const bearer = new Headers({ authorization: `Bearer ${granted.access_token}` });
-    const session = await resolveSession(harness.auth, bearer);
-    expect(session).toMatchObject({ username: "ada", instanceAdmin: true });
-    // The session starts in the member's organization, which a runner's registration records (ADR 0029).
+    const token = granted.access_token;
+    // What the device flow leaves is a grant of the token's hash, for 10 minutes, in the member's
+    // organization, which a runner's registration records (ADR 0029). No login session is left.
     const organization = await harness.test.db.organization.findFirstOrThrow();
-    expect(session?.sessionOrganizationId).toBe(organization.id);
+    const ada = await harness.test.db.user.findFirstOrThrow({ where: { username: "ada" } });
+    const grant = await harness.test.db.runnerRegistrationGrant.findUniqueOrThrow({ where: { tokenHash: runnerRegistrationTokenHash(token) } });
+    expect(grant).toMatchObject({ organizationId: organization.id, userId: ada.id });
+    expect(grant.expiresAt.getTime() - Date.now()).toBeGreaterThan(RUNNER_REGISTRATION_TTL_MS - 60_000);
+    expect(grant.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(RUNNER_REGISTRATION_TTL_MS);
+    expect(await harness.test.db.authSession.count({ where: { token } })).toBe(0);
+    // The token opens nothing of the panel: not as a bearer token, nor as a cookie, nor on tRPC.
+    expect(await resolveSession(harness.auth, new Headers({ authorization: `Bearer ${token}` }))).toBeNull();
+    expect(await resolveSession(harness.auth, new Headers({ cookie: `better-auth.session_token=${token}` }))).toBeNull();
+    const trpc = await handleTrpcRequest(harness.deps, new Request("http://localhost:3000/api/trpc/account.cliSessions.list", { headers: { authorization: `Bearer ${token}` } }));
+    expect(trpc.status).toBe(401);
+    const asked = await harness.auth.handler(new Request("http://localhost:3000/api/auth/get-session", { headers: { authorization: `Bearer ${token}` } }));
+    expect(await asked.json()).toBeNull();
   });
 });
 

@@ -4,7 +4,7 @@ import { silentLogger } from "@ostra/adapter-sdk";
 import { memoryJobQueue } from "@ostra/api/testing";
 import type { Db } from "@ostra/db";
 import type { SeededMember } from "@ostra/db/testing";
-import { postgresAuditLog, postgresChangeNotices, systemClock } from "@ostra/domain";
+import { postgresAuditLog, postgresChangeNotices, RUNNER_REGISTRATION_TTL_MS, runnerRegistrationTokenHash, systemClock } from "@ostra/domain";
 import { registerResponseSchema, replicaIdSchema, runnerPaths, tokenResponseSchema } from "@ostra/protocol";
 import type { RegisterResponse, RunnerId, TokenResponse } from "@ostra/protocol";
 
@@ -55,16 +55,15 @@ export const startGateway = async (
   };
 };
 
-/** A device session of `member` in its organization, as better-auth's device flow leaves one. */
-export const seedDeviceSession = async (db: Db, member: SeededMember): Promise<string> => {
+/** A device session of `member` in its organization, as the panel's device sign-in leaves one: a registration grant (L-2). */
+export const seedDeviceSession = async (db: Db, member: SeededMember, expiresInMs = RUNNER_REGISTRATION_TTL_MS): Promise<string> => {
   const token = randomBytes(24).toString("base64url");
-  await db.authSession.create({
+  await db.runnerRegistrationGrant.create({
     data: {
-      id: randomBytes(12).toString("hex"),
-      token,
+      tokenHash: runnerRegistrationTokenHash(token),
       userId: member.userId,
-      expiresAt: new Date(Date.now() + 3_600_000),
-      activeOrganizationId: member.organizationId,
+      organizationId: member.organizationId,
+      expiresAt: new Date(Date.now() + expiresInMs),
     },
   });
   return token;

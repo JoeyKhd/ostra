@@ -127,6 +127,8 @@ export const isolationModelList = [
   // Post-v1 (F-057, ADR 0074).
   "SlackInstallation",
   "SlackIdentity",
+  // The pre-launch security review's L-2.
+  "RunnerRegistrationGrant",
 ] as const;
 
 export type IsolationModelName = (typeof isolationModelList)[number];
@@ -534,6 +536,8 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
         data: { organizationId, memberId, slackUserId: `U${tag().toUpperCase()}`, slackTeamId: `T${tag().toUpperCase()}`, matchedEmail: `slack-${tag()}@example.com`, checkedAt: new Date() },
       })
     ).id,
+  RunnerRegistrationGrant: async ({ db, organizationId, userId }) =>
+    (await db.runnerRegistrationGrant.create({ data: { organizationId, userId, tokenHash: randomBytes(32).toString("hex"), expiresAt: new Date(Date.now() + 600_000) } })).id,
   EnvironmentRepoDraft: async ({ db, organizationId, projectId, memberId }, ensure) => {
     // A draft waits only beside a saved environment: saved, with a plain script the draft would
     // change, so its readers return it and a leak check would see it cross.

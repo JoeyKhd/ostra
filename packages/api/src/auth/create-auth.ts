@@ -9,6 +9,8 @@ import {
   MIN_PASSWORD_LENGTH,
   postgresAuditLog,
   postgresChangeNotices,
+  RUNNER_REGISTRATION_TTL_MS,
+  runnerRegistrationTokenHash,
   seedLibrarySourcesInTx,
   systemClock,
 } from "@ostra/domain";
@@ -16,7 +18,7 @@ import { invitationIdSchema, organizationIdSchema, userIdSchema } from "@ostra/p
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
-import { admin, bearer, deviceAuthorization, organization, username } from "better-auth/plugins";
+import { admin, deviceAuthorization, organization, username } from "better-auth/plugins";
 import { z } from "zod";
 
 import {
@@ -128,6 +130,34 @@ const approverSchema = z.looseObject({
   user: z.looseObject({ id: z.string().min(1) }),
   session: z.looseObject({ activeOrganizationId: z.string().min(1).nullish() }),
 });
+
+/** The login session better-auth made at `/device/token`, as its after hook reads it (a vendor's shape: unknown fields pass). */
+const deviceSessionSchema = z.looseObject({
+  session: z.looseObject({ id: z.string().min(1), token: z.string().min(1), userId: z.string().min(1), activeOrganizationId: z.string().min(1).nullish() }),
+});
+
+/**
+ * Turns the login session better-auth made for a runner's device token into a registration grant
+ * (L-2): the session row goes, and a grant of the token's hash takes its place for 10 minutes, in
+ * the session's organization. With no organization there's no grant, and core refuses the token.
+ */
+const grantRunnerRegistration = async (
+  db: Db,
+  session: { readonly id: string; readonly token: string; readonly userId: string; readonly activeOrganizationId?: string | null | undefined },
+  now: number,
+): Promise<void> => {
+  const organizationId = session.activeOrganizationId ?? null;
+  await db.$transaction(async (tx) => {
+    await tx.authSession.deleteMany({ where: { id: session.id } });
+    if (organizationId !== null) {
+      await tx.runnerRegistrationGrant.create({
+        data: { organizationId, userId: session.userId, tokenHash: runnerRegistrationTokenHash(session.token), expiresAt: new Date(now + RUNNER_REGISTRATION_TTL_MS) },
+      });
+    }
+    // Grants nobody used: gone once they can't register anything.
+    await tx.runnerRegistrationGrant.deleteMany({ where: { expiresAt: { lt: new Date(now) } } });
+  });
+};
 
 /** Whether better-auth's user (or session user) still has to change its default password. */
 export const mustChangePasswordOf = (user: object): boolean => Reflect.get(user, "mustChangePassword") === true;
@@ -408,6 +438,17 @@ export const createAuth = (input: CreateAuthInput) => {
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
+        // The pre-launch security review's L-2: a personal runner's device token is no login session.
+        // better-auth made one for it; before its answer leaves, that session becomes a registration
+        // grant (its token's hash, the account and the organization, 10 minutes) and the session row
+        // goes. The token then opens nothing of the panel, and core takes it for one register only.
+        if (ctx.path === "/device/token") {
+          const made = deviceSessionSchema.safeParse(ctx.context.newSession);
+          if (made.success && !isAPIError(ctx.context.returned)) {
+            await grantRunnerRegistration(db, made.data.session, accounts.clock.now());
+          }
+          return;
+        }
         // F-103: a device code approved for the CLI remembers the organization the approver was signed
         // into, so the CLI session binds to that organization's member (and its audit entry lands there).
         if (ctx.path === "/device/approve" && !isAPIError(ctx.context.returned)) {
@@ -493,9 +534,9 @@ export const createAuth = (input: CreateAuthInput) => {
           },
         },
       }),
-      // A runner presents the session token it got from the device flow as a bearer token
-      // (ADR 0003, as amended).
-      bearer(),
+      // No `bearer()`: since the security review's L-2 nothing presents a login session as a bearer
+      // token. A runner's device token is a registration grant that core checks, and the CLI has
+      // its own sessions (F-103), so the panel takes a session from its cookie alone.
       // A member's personal runner signs in from a terminal (RFC 8628).
       deviceAuthorization({
         validateClient: (clientId) => clientId === RUNNER_CLIENT_ID,

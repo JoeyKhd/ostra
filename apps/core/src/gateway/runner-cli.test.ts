@@ -17,7 +17,7 @@ import { cookieHeaderFrom, memoryJobQueue, TEST_PASSWORD } from "@ostra/api/test
 import { createTestDatabase } from "@ostra/db/testing";
 import { exitCodes } from "@ostra/runner";
 import type { TestDatabase } from "@ostra/db/testing";
-import { postgresAuditLog, postgresChangeNotices, postgresCommandOutbox, systemClock } from "@ostra/domain";
+import { postgresAuditLog, postgresChangeNotices, postgresCommandOutbox, runnerRegistrationTokenHash, systemClock } from "@ostra/domain";
 import { organizationIdSchema, replicaIdSchema, runnerIdSchema, runnerPaths, tokenResponseSchema } from "@ostra/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -332,6 +332,7 @@ describe("ostra runner against core", () => {
     // The session better-auth handed the runner is gone: no row, no session behind it, and the
     // runner kept no copy of it in its data folder.
     expect(await test.db.authSession.count({ where: { token: deviceToken } })).toBe(0);
+    expect(await test.db.runnerRegistrationGrant.count({ where: { tokenHash: runnerRegistrationTokenHash(deviceToken) } })).toBe(0);
     expect(await auth.api.getSession({ headers: new Headers({ authorization: `Bearer ${deviceToken}` }) })).toBeNull();
     for (const file of await filesUnder(runner.dataDir)) {
       expect(await readFile(file, "utf8")).not.toContain(deviceToken);

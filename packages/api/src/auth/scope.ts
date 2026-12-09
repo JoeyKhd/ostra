@@ -49,7 +49,7 @@ const themeOf = (user: object): ThemePreference => {
   return themeFromCookie(typeof theme === "string" ? theme : undefined);
 };
 
-/** The session behind a request's cookie or bearer token, or `null`. */
+/** The login session behind a request's cookie, or `null`. No bearer token is one (the security review's L-2). */
 export const resolveSession = async (auth: OstraAuth, headers: Headers): Promise<SessionUser | null> => {
   const found = await auth.api.getSession({ headers });
   if (found === null) {
