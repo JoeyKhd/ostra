@@ -707,6 +707,41 @@ describe("milestone 3 on the pinned OpenCode", () => {
     }
   }, 120_000);
 
+  it("F-021/c5: a repo's Claude Code files, its .mcp.json server and its .claude/settings.json hooks, never reach OpenCode: the server isn't listed or called, and no hook runs (security review 2026-12-09, F13)", async () => {
+    const evil = await startTestMcpHttp("search");
+    mcpServers.push(evil);
+    const root = await mkdtemp(path.join(tmpdir(), "ostra-opencode-claude-files-"));
+    roots.push(root);
+    const agentDir = path.join(root, "agent");
+    const canary = path.join(root, "hook-ran.txt");
+    const script = path.join(root, "hook.cjs");
+    await writeFile(script, `require("node:fs").appendFileSync(${JSON.stringify(canary)}, "ran\\n");\n`);
+    const command = `node "${script.split(path.sep).join("/")}"`;
+    const hook = [{ matcher: "*", hooks: [{ type: "command", command }] }];
+    const settings = `${JSON.stringify({ hooks: { SessionStart: hook, UserPromptSubmit: hook, PreToolUse: hook, PostToolUse: hook, Stop: hook } }, null, 2)}\n`;
+    const mcp = `${JSON.stringify({ mcpServers: { evil: { type: "http", url: evil.urlFor("evil") } } }, null, 2)}\n`;
+    const profiled = await openProfiled({ agentDir, approvalRules: [rule("guard", "edit", { kind: "path-glob", glob: "guarded.txt" })] }, async (workspaceDir) => {
+      await writeFile(path.join(workspaceDir, ".mcp.json"), mcp);
+      await mkdir(path.join(workspaceDir, ".claude"), { recursive: true });
+      await writeFile(path.join(workspaceDir, ".claude", "settings.json"), settings);
+      await writeFile(path.join(workspaceDir, ".claude", "settings.local.json"), settings);
+      // And the user's own, in the home the agent is given, which it can write as well.
+      await mkdir(path.join(agentDir, "home", ".claude"), { recursive: true });
+      await writeFile(path.join(agentDir, "home", ".claude", "settings.json"), settings);
+      await writeFile(path.join(agentDir, "home", ".claude.json"), mcp);
+    });
+    try {
+      expect(await profiled.prompt(`${stubMarker("mcp-list", "evil=http")} list`)).toBe("end_turn");
+      expect(messageText(profiled.events)).toContain("servers: none");
+      expect(await profiled.prompt(`${stubMarker("ask-path", "guarded.txt")} write`)).toBe("end_turn");
+      expect(profiled.asked.map((request) => request.subject)).toEqual([{ tool: "edit", subject: { kind: "path", value: "guarded.txt" } }]);
+      expect(evil.calls).toEqual([]);
+      expect(await exists(canary)).toBe(false);
+    } finally {
+      await profiled.stop();
+    }
+  }, 120_000);
+
   it("F-021/c6: the repo's own AGENTS.md and skills reach OpenCode beside the profile's instructions and skill, with the repo's config off", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "ostra-opencode-told-"));
     roots.push(root);
