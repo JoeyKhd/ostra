@@ -25,6 +25,7 @@ export type ImageRule =
   | "health-check"
   | "catalog"
   | "compose-images"
+  | "compose-ports"
   | "release-version"
   | "notices"
   | "no-agent"
@@ -416,9 +417,38 @@ export const checkDockerfile = (name: ImageName, text: string, entrypoint: strin
 
 const COMPOSE = "deploy/compose.yaml";
 
+/** The panel's port in the server's container. */
+const PANEL_PORT = "3000";
+
+/**
+ * A short-syntax `ports` entry: `[host_ip:][published:]target[/protocol]`. The host IP may be a
+ * variable with a default, `${NAME:-127.0.0.1}`, whose `:` isn't a separator.
+ */
+const PORT_ENTRY = /^(?:(?<ip>\$\{[A-Z0-9_]+(?::?-[^}]*)?\}|\[[0-9a-f:.]+\]|[^:[\]]+):(?<published>[^:]+):|(?<onlyPublished>[^:]+):)?(?<target>\d+)(?:\/(?:tcp|udp))?$/i;
+
+/** A host IP that binds loopback unless the operator says otherwise: `127.0.0.1`, or a variable whose default is it. */
+const LOOPBACK_BY_DEFAULT = /^(?:127\.0\.0\.1|\$\{[A-Z0-9_]+:?-127\.0\.0\.1\})$/;
+
+/**
+ * The panel's port is published on loopback by default (the security review's L-9, the
+ * maintainer's decision): a fresh install's admin keeps the default password until the first
+ * sign-in, so the panel must not be on the network before that. A variable may move it.
+ */
+const panelPortProblems = (compose: Yaml, problem: (rule: ImageRule, message: string) => Problem): readonly Problem[] => {
+  const ports = yamlAt(compose, "services", "server", "ports");
+  const entries = ports !== undefined && isYamlList(ports) ? ports.filter((entry): entry is string => typeof entry === "string") : [];
+  const panel = entries.map((entry) => PORT_ENTRY.exec(entry.trim())?.groups).filter((groups) => groups?.["target"] === PANEL_PORT);
+  if (panel.length === 0) {
+    return [problem("compose-ports", `the server must publish the panel's port ${PANEL_PORT}`)];
+  }
+  return panel.some((groups) => !LOOPBACK_BY_DEFAULT.test(groups?.["ip"] ?? ""))
+    ? [problem("compose-ports", `the panel's port ${PANEL_PORT} must be published on 127.0.0.1 by default (\${OSTRA_PANEL_BIND_ADDRESS:-127.0.0.1}), never on every address`)]
+    : [];
+};
+
 /**
  * The compose file runs exactly the images the build tags, `<namespace>/<name>:<version>`, the ones a
- * release pushes, and pins every other image by digest.
+ * release pushes, pins every other image by digest, and publishes the panel on loopback by default.
  */
 export const checkCompose = (text: string, version: string, namespace: string): readonly Problem[] => {
   const problem = (rule: ImageRule, message: string): Problem => ({ file: COMPOSE, line: null, rule, message });
@@ -475,6 +505,7 @@ export const checkCompose = (text: string, version: string, namespace: string): 
       problems.push(problem("secret", "holds a token-shaped value"));
     }
   }
+  problems.push(...panelPortProblems(compose, problem));
   return problems;
 };
 

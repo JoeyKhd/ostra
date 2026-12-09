@@ -23,7 +23,7 @@ docker compose ps
 ```
 
 > [!NOTE]
-> The first start creates the admin `demo@demo.com` with the password `demo`. The panel asks for a new password at the first sign-in.
+> The first start creates the admin `demo@demo.com` with the password `demo`. The panel asks for a new password at the first sign-in. Until then anyone who reaches the panel could claim the install, so the compose file publishes the panel's port on this machine only, `127.0.0.1:3000`. Step 5 serves it to others.
 
 > [!WARNING]
 > The pool runner mounts the Docker socket, which is root on this machine. Run pools on machines that do nothing else.
@@ -41,12 +41,32 @@ If either gives up, `docker compose logs server` says why. A server that can't s
 
 ## 4. Open the panel
 
-Open `http://localhost:3000` and sign in as `demo`.
+Open `http://localhost:3000` on this machine and sign in as `demo`. On a server you reach over SSH, open a tunnel from your own machine first, then open the same address there:
+
+```sh
+ssh -L 3000:127.0.0.1:3000 you@your-server
+```
+
+Or set `OSTRA_ADMIN_PASSWORD` in `.env` before the first start, so there's no default password to change ([First sign-in](/docs/install/first-sign-in)).
 
 > [!CAUTION]
 > A runner on the host executor runs agents in a worktree on its own machine. Its agent can reach whatever that account can.
 
 The compose file's runner uses the `docker` executor, so each task runs in its own box. The `host` executor is what a [personal runner](/docs/runners/personal) on a laptop uses.
+
+## 5. Serve it to others
+
+Once the default password is changed, serve the panel to your team in one of two ways:
+
+- **A TLS proxy on this host** (recommended): point it at `http://127.0.0.1:3000`, and set `OSTRA_PUBLIC_URL` to the address it serves. The panel's port stays on this machine.
+- **On every address:** set `OSTRA_PANEL_BIND_ADDRESS=0.0.0.0` in `.env`, then `docker compose up -d`. The panel is then plain `http` on port 3000: use it only on a network you trust.
+
+```sh
+echo 'OSTRA_PANEL_BIND_ADDRESS=0.0.0.0' >> .env
+docker compose up -d
+```
+
+Core's port 8787 is published on every address from the start: runners on other machines, each box's sidecar and the webhooks reach it there, and nothing on it signs anyone in.
 
 ## Required settings
 
@@ -56,6 +76,7 @@ None. Every setting has a working default, listed in the [configuration referenc
 |---|---|---|
 | `OSTRA_PUBLIC_URL` | `http://localhost:3000` | People reach the panel at another address, such as `https://ostra.example.com`. |
 | `OSTRA_CORE_PUBLIC_URL` | `http://localhost:8787` | Runners on other machines, or GitHub's and the trackers' webhooks, reach core at another address. |
+| `OSTRA_PANEL_BIND_ADDRESS` | `127.0.0.1` | The default password is changed and people reach the panel's port 3000 directly, without a proxy on this host: `0.0.0.0`. |
 
 To set any setting, write it in a `.env` file in the folder that holds `compose.yaml`, one `NAME=value` a line, then start or restart:
 

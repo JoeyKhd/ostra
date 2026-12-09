@@ -57,6 +57,8 @@ export const settingNames = [
   "OSTRA_ADMIN_PASSWORD",
   "OSTRA_ORGANIZATION_NAME",
   "OSTRA_ALLOW_DEFAULT_PASSWORD",
+  // The security review's L-9: read by the compose file from the same `.env`, so the server knows it.
+  "OSTRA_PANEL_BIND_ADDRESS",
   "OSTRA_DEV_PG_PORT",
   // ---- milestone 2 (spec section 5.4) ----
   "OSTRA_BOX_IDLE_MINUTES",
@@ -248,6 +250,11 @@ export const settingFields = {
   OSTRA_ALLOW_DEFAULT_PASSWORD: {
     default: "false",
     description: "Let the seeded admin keep the default password (for demos): no forced change at sign-in, but the panel's warning stays until it changes.",
+  },
+  OSTRA_PANEL_BIND_ADDRESS: {
+    default: "127.0.0.1",
+    description:
+      "Docker Compose only: the host address compose.yaml publishes the panel's port 3000 on. 127.0.0.1 keeps it on this machine; 0.0.0.0 serves it on every address, once the default password is changed. The server checks its form and doesn't otherwise read it.",
   },
   OSTRA_DEV_PG_PORT: {
     default: String(DEV_PG_PORT_DEFAULT),
@@ -726,6 +733,8 @@ const rawSettingsSchema = z.strictObject({
   OSTRA_ADMIN_PASSWORD: passwordSchema.optional().describe(describe("OSTRA_ADMIN_PASSWORD")),
   OSTRA_ORGANIZATION_NAME: organizationNameSchema.default(defaultFirstAdmin.organizationName).describe(describe("OSTRA_ORGANIZATION_NAME")),
   OSTRA_ALLOW_DEFAULT_PASSWORD: flag.default(false).describe(describe("OSTRA_ALLOW_DEFAULT_PASSWORD")),
+  // An IP literal, as Docker takes for a published port's host address.
+  OSTRA_PANEL_BIND_ADDRESS: z.union([z.ipv4(), z.ipv6()]).default("127.0.0.1").describe(describe("OSTRA_PANEL_BIND_ADDRESS")),
   OSTRA_DEV_PG_PORT: port.default(DEV_PG_PORT_DEFAULT).describe(describe("OSTRA_DEV_PG_PORT")),
   OSTRA_BOX_IDLE_MINUTES: whole(1, 7 * 24 * 60).default(15).describe(describe("OSTRA_BOX_IDLE_MINUTES")),
   OSTRA_SESSION_MAX_MINUTES: whole(1, 7 * 24 * 60).default(120).describe(describe("OSTRA_SESSION_MAX_MINUTES")),

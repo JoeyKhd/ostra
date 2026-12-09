@@ -9,7 +9,7 @@ summary: "3000 for the panel, 8787 for core. Runners and boxes connect out, and 
 | `3000` | The panel (`apps/web`) | Browsers | `OSTRA_WEB_PORT` |
 | `8787` | Core (`apps/core`) | Runners, box sidecars, and the GitHub, Linear and Jira webhooks | `OSTRA_CORE_PORT` |
 
-The compose file publishes both. A runner opens no port: it connects out to core.
+The compose file publishes core's on every address, and the panel's on `127.0.0.1` only until `OSTRA_PANEL_BIND_ADDRESS` says otherwise: a fresh install's admin keeps the default password until the first sign-in ([Install with Docker Compose](/docs/install/docker-compose)). A runner opens no port: it connects out to core.
 
 ## The panel
 
