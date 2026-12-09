@@ -28,7 +28,7 @@ Inside the agent's container:
 - **No credential.** No model key, no GitHub token, no task token. The agent gets a fake key, valid for one task, and the proxies add the real credentials outside its reach.
 - **No way to point the sidecar elsewhere.** The sidecar shares the task's folder with the agent, but it never follows a link the agent plants there: whatever it reads, writes or removes there, it refuses a link, so the agent can't turn the sidecar's own reads into a read of its task token. ostra's git on the agent's repo runs in the agent's container as the agent, with the repo's hooks off.
 - **No Docker socket,** no host folder but the workspace, and a non-root user. On `kubernetes`, the pod mounts no service account token.
-- **No private network.** The egress baseline blocks private address ranges, the cloud metadata address and other boxes. The one exception is the ostra server's own address and port, which the sidecar needs, plus a private endpoint an admin names, such as a model server on your network.
+- **No private network.** The egress baseline blocks private address ranges, the cloud metadata address and other boxes. The one exception is the ostra server's own address and port, which the sidecar needs, plus a private endpoint an admin names, such as a model server on your network. On `docker` the baseline is host rules you apply as root on each pool machine, which the runner probes for at start and won't take a box without; on `kubernetes` it's a NetworkPolicy, which only a network plugin that enforces NetworkPolicy applies, and the runner can't tell whether yours does ([The egress baseline](/docs/runners/egress)).
 
 What it can reach:
 
