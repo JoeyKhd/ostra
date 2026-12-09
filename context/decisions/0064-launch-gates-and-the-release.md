@@ -66,7 +66,7 @@ ADR 0061's run that counts, unchanged in its bars: 1,000 tasks on three core rep
 
 **What's reviewed** is the boundary F-017, F-093 and ADR 0030 promise, on the release candidate:
 
-1. **No credential in the agent's container,** on `docker` and `kubernetes`: the model key, the git token, the App's key, the task token, registry credentials and every secret of the environment, searched for by value in the agent's environment, files, process list and network, while a task runs, for OpenCode.
+1. **No credential in the agent's container,** on `docker` and `kubernetes`: the model key, the git token, the App's key, the task token, registry credentials and every secret of the environment but those it gives the code under test (the box's `.env`, by design: ADR 0030, "Accepted limits"), searched for by value in the agent's environment, files, process list and network, while a task runs, for OpenCode.
 2. **The sidecar's proxies:** the key proxy accepts only its task's placeholder; the git proxy accepts only the task's refs, and only fetches for refine and review tasks; the MCP proxy adds its secret and serves only the task's tools.
 3. **The egress baseline:** private ranges, the metadata address and other boxes unreachable from the agent's shell, with the positive control (F-116).
 4. **What the agent can reach on the host:** no Docker socket, no host mounts but the workspace, a non-root user, the container's capabilities and seccomp profile, `automountServiceAccountToken: false` on a pod.
