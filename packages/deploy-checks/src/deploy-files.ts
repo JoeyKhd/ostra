@@ -19,5 +19,7 @@ export const readDeployFiles = async (root: string = repoRoot): Promise<DeployFi
     runnerVersion: typeof runnerVersion === "string" ? runnerVersion : "",
     chromiumNotice: await readRepoFile("deploy/notices/chromium.json", root),
     pdfjsNotice: await readRepoFile("deploy/notices/pdfjs.json", root),
+    // No file is no filter: every exclusion then shows as missing.
+    dockerignore: await readRepoFile(".dockerignore", root).catch(() => ""),
   };
 };

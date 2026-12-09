@@ -2,7 +2,7 @@ import { OPENCODE_VERSION, pinnedChecksums } from "@ostra/adapter-opencode";
 import { describe, expect, it } from "vitest";
 
 import { readDeployFiles } from "./deploy-files.ts";
-import { checkCompose, checkDockerfile, checkImages } from "./image-checks.ts";
+import { BUILD_CONTEXT_EXCLUDED, checkBuildContext, checkCompose, checkDockerfile, checkImages } from "./image-checks.ts";
 import type { DeployFiles, ImageRule } from "./image-checks.ts";
 import { CHROMIUM_PIN } from "./chromium.ts";
 import { buildPlan } from "./images.ts";
@@ -175,6 +175,21 @@ describe("the compose file and the build", () => {
   it("says the Docker socket is root on the host, and where pools belong", () => {
     expect(files.compose).toMatch(/socket below is root on this host \(Q97\)/);
     expect(files.compose).toMatch(/pool runners belong on dedicated hosts/);
+  });
+});
+
+describe("the images' build context", () => {
+  it("F-039/c1: leaves out git's history, every local install, environment files and keys, and the planning docs and spikes (security review box F11)", () => {
+    expect(rulesOf({})).not.toContain("build-context");
+    for (const pattern of BUILD_CONTEXT_EXCLUDED) {
+      const without = files.dockerignore
+        .split("\n")
+        .filter((line) => line.trim() !== pattern)
+        .join("\n");
+      expect(checkBuildContext(without).map((problem) => problem.message), pattern).toEqual([`the images' build context must leave out ${pattern}`]);
+    }
+    expect(rulesOf({ dockerignore: "" })).toContain("build-context");
+    expect(rulesOf({ dockerignore: `${files.dockerignore}\n!deploy/.env\n` })).toContain("build-context");
   });
 });
 

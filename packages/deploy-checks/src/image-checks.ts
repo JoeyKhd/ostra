@@ -32,7 +32,8 @@ export type ImageRule =
   | "pruned-root"
   | "openssl"
   | "chromium-pin"
-  | "pdfjs-notice";
+  | "pdfjs-notice"
+  | "build-context";
 
 export type Problem = { readonly file: string; readonly line: number | null; readonly rule: ImageRule; readonly message: string };
 
@@ -51,6 +52,26 @@ export type DeployFiles = {
   readonly chromiumNotice: string;
   /** Milestone 9: deploy/notices/pdfjs.json, the server image's notice of the pdf.js unpdf bundles. */
   readonly pdfjsNotice: string;
+  /** The root `.dockerignore`, the images' build context's filter (the security review's box F11); empty when there's none. */
+  readonly dockerignore: string;
+};
+
+/**
+ * What the images' build context (the repo's root) must leave out, each a line of the root
+ * `.dockerignore` (the pre-launch security review's box F11): git's history, every local install,
+ * environment files and keys, and the folders no image builds from.
+ */
+export const BUILD_CONTEXT_EXCLUDED: readonly string[] = [".git", "**/node_modules", "**/.env", "**/.env.*", "deploy/.env", "**/*.pem", "**/*.key", "context", "spikes", ".ostra-dev"];
+
+/** Every exclusion the build context needs, and no line that lets one back in (`!`). */
+export const checkBuildContext = (dockerignore: string): readonly Problem[] => {
+  const lines = dockerignore.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
+  const missing = BUILD_CONTEXT_EXCLUDED.filter((pattern) => !lines.includes(pattern));
+  const reincluded = lines.filter((line) => line.startsWith("!"));
+  return [
+    ...missing.map((pattern): Problem => ({ file: ".dockerignore", line: null, rule: "build-context", message: `the images' build context must leave out ${pattern}` })),
+    ...reincluded.map((line): Problem => ({ file: ".dockerignore", line: null, rule: "build-context", message: `${line} lets an excluded file back into the images' build context` })),
+  ];
 };
 
 /** An image reference pinned by tag and digest: `name:tag@sha256:<64 hex>`. */
@@ -515,6 +536,7 @@ export const checkImages = (files: DeployFiles): readonly Problem[] => [
   ...chromiumPin(dockerfileOf("base"), files.dockerfiles.base, files.chromiumNotice),
   ...pdfjsNotice(dockerfileOf("server"), files.dockerfiles.server, files.pdfjsNotice),
   ...checkCompose(files.compose, files.releaseVersion, files.imageNamespace),
+  ...checkBuildContext(files.dockerignore),
   ...(files.runnerVersion === files.releaseVersion
     ? []
     : [
