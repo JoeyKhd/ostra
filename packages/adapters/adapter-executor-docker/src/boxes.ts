@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { SERVICE_CAPABILITIES } from "@ostra/adapter-sdk";
 import type { BoxImage, BoxSize, ExecutorCapacity, ServiceHealth } from "@ostra/adapter-sdk";
 import { DEFAULT_BOX_SUBNET_POOL, parseBoxSubnetPool } from "@ostra/protocol";
 import type { BoxId, BoxState, DispatchPurpose, LeaseEpoch, SessionId, TaskId } from "@ostra/protocol";
@@ -263,6 +264,9 @@ export const boxResources = (input: BoxInput, options: BoxOptions, nonce = rando
         WorkingDir: "",
         Labels: { ...labels("service"), "ostra.service": service.name },
         HostConfig: {
+          // Every capability dropped but what a database's entrypoint needs, as on `kubernetes`.
+          CapDrop: ["ALL"],
+          CapAdd: [...SERVICE_CAPABILITIES],
           SecurityOpt: ["no-new-privileges:true"],
           PidsLimit: BOX_PIDS_LIMIT,
           ...limitsHostConfig(fixed.service),
