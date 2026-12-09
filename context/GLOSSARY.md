@@ -514,8 +514,16 @@ The model providers a project may use: the organization's default list, which a 
 _Avoid_: allowlist, key ring, fallback (no task ever moves to another provider on its own)
 
 **Claude subscription**:
-A member's own Claude plan, connected in the panel (Account › Claude), that pays for that member's tasks on a Claude Code profile instead of a model provider's key. Core keeps its long-lived token per member in the secret store, which nobody can read back, and gives it only to the key proxy of the runner that runs that member's task, never to the box. Only the member sees its usage windows (ADR 0062).
+One of a member's own Claude plans, connected in the panel (Account › Claude), that pays for that member's tasks on a Claude Code profile instead of a model provider's key. A member may connect several, each with a name, a place in their order and the projects it's used for; the same Claude account can't be connected twice by one member when ostra knows the account. Core keeps each one's long-lived token in the secret store, which nobody can read back, and gives only the one in use to the key proxy of the runner that runs that member's task, never to the box. Only the member sees its usage windows (ADR 0062). *Changed 2026-12-09 (the maintainer: "a member should be able to connect SEVERAL subscriptions"): several per member, not one.*
 _Avoid_: login (that's signing in to ostra), key (that's a model provider's), Claude account
+
+**Paid by**:
+What pays a Claude Code profile's model use: a model provider's key, in a format the agent takes, or each member's own Claude subscription. On subscriptions, a task is paid by the member who started it, for its whole life, whoever steers or reopens it: each turn by the first of their subscriptions, in their order, that is allowed for the task's project and not at a limit, or by the one they pinned to the task; a task no member started (an intake rule, a schedule, a webhook automation) can't use such a profile. Only a Claude Code profile has the choice; every other profile is paid by a key (milestone 12, 2026-12-09).
+_Avoid_: billing, payer (alone, in the panel), account
+
+**Usage limit**:
+The point where one of a member's Claude subscriptions refuses more use until its window resets: the 5-hour session or the week. A task that reaches it ends its turn without failing and continues on the member's next allowed subscription; only when all of them are at their limits, or the task is pinned to that one, does it wait, continuing on its own at the earliest reset and holding any message sent meanwhile. It belongs to the member's subscription, not to a model provider, and only that member sees how near it is (milestone 12, 2026-12-09).
+_Avoid_: rate limit (that's a provider's 429 on a key), quota, budget (that's ostra's own spend limit)
 
 **Agent image**:
 An image a runner builds itself from the base image, adding an agent the published base image doesn't carry (Claude Code, until its terms allow ostra to ship it), pinned and checked. Built once per base image and agent version, kept by the runner or in the organization's registry, never published. Not in v1: v1's one agent, OpenCode, is in the base image, and agent images come with Claude Code (F-018) after v1 (2026-11-19). *Changed 2026-12-09: Claude Code is back in v1 (milestone 12), and ostra's published images never hold it (Q266), so agent images are in v1 too.*
