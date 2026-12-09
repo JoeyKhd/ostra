@@ -518,7 +518,7 @@ An image a runner builds itself from the base image, adding an agent the publish
 _Avoid_: custom image (that's an environment's own image), snapshot (that's a project's, built on top)
 
 **Launch gate**:
-A condition that must hold, with its evidence in the repo, before v1 is published: the ledger, the agent's suite (OpenCode's, since Claude Code moved after v1 on 2026-11-19), the 30-minute measure, the load test, the security review, the maintainer's legal items and names, and the maintainer's go (ADR 0064).
+A condition that must hold, with its evidence in the repo, before v1 is published: the ledger, the agent's suite (OpenCode's, since Claude Code moved after v1 on 2026-11-19), the 30-minute measure, the load test, the security review, the maintainer's legal items and names, and the maintainer's go (ADR 0064). *Changed 2026-12-09: five steps, each run once on the release candidate: one Proof run, one live end-to-end demo, the security review by agents, the names and the go (ADR 0064, "The gate, shrunk").*
 _Avoid_: release criteria, checklist
 
 ### Memory and budgets

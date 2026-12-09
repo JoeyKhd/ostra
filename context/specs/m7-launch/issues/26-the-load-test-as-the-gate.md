@@ -1,6 +1,7 @@
 # 26: The load test as the gate
 
-Status: needs-triage
+Status: wontfix
+Note: Moved after v1 (2026-12-09), on the maintainer's word: "yes go ahead, but no full load test" (ADR 0064, "The gate, shrunk"; ADR 0061, amended). Launch doesn't wait for the load test, and no smaller run takes its place: not this machine's ramp, not the Linux run. Milestone 5's harness and its tests stay in CI. The text below is kept for when it runs.
 Held: until the maintainer says it is time for the launch gate. The maintainer, 2026-11-20: "make sure you skip the things that you might need to redo later. for example i might add more features in between. so perhaps a security review should come at the absolute end when i tell you it's time to do it?"
 Builder: core
 Blocked by: none (it was 07, which is `wontfix` since 2026-11-19)
@@ -24,3 +25,4 @@ Note: changed 2026-11-19. Claude Code (F-018) moved after v1, so the mix stays m
 
 ## Comments
 - 2026-11-20: held for the launch gate, on the maintainer's word; set back to `ready-for-agent` when they call it.
+- 2026-12-09, lead: set `wontfix`. The load test moved after v1, with no smaller run in its place. F-117's row has a dated note, and stays `building` with its load-test conditions noted as after v1. Milestone 5's ticket 38, step 4 (the 16-vCPU machine), is dropped with it.
