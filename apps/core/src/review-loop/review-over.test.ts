@@ -34,6 +34,8 @@ import { recordTaskPrHead } from "./ci.ts";
 // round opened an item on a done task.
 
 let h: LoopHarness;
+/** The project's review profile, on a model of its own. */
+let reviewProfileId: string;
 
 beforeAll(async () => {
   h = await startLoopHarness();
@@ -41,7 +43,7 @@ beforeAll(async () => {
   const profile = await h.db.agentProfile.create({
     data: { organizationId: h.world.organizationId, name: "Review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
   });
-  await h.db.project.update({ where: { id: h.world.projectId }, data: { defaultReviewProfileId: profile.id } });
+  reviewProfileId = profile.id;
 });
 
 afterAll(async () => {
@@ -51,7 +53,7 @@ afterAll(async () => {
 beforeEach(async () => {
   h.jobs.jobs.length = 0;
   h.records.length = 0;
-  await h.db.project.update({ where: { id: h.world.projectId }, data: { aiReview: true } });
+  await h.db.project.update({ where: { id: h.world.projectId }, data: { aiReview: true, defaultReviewProfileId: reviewProfileId } });
 });
 
 const firstPr = (task: LoopTask): LoopPr => {
@@ -285,5 +287,27 @@ describe("the review loop's fixes (2026-12-09): a rested review lets go and asks
     expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
     expect(await stateOf(h, reviewTaskId)).toBe("queued");
     expect(await openItemsOf(reviewTaskId)).toEqual([]);
+  });
+});
+
+describe("the review loop's fixes (2026-12-09): each round reviews on the project's review profile as it is then", () => {
+  it("F-100/c1: a project admin's new review profile is the one a task's later round reviews on", async () => {
+    const { task, pr, reviewTaskId } = await reviewing();
+    expect(await h.db.task.findUniqueOrThrow({ where: { id: reviewTaskId }, select: { agentProfileId: true } })).toEqual({ agentProfileId: reviewProfileId });
+    // An admin points the project's reviews at another profile.
+    const model = await h.db.model.create({ data: { organizationId: h.world.organizationId, providerId: h.world.providerId, endpointModelId: `review-model-${randomBytes(3).toString("hex")}` } });
+    const other = await h.db.agentProfile.create({ data: { organizationId: h.world.organizationId, name: "Strict review", adapter: "opencode", modelId: model.id } });
+    await h.db.project.update({ where: { id: h.world.projectId }, data: { defaultReviewProfileId: other.id } });
+    // A person pushes: the next round reviews the new head, on the new profile.
+    pr.head = newHead(h.codeHost, pr.repo);
+    h.codeHost.pushHead(pr.repo, pr.number, pr.head);
+    await recordTaskPrHead({ db: h.db, jobs: h.jobs, notices: postgresChangeNotices, adapters: { codeHost: h.codeHost, secretStore: h.secretStore } }, { organizationId: h.world.organizationId, taskRepoId: pr.taskRepoId, headSha: pr.head });
+    checkRun(h, pr, "test", "success");
+    await h.drain(["ci.evaluate"]);
+    await h.drain(["review.start"]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
+    expect(await h.db.task.findUniqueOrThrow({ where: { id: reviewTaskId }, select: { agentProfileId: true } })).toEqual({ agentProfileId: other.id });
+    const session = await h.db.session.findFirstOrThrow({ where: { taskId: reviewTaskId }, orderBy: { startedAt: "desc" } });
+    expect(session.agentProfileId).toBe(other.id);
   });
 });

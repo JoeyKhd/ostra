@@ -212,11 +212,12 @@ const startReviewInTx = async (
     round: { number: reviewRounds + 1, of: Math.max(limits.reviewRounds, reviewRounds) + 1 },
   });
 
-  // The one review task: made the first time, reopened every round after.
+  // The one review task: made the first time, reopened every round after, each round on the
+  // project's review profile as it is then (the review loop's 2026-12-09 bug 8).
   let review = await tx.task.findFirst({ where: { reviewOfTaskId: code.id, kind: "review" }, orderBy: { createdAt: "asc" } });
   const created = review === null;
+  const profileId = await reviewProfileInTx(tx, project, code.agentProfileId);
   if (review === null) {
-    const profileId = await reviewProfileInTx(tx, project, code.agentProfileId);
     review = await tx.task.create({
       data: {
         organizationId,
@@ -255,7 +256,7 @@ const startReviewInTx = async (
       await moveTaskInTx(moveDeps, mapTask(await tx.task.findUniqueOrThrow({ where: { id: review.id } })), { type: "reopen" });
     }
     await tx.reviewRun.updateMany({ where: { reviewTaskId: review.id, state: { in: ["running", "submitted"] } }, data: { state: "failed", endReason: "superseded" } });
-    await tx.task.update({ where: { id: review.id }, data: { prompt, queuedAt: null } });
+    review = await tx.task.update({ where: { id: review.id }, data: { prompt, queuedAt: null, agentProfileId: profileId, effort: code.effort } });
   }
   const reviewTaskId = taskIdSchema.parse(review.id);
   // The review task's repos: the code task's PR repos, each at its head.
