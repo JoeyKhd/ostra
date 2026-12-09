@@ -167,12 +167,13 @@ describe("an onboarding task's pushes through the git proxy (F-113, ADR 0038 as 
   }, 60_000);
 
   it("F-113/c4: the task's branch moved to a commit the code host already has is checked too, so another path can't come in that way", async () => {
-    // A commit with another path that's on the code host already: pushed through an unchecked proxy.
+    // A commit with another path that's on the code host already: pushed through an unchecked proxy
+    // to that task's branch, which a fetch sees (another task's hidden ref it doesn't, F-090/c1).
     const elsewhere = await startTask({ commitPaths: null });
     const dirty = await commit(elsewhere.dir, { "package.json": '{ "name": "elsewhere" }\n' });
-    expect((await runGit(["push", "origin", `HEAD:${elsewhere.hiddenRef}`], elsewhere.dir)).code).toBe(0);
+    expect((await runGit(["push", "origin", `HEAD:refs/heads/${elsewhere.branch}`], elsewhere.dir)).code).toBe(0);
     const task = await startTask();
-    await git(task.dir, "fetch", "--quiet", "origin", elsewhere.hiddenRef);
+    await git(task.dir, "fetch", "--quiet", "origin", `refs/heads/${elsewhere.branch}`);
     const before = receivePacks();
     const pushed = await runGit(["push", "origin", `${dirty}:refs/heads/${task.branch}`], task.dir);
     expect(pushed.stderr).toContain(`(${ALLOWED})`);

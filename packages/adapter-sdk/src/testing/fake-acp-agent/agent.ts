@@ -8,7 +8,6 @@ import { approvalRulesSchema, firstMatchingRule, mcpSubjectValue, readMarkedBloc
 import type { ApprovalRequestSubject, ApprovalRule } from "@ostra/protocol";
 import { z } from "zod";
 
-import { pushRefusalReason } from "../../executor/work-in-progress.ts";
 import { loadFakeSession, saveFakeSession } from "./archive.ts";
 
 // A scripted fake ACP agent (ADR 0032, ticket 10): a program that speaks ACP over stdio and plays
@@ -1731,8 +1730,11 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
             resolve({ code, stderr });
           });
         });
-        // What the agent reads of a refusal: git's reason only, never the proxy's address.
-        await say(pushed.code === 0 ? "pushed" : `push refused: ${pushRefusalReason(pushed.stderr) ?? "no reason given"}`);
+        // What the agent reads of a refusal: the reason git prints in brackets, as an agent reads
+        // git's output, never the proxy's address. Not `pushRefusalReason`, which keeps only the
+        // reasons ostra may log.
+        const reason = /! \[(?:remote rejected|rejected)\][^(\n]*\(([^)\n]{1,200})\)/.exec(pushed.stderr)?.[1]?.trim();
+        await say(pushed.code === 0 ? "pushed" : `push refused: ${reason ?? "no reason given"}`);
         return "end_turn";
       }
 
