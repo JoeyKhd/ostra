@@ -4212,23 +4212,27 @@ model BoxSize {
 /// The organization's registry for snapshots (F-120, ADR 0060): one per organization. Its
 /// credentials are secret store references, never the values.
 model Registry {
-  id                String       @id @default(uuid(7))
-  organizationId    String       @unique
-  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  id                     String       @id @default(uuid(7))
+  organizationId         String       @unique
+  organization           Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   /// The registry's host (and port), such as `registry.example.com`.
-  url               String
+  url                    String
   /// The path images go under: `<url>/<repositoryPrefix>/<projectId>:<snapshotId>`.
-  repositoryPrefix  String
-  auth              RegistryAuth
+  repositoryPrefix       String
+  auth                   RegistryAuth
   /// Secret store references for the push and the pull credential; `null` with `node` auth.
-  pushSecretId      String?
-  pullSecretId      String?
+  pushSecretId           String?
+  pullSecretId           String?
+  /// Personal runners pull snapshots with the pull credential only when an admin allows it (the
+  /// pre-launch security review's M-1). Off by default: the credential reads every project's images
+  /// under the prefix, restricted ones included, and a personal runner is the member's own machine.
+  allowOnPersonalRunners Boolean      @default(false)
   /// The last check from the panel, and its result as the domain's `registryCheckResultSchema`.
-  checkedAt         DateTime?
-  checkResult       Json?
-  updatedByMemberId String?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  checkedAt              DateTime?
+  checkResult            Json?
+  updatedByMemberId      String?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
 
   snapshots Snapshot[]
 
