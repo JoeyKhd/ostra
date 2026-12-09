@@ -15,11 +15,13 @@ The `host` executor gives a task a git worktree on the runner's machine, and no 
 - **No egress baseline.** Nothing stops the agent from reaching your private network or a cloud metadata address.
 - **No services and no box sizes.** The `host` executor doesn't start an environment's services, so a task whose environment declares them never goes to it. It counts slots instead of CPU and memory.
 - **Weaker process containment where the machine gives no kernel unit:** always on macOS, on Linux when the runner has no cgroup of its own, and on Windows when a job object can't be made. The runner reports its containment, and the panel says "a process the agent detaches isn't contained".
+- **On a pool, the tasks on one runner share the agent's OS user.** Every slot's agent runs as the one user you made, so two tasks running at once on that runner can read and change each other's worktrees, and the environment's secrets in them (the `.env` files ostra writes for the agent). To keep tasks apart on a `host` pool, give each runner one slot, or use `docker` or `kubernetes`, where each task has its own box.
 
 What still holds on `host`:
 
 - **No credential in the agent's environment.** The key and git proxies run in the runner's own process, so the agent gets a fake key and no GitHub token.
 - **Only the task's refs can be pushed,** through the git proxy.
+- **The runner doesn't follow the agent's links.** Whatever the runner reads, writes or removes in the task's folder, it refuses a link the agent planted there, so the agent can't point it at the runner's key or another file only the runner can reach. ostra's own git runs as the agent's user on a pool, with the repo's hooks off.
 - **Everything is on record** in the task's event log.
 
 A member's personal runner can use an organization's model key only when an admin has turned on **Allow on personal runners** for that provider, because a key the key proxy holds on that machine can be read by its member.
