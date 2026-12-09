@@ -1,0 +1,1049 @@
+import type { Octokit } from "@octokit/rest";
+import { adapterError, ok, parseVendor, TrackerAdapter } from "@ostra/adapter-sdk";
+import type {
+  AdapterContext,
+  AdapterError,
+  AdapterResult,
+  BoardRef,
+  ChildTicket,
+  CodeHostAppCredentials,
+  CodeHostIntegration,
+  DownloadedFile,
+  Err,
+  HealthReport,
+  LinkedTicket,
+  MoveResult,
+  MoveTarget,
+  NewTicket,
+  ParseWebhookInput,
+  StatusMapping,
+  TaskLink,
+  Ticket,
+  TicketAuthor,
+  TicketComment,
+  TicketContext,
+  TicketPage,
+  TicketQuery,
+  TicketRef,
+  TicketStatus,
+  TicketSummary,
+  TicketUpdate,
+  TrackerBoard,
+  TrackerBoardVisibility,
+  TrackerCapabilities,
+  TrackerPerson,
+  TrackerStatus,
+  TrackerWebhookHint,
+  WebhookVerification,
+} from "@ostra/adapter-sdk";
+import { externalTicketIdSchema, repoFullNameSchema, ticketKeySchema } from "@ostra/protocol";
+import type { ExternalTicketId, RepoFullName, TicketKey } from "@ostra/protocol";
+
+import { isMissingPermission, statusOf } from "../errors.ts";
+import { createGitHubAppClient, installationBudgetKey, splitRepo } from "../github-client.ts";
+import type { GitHubAppClient } from "../github-client.ts";
+import { linkableUrl, linksMarker, newLinksComment, withLink } from "./links-comment.ts";
+import type { IssueLink } from "./links-comment.ts";
+import {
+  gitHubPersonSchema,
+  installationReposSchema,
+  issueCommentListSchema,
+  issueCommentSchema,
+  issueListSchema,
+  issueSchema,
+  repoLabelListSchema,
+} from "./schemas.ts";
+import type { GitHubIssue, GitHubIssueComment } from "./schemas.ts";
+import { isOutside, issueTarget, moveWrite, parseStatusId, repoStatuses, sameLabel, statusOfTarget, stepLabelsOf } from "./statuses.ts";
+import type { IssueStatusTarget } from "./statuses.ts";
+import { parseIssuesWebhook } from "./webhooks.ts";
+
+// GitHub Issues as ostra's third tracker (F-154, ADR 0076): a board is one repo of an installation
+// of the organization's GitHub App, a ticket one of its issues. The adapter composes the App's
+// client with the code host (`github-client.ts`): one rate budget per installation, and every call
+// with a token minted for the board's repo alone, with `issues` at the level it needs and
+// `metadata: read` (ADR 0030). The calls no one repo answers (the installation's repos, a user by
+// ID) take a token with `metadata: read` alone.
+//
+// What's GitHub's (research/github-issues.md):
+// - keys are `owner/repo#N`, the stable ID is the issue's `id`, and a pull request is never a
+//   ticket (the issues API answers PRs too, with `pull_request`);
+// - a status is the state, a closed issue's reason, and the board's step labels (`statuses.ts`);
+//   a move is one `PATCH`;
+// - `since` is strictly after, so a list asks from a second early, and every list pages by `link`;
+// - a transferred issue answers `301` at its old address: it has left the board;
+// - ostra's links live in its one comment (`links-comment.ts`); the App's route verifies
+//   deliveries, so `verifyWebhook` refuses every one.
+//
+// An issue's text, a token and the App's key never reach a log line or an error.
+
+/** Spec section 6: what GitHub Issues can do. `subIssues` is probed per connection on GHES. */
+export const GITHUB_ISSUES_CAPABILITIES = {
+  // An App can't be assigned an issue (research §9).
+  agentSessions: false,
+  agentScopes: [],
+  agentSessionLink: false,
+  subIssues: true,
+  statusGraph: false,
+  // Through the App's webhook, which its route verifies (ADR 0076).
+  webhooks: true,
+  webhookRegistration: false,
+  commentEdit: true,
+  // GitHub has no upload an App can call (research §12).
+  attachments: false,
+  transitions: false,
+  // No address-to-user lookup (research §10).
+  mentions: false,
+  ticketFields: { acceptanceCriteria: false },
+  // Until ticket 06's finding (a private repo's files), a task starts from the issue's text.
+  ticketFiles: "none",
+  magicWords: true,
+  richText: "markdown",
+  jqlFilter: false,
+} as const satisfies TrackerCapabilities;
+
+export type GitHubIssuesAdapterOptions = {
+  /** The organization's GitHub App, whose installation the connection names. */
+  readonly app: CodeHostAppCredentials;
+  readonly installationId: string;
+  /** The REST API; GitHub Enterprise Server's is `https://<host>/api/v3`. */
+  readonly apiUrl?: string;
+  readonly userAgent?: string;
+  /** The App's bot user (`<slug>[bot]`), whose writes are ostra's; `null` when it isn't known. */
+  readonly appBotUserId: string | null;
+  /** The probe's answer (`probeSubIssues`): `false` on a GHES without sub-issues. Default `true`. */
+  readonly subIssues?: boolean;
+};
+
+/** What a 403 names when the App's token lacks the Issues permission (`isIssuesAccessLost`). */
+export const ISSUES_PERMISSION_MISSING = "GitHub refused the App: it lacks the Issues permission on the repo";
+
+/** F-154: whether an error says the installation no longer grants the Issues permission ostra needs. */
+export const isIssuesAccessLost = (error: AdapterError): boolean => error.code === "forbidden" && error.message.endsWith(ISSUES_PERMISSION_MISSING);
+
+const DEFAULT_API_URL = "https://api.github.com";
+const DEFAULT_USER_AGENT = "ostra-github-issues/0.0.0";
+/** A list is read at most this many pages in one call. */
+const MAX_PAGES = 20;
+/** A lookup by stable ID that missed the cache reads at most this many pages of the repo's issues. */
+const MAX_SEARCH_PAGES = 10;
+const GITHUB_ID = /^[1-9]\d{0,19}$/;
+
+/** A repo of the installation: a board. */
+type RepoInfo = {
+  readonly id: string;
+  readonly fullName: RepoFullName;
+  readonly visibility: TrackerBoardVisibility;
+  readonly hasIssues: boolean;
+};
+
+/** A call's repo, and a client with a token for it alone. */
+type RepoCall = { readonly octokit: Octokit; readonly repo: RepoInfo; readonly owner: string; readonly name: string };
+
+/** An issue read by its number: there, moved away by a transfer, or none (missing, or a pull request). */
+type IssueRead = { readonly kind: "issue"; readonly issue: GitHubIssue } | { readonly kind: "moved" } | { readonly kind: "none" };
+
+type ParentRef = { readonly externalId: ExternalTicketId | null; readonly key: TicketKey | null };
+
+const NO_PARENT: ParentRef = { externalId: null, key: null };
+
+/** The page a `link` header's `next` names, or `null` on the last page. */
+const nextPageOf = (link: unknown): number | null => {
+  if (typeof link !== "string") {
+    return null;
+  }
+  for (const part of link.split(",")) {
+    const match = /<([^>]+)>\s*;\s*rel="next"/.exec(part);
+    if (match?.[1] !== undefined && URL.canParse(match[1])) {
+      const page = Number(new URL(match[1]).searchParams.get("page"));
+      return Number.isInteger(page) && page > 0 ? page : null;
+    }
+  }
+  return null;
+};
+
+const labelNames = (issue: { readonly labels: readonly (string | { readonly name: string })[] }): readonly string[] =>
+  issue.labels.map((label) => (typeof label === "string" ? label : label.name));
+
+/** `owner/repo` of an issue's `repository_url`, or the board's. */
+const repoOfIssue = (issue: { readonly repository_url?: string | undefined }, fallback: string): string => {
+  const match = issue.repository_url === undefined ? null : /\/repos\/([^/]+\/[^/]+)$/.exec(issue.repository_url);
+  return match?.[1] ?? fallback;
+};
+
+/** `owner/repo` and the number of an issue's API URL (`…/repos/{o}/{r}/issues/{N}`). */
+const issueUrlParts = (url: string): { readonly fullName: string; readonly number: number } | null => {
+  const match = /\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(url);
+  return match?.[1] === undefined || match[2] === undefined ? null : { fullName: match[1], number: Number(match[2]) };
+};
+
+const keyOf = (fullName: string, number: number): TicketKey => ticketKeySchema.parse(`${fullName}#${String(number)}`);
+
+/** GitHub's `since`, a second before `updatedSince` (strictly after, research §4), in whole seconds. */
+const sinceParam = (updatedSince: number | undefined): string | null => {
+  if (updatedSince === undefined || updatedSince <= 1000) {
+    return null;
+  }
+  return new Date(Math.floor((updatedSince - 1000) / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+};
+
+const isPullRequest = (issue: { readonly pull_request?: unknown }): boolean => issue.pull_request !== undefined && issue.pull_request !== null;
+
+export class GitHubIssuesAdapter extends TrackerAdapter {
+  readonly name = "github-issues";
+  readonly capabilities: TrackerCapabilities;
+
+  readonly #app: CodeHostAppCredentials;
+  readonly #installationId: string;
+  readonly #appBotUserId: string | null;
+  readonly #client: GitHubAppClient;
+  readonly #budgetKey: string;
+  /** The installation's repos by ID, as last listed: re-read on a miss and after a not-found. */
+  #repos = new Map<string, RepoInfo>();
+  /** Where each issue was last seen, by its stable ID. */
+  readonly #issuesAt = new Map<string, { readonly repoId: string; readonly number: number }>();
+  /** Each issue's stable ID, by its key in lower case. */
+  readonly #idsByKey = new Map<string, ExternalTicketId>();
+  /** ostra's links comment on each issue, by the issue's stable ID. */
+  readonly #linkComments = new Map<string, number>();
+
+  constructor(options: GitHubIssuesAdapterOptions, context?: AdapterContext) {
+    super(context);
+    this.#app = options.app;
+    this.#installationId = options.installationId;
+    this.#appBotUserId = options.appBotUserId;
+    this.capabilities = { ...GITHUB_ISSUES_CAPABILITIES, subIssues: options.subIssues ?? true };
+    this.#client = createGitHubAppClient({
+      apiUrl: (options.apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, ""),
+      userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+      plumbing: () => this.plumbing,
+    });
+    this.#budgetKey = installationBudgetKey(options.app.appId, options.installationId);
+  }
+
+  // ---------- the plumbing: repos, tokens and errors ----------
+
+  /** A 403 for a missing permission names the Issues permission, so core can tell the access was lost. */
+  #mapError(operation: string): (error: unknown, mapped: Err<AdapterError>) => Err<AdapterError> {
+    return (error, mapped) => (isMissingPermission(error) ? adapterError("forbidden", `${operation} failed: ${ISSUES_PERMISSION_MISSING}`) : mapped);
+  }
+
+  async #loadRepos(): Promise<AdapterResult<readonly RepoInfo[]>> {
+    return this.#client.guarded(
+      "listing the installation's repos",
+      this.#budgetKey,
+      async () => {
+        const octokit = await this.#client.asInstallationWith(this.#app, this.#installationId, { metadata: "read" });
+        const repos: RepoInfo[] = [];
+        for (let page = 1; page <= MAX_PAGES; page += 1) {
+          const response = await octokit.request("GET /installation/repositories", { per_page: 100, page });
+          const parsed = parseVendor(installationReposSchema, response.data, "GitHub's installation repos");
+          if (!parsed.ok) {
+            return parsed;
+          }
+          for (const repo of parsed.value.repositories) {
+            const fullName = repoFullNameSchema.safeParse(repo.full_name);
+            if (!fullName.success) {
+              continue;
+            }
+            const visibility = repo.visibility === "public" || repo.visibility === "private" || repo.visibility === "internal" ? repo.visibility : repo.private ? "private" : "public";
+            repos.push({ id: String(repo.id), fullName: fullName.data, visibility, hasIssues: repo.has_issues ?? true });
+          }
+          if (nextPageOf(response.headers.link) === null) {
+            break;
+          }
+        }
+        this.#repos = new Map(repos.map((repo) => [repo.id, repo]));
+        return ok(repos);
+      },
+      { rateLimits: "return", mapError: this.#mapError("listing the installation's repos") },
+    );
+  }
+
+  /** The board's repo: from the cached list, re-read on a miss. Another installation's is `not-found`. */
+  async #repoOf(board: BoardRef): Promise<AdapterResult<RepoInfo>> {
+    if (!GITHUB_ID.test(board.externalId)) {
+      return adapterError("not-found", "the board isn't a GitHub repo");
+    }
+    const held = this.#repos.get(board.externalId);
+    if (held !== undefined) {
+      return ok(held);
+    }
+    const loaded = await this.#loadRepos();
+    if (!loaded.ok) {
+      return loaded;
+    }
+    const found = this.#repos.get(board.externalId);
+    return found === undefined ? adapterError("not-found", "the board's repo isn't one the installation reaches") : ok(found);
+  }
+
+  /**
+   * Runs `call` on the board's repo with a token for it alone, `issues` at `level`. Rate limits are
+   * answered, never slept through, and a write is never tried twice. A not-found forgets the repo,
+   * so a rename or a removal is re-read next time.
+   */
+  async #onRepo<T>(board: BoardRef, operation: string, level: "read" | "write", call: (on: RepoCall) => Promise<AdapterResult<T>>): Promise<AdapterResult<T>> {
+    const repo = await this.#repoOf(board);
+    if (!repo.ok) {
+      return repo;
+    }
+    const result = await this.#client.guarded(
+      operation,
+      this.#budgetKey,
+      async () => {
+        const octokit = await this.#client.asRepo(
+          { app: this.#app, installationId: this.#installationId, repo: repo.value.fullName },
+          { issues: level, metadata: "read" },
+        );
+        return call({ octokit, repo: repo.value, ...splitRepo(repo.value.fullName) });
+      },
+      { rateLimits: "return", write: level === "write", mapError: this.#mapError(operation) },
+    );
+    if (!result.ok && result.error.code === "not-found") {
+      this.#repos.delete(repo.value.id);
+    }
+    return result;
+  }
+
+  // ---------- issues ----------
+
+  #remember(issue: GitHubIssue, repo: RepoInfo): void {
+    const fullName = repoOfIssue(issue, repo.fullName);
+    if (fullName.toLowerCase() === repo.fullName.toLowerCase()) {
+      this.#issuesAt.set(String(issue.id), { repoId: repo.id, number: issue.number });
+    }
+    this.#idsByKey.set(`${fullName}#${String(issue.number)}`.toLowerCase(), externalTicketIdSchema.parse(String(issue.id)));
+  }
+
+  /** An issue of the call's repo by its number, read without following a transfer's redirect. */
+  async #readIssue(on: RepoCall, number: number): Promise<AdapterResult<IssueRead>> {
+    try {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
+        owner: on.owner,
+        repo: on.name,
+        issue_number: number,
+        request: { redirect: "manual" },
+      });
+      // "301 Moved Permanently if the issue was transferred to another repository": it has left the board.
+      const status: number = response.status;
+      if (status === 301) {
+        return ok({ kind: "moved" });
+      }
+      const parsed = parseVendor(issueSchema, response.data, "GitHub's issue");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      this.#remember(parsed.value, on.repo);
+      return ok(isPullRequest(parsed.value) ? { kind: "none" } : { kind: "issue", issue: parsed.value });
+    } catch (error) {
+      // 410: the repo's issues are turned off.
+      if (statusOf(error) === 404 || statusOf(error) === 410) {
+        return ok({ kind: "none" });
+      }
+      throw error;
+    }
+  }
+
+  /** Whether an issue is the board's: it carries the board's label filter, when it has one. */
+  #onBoard(issue: GitHubIssue, board: BoardRef): boolean {
+    const filter = board.labelFilter;
+    return filter === undefined || labelNames(issue).some((label) => sameLabel(label, filter));
+  }
+
+  /**
+   * The board's issue a ref names: by key, this repo's `owner/repo#N`; by stable ID, where it was
+   * last seen, else found in the repo's list. A key of another repo, a pull request, an issue
+   * without the label filter or one transferred away is `not-found`.
+   */
+  async #find(on: RepoCall, board: BoardRef, ref: TicketRef): Promise<AdapterResult<GitHubIssue>> {
+    const missing = adapterError("not-found", "the board has no such issue");
+    if ("key" in ref) {
+      const match = /^([^#\s]+\/[^#\s]+)#([1-9]\d{0,9})$/.exec(ref.key);
+      if (match?.[1] === undefined || match[2] === undefined || match[1].toLowerCase() !== on.repo.fullName.toLowerCase()) {
+        return missing;
+      }
+      const read = await this.#readIssue(on, Number(match[2]));
+      if (!read.ok) {
+        return read;
+      }
+      return read.value.kind === "issue" && this.#onBoard(read.value.issue, board) ? ok(read.value.issue) : missing;
+    }
+    const id = ref.externalId;
+    if (!GITHUB_ID.test(id)) {
+      return missing;
+    }
+    const at = this.#issuesAt.get(id);
+    if (at?.repoId === on.repo.id) {
+      const read = await this.#readIssue(on, at.number);
+      if (!read.ok) {
+        return read;
+      }
+      if (read.value.kind === "moved") {
+        // A transfer leaves the board (ADR 0076).
+        this.#issuesAt.delete(id);
+        return missing;
+      }
+      if (read.value.kind === "issue" && String(read.value.issue.id) === id) {
+        return this.#onBoard(read.value.issue, board) ? ok(read.value.issue) : missing;
+      }
+    }
+    // Not where it was, or never seen: the repo's issues, most recently changed first.
+    for (let page = 1; page <= MAX_SEARCH_PAGES; page += 1) {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues", {
+        owner: on.owner,
+        repo: on.name,
+        state: "all",
+        sort: "updated",
+        direction: "desc",
+        per_page: 100,
+        page,
+      });
+      const parsed = parseVendor(issueListSchema, response.data, "GitHub's issues");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      for (const issue of parsed.value) {
+        if (isPullRequest(issue)) {
+          continue;
+        }
+        this.#remember(issue, on.repo);
+        if (String(issue.id) === id) {
+          return this.#onBoard(issue, board) ? ok(issue) : missing;
+        }
+      }
+      if (nextPageOf(response.headers.link) === null) {
+        break;
+      }
+    }
+    return missing;
+  }
+
+  /** The parent an issue's `parent_issue_url` names, without a call: its key, and its ID when it was seen. */
+  #parentFromUrl(issue: GitHubIssue): ParentRef {
+    const url = issue.parent_issue_url;
+    const parts = url === undefined || url === null ? null : issueUrlParts(url);
+    if (parts === null) {
+      return NO_PARENT;
+    }
+    const key = keyOf(parts.fullName, parts.number);
+    return { externalId: this.#idsByKey.get(key.toLowerCase()) ?? null, key };
+  }
+
+  /** The parent an issue's `parent_issue_url` names: its key from the URL, its ID from the cache or `…/parent`. */
+  async #parentOf(on: RepoCall, issue: GitHubIssue): Promise<ParentRef> {
+    const known = this.#parentFromUrl(issue);
+    if (known.key === null || known.externalId !== null || !this.capabilities.subIssues) {
+      return known;
+    }
+    const key = known.key;
+    try {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/parent", { owner: on.owner, repo: on.name, issue_number: issue.number });
+      const parsed = parseVendor(issueSchema, response.data, "GitHub's parent issue");
+      if (!parsed.ok) {
+        return { externalId: null, key };
+      }
+      this.#remember(parsed.value, on.repo);
+      return { externalId: externalTicketIdSchema.parse(String(parsed.value.id)), key: keyOf(repoOfIssue(parsed.value, on.repo.fullName), parsed.value.number) };
+    } catch (error) {
+      // A parent the repo's token can't read keeps its key alone; a rate limit fails the read.
+      if (statusOf(error) === 404 || statusOf(error) === 403) {
+        return { externalId: null, key };
+      }
+      throw error;
+    }
+  }
+
+  #authorOf(user: { readonly id: number; readonly login: string } | null | undefined, association: string | undefined, repo: RepoInfo): TicketAuthor | null {
+    return user === null || user === undefined ? null : { id: String(user.id), name: user.login, outside: isOutside(repo.visibility, association) };
+  }
+
+  #ticketOf(issue: GitHubIssue, repo: RepoInfo, board: BoardRef, parent: ParentRef): Ticket {
+    const labels = labelNames(issue);
+    const assignee = issue.assignees?.[0] ?? issue.assignee ?? null;
+    return {
+      externalId: externalTicketIdSchema.parse(String(issue.id)),
+      key: keyOf(repoOfIssue(issue, repo.fullName), issue.number),
+      title: issue.title,
+      description: issue.body ?? null,
+      status: statusOfTarget(issueTarget({ state: issue.state, stateReason: issue.state_reason ?? null, labels }, board.stepLabels ?? [])),
+      url: issue.html_url,
+      priority: null,
+      parentKey: parent.key,
+      parentExternalId: parent.externalId,
+      labels,
+      assignee: assignee === null ? null : { id: String(assignee.id), name: assignee.login },
+      trackerProject: issue.milestone === undefined || issue.milestone === null ? null : { id: String(issue.milestone.id), name: issue.milestone.title },
+      updatedAt: Date.parse(issue.updated_at),
+      author: this.#authorOf(issue.user, issue.author_association, repo),
+    };
+  }
+
+  #summaryOf(issue: GitHubIssue, repo: RepoInfo, board: BoardRef): TicketSummary {
+    return {
+      externalId: externalTicketIdSchema.parse(String(issue.id)),
+      key: keyOf(repoOfIssue(issue, repo.fullName), issue.number),
+      title: issue.title,
+      url: issue.html_url,
+      status: statusOfTarget(issueTarget({ state: issue.state, stateReason: issue.state_reason ?? null, labels: labelNames(issue) }, board.stepLabels ?? [])),
+    };
+  }
+
+  /** Whether ostra wrote a comment: its author is the App's bot, or it was made through the App. A marker alone never makes it so. */
+  #isOstras(comment: GitHubIssueComment): boolean {
+    return (this.#appBotUserId !== null && comment.user !== null && comment.user !== undefined && String(comment.user.id) === this.#appBotUserId) || String(comment.performed_via_github_app?.id) === this.#app.appId;
+  }
+
+  async #comments(on: RepoCall, number: number): Promise<AdapterResult<readonly GitHubIssueComment[]>> {
+    const comments: GitHubIssueComment[] = [];
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner: on.owner, repo: on.name, issue_number: number, per_page: 100, page });
+      const parsed = parseVendor(issueCommentListSchema, response.data, "GitHub's issue comments");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      comments.push(...parsed.value);
+      if (nextPageOf(response.headers.link) === null) {
+        break;
+      }
+    }
+    return ok(comments);
+  }
+
+  /** A list of related issues; a route the server doesn't have (a GHES without sub-issues or dependencies) is none. */
+  async #related(on: RepoCall, route: string, number: number): Promise<AdapterResult<readonly GitHubIssue[]>> {
+    const issues: GitHubIssue[] = [];
+    try {
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        const response = await on.octokit.request(`GET /repos/{owner}/{repo}/issues/{issue_number}/${route}`, { owner: on.owner, repo: on.name, issue_number: number, per_page: 100, page });
+        const parsed = parseVendor(issueListSchema, response.data, "GitHub's related issues");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        issues.push(...parsed.value.filter((issue) => !isPullRequest(issue)));
+        if (nextPageOf(response.headers.link) === null) {
+          break;
+        }
+      }
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        return ok(issues);
+      }
+      throw error;
+    }
+    for (const issue of issues) {
+      this.#remember(issue, on.repo);
+    }
+    return ok(issues);
+  }
+
+  /** The one write that puts an issue at a status, and the status: `conflict` when GitHub didn't keep it (research §1). */
+  async #writeStatus(on: RepoCall, issue: GitHubIssue, target: IssueStatusTarget, stepLabels: readonly string[]): Promise<AdapterResult<TicketStatus>> {
+    const write = moveWrite({ state: issue.state, labels: labelNames(issue) }, target, stepLabels);
+    const response = await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
+      owner: on.owner,
+      repo: on.name,
+      issue_number: issue.number,
+      state: write.state,
+      ...(write.state_reason === undefined ? {} : { state_reason: write.state_reason }),
+      labels: [...write.labels],
+    });
+    const parsed = parseVendor(issueSchema, response.data, "GitHub's issue");
+    if (!parsed.ok) {
+      return parsed;
+    }
+    this.#remember(parsed.value, on.repo);
+    if (parsed.value.state !== write.state) {
+      return adapterError("conflict", "GitHub didn't keep the issue's state");
+    }
+    if (target.kind === "label" && !labelNames(parsed.value).some((label) => sameLabel(label, target.label))) {
+      // A writer without push access has its labels dropped, silently (research §1).
+      return adapterError("conflict", "GitHub didn't keep the label: the App may lack push access to the repo");
+    }
+    return ok(statusOfTarget(target));
+  }
+
+  // ---------- the tracker's operations ----------
+
+  async health(): Promise<HealthReport> {
+    const repos = await this.#loadRepos();
+    return repos.ok ? { status: "ok" } : { status: "down", reason: repos.error.message };
+  }
+
+  /** The installation's repos with issues turned on, each a board keyed by the repo's ID. */
+  async listBoards(): Promise<AdapterResult<readonly TrackerBoard[]>> {
+    const repos = await this.#loadRepos();
+    if (!repos.ok) {
+      return repos;
+    }
+    return ok(repos.value.filter((repo) => repo.hasIssues).map((repo) => ({ externalId: repo.id, key: repo.fullName, name: repo.fullName, visibility: repo.visibility })));
+  }
+
+  /** Open, each of the repo's labels, then closed as completed, not planned and duplicate. */
+  async listStatuses(board: BoardRef): Promise<AdapterResult<readonly TrackerStatus[]>> {
+    return this.#onRepo(board, "reading a repo's labels", "read", async (on) => {
+      const names: string[] = [];
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        const response = await on.octokit.request("GET /repos/{owner}/{repo}/labels", { owner: on.owner, repo: on.name, per_page: 100, page });
+        const parsed = parseVendor(repoLabelListSchema, response.data, "GitHub's labels");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        names.push(...parsed.value.map((label) => label.name));
+        if (nextPageOf(response.headers.link) === null) {
+          break;
+        }
+      }
+      return ok(repoStatuses(names));
+    });
+  }
+
+  async getTicket(board: BoardRef, ref: TicketKey | TicketRef): Promise<AdapterResult<Ticket>> {
+    const asRef: TicketRef = typeof ref === "string" ? { key: ref } : ref;
+    return this.#onRepo(board, "reading an issue", "read", async (on) => {
+      const found = await this.#find(on, board, asRef);
+      if (!found.ok) {
+        return found;
+      }
+      return ok(this.#ticketOf(found.value, on.repo, board, await this.#parentOf(on, found.value)));
+    });
+  }
+
+  /**
+   * A page of the repo's issues changed since `updatedSince` (asked from a second early, as GitHub's
+   * `since` is strictly after), oldest change first, with the board's label filter, pull requests
+   * skipped; paged by the `link` header's page. The request carries its last `ETag`, and a `304`
+   * is a page with nothing in it.
+   */
+  async listTickets(query: TicketQuery): Promise<AdapterResult<TicketPage>> {
+    const { board } = query;
+    const page = query.cursor === undefined ? 1 : Number(query.cursor);
+    if (!Number.isInteger(page) || page < 1) {
+      return adapterError("invalid-input", "the cursor isn't a page of GitHub's list");
+    }
+    const perPage = Math.min(Math.max(Math.trunc(query.pageSize ?? 100), 1), 100);
+    return this.#onRepo(board, "listing a repo's issues", "read", async (on) => {
+      const params = new URLSearchParams({ state: "all", sort: "updated", direction: "asc", per_page: String(perPage), page: String(page) });
+      const since = sinceParam(query.updatedSince);
+      if (since !== null) {
+        params.set("since", since);
+      }
+      if (board.labelFilter !== undefined) {
+        params.set("labels", board.labelFilter);
+      }
+      const path = `/repos/${on.owner}/${on.name}/issues?${params.toString()}`;
+      const validator = query.validators?.[path];
+      let response;
+      try {
+        response = await on.octokit.request(`GET ${path}`, { headers: validator === undefined ? {} : { "if-none-match": validator } });
+      } catch (error) {
+        if (statusOf(error) === 304 && validator !== undefined) {
+          return ok({ tickets: [], nextCursor: null, validators: { [path]: validator } });
+        }
+        throw error;
+      }
+      const parsed = parseVendor(issueListSchema, response.data, "GitHub's issues");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      const issues = parsed.value.filter((issue) => !isPullRequest(issue) && this.#onBoard(issue, board));
+      for (const issue of issues) {
+        this.#remember(issue, on.repo);
+      }
+      const tickets: Ticket[] = [];
+      for (const issue of issues) {
+        const ticket = this.#ticketOf(issue, on.repo, board, await this.#parentOf(on, issue));
+        if (query.statusIds === undefined || query.statusIds.includes(ticket.status.id)) {
+          tickets.push(ticket);
+        }
+      }
+      const etag: unknown = response.headers.etag;
+      const next = nextPageOf(response.headers.link);
+      return ok({ tickets, nextCursor: next === null ? null : String(next), ...(typeof etag === "string" ? { validators: { [path]: etag } } : {}) });
+    });
+  }
+
+  async updateStatus(board: BoardRef, key: TicketKey, statusId: string): Promise<AdapterResult<void>> {
+    const target = parseStatusId(statusId);
+    if (target === null) {
+      return adapterError("invalid-input", "the status isn't a GitHub issue's");
+    }
+    return this.#onRepo(board, "setting an issue's status", "write", async (on) => {
+      const found = await this.#find(on, board, { key });
+      if (!found.ok) {
+        return found;
+      }
+      const stepLabels = stepLabelsOf(board);
+      const labels = labelNames(found.value);
+      if (statusOfTarget(issueTarget({ state: found.value.state, stateReason: found.value.state_reason ?? null, labels }, stepLabels)).id === statusOfTarget(target).id) {
+        return ok(undefined);
+      }
+      const written = await this.#writeStatus(on, found.value, target, stepLabels);
+      return written.ok ? ok(undefined) : written;
+    });
+  }
+
+  /** One `PATCH` with the state, its reason and the labels; nothing when the issue is there already. */
+  async moveTicket(board: BoardRef, ref: TicketRef, target: MoveTarget, mapping: StatusMapping): Promise<AdapterResult<MoveResult>> {
+    const statusId = target === "started" ? mapping.started : target === "in-review" ? mapping.inReview : mapping.done;
+    const to = parseStatusId(statusId);
+    if (to === null) {
+      return adapterError("invalid-input", "the mapping's status isn't a GitHub issue's");
+    }
+    return this.#onRepo(board, "moving an issue", "write", async (on): Promise<AdapterResult<MoveResult>> => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      const stepLabels = stepLabelsOf(board, mapping);
+      const now = statusOfTarget(issueTarget({ state: found.value.state, stateReason: found.value.state_reason ?? null, labels: labelNames(found.value) }, stepLabels));
+      if (now.id === statusOfTarget(to).id) {
+        return ok({ moved: false, status: now, via: [] });
+      }
+      const written = await this.#writeStatus(on, found.value, to, stepLabels);
+      return written.ok ? ok({ moved: true, status: written.value, via: [] }) : written;
+    });
+  }
+
+  async comment(board: BoardRef, key: TicketKey, markdown: string): Promise<AdapterResult<{ readonly commentId: string }>> {
+    return this.#onRepo(board, "commenting on an issue", "write", async (on) => {
+      const found = await this.#find(on, board, { key });
+      if (!found.ok) {
+        return found;
+      }
+      const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner: on.owner, repo: on.name, issue_number: found.value.number, body: markdown });
+      const parsed = parseVendor(issueCommentSchema, response.data, "GitHub's comment");
+      return parsed.ok ? ok({ commentId: String(parsed.value.id) }) : parsed;
+    });
+  }
+
+  /** Edits ostra's own comment on the issue; anyone else's, or one on another issue, is `not-found`. */
+  async updateComment(board: BoardRef, ref: TicketRef, commentId: string, markdown: string): Promise<AdapterResult<void>> {
+    if (!GITHUB_ID.test(commentId)) {
+      return adapterError("not-found", "the issue has no such comment of ostra's");
+    }
+    return this.#onRepo(board, "editing ostra's comment", "write", async (on) => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      const own = await this.#ownComment(on, found.value, Number(commentId));
+      if (!own.ok) {
+        return own;
+      }
+      await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: Number(commentId), body: markdown });
+      return ok(undefined);
+    });
+  }
+
+  /** A comment of ostra's on this issue, by its ID. */
+  async #ownComment(on: RepoCall, issue: GitHubIssue, commentId: number): Promise<AdapterResult<GitHubIssueComment>> {
+    const missing = adapterError("not-found", "the issue has no such comment of ostra's");
+    try {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: commentId });
+      const parsed = parseVendor(issueCommentSchema, response.data, "GitHub's comment");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      const onIssue = parsed.value.issue_url === undefined || issueUrlParts(parsed.value.issue_url)?.number === issue.number;
+      return onIssue && this.#isOstras(parsed.value) ? ok(parsed.value) : missing;
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        return missing;
+      }
+      throw error;
+    }
+  }
+
+  /** ostra's links comment names the link, made once and edited after; its ID. */
+  async #ensureLink(board: BoardRef, ref: TicketRef, link: IssueLink, operation: string): Promise<AdapterResult<{ readonly attachmentId: string }>> {
+    return this.#onRepo(board, operation, "write", async (on) => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      const issue = found.value;
+      const marker = linksMarker(String(issue.id));
+      let held: GitHubIssueComment | null = null;
+      const cached = this.#linkComments.get(String(issue.id));
+      if (cached !== undefined) {
+        const own = await this.#ownComment(on, issue, cached);
+        held = own.ok && (own.value.body ?? "").includes(marker) ? own.value : null;
+      }
+      if (held === null) {
+        const comments = await this.#comments(on, issue.number);
+        if (!comments.ok) {
+          return comments;
+        }
+        held = comments.value.find((comment) => this.#isOstras(comment) && (comment.body ?? "").includes(marker)) ?? null;
+      }
+      if (held === null) {
+        const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
+          owner: on.owner,
+          repo: on.name,
+          issue_number: issue.number,
+          body: newLinksComment(marker, link),
+        });
+        const parsed = parseVendor(issueCommentSchema, response.data, "GitHub's comment");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        this.#linkComments.set(String(issue.id), parsed.value.id);
+        return ok({ attachmentId: String(parsed.value.id) });
+      }
+      this.#linkComments.set(String(issue.id), held.id);
+      const next = withLink(held.body ?? marker, link);
+      if (next !== null) {
+        await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: held.id, body: next });
+      }
+      return ok({ attachmentId: String(held.id) });
+    });
+  }
+
+  /** Names the task in ostra's one comment on the issue (F-154/c7); its ID, the same every time. */
+  async linkTask(board: BoardRef, ref: TicketRef, link: TaskLink): Promise<AdapterResult<{ readonly attachmentId: string }>> {
+    const url = linkableUrl(link.url);
+    if (url === null) {
+      return adapterError("invalid-input", "the task's link isn't an http(s) URL");
+    }
+    return this.#ensureLink(board, ref, { kind: "task", url, title: link.title }, "linking the task on an issue");
+  }
+
+  /**
+   * Names the PR in ostra's one comment on the issue. `kind` is ignored: the PR body's line
+   * (`Closes owner/repo#N`) is the PR composer's, and GitHub cross-links the PR from it.
+   */
+  async linkPullRequest(board: BoardRef, key: TicketKey, pullRequestUrl: string): Promise<AdapterResult<void>> {
+    const url = linkableUrl(pullRequestUrl);
+    if (url === null) {
+      return adapterError("invalid-input", "the PR's link isn't an http(s) URL");
+    }
+    const linked = await this.#ensureLink(board, { key }, { kind: "pull-request", url }, "linking a PR on an issue");
+    return linked.ok ? ok(undefined) : linked;
+  }
+
+  /**
+   * The issue with its comments (oldest first, unthreaded, each author's access), its parent and
+   * sub-issues, and the issues it's blocked by and blocks. No attachments, and no files while
+   * `ticketFiles` is `none`.
+   */
+  async getTicketContext(board: BoardRef, ref: TicketRef): Promise<AdapterResult<TicketContext>> {
+    return this.#onRepo(board, "reading an issue's context", "read", async (on) => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      const issue = found.value;
+      const parent = this.capabilities.subIssues && issue.parent_issue_url !== undefined && issue.parent_issue_url !== null ? await this.#parentSummary(on, issue, board) : null;
+      const parentRef = parent === null ? this.#parentFromUrl(issue) : { externalId: parent.externalId, key: parent.key };
+      const children: ChildTicket[] = [];
+      if (this.capabilities.subIssues) {
+        const subIssues = await this.#related(on, "sub_issues", issue.number);
+        if (!subIssues.ok) {
+          return subIssues;
+        }
+        children.push(...subIssues.value.map((child) => ({ ...this.#summaryOf(child, on.repo, board), open: child.state === "open" })));
+      }
+      const linked: LinkedTicket[] = [];
+      for (const [route, kind] of [
+        ["dependencies/blocked_by", "blocked-by"],
+        ["dependencies/blocking", "blocks"],
+      ] as const) {
+        const related = await this.#related(on, route, issue.number);
+        if (!related.ok) {
+          return related;
+        }
+        linked.push(...related.value.map((other) => ({ kind, ticket: this.#summaryOf(other, on.repo, board) })));
+      }
+      const comments = await this.#comments(on, issue.number);
+      if (!comments.ok) {
+        return comments;
+      }
+      return ok({
+        ticket: this.#ticketOf(issue, on.repo, board, parentRef),
+        comments: comments.value.map(
+          (comment): TicketComment => ({
+            id: String(comment.id),
+            body: comment.body ?? "",
+            author: this.#authorOf(comment.user, comment.author_association, on.repo),
+            parentId: null,
+            createdAt: Date.parse(comment.created_at),
+            updatedAt: Date.parse(comment.updated_at),
+          }),
+        ),
+        attachments: [],
+        images: [],
+        files: [],
+        parent,
+        children,
+        linked,
+      });
+    });
+  }
+
+  /** The parent's summary through `…/parent`, or `null` when the token can't read it. */
+  async #parentSummary(on: RepoCall, issue: GitHubIssue, board: BoardRef): Promise<TicketSummary | null> {
+    try {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/parent", { owner: on.owner, repo: on.name, issue_number: issue.number });
+      const parsed = parseVendor(issueSchema, response.data, "GitHub's parent issue");
+      if (!parsed.ok) {
+        return null;
+      }
+      this.#remember(parsed.value, on.repo);
+      return this.#summaryOf(parsed.value, on.repo, board);
+    } catch (error) {
+      if (statusOf(error) === 404 || statusOf(error) === 403) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Opens an issue with the title, the body and the board's label filter as a label, so it's the
+   * board's. With a parent, the parent is found first (a parent that isn't the board's refuses
+   * the ticket, and nothing is made), and the new issue is added as its sub-issue.
+   */
+  async createTicket(board: BoardRef, ticket: NewTicket): Promise<AdapterResult<Ticket>> {
+    const parentRef = ticket.parent;
+    if (parentRef !== undefined && !this.capabilities.subIssues) {
+      return adapterError("unsupported", "this GitHub has no sub-issues");
+    }
+    return this.#onRepo(board, "opening an issue", "write", async (on) => {
+      let parent: GitHubIssue | null = null;
+      if (parentRef !== undefined) {
+        const found = await this.#find(on, board, parentRef);
+        if (!found.ok) {
+          return found;
+        }
+        parent = found.value;
+      }
+      const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues", {
+        owner: on.owner,
+        repo: on.name,
+        title: ticket.title,
+        ...(ticket.description === null ? {} : { body: ticket.description }),
+        labels: board.labelFilter === undefined ? [] : [board.labelFilter],
+      });
+      const parsed = parseVendor(issueSchema, response.data, "GitHub's new issue");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      this.#remember(parsed.value, on.repo);
+      if (parent === null) {
+        return ok(this.#ticketOf(parsed.value, on.repo, board, NO_PARENT));
+      }
+      await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner: on.owner, repo: on.name, issue_number: parent.number, sub_issue_id: parsed.value.id });
+      return ok(
+        this.#ticketOf(parsed.value, on.repo, board, {
+          externalId: externalTicketIdSchema.parse(String(parent.id)),
+          key: keyOf(repoOfIssue(parent, on.repo.fullName), parent.number),
+        }),
+      );
+    });
+  }
+
+  /** Writes the issue's body. GitHub has no criteria field: they're `invalid-input`, and core writes them into the body. */
+  override async updateTicket(board: BoardRef, ref: TicketRef, update: TicketUpdate): Promise<AdapterResult<void>> {
+    if (update.acceptanceCriteria !== undefined) {
+      return adapterError("invalid-input", "a GitHub issue has no acceptance criteria field");
+    }
+    return this.#onRepo(board, "writing an issue's body", "write", async (on) => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", { owner: on.owner, repo: on.name, issue_number: found.value.number, body: update.description });
+      return ok(undefined);
+    });
+  }
+
+  /** A GitHub user by their ID ("Get a user using their ID"); their name, else their login. */
+  override async getUser(userId: string): Promise<AdapterResult<TrackerPerson>> {
+    if (!GITHUB_ID.test(userId)) {
+      return adapterError("not-found", "a GitHub user's ID is a number");
+    }
+    return this.#client.guarded(
+      "reading a GitHub user",
+      this.#budgetKey,
+      async () => {
+        const octokit = await this.#client.asInstallationWith(this.#app, this.#installationId, { metadata: "read" });
+        const response = await octokit.request("GET /user/{account_id}", { account_id: Number(userId) });
+        const parsed = parseVendor(gitHubPersonSchema, response.data, "GitHub's user");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        const name = parsed.value.name ?? "";
+        return ok({ userId: String(parsed.value.id), name: name === "" ? parsed.value.login : name, email: parsed.value.email ?? null, active: true });
+      },
+      { rateLimits: "return", mapError: this.#mapError("reading a GitHub user") },
+    );
+  }
+
+  /**
+   * GitHub's keyword close (`Closes owner/repo#N`) is real, but only for a PR into the repo's
+   * default branch (research §8), so ostra closes the issue itself: the draft's `doneBy` is
+   * ostra's, and the integration reads as not installed.
+   */
+  detectCodeHostIntegration(): Promise<AdapterResult<CodeHostIntegration>> {
+    return Promise.resolve(ok({ installed: false, name: null }));
+  }
+
+  /** `ticketFiles` is `none` until ticket 13: nothing is fetched. */
+  downloadFile(): Promise<AdapterResult<DownloadedFile>> {
+    return Promise.resolve(adapterError("unsupported", "GitHub Issues' files aren't read yet"));
+  }
+
+  /**
+   * Never the adapter's: GitHub Issues' deliveries come through the App's webhook, which the code
+   * host's route verifies with the App's secret before it hands the body to `parseWebhook`. Every
+   * delivery that reaches this is refused.
+   */
+  verifyWebhook(): WebhookVerification {
+    return { ok: false, reason: "bad-signature" };
+  }
+
+  parseWebhook(input: ParseWebhookInput): AdapterResult<TrackerWebhookHint> {
+    return parseIssuesWebhook({ body: input.body, ownUserId: input.ownUserId, appId: this.#app.appId });
+  }
+
+  /**
+   * Whether the server has GitHub's sub-issues: `…/sub_issues` of an issue of a granted repo. A 404
+   * on the route, for an issue that exists, is a GHES without them (`subIssues: false`); with no
+   * issue anywhere to ask about, GitHub's own answer is assumed (`true`).
+   */
+  async probeSubIssues(): Promise<AdapterResult<boolean>> {
+    const repos = await this.#loadRepos();
+    if (!repos.ok) {
+      return repos;
+    }
+    for (const repo of repos.value.filter((one) => one.hasIssues)) {
+      const answer = await this.#onRepo({ externalId: repo.id }, "probing for sub-issues", "read", async (on): Promise<AdapterResult<boolean | null>> => {
+        const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues", { owner: on.owner, repo: on.name, state: "all", per_page: 30 });
+        const parsed = parseVendor(issueListSchema, response.data, "GitHub's issues");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        const issue = parsed.value.find((one) => !isPullRequest(one));
+        if (issue === undefined) {
+          return ok(null);
+        }
+        try {
+          await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner: on.owner, repo: on.name, issue_number: issue.number, per_page: 1 });
+          return ok(true);
+        } catch (error) {
+          if (statusOf(error) === 404) {
+            return ok(false);
+          }
+          throw error;
+        }
+      });
+      if (!answer.ok) {
+        return answer;
+      }
+      if (answer.value !== null) {
+        return ok(answer.value);
+      }
+    }
+    return ok(true);
+  }
+}

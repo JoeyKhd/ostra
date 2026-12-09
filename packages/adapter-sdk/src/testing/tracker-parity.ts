@@ -25,6 +25,8 @@ export const trackerParityTable: Readonly<Record<string, TrackerParityEntry>> = 
   jira: { magicWords: false, richText: "adf", jqlFilter: true, readWorkflow: "reads" },
   "jira-fake": { magicWords: false, richText: "adf", jqlFilter: true, readWorkflow: "reads" },
   "tiny-tracker": { magicWords: false, richText: "markdown", jqlFilter: false, readWorkflow: "unsupported" },
+  // Milestone 13 (F-154, ADR 0076): `Closes owner/repo#N`, Markdown, no query filter, no workflow graph.
+  "github-issues": { magicWords: true, richText: "markdown", jqlFilter: false, readWorkflow: "unsupported" },
 };
 
 /** What doesn't hold of an adapter against the table: empty when it declares and answers as its entry says. */

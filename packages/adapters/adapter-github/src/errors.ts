@@ -112,6 +112,29 @@ export const isPlanLimit = (error: unknown): boolean => {
   return /upgrade to github pro|make this repository public/i.test(text);
 };
 
+/**
+ * The vendor's message of a thrown error, for matching here only: it never leaves this package,
+ * not in an error, not in a log line.
+ */
+export const vendorMessage = (error: unknown): string => {
+  const parsed = messageErrorSchema.safeParse(error);
+  return parsed.success ? (parsed.data.response?.data?.message ?? parsed.data.message ?? "") : "";
+};
+
+/** GitHub's 422 when a token asks for a permission its installation never granted. */
+export const PERMISSIONS_NOT_GRANTED = /permissions requested are not granted/i;
+
+/**
+ * Milestone 13 (ADR 0076): whether GitHub refused because the App's token lacks a permission:
+ * a 403 "Resource not accessible by integration", or a token asked for one the installation never
+ * granted (which the client turns into a 403).
+ */
+export const isMissingPermission = (error: unknown): boolean => {
+  const status: unknown = Reflect.get(Object(error), "status");
+  const text = vendorMessage(error);
+  return status === 403 && (/not accessible by integration/i.test(text) || PERMISSIONS_NOT_GRANTED.test(text));
+};
+
 /** The HTTP status of a thrown Octokit error, or `undefined` when it wasn't one. */
 export const statusOf = (error: unknown): number | undefined => {
   const status: unknown = Reflect.get(Object(error), "status");

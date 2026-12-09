@@ -162,14 +162,14 @@ describe("adapter parity, the scripted fakes", () => {
 });
 
 // Milestone 11 (spec section 6): the tracker rows, for the in-memory Jira fake and the tiny tracker
-// here; Linear's and Jira's entries are checked in their own packages' tests.
+// here; Linear's, Jira's and GitHub Issues' entries are checked in their own packages' tests.
 describe("adapter parity, the tracker fakes", () => {
   const site = createJiraSite();
   const board = { externalId: site.projects[0]?.id ?? "" };
 
   it("F-008/c5: the Jira fake and the tiny tracker declare magicWords, richText and jqlFilter, and answer readWorkflow, as their entries say", async () => {
     expect(trackerParityRows).toEqual(["F-008 The magic word", "F-008 Rich text", "F-008 The JQL filter", "F-008 The workflow read"]);
-    expect(Object.keys(trackerParityTable).sort()).toEqual(["jira", "jira-fake", "linear", "tiny-tracker"]);
+    expect(Object.keys(trackerParityTable).sort()).toEqual(["github-issues", "jira", "jira-fake", "linear", "tiny-tracker"]);
     expect(await checkTrackerParity(new JiraFakeAdapter({ site }), board)).toEqual([]);
     expect(await checkTrackerParity(new TinyTracker(), { externalId: "tiny-board" })).toEqual([]);
     // The Jira fake reads its workflow; without workflow access, it still answers, not readable.

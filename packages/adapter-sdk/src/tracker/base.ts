@@ -363,9 +363,24 @@ export type TicketQuery = {
   readonly cursor?: string;
   /** At most this many per page; the adapter may send fewer. */
   readonly pageSize?: number;
+  /**
+   * Milestone 13 (F-154/c3): what the tracker answered each exact request with last time (GitHub's
+   * `ETag`), by the key `TicketPage.validators` gave it, sent back so an unchanged list costs
+   * nothing. A tracker without validators ignores it.
+   */
+  readonly validators?: Readonly<Record<string, string>>;
 };
 
-export type TicketPage = { readonly tickets: readonly Ticket[]; readonly nextCursor: string | null };
+export type TicketPage = {
+  readonly tickets: readonly Ticket[];
+  readonly nextCursor: string | null;
+  /**
+   * Milestone 13 (F-154/c3): the validator of each request this page made, by a key the adapter
+   * chooses (the request's path and query), to send back in `TicketQuery.validators`. An unchanged
+   * answer (`304`) is a page with no tickets, its validator kept. Absent where the tracker has none.
+   */
+  readonly validators?: Readonly<Record<string, string>>;
+};
 
 /** Where `moveTicket` moves a ticket: one of the steps ticket sync maps (F-031). */
 export type MoveTarget = "started" | "in-review" | "done";
