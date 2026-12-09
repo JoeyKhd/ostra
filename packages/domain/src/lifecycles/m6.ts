@@ -366,9 +366,11 @@ export type FindingLifecycle =
   | { readonly state: "open" }
   | { readonly state: "resolved"; readonly inRunId: ReviewRunId }
   /** Its line left the diff, or its PR closed. */
-  | { readonly state: "outdated" };
+  | { readonly state: "outdated" }
+  /** A later run reported it again (2026-12-09, F-102): that run's copy is the open one. */
+  | { readonly state: "superseded"; readonly inRunId: ReviewRunId };
 
-export type FindingInput = { readonly type: "resolve"; readonly inRunId: ReviewRunId } | { readonly type: "outdate" };
+export type FindingInput = { readonly type: "resolve"; readonly inRunId: ReviewRunId } | { readonly type: "outdate" } | { readonly type: "found_again"; readonly inRunId: ReviewRunId };
 
 export const transitionFinding = (finding: FindingLifecycle, input: FindingInput): Transition<FindingLifecycle> => {
   switch (finding.state) {
@@ -378,11 +380,14 @@ export const transitionFinding = (finding: FindingLifecycle, input: FindingInput
           return moveTo({ state: "resolved", inRunId: input.inRunId });
         case "outdate":
           return moveTo({ state: "outdated" });
+        case "found_again":
+          return moveTo({ state: "superseded", inRunId: input.inRunId });
         default:
           return input satisfies never;
       }
     case "resolved":
     case "outdated":
+    case "superseded":
       return refuse(input, finding.state);
     default:
       return finding satisfies never;

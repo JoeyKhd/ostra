@@ -1825,7 +1825,7 @@ model Finding {
   postedAs          FindingPostedAs?
   externalCommentId String?
   state             FindingState    @default(open)
-  /// The review run that found it resolved or outdated.
+  /// The review run that found it resolved, outdated, or again (`superseded`).
   resolvedInRunId   String?
   createdAt         DateTime        @default(now())
   // ---- milestone 8 (F-121, ADR 0068) ----
@@ -3210,6 +3210,9 @@ enum FindingState {
   open
   resolved
   outdated
+  /// 2026-12-09 (F-102): a later round reported it again (the same file, side and title, a few
+  /// lines away at most); the newer copy is the open one.
+  superseded
 }
 
 enum ReviewerSource {

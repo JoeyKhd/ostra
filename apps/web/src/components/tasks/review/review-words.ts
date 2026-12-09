@@ -154,7 +154,10 @@ export const reviewerStateWords = (reviewer: Pick<ReviewPr["reviewers"][number],
   return t("review.reviewer.requested");
 };
 
-/** A finding's state chip: a resolved one names the round that found it fixed (`Resolved in round 2`). */
+/**
+ * A finding's state chip: a resolved one names the round that found it fixed (`Resolved in round
+ * 2`), one a later round reported again the round whose copy is open (`Found again in round 2`).
+ */
 export const findingStateWords = (finding: Pick<ReviewFinding, "state" | "resolvedInRound">): string => {
   switch (finding.state) {
     case "open":
@@ -163,6 +166,9 @@ export const findingStateWords = (finding: Pick<ReviewFinding, "state" | "resolv
       return finding.resolvedInRound === null ? t("review.finding.resolved") : t("review.finding.resolvedIn", { n: finding.resolvedInRound });
     case "outdated":
       return t("review.finding.outdated");
+    case "superseded":
+      // A later round reported it again (2026-12-09, F-102): that round's copy is the open one.
+      return finding.resolvedInRound === null ? t("review.finding.foundAgain") : t("review.finding.foundAgainIn", { n: finding.resolvedInRound });
     default:
       return finding.state satisfies never;
   }

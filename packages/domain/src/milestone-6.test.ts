@@ -179,10 +179,15 @@ describe("milestone 6's lifecycles", () => {
   it("F-100: a finding is open, then resolved or outdated", () => {
     expect(transitionFinding({ state: "open" }, { type: "resolve", inRunId: reviewRunId })).toEqual({ ok: true, state: { state: "resolved", inRunId: reviewRunId } });
     expect(transitionFinding({ state: "open" }, { type: "outdate" })).toEqual({ ok: true, state: { state: "outdated" } });
-    for (const done of [{ state: "resolved", inRunId: reviewRunId }, { state: "outdated" }] as const) {
+    for (const done of [{ state: "resolved", inRunId: reviewRunId }, { state: "outdated" }, { state: "superseded", inRunId: reviewRunId }] as const) {
       expect(transitionFinding(done, { type: "resolve", inRunId: reviewRunId }).ok).toBe(false);
       expect(transitionFinding(done, { type: "outdate" }).ok).toBe(false);
+      expect(transitionFinding(done, { type: "found_again", inRunId: reviewRunId }).ok).toBe(false);
     }
+  });
+
+  it("F-102/c1: a finding a later round reports again is superseded by that round's copy", () => {
+    expect(transitionFinding({ state: "open" }, { type: "found_again", inRunId: reviewRunId })).toEqual({ ok: true, state: { state: "superseded", inRunId: reviewRunId } });
   });
 
   it("F-113: an environment proposal is accepted, rejected or superseded, and the first decision wins", () => {

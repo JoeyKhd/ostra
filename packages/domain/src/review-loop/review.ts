@@ -704,7 +704,8 @@ export const postReview = async (
       deps.logger?.info("review.posted-after-void", { reviewRunId: run.id, repoId: input.repoId, state: current.state });
       return false;
     }
-    return finishRunIfPostedInTx(deps, tx, run.id, lines.value, input.repoId);
+    await settleEarlierFindingsInTx(tx, { id: run.id, codeTaskId: run.codeTaskId, round: run.round }, taskRepo.id, lines.value);
+    return finishRunIfPostedInTx(deps, tx, run.id, input.repoId);
   });
   deps.logger?.info("review.posted", { reviewRunId: run.id, repoId: input.repoId, prNumber: head.prNumber, lineComments: comments.length, inBody: inBody.length, done });
   return { ok: true, url, lineComments: comments.length, inBody: inBody.length, done };
@@ -729,12 +730,48 @@ const failPostInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: string, why: 
   deps.logger?.warn("review.post-failed", { reviewRunId, codeTaskId: run.codeTaskId, moved });
 };
 
+/** How many lines apart a later round's finding may be and still be the same one (bug 6). */
+const FOUND_AGAIN_LINES = 10;
+
+/** A finding's title as two rounds compare it: its case and spacing aside. */
+const titleKey = (title: string): string => title.trim().replace(/\s+/gu, " ").toLowerCase();
+
 /**
- * When every repo of the run has its review: the run is posted, the review task done, earlier
- * runs' open findings marked (outdated when the new head's diff no longer has their line, else
- * resolved by this run when it didn't find them again), and the code task moves on.
+ * One repo's earlier open findings, once this run's review of that repo is on its PR, judged
+ * against that repo's own diff at the reviewed head (the review loop's 2026-12-09 bug 6): one this
+ * run reported again (the same file, side and title, at most `FOUND_AGAIN_LINES` away) is
+ * superseded by the new copy, which stays open; one whose line left the diff is outdated; any
+ * other wasn't reported again, and is resolved by this run.
  */
-const finishRunIfPostedInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: string, diff: readonly DiffFileLines[], repoId: RepoId): Promise<boolean> => {
+const settleEarlierFindingsInTx = async (
+  tx: Tx,
+  run: { readonly id: string; readonly codeTaskId: string; readonly round: number },
+  taskRepoId: string,
+  diff: readonly DiffFileLines[],
+): Promise<void> => {
+  const current = await tx.finding.findMany({ where: { reviewRunId: run.id, taskRepoId }, select: { path: true, line: true, side: true, title: true } });
+  const earlier = await tx.finding.findMany({
+    where: { state: "open", taskRepoId, reviewRun: { codeTaskId: run.codeTaskId, round: { lt: run.round } } },
+    select: { id: true, path: true, line: true, side: true, title: true },
+  });
+  const files = new Map(diff.map((file) => [file.path, file]));
+  for (const finding of earlier) {
+    const again = current.some(
+      (one) => one.path === finding.path && one.side === finding.side && titleKey(one.title) === titleKey(finding.title) && Math.abs(one.line - finding.line) <= FOUND_AGAIN_LINES,
+    );
+    const file = files.get(finding.path);
+    const ranges = file === undefined ? [] : finding.side === "new" ? file.new : file.old;
+    const inDiff = ranges.some((range) => finding.line >= range.start && finding.line <= range.end);
+    const state = again ? "superseded" : inDiff ? "resolved" : "outdated";
+    await tx.finding.update({ where: { id: finding.id }, data: { state, resolvedInRunId: run.id } });
+  }
+};
+
+/**
+ * When every repo of the run has its review: the run is posted, the review task done, and the
+ * code task moves on. Each repo's earlier findings were settled by its own post.
+ */
+const finishRunIfPostedInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: string, repoId: RepoId): Promise<boolean> => {
   const run = await tx.reviewRun.findUniqueOrThrow({ where: { id: reviewRunId } });
   const heads = reviewHeadsSchema.safeParse(run.heads).data ?? [];
   const posted = await tx.event.findMany({ where: { taskId: run.codeTaskId, kind: "review.posted", payload: { path: ["reviewRunId"], equals: run.id } }, select: { payload: true } });
@@ -748,20 +785,6 @@ const finishRunIfPostedInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: stri
   }
   const now = deps.clock.now();
   await tx.reviewRun.update({ where: { id: run.id }, data: { state: "posted", postedAt: new Date(now) } });
-  // Earlier runs' open findings: outdated when their line left the diff, else resolved by this run unless found again.
-  const current = await tx.finding.findMany({ where: { reviewRunId: run.id }, select: { taskRepoId: true, path: true, line: true, title: true } });
-  const earlier = await tx.finding.findMany({ where: { state: "open", reviewRun: { codeTaskId: run.codeTaskId, round: { lt: run.round } } }, select: { id: true, taskRepoId: true, path: true, line: true, side: true, title: true } });
-  const files = new Map(diff.map((file) => [file.path, file]));
-  for (const finding of earlier) {
-    const again = current.some((one) => one.taskRepoId === finding.taskRepoId && one.path === finding.path && one.line === finding.line && one.title === finding.title);
-    if (again) {
-      continue;
-    }
-    const file = files.get(finding.path);
-    const ranges = file === undefined ? [] : finding.side === "new" ? file.new : file.old;
-    const inDiff = ranges.some((range) => finding.line >= range.start && finding.line <= range.end);
-    await tx.finding.update({ where: { id: finding.id }, data: inDiff ? { state: "resolved", resolvedInRunId: run.id } : { state: "outdated", resolvedInRunId: run.id } });
-  }
   const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
   if (run.reviewTaskId !== null) {
     const reviewTask = await tx.task.findUniqueOrThrow({ where: { id: run.reviewTaskId } });

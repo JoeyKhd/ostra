@@ -27,6 +27,9 @@ describe("the review loop's words (ticket 35)", () => {
     expect(findingStateWords({ state: "resolved", resolvedInRound: 2 })).toBe("Resolved in round 2");
     expect(findingStateWords({ state: "resolved", resolvedInRound: null })).toBe("Resolved");
     expect(findingStateWords({ state: "open", resolvedInRound: null })).toBe("Open");
+    // The review loop's fixes (2026-12-09, bug 6): a finding a later round reported again names that round.
+    expect(findingStateWords({ state: "superseded", resolvedInRound: 3 })).toBe("Found again in round 3");
+    expect(findingsSummary(true, [{ state: "superseded", severity: "blocking" }, { state: "open", severity: "blocking" }])).toBe("1 blocking open");
     const repo = repoIdSchema.parse("01900000-0000-7000-8000-0000000000a1");
     const other = repoIdSchema.parse("01900000-0000-7000-8000-0000000000a2");
     const head = (sha: string) => [{ repoId: repo, headSha: gitShaSchema.parse(sha.repeat(40 / sha.length)) }];

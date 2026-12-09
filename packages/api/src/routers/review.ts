@@ -252,8 +252,11 @@ export const reviewRouter = router({
             /** Where the review put it: a line comment, or the review's body (off the diff). */
             postedAs: finding.postedAs,
             state: finding.state,
-            /** Ticket 41: the round of the review run that found it resolved (`Resolved in round {n}`). */
-            resolvedInRound: finding.state === "resolved" ? (runs.find((run) => run.id === finding.resolvedInRunId)?.round ?? null) : null,
+            /**
+             * Ticket 41: the round of the review run that found it resolved (`Resolved in round {n}`),
+             * or reported it again (2026-12-09, F-102: `Found again in round {n}`).
+             */
+            resolvedInRound: finding.state === "resolved" || finding.state === "superseded" ? (runs.find((run) => run.id === finding.resolvedInRunId)?.round ?? null) : null,
             /** Milestone 8 (F-121): the review task's screenshots or recordings that show it, in the order it named them. */
             attachments: attachmentsOfFinding(finding),
           })),

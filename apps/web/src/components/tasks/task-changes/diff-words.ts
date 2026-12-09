@@ -80,7 +80,7 @@ export type DiffFindingView = {
   readonly path: string;
   readonly side: "old" | "new";
   readonly line: number;
-  readonly state: "open" | "resolved" | "outdated";
+  readonly state: "open" | "resolved" | "outdated" | "superseded";
   /** The review round that found it: the newest round's findings come first on a line. */
   readonly round: number;
 };
@@ -167,7 +167,8 @@ export const rowsOf = (
       const own = comments.filter((comment) => comment.taskRepoId === repo.taskRepoId && comment.path === file.path);
       const current = own.filter((comment) => comment.outdated === null);
       const outdated = own.filter((comment) => comment.outdated !== null);
-      const fileFindings = findings.filter((finding) => finding.taskRepoId === repo.taskRepoId && finding.path === file.path).sort(byRound);
+      // A finding a later round reported again shows once, as that round's copy (2026-12-09, F-102).
+      const fileFindings = findings.filter((finding) => finding.taskRepoId === repo.taskRepoId && finding.path === file.path && finding.state !== "superseded").sort(byRound);
       const shownLines = new Set(file.body.kind === "hunks" ? file.body.hunks.flatMap((hunk) => hunk.lines.flatMap((line) => { const anchor = anchorOf(line); return anchor === null ? [] : [`${anchor.side}:${String(anchor.line)}`]; })) : []);
       const offDiff = fileFindings.filter((finding) => finding.state !== "outdated" && !shownLines.has(`${finding.side}:${String(finding.line)}`));
       if (offDiff.length > 0) {
@@ -222,7 +223,7 @@ export const rowsOf = (
     // A finding on a file the PR doesn't change (the review posted it in its body): after the
     // repo's files, under its path, so no finding goes unshown.
     const changed = new Set(repo.state.files.map((file) => file.path));
-    const elsewhere = findings.filter((finding) => finding.taskRepoId === repo.taskRepoId && finding.state !== "outdated" && !changed.has(finding.path)).sort(byRound);
+    const elsewhere = findings.filter((finding) => finding.taskRepoId === repo.taskRepoId && finding.state !== "outdated" && finding.state !== "superseded" && !changed.has(finding.path)).sort(byRound);
     for (const path of [...new Set(elsewhere.map((finding) => finding.path))].sort()) {
       const key = `${repo.taskRepoId}:other:${path}`;
       rows.push({ kind: "findings-label", key, path });

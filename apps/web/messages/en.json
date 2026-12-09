@@ -210,6 +210,8 @@
       "resolved": "Resolved",
       "resolvedIn": "Resolved in round {n}",
       "outdated": "Outdated",
+      "foundAgain": "Found again",
+      "foundAgainIn": "Found again in round {n}",
       "line": "line {n}",
       "suggested": "Suggested",
       "fix": "Fix this",

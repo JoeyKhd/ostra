@@ -57,7 +57,7 @@ export const FindingBlock = ({ finding, actions, pictures }: { readonly finding:
           {finding.severity === "blocking" ? <OctagonAlertIcon aria-hidden className="size-3" /> : null}
           {finding.severity === "blocking" ? t("review.finding.blocking") : t("review.finding.nit")}
         </span>
-        <span className={cn("inline-flex h-[22px] items-center gap-1 rounded-sm border border-line-2 px-2 text-xs", finding.state === "outdated" ? "text-faint" : "text-muted")}>
+        <span className={cn("inline-flex h-[22px] items-center gap-1 rounded-sm border border-line-2 px-2 text-xs", finding.state === "outdated" || finding.state === "superseded" ? "text-faint" : "text-muted")}>
           {finding.state === "resolved" ? <CheckIcon aria-hidden className="size-3 text-green" /> : null}
           {findingStateWords(finding)}
         </span>

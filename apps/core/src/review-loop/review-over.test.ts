@@ -93,10 +93,10 @@ const acceptReviewDispatch = async (reviewTaskId: TaskId): Promise<DrivenTask> =
 type Reviewing = { readonly task: LoopTask; readonly pr: LoopPr; readonly reviewTaskId: TaskId };
 
 /** A code task whose CI passed, in its AI review, its review task queued for a runner. */
-const reviewQueued = async (): Promise<Reviewing> => {
-  const task = await seedTaskInCi(h);
+const reviewQueued = async (repos: 1 | 2 = 1): Promise<Reviewing> => {
+  const task = await seedTaskInCi(h, { repos });
   const pr = firstPr(task);
-  checkRun(h, pr, "test", "success");
+  for (const one of task.prs) checkRun(h, one, "test", "success");
   await h.drain(["ci.evaluate"]);
   await h.drain(["review.start"]);
   expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
@@ -106,8 +106,8 @@ const reviewQueued = async (): Promise<Reviewing> => {
 };
 
 /** The same, the review task's first turn started on the harness's runner. */
-const reviewing = async (): Promise<Reviewing & { readonly review: DrivenTask }> => {
-  const queued = await reviewQueued();
+const reviewing = async (repos: 1 | 2 = 1): Promise<Reviewing & { readonly review: DrivenTask }> => {
+  const queued = await reviewQueued(repos);
   const review = await acceptReviewDispatch(queued.reviewTaskId);
   await review.send({ kind: "turn.started", turnId: turnIdSchema.parse(`turn-${randomBytes(3).toString("hex")}`) });
   expect(await stateOf(h, queued.reviewTaskId)).toBe("running");
@@ -463,5 +463,55 @@ describe("the review loop's fixes (2026-12-09): a review that can't post or star
     expect(await h.db.reviewRun.count({ where: { codeTaskId: task.taskId } })).toBe(0);
     expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
     expect(await reviewerItemOf(task.taskId)).toContain("couldn't start the AI review");
+  });
+});
+
+describe("the review loop's fixes (2026-12-09): a finding is one finding across rounds, judged on its own PR's diff", () => {
+  const blocking = (repoId: RepoId, line: number, title: string): Finding => ({ repoId, path: "src/index.ts", line, side: "new", severity: "blocking", title, body: "It matters.", suggestion: null });
+
+  /** Round 1's review posted, its findings round fixed on a new head, CI passed, and round 2's review task running. */
+  const toRoundTwo = async (round1: (repoId: RepoId) => readonly Finding[], repos: 1 | 2 = 1) => {
+    const { task, pr, reviewTaskId, review } = await reviewing(repos);
+    expect(await submit(reviewTaskId, round1(pr.repoId))).toMatchObject({ ok: true });
+    await turnEnds(review, 1);
+    await h.drain(["review.post"]);
+    await h.drain(["round.start"]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/fixing_findings");
+    await agentPushes(h, task);
+    for (const one of task.prs) checkRun(h, one, "test", "success");
+    await h.drain(["ci.evaluate"]);
+    await h.drain(["review.start"]);
+    const second = await acceptReviewDispatch(reviewTaskId);
+    await second.send({ kind: "turn.started", turnId: turnIdSchema.parse(`turn-${randomBytes(3).toString("hex")}`) });
+    const first = await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId, round: 1 } });
+    return { task, pr, reviewTaskId, firstRunId: first.id };
+  };
+
+  it("F-102/c1: a finding the next round reports again a line away, or on the same line, is that round's finding: neither resolved nor counted twice", async () => {
+    const { pr, reviewTaskId, firstRunId } = await toRoundTwo((repoId) => [blocking(repoId, 5, "Declare the Node >= 20 requirement"), blocking(repoId, 12, "Check the token's expiry")]);
+    expect(await submit(reviewTaskId, [blocking(pr.repoId, 4, "Declare the Node >= 20  requirement"), blocking(pr.repoId, 12, "Check the token's expiry")])).toMatchObject({ ok: true });
+    await h.drain(["review.post"]);
+    const second = await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId, round: 2 } });
+    // Round 1's copies are superseded by round 2's, which are the open ones.
+    expect((await h.db.finding.findMany({ where: { reviewRunId: firstRunId }, orderBy: { line: "asc" } })).map((one) => [one.state, one.resolvedInRunId])).toEqual([
+      ["superseded", second.id],
+      ["superseded", second.id],
+    ]);
+    expect(await h.db.finding.count({ where: { reviewRun: { reviewTaskId }, state: "open" } })).toBe(2);
+  });
+
+  it("F-102/c1: each PR's earlier findings are judged against that PR's own diff, whichever PR's review posts last", async () => {
+    const { task, pr, reviewTaskId, firstRunId } = await toRoundTwo((repoId) => [blocking(repoId, 5, "Declare the Node >= 20 requirement")], 2);
+    const other = task.prs[1];
+    if (other === undefined) throw new Error("the task has no second PR");
+    // The second PR's diff has none of the first PR's files.
+    h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
+    h.codeHost.ci.setDiff(other.repo, other.number, [{ path: "lib/other.ts", new: [{ start: 1, end: 5 }], old: [] }]);
+    expect(await submit(reviewTaskId, [])).toMatchObject({ ok: true });
+    await h.drain(["review.post"]);
+    // Not reported again, and still on its own PR's diff: resolved, not outdated.
+    const second = await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId, round: 2 } });
+    expect(await h.db.finding.findFirstOrThrow({ where: { reviewRunId: firstRunId } })).toMatchObject({ state: "resolved", resolvedInRunId: second.id });
+    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
   });
 });
