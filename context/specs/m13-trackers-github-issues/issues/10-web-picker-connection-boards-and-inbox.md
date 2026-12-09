@@ -7,6 +7,10 @@ Features: F-154 (c10, and the panel's part of c2, c4, c7 and c8), F-152, F-007
 Packages: `apps/web`
 Spec: `../spec.md`, sections 1, 6 and 13; ADR 0076
 
+## First: ui-taste
+
+Load the `ui-taste` skill (the Skill tool) before any of this, and read its craft and polish playbooks: every piece of UI work does (AGENTS.md, the maintainer, 2026-12-09). Build 1:1 to the approved targets in `context/brand/app-targets/m13-github-issues/`, then screenshot each screen at the target's viewport, dark and light (and phone where drawn), and compare it side by side with the target; list every deliberate difference.
+
 ## What to build
 
 Built to the approved targets (section 13), in both themes, at 1440 and 390 px:
