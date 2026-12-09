@@ -298,8 +298,17 @@ export type RewriteRequestOptions = {
 
 export type RewrittenRequest =
   | { readonly ok: true; readonly headers: HeaderMap }
-  /** A WebSocket upgrade whose `Origin` isn't the preview's own host: refused (ADR 0068). */
-  | { readonly ok: false; readonly reason: "bad-origin" };
+  /**
+   * Refused before it reaches the app (ADR 0068; the security review's L-5):
+   * - `bad-origin`: a WebSocket upgrade whose `Origin` isn't the preview's own, or any request
+   *   that names another `Origin`;
+   * - `cross-site`: a request that isn't a navigation, which the browser says another site, or
+   *   another host of the same site (another preview), made.
+   */
+  | { readonly ok: false; readonly reason: "bad-origin" | "cross-site" };
+
+/** The `Sec-Fetch-Site` values that mean another origin started the request: another preview is `same-site`. */
+const OTHER_SITE = new Set(["same-site", "cross-site"]);
 
 /**
  * A request's headers as the app gets them (ADR 0068, "What the proxy does on every request"):
@@ -307,6 +316,12 @@ export type RewrittenRequest =
  *   `X-Ostra-*` and `Ostra-*` are removed, so nothing names the member to the app and no client
  *   names another port to the box (`ostra-target-port`, which only core sets);
  * - a WebSocket upgrade must come from the preview's own origin, or it's refused;
+ * - any other request is refused when its `Origin` is another's (a form posted from another
+ *   preview), or when it isn't a navigation and the browser's `Sec-Fetch-Site` says another site or
+ *   another host of this one sent it (another preview's `fetch`, `no-cors` included, or `<img>`).
+ *   The preview's cookie rides those requests, so without this one preview's page could write to
+ *   another the member has open (the security review's L-5). A navigation (the panel's frame, a
+ *   new tab, a link) still opens it, and a client that sends neither header (curl) is let through;
  * - with `hostRewrite` on, `Host` becomes `localhost:<port>`, and `Origin` too when it's the
  *   preview's own, except on an outside link's WebSocket upgrade, which keeps the browser's;
  * - with it off, `Host` stays the preview's host, with `X-Forwarded-Host` and `X-Forwarded-Proto`.
@@ -316,8 +331,14 @@ export const rewriteRequest = (headers: HeaderMap, options: RewriteRequestOption
   const ownOrigin = `${scheme}://${options.previewHost}`;
   const origin = firstHeader(headers, "origin");
   const upgrade = isUpgrade(headers);
-  if (upgrade && origin !== ownOrigin) {
+  // An upgrade must name the preview's own origin; any other request may name none, or its own.
+  if (upgrade ? origin !== ownOrigin : origin !== undefined && origin !== ownOrigin) {
     return { ok: false, reason: "bad-origin" };
+  }
+  const site = (firstHeader(headers, "sec-fetch-site") ?? "").trim().toLowerCase();
+  const navigation = (firstHeader(headers, "sec-fetch-mode") ?? "").trim().toLowerCase() === "navigate";
+  if (!upgrade && !navigation && OTHER_SITE.has(site)) {
+    return { ok: false, reason: "cross-site" };
   }
   const out: Record<string, string | readonly string[]> = {};
   for (const [name, value] of Object.entries(headers)) {
