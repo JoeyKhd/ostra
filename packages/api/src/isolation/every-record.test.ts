@@ -115,6 +115,19 @@ beforeAll(async () => {
   wordsOfRestricted = await wordsOf(restricted.get("Ticket"));
   idsOfB = [b.organization.id, ...(await idsWhere(harness.test.db, "organizationId", b.organization.id)), ...(await wordsOf(other.get("Ticket")))];
   idsOfRestricted = [a.restrictedProject.id, ...(await idsWhere(harness.test.db, "projectId", a.restrictedProject.id)), ...wordsOfRestricted];
+  // The newest delivery on the connection of A's boards is about the restricted project's ticket, and
+  // on B's about B's: a board's last event names it on no other board, so every leak check below
+  // sees one that crosses (the security review, beside L-8). A's open and restricted boards share
+  // that connection and their key.
+  const deliverAbout = async (rows: ReadonlyMap<IsolationModelName, string>, organizationId: string): Promise<void> => {
+    const board = await harness.test.db.board.findUniqueOrThrow({ where: { id: need(rows.get("Board")) }, select: { connectionId: true } });
+    const ticket = await harness.test.db.ticket.findUniqueOrThrow({ where: { id: need(rows.get("Ticket")) }, select: { key: true } });
+    await harness.test.db.webhookDelivery.create({
+      data: { organizationId, connectionId: board.connectionId, deliveryId: `delivery-${randomUUID()}`, event: "Issue", ticketKey: ticket.key, status: "processed" },
+    });
+  };
+  await deliverAbout(restricted, a.organization.id);
+  await deliverAbout(other, b.organization.id);
   // A project admin of the restricted project, who is an ordinary member of the organization.
   const user = await harness.test.db.user.create({ data: { id: randomUUID(), name: "Project admin", email: `padmin-${randomUUID()}@example.com`, username: `padmin-${randomUUID().slice(0, 8)}` } });
   const row = await harness.test.db.member.create({ data: { id: randomUUID(), organizationId: a.organization.id, userId: user.id, role: "member", createdAt: new Date() } });
@@ -366,7 +379,7 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   Command: [],
   Approval: ["approvals.preview", "tasks.get"],
   NeedsYouItem: ["home.needsYou", "tasks.get", "notifications.list", "notifications.openCount"],
-  WebhookDelivery: [],
+  WebhookDelivery: ["boards.get", "trackers.get", "linear.status", "trackers.linear.status"],
   IdempotencyRecord: [],
   RateBudget: [],
   Blob: ["organization.storage"],
@@ -923,6 +936,48 @@ describe("a Jira connection's last event (the security review's L-8)", () => {
       const seen = await (await harness.as(member)).trackers.get({ id: jira });
       expect(seen.kind === "jira" ? seen.jira.lastEvent : null).toMatchObject({ type: null, ticketKey: null });
       expect(leaked(seen, wordsOfRestricted)).toEqual([]);
+    }
+  });
+});
+
+describe("a board's last event (the security review, beside L-8)", () => {
+  it("F-087/c4: boards.get shows a board only the deliveries about its own tickets, so a board with no key names no other project's ticket, to anyone", async () => {
+    const { a } = harness.fixture;
+    const db = harness.test.db;
+    const target: Target = { rows: open, projectId: a.openProject.id };
+    const board = await db.board.findUniqueOrThrow({ where: { id: row(target, "Board") }, select: { id: true, key: true, connectionId: true } });
+    const own = await db.ticket.findUniqueOrThrow({ where: { id: row(target, "Ticket") }, select: { key: true } });
+    const [key] = wordsOfRestricted;
+    const at = Date.now() + 60_000;
+    const deliver = async (ticketKey: string | null, receivedAt: number): Promise<void> => {
+      await db.webhookDelivery.create({
+        data: { organizationId: a.organization.id, connectionId: board.connectionId, deliveryId: `delivery-${randomUUID()}`, event: "Issue", ticketKey, status: "processed", receivedAt: new Date(receivedAt) },
+      });
+    };
+    // On the connection the open and restricted boards share: a delivery about the open board's own
+    // ticket, then a newer one about the restricted project's, then a newer one about no ticket.
+    await deliver(own.key, at);
+    await deliver(key ?? null, at + 1_000);
+    await deliver(null, at + 2_000);
+    // The open project's board has no key (a milestone 1 row): nothing narrows the connection's deliveries by key.
+    await db.board.update({ where: { id: board.id }, data: { key: null } });
+    try {
+      // An organization admin sees what a member sees on a board: its own ticket's event. The
+      // connection's newest, whichever project it's about, is the Trackers page's, to admins (L-8).
+      for (const member of [a.admin, a.member]) {
+        const view = await (await harness.as(member)).boards.get({ projectId: projectIdSchema.parse(a.openProject.id) });
+        const shown = view.boards.find((candidate) => candidate.id === board.id);
+        expect(shown?.key).toBeNull();
+        expect(shown?.lastEvent).toEqual({ at, type: "Issue", ticketKey: own.key });
+        expect(leaked(view, wordsOfRestricted)).toEqual([]);
+      }
+      // The restricted project's board shows its own ticket's event to who can open it.
+      for (const member of [a.admin, projectAdmin, a.insider]) {
+        const view = await (await harness.as(member)).boards.get({ projectId: projectIdSchema.parse(a.restrictedProject.id) });
+        expect(view.boards.find((candidate) => candidate.id === restricted.get("Board"))?.lastEvent).toEqual({ at: at + 1_000, type: "Issue", ticketKey: key });
+      }
+    } finally {
+      await db.board.update({ where: { id: board.id }, data: { key: board.key } });
     }
   });
 });
