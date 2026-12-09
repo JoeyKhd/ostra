@@ -232,6 +232,10 @@ export const buildOpenCodeConfig = (
     // Nothing leaves the box on OpenCode's own account.
     share: "disabled",
     update: "disable",
+    // OpenCode 2.4 turned automations on by default: prompts, shell commands or Code Mode actions
+    // that run later on a timer, a cron schedule or an MCP server's push. Off, as on 2.3, where
+    // they were an experimental flag left off: a task's agent acts in its turns, never on its own clock.
+    automations: false,
     // The profile's rules as OpenCode's own permissions, never its defaults (ADR 0031, ADR 0049).
     permissions: taskPermissionRules(input, folders),
     // Plan first runs as OpenCode's plan agent, made read-only by the denies it adds (F-063). Its

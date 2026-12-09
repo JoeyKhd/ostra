@@ -63,9 +63,9 @@ const rows: readonly (readonly [string, EffortModel, readonly EffortLevel[]])[] 
 ];
 
 describe("OpenCode's reasoning levels", () => {
-  it.each(rows)("F-137/c1: the levels mirror OpenCode 2.3.2's Variant.resolve: %s", (_name, effortModel, levels) => {
+  it.each(rows)("F-137/c1: the levels mirror OpenCode 2.4.6's Variant.resolve: %s", (_name, effortModel, levels) => {
     // Checked on this version: a bump must be checked again (the contract suite runs it on the binary).
-    expect(OPENCODE_VERSION).toBe("2.3.2");
+    expect(OPENCODE_VERSION).toBe("2.4.6");
     expect(adapter().effortLevels(effortModel)).toEqual(levels);
   });
 

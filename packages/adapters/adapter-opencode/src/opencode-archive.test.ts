@@ -20,6 +20,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { importedSessionId, summarizeArchive } from "./archive.ts";
+import { OPENCODE_VERSION } from "./binary.ts";
 import { OpenCodeAdapter } from "./opencode-adapter.ts";
 import { scenarios } from "./stub-scenarios.ts";
 
@@ -339,9 +340,9 @@ describe("session/resume after an import, on the pinned OpenCode", () => {
         .join("");
       expect(prompted.error).toBeUndefined();
       expect(said).toContain(FACT);
-      // The finding, in one line for the ticket: whether OpenCode 2.3.2 answers it, and whether it replays.
+      // The finding, in one line for the ticket: whether the pinned OpenCode answers it, and whether it replays.
       process.stderr.write(
-        `session/resume after import, OpenCode 2.3.2: ${answer.error === undefined ? "answered with a result" : `refused (${String(answer.error.code)})`}; ` +
+        `session/resume after import, OpenCode ${OPENCODE_VERSION}: ${answer.error === undefined ? "answered with a result" : `refused (${String(answer.error.code)})`}; ` +
           `${String(updates.length)} session/update before the answer (${kinds.join(",")}); a prompt after it recalled the earlier turn: ${String(said.includes(FACT))}; sessionCapabilities=${JSON.stringify(capabilities)}\n`,
       );
       expect(answer.error !== undefined || answer.result !== undefined).toBe(true);

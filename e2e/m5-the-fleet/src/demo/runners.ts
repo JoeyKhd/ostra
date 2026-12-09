@@ -36,7 +36,7 @@ export const installCli = async (dir: string, withAgent: boolean): Promise<Insta
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "package.json"), `${JSON.stringify({ private: true })}\n`);
-  await npm(["install", "--no-audit", "--no-fund", "--ignore-scripts", tarball, ...(withAgent ? ["@opencode/cli@2.3.2"] : [])], dir);
+  await npm(["install", "--no-audit", "--no-fund", "--ignore-scripts", tarball, ...(withAgent ? ["@opencode/cli@2.4.6"] : [])], dir);
   const entry = path.join(dir, "node_modules", "ostra", "dist", "ostra.js");
   const version = (await run(process.execPath, [entry, "--version"], dir)).trim();
   say(`the CLI ${version}, packed to ${path.basename(tarball)} and installed from it`);

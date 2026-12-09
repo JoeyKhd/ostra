@@ -2,7 +2,16 @@
 
 The OpenCode agent adapter (ADR 0032, F-019): OpenCode's V2 line (`@opencode/cli`), pinned and checked against a SHA-256 per platform, driven over ostra's ACP driver with a per-task config and an allowlisted environment.
 
-Pinned version: **OpenCode 2.3.2** (`OPENCODE_VERSION` in `src/binary.ts`). Everything below was checked against that binary, on Windows 11, with the stub model of `@ostra/adapter-sdk/testing`, on 2026-11-19. A version bump runs the agent contract suite again, the steer probe included (ADR 0032), and re-checks each point.
+Pinned version: **OpenCode 2.4.6** (`OPENCODE_VERSION` in `src/binary.ts`), since 2026-12-09. Everything below was checked against 2.3.2, on Windows 11, with the stub model of `@ostra/adapter-sdk/testing`, on 2026-11-19 unless a point gives its own date. A version bump runs the agent contract suite again, the steer probe included (ADR 0032), and re-checks each point.
+
+## OpenCode 2.4 (the bump from 2.3.2, 2026-12-09)
+
+The bump re-ran this package's tests on the 2.4.6 binary (the contract suite with the steer probe, the images cases and the session archive case, F-033, so 2.4.6 joined `ARCHIVE_VERIFIED_VERSIONS`) and the runner's OpenCode tests (`apps/runner/src/task-host/*.opencode.test.ts`), all passing, and read 2.4.6's source beside 2.3.2's for each point below. What changed for ostra:
+
+- **Automations.** 2.4 runs prompts, shell commands or Code Mode actions on a timer, a cron schedule or an MCP server's push, on by default (`automations` in its config schema, `packages/schema/src/config.ts`). The config writes `automations: false`, as 2.3 had them (an experimental flag, off): a task's agent acts in its turns only (`F-019/c2` checks it).
+- **Remote MCP servers negotiate.** A remote server's `protocol` now defaults to `auto`: OpenCode first asks for the 2026-07-28 revision and falls back to the `initialize` handshake when the server doesn't answer it in 5 seconds or refuses it (`core/src/mcp/client.ts`). The config sets no `protocol`; ostra's own server, the sidecar's proxy and the test servers still connect (the memory, library and profile cases of the runner's tests).
+- **Audio and video.** 2.4 replaces an audio or video part with `ERROR: Cannot read ... (this model does not support audio input)` unless the model's API is one of Gemini's (`generate-content`, `interactions`), whatever its `capabilities.input` says (`core/src/session/model-request.ts`, `AUDIO_VIDEO_APIS`). Neither of ostra's API formats is one, so a model's `audio` and `video` inputs are still written but reach no model; images and PDFs are unchanged.
+- **Unchanged for ostra:** the reasoning levels of `Variant.resolve` for both API formats (`effort.ts`), the V2 permissions and their last-match-wins order, the steering extension and `opencode/child-session-updates`, the environment variables the adapter sets, skills, `oauth: false` on remote MCP servers, and the session export and import format.
 
 ## Milestone 3: the profile (ADR 0049, ticket 08)
 

@@ -70,6 +70,7 @@ describe("the OpenCode adapter's launch", () => {
     expect(config["experimental"]).toEqual({ todo: true });
     expect(config["share"]).toBe("disabled");
     expect(config["update"]).toBe("disable");
+    expect(config["automations"]).toBe(false);
     expect(config["providers"]).toEqual({
       ostra: {
         name: "ostra",

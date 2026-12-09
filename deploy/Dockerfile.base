@@ -33,11 +33,11 @@ COPY --from=prune /src/out/full/ ./
 FROM node:24.14.0-bookworm-slim@sha256:d8e448a56fc63242f70026718378bd4b00f8c82e78d20eefb199224a4d8e33d8 AS opencode
 ARG TARGETARCH
 WORKDIR /opt/opencode
-RUN npm install --ignore-scripts --no-audit --no-fund --prefix /opt/opencode @opencode/cli@2.3.2
+RUN npm install --ignore-scripts --no-audit --no-fund --prefix /opt/opencode @opencode/cli@2.4.6
 RUN set -eu; \
   case "$TARGETARCH" in \
-    amd64) pkg=cli-linux-x64; sum=e6543f6e5c39c40971ba38afd1819ac852c29ac735b5a89065d3d148d47f27ad ;; \
-    arm64) pkg=cli-linux-arm64; sum=fc1ad8f2dffed8494e31265837f78d1e6ce5200f5c1c50e953cd9b63e607efdb ;; \
+    amd64) pkg=cli-linux-x64; sum=0ca5e1a52f4854d8c75b60bd10de1bcde087defbde90f1344e6d65dd0c242971 ;; \
+    arm64) pkg=cli-linux-arm64; sum=d27224c969353e8733cb246bc15ceba1f80ae9a61e9836bb051f7d9fdf3e379a ;; \
     *) echo "no pinned OpenCode for $TARGETARCH" >&2; exit 1 ;; \
   esac; \
   bin="/opt/opencode/node_modules/@opencode/$pkg/bin/opencode"; \

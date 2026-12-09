@@ -6,7 +6,7 @@ import type { EffortLevel } from "@ostra/protocol";
 import { DEFAULT_OUTPUT } from "./config.ts";
 
 // The reasoning levels OpenCode advertises for a model (F-137, ADR 0066): a port of its own
-// `Variant.resolve` at 2.3.2 (`packages/core/src/variant.ts`, research
+// `Variant.resolve` at 2.3.2, unchanged at 2.4.6 (`packages/core/src/variant.ts`, research
 // `opencode-reasoning-effort.md`, sections 1.3 and 1.4), for the two packages ostra writes. Each
 // variant OpenCode builds is a value of its ACP `effort` option, beside `default`. The agent
 // contract suite checks this port against the pinned binary, so a bump that changes it fails there.

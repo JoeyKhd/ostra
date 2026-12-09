@@ -7,20 +7,6 @@ packages:
   # Milestone 8's apps under test (ticket 03), each a package of its own, as its repo will be.
   - e2e/m8-previews-and-library/fixtures/test-web
   - e2e/m8-previews-and-library/fixtures/test-next
-minimumReleaseAgeExclude:
-  - '@opencode/cli-darwin-arm64@2.3.2'
-  - '@opencode/cli-darwin-x64-baseline@2.3.2'
-  - '@opencode/cli-darwin-x64@2.3.2'
-  - '@opencode/cli-linux-arm64-musl@2.3.2'
-  - '@opencode/cli-linux-arm64@2.3.2'
-  - '@opencode/cli-linux-x64-baseline-musl@2.3.2'
-  - '@opencode/cli-linux-x64-baseline@2.3.2'
-  - '@opencode/cli-linux-x64-musl@2.3.2'
-  - '@opencode/cli-linux-x64@2.3.2'
-  - '@opencode/cli-windows-arm64@2.3.2'
-  - '@opencode/cli-windows-x64-baseline@2.3.2'
-  - '@opencode/cli-windows-x64@2.3.2'
-  - '@opencode/cli@2.3.2'
 
 # Install scripts we allow: embedded-postgres's platform binaries (a dev dependency of packages/db,
 # ADR 0007) and Prisma's engines download.

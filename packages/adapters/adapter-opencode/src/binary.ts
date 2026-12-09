@@ -17,14 +17,14 @@ import { z } from "zod";
 // is never started.
 
 /** The version this adapter is written and tested against. A bump re-runs the steer probe (ADR 0032). */
-export const OPENCODE_VERSION = "2.3.2";
+export const OPENCODE_VERSION = "2.4.6";
 
 /**
  * The versions whose session export and import ostra has run: spike 2 did 2.3.0 to 2.3.2, and a later
  * version joins only once the agent suite's archive case has passed on it (ticket 10, F-033). A pinned
  * version missing here reads `sessionArchive: false`, and reopening uses the rebuild template.
  */
-export const ARCHIVE_VERIFIED_VERSIONS: readonly string[] = ["2.3.0", "2.3.1", "2.3.2"];
+export const ARCHIVE_VERIFIED_VERSIONS: readonly string[] = ["2.3.0", "2.3.1", "2.3.2", "2.4.6"];
 
 /**
  * SHA-256 of each platform package's executable, at `OPENCODE_VERSION`, computed from the packages
@@ -32,18 +32,18 @@ export const ARCHIVE_VERIFIED_VERSIONS: readonly string[] = ["2.3.0", "2.3.1", "
  * Regenerate them with a bump: they're the supply-chain check.
  */
 export const pinnedChecksums: Readonly<Record<string, string>> = {
-  "@opencode/cli-linux-x64": "e6543f6e5c39c40971ba38afd1819ac852c29ac735b5a89065d3d148d47f27ad",
-  "@opencode/cli-linux-x64-baseline": "e6543f6e5c39c40971ba38afd1819ac852c29ac735b5a89065d3d148d47f27ad",
-  "@opencode/cli-linux-x64-musl": "338bad40b5b5f602af50ebb995036bb6965d25deffc9d88df3f69ddc04524a17",
-  "@opencode/cli-linux-x64-baseline-musl": "338bad40b5b5f602af50ebb995036bb6965d25deffc9d88df3f69ddc04524a17",
-  "@opencode/cli-linux-arm64": "fc1ad8f2dffed8494e31265837f78d1e6ce5200f5c1c50e953cd9b63e607efdb",
-  "@opencode/cli-linux-arm64-musl": "0e214ccebc6f0dd8775be65104b8a9de0585427b8911ad838c9fd83d1c812e2d",
-  "@opencode/cli-darwin-arm64": "635c523002b6eaf897597facba703729794cb07bdb59044d5e173b07b77ff934",
-  "@opencode/cli-darwin-x64": "0731128b9fd40bc827977a5898a0d045800a6e1c63c96b770ce9ec6ec9e653f8",
-  "@opencode/cli-darwin-x64-baseline": "5d188d68f808570aa1f8826c9d6bd7d9ade18e9bac8961aa3c0079f41e2850e8",
-  "@opencode/cli-windows-x64": "5d52d86e2c3fd2c4d51cefc893f64c9ee66bc2e9535332195802f7c646b2a3a3",
-  "@opencode/cli-windows-x64-baseline": "ba343b5c0fd8d7daabc0501bd1c1866c0fd91e8ff7b4404f5524fbc0cc233882",
-  "@opencode/cli-windows-arm64": "cde2ef5e052143ecca725af3ab330e00b7b7ab6bab1b971bb1a9467fc2c15063",
+  "@opencode/cli-linux-x64": "0ca5e1a52f4854d8c75b60bd10de1bcde087defbde90f1344e6d65dd0c242971",
+  "@opencode/cli-linux-x64-baseline": "0ca5e1a52f4854d8c75b60bd10de1bcde087defbde90f1344e6d65dd0c242971",
+  "@opencode/cli-linux-x64-musl": "f95c0517cb3efdde283dc25bfc8b1df2acd1bde99fc6f26e66e231fbd0619279",
+  "@opencode/cli-linux-x64-baseline-musl": "f95c0517cb3efdde283dc25bfc8b1df2acd1bde99fc6f26e66e231fbd0619279",
+  "@opencode/cli-linux-arm64": "d27224c969353e8733cb246bc15ceba1f80ae9a61e9836bb051f7d9fdf3e379a",
+  "@opencode/cli-linux-arm64-musl": "eba88cd0ad9a9ef3064538972f8fe581f3ddfb979233c37a698df57bd06a15c9",
+  "@opencode/cli-darwin-arm64": "d70e06a81dd8649f8b7fec89a3064d1f4690b05f356b10df7f0beec3ce6a250f",
+  "@opencode/cli-darwin-x64": "997009516d1e4c6c8b3a3900ad8b4d912e6f46e80a258c6a34a64db7d43ab619",
+  "@opencode/cli-darwin-x64-baseline": "a12d1b0efeac47ba234671c00c5a0ae7a62ba0b5d6d43f03f7dca4667af43531",
+  "@opencode/cli-windows-x64": "2359c8c132539db61f2c33d3d72a0d9310f1e12b8e9d36afc8bb46a923a56f47",
+  "@opencode/cli-windows-x64-baseline": "8566be1ec04b1f341da0675062cece1d0feb49a02211a75a48f780312d435b6a",
+  "@opencode/cli-windows-arm64": "75e02d0a9e5b5d313450f04c590c22648bfb730e36b59d7124e47e0bc302784e",
 };
 
 export type OpenCodeBinary = {
