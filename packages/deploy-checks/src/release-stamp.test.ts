@@ -32,12 +32,13 @@ const SAMPLE = {
   cliPackage: "@example/ostra-cli",
 };
 
-/** A copy of what the stamp writes and the checks read: every package.json, the Dockerfiles, the compose file and each chart's Chart.yaml and values.yaml. */
+/** A copy of what the stamp writes and the checks read: every package.json, the Dockerfiles and their build context's `.dockerignore`, the compose file and each chart's Chart.yaml and values.yaml. */
 const copyCheckout = async (name: string): Promise<string> => {
   const target = path.join(temp, name);
   const files = [
     "package.json",
     "pnpm-workspace.yaml",
+    ".dockerignore",
     ...(await readWorkspace(repoRoot)).map((item) => `${item.dir}/package.json`),
     ...imageNames.map((image) => dockerfileOf(image)),
     "deploy/server-entrypoint.sh",
