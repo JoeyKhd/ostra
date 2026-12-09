@@ -93,7 +93,7 @@ const boardViewSchema = z.object({
   openTickets: z.number().int(),
   /** Epoch ms of the last poll, or `null`. */
   lastPolledAt: z.number().int().nullable(),
-  /** The newest delivery the connection received for this board, or `null`. */
+  /** The newest delivery the connection received about one of this board's tickets, or `null` (`lastEventOf`). */
   lastEvent: z.object({ at: z.number().int(), type: z.string(), ticketKey: z.string().nullable() }).nullable(),
   integration: integrationSchema,
   /** `null` while the board has none (a milestone 1 row): it needs a mapping before it can be used. */
@@ -245,6 +245,29 @@ const pausedSinceOf = async (
   return new Map(connections.map((connection) => [connection.id, (entries.find((entry) => entry.entityId === connection.id)?.createdAt ?? connection.updatedAt).getTime()] as const));
 };
 
+const lastEventRowsSchema = z.array(z.object({ receivedAt: z.date(), event: z.string(), ticketKey: z.string() }));
+
+/**
+ * A board's last event: the newest delivery its connection received about one of the board's own
+ * tickets, or `null`. Matched by the ticket, never by the board's key: a board with no key would
+ * show the connection's newest delivery, and two boards on one connection can hold the same key,
+ * so another project's ticket and event would show on it (the security review, beside L-8). A
+ * delivery that names no ticket, or a ticket that has left the board, is no board's.
+ */
+const lastEventOf = async (db: ApiDeps["db"], board: { readonly id: string; readonly organizationId: string; readonly connectionId: string }): Promise<z.infer<typeof boardViewSchema>["lastEvent"]> => {
+  const rows: unknown = await db.$queryRaw`
+    SELECT d."receivedAt", d."event", d."ticketKey" FROM "webhook_delivery" d
+    WHERE d."organizationId" = ${board.organizationId} AND d."connectionId" = ${board.connectionId} AND d."ticketKey" IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM "ticket" t
+        WHERE t."organizationId" = d."organizationId" AND t."boardId" = ${board.id} AND t."key" = d."ticketKey" AND t."removedAt" IS NULL
+      )
+    ORDER BY d."receivedAt" DESC, d."id" DESC
+    LIMIT 1`;
+  const [delivery] = lastEventRowsSchema.parse(rows);
+  return delivery === undefined ? null : { at: delivery.receivedAt.getTime(), type: delivery.event, ticketKey: delivery.ticketKey };
+};
+
 const boardStateViewOf = (state: BoardState, since: number): z.infer<typeof boardStateSchema> => {
   switch (state.state) {
     case "attached":
@@ -391,14 +414,10 @@ export const boardsRouter = router({
           const state = boardStateOf(row, row.connection);
           const found = state.state === "attached" ? await lookupOf(named.id) : null;
           const tracker = found?.ok === true ? found.tracker.tracker : null;
-          const [statuses, integration, delivery] = await Promise.all([
+          const [statuses, integration, lastEvent] = await Promise.all([
             tracker === null ? Promise.resolve(null) : tracker.listStatuses({ externalId: row.externalId }),
             tracker === null ? Promise.resolve(null) : tracker.detectCodeHostIntegration({ externalId: row.externalId }),
-            db.webhookDelivery.findFirst({
-              where: { organizationId, connectionId: row.connectionId, ...(row.key === null ? {} : { ticketKey: { startsWith: `${row.key}-` } }) },
-              orderBy: { receivedAt: "desc" },
-              select: { receivedAt: true, event: true, ticketKey: true },
-            }),
+            lastEventOf(db, row),
           ]);
           // The check is refreshed as the page loads; a tracker that can't say leaves the last answer.
           let detected = row.integrationDetected;
@@ -421,7 +440,7 @@ export const boardsRouter = router({
               attachedAt: row.createdAt.getTime(),
               openTickets: openCounts.find((count) => count.boardId === row.id)?._count._all ?? 0,
               lastPolledAt: row.lastPolledAt?.getTime() ?? null,
-              lastEvent: delivery === null ? null : { at: delivery.receivedAt.getTime(), type: delivery.event, ticketKey: delivery.ticketKey },
+              lastEvent,
               integration: detected === null ? ("unknown" as const) : detected ? ("installed" as const) : ("not_installed" as const),
               mapping,
               statusGroups: statusList === null ? null : groupStatuses(statusList),
