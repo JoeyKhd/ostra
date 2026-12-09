@@ -156,6 +156,25 @@ describe("the registry (F-120)", () => {
     expect(harness.fakes.secretStore.values().some((value) => value.includes(NEW_PUSH.token))).toBe(true);
   });
 
+  it("F-120/c1: personal runners pull with the credential only once an admin allows it, and a set that leaves the choice out keeps it", async () => {
+    const caller = await admin();
+    const since = new Date(Date.now() - 1);
+    // A new registry starts with personal runners not pulling (the pre-launch security review's M-1).
+    expect((await caller.registry.set({ ...SETTINGS, push: PUSH, pull: PULL })).registry).toMatchObject({ allowOnPersonalRunners: false });
+    expect((await caller.registry.set({ ...SETTINGS, allowOnPersonalRunners: true })).registry).toMatchObject({ allowOnPersonalRunners: true, pushSet: true, pullSet: true });
+    expect((await caller.registry.set({ ...SETTINGS, repositoryPrefix: "ostra/other" })).registry).toMatchObject({ allowOnPersonalRunners: true });
+    expect((await caller.registry.get()).registry).toMatchObject({ allowOnPersonalRunners: true });
+    // Each set's audit entry says the choice it left.
+    const audits = await harness.test.db.auditEntry.findMany({ where: { organizationId, action: "registry.set", createdAt: { gte: since } } });
+    expect(audits.map((entry) => JSON.stringify(entry.data)).filter((data) => data.includes('"allowOnPersonalRunners":true'))).toHaveLength(2);
+    expect(audits.map((entry) => JSON.stringify(entry.data)).filter((data) => data.includes('"allowOnPersonalRunners":false'))).toHaveLength(1);
+    expect((await caller.registry.set({ ...SETTINGS, allowOnPersonalRunners: false })).registry).toMatchObject({ allowOnPersonalRunners: false });
+    // A member can't turn it on.
+    const member = await harness.as(harness.fixture.a.member);
+    await expect(member.registry.set({ ...SETTINGS, allowOnPersonalRunners: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await caller.registry.get()).registry).toMatchObject({ allowOnPersonalRunners: false });
+  });
+
   it("F-120/c1: the check is queued once per settings' version, and returns at once", async () => {
     const caller = await admin();
     await caller.registry.set({ ...SETTINGS, push: PUSH, pull: PULL });

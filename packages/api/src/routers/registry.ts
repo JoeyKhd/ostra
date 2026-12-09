@@ -31,6 +31,8 @@ const registryViewSchema = z.object({
       /** Whether each credential is stored: never its value. */
       pushSet: z.boolean(),
       pullSet: z.boolean(),
+      /** Whether personal runners pull snapshots with the pull credential (M-1); off by default. */
+      allowOnPersonalRunners: z.boolean(),
       /** The last check, `null` before one finished for these settings. */
       check: registryCheckResultSchema.extend({ checkedAt: z.number().int() }).nullable(),
       /** Epoch ms: the settings' version, which a check is queued for. */
@@ -89,6 +91,7 @@ const registryView = async (deps: ApiDeps, organizationId: string): Promise<Regi
       auth: row.auth,
       pushSet: row.pushSecretId !== null,
       pullSet: row.pullSecretId !== null,
+      allowOnPersonalRunners: row.allowOnPersonalRunners,
       check: check === null || row.checkedAt === null ? null : { ...check, checkedAt: row.checkedAt.getTime() },
       updatedAt: row.updatedAt.getTime(),
     },
@@ -119,7 +122,10 @@ const registryDeps = (deps: ApiDeps) => ({ db: deps.db, ...deps.ports });
 export const registryRouter = router({
   get: adminProcedure.output(registryViewSchema).query(({ ctx }) => registryView(ctx.deps, ctx.scope.organizationId)),
 
-  /** Sets the address, the prefix, the auth kind and the credentials; a credential left out keeps the stored one. */
+  /**
+   * Sets the address, the prefix, the auth kind, the credentials and whether personal runners pull;
+   * a credential or the personal-runner choice left out keeps the stored one.
+   */
   set: adminProcedure
     .input(
       z.strictObject({
@@ -128,6 +134,7 @@ export const registryRouter = router({
         auth: z.enum(["basic", "node"]),
         push: credentialInput.optional(),
         pull: credentialInput.optional(),
+        allowOnPersonalRunners: z.boolean().optional(),
       }),
     )
     .output(registryViewSchema)
@@ -139,6 +146,7 @@ export const registryRouter = router({
           auth: input.auth,
           ...(input.push === undefined ? {} : { push: input.push }),
           ...(input.pull === undefined ? {} : { pull: input.pull }),
+          ...(input.allowOnPersonalRunners === undefined ? {} : { allowOnPersonalRunners: input.allowOnPersonalRunners }),
         }),
         { forbidden: "FORBIDDEN", "invalid-input": "BAD_REQUEST" },
       );
