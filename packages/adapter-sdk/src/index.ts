@@ -44,6 +44,7 @@ export * from "./executor/commit-paths.ts";
 export * from "./executor/leftover-commit.ts";
 export * from "./executor/task-token.ts";
 export * from "./executor/egress-baseline.ts";
+export * from "./executor/egress-probe.ts";
 export * from "./model-provider/capabilities.ts";
 export * from "./model-provider/base.ts";
 export * from "./notification/capabilities.ts";

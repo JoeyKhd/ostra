@@ -43,6 +43,20 @@ image_notices() {
 step image-notices image_notices
 step runner-no-agent docker run --rm --entrypoint sh "$RUNNER" -c '! ls /app/node_modules/.pnpm | grep "^@opencode+cli" && ! command -v opencode && echo "no OpenCode in the runner image"'
 
+# ---- F-116: the egress baseline applied, so the probes from a box run against it, and the
+# runner's start check (the security review's box F3) passes before the compose file's runner joins ----
+egress_baseline() {
+  subnet="172.30.0.0/16"
+  # The egress network made first, as the runner makes it (boxes.ts), on the subnet the rules name.
+  docker network inspect ostra-egress >/dev/null 2>&1 ||
+    docker network create --driver bridge --subnet "$subnet" -o com.docker.network.bridge.enable_icc=false --label ostra.role=egress ostra-egress || return 1
+  gateway="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+  # The server's port: core's, as compose publishes it on the host (deploy/compose.yaml).
+  # The rules name no "ostra": they're the ones from the egress subnet, in DOCKER-USER and INPUT.
+  sudo ./deploy/egress-baseline.sh "$subnet" "$gateway" 8787 && sudo iptables -S | grep -F -- "-s $subnet"
+}
+step egress-baseline egress_baseline
+
 # ---- F-001 and F-039: `docker compose up` with only the required settings, the server's `all`
 # healthy by its own check, and the compose file's pool runner joined with the bootstrap token ----
 compose_up() {
@@ -70,15 +84,6 @@ step compose-up compose_up
 docker compose -f deploy/compose.yaml logs --no-color >"$LIVE_OUT/compose-stack.log" 2>&1
 docker compose -f deploy/compose.yaml down -v >/dev/null 2>&1
 
-# ---- F-116: the egress baseline applied, so the probes from a box run against it ----
-egress_baseline() {
-  subnet="172.30.0.0/16"
-  gateway="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
-  # The server's port: core's, as compose publishes it on the host (deploy/compose.yaml).
-  # The rules name no "ostra": they're the ones from the egress subnet, in DOCKER-USER and INPUT.
-  sudo ./deploy/egress-baseline.sh "$subnet" "$gateway" 8787 && sudo iptables -S | grep -F -- "-s $subnet"
-}
-step egress-baseline egress_baseline
 
 # ---- F-120: a registry:2 with Basic auth, and a second Docker Engine to pull on ----
 registry_up() {

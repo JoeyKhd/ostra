@@ -81,6 +81,8 @@ export const runnerConfigKeys = [
   "k8sNodeWaitMinutes",
   "k8sRuntimeClass",
   "egressAllow",
+  // The pre-launch security review (box F3, F7): the docker runner's start check.
+  "egressCheck",
   "sidecarCpuMillis",
   "sidecarMemoryMiB",
   "serviceCpuMillis",
@@ -253,6 +255,13 @@ export const runnerConfigFields = {
     default: "the server's address only",
     description: "Comma-separated addresses a docker or kubernetes box may reach in private ranges, besides the server's (F-116).",
   },
+  egressCheck: {
+    flag: "egress-check",
+    env: "OSTRA_EGRESS_CHECK",
+    default: "refuse",
+    description:
+      "What a docker runner does when its start check finds the egress baseline's host rules missing (deploy/egress-baseline.sh, run as root after every reboot) or a Docker Engine older than 25.0.4: refuse to start, or warn and take boxes anyway (F-116).",
+  },
   sidecarCpuMillis: {
     flag: "sidecar-cpu-millis",
     env: "OSTRA_SIDECAR_CPU_MILLIS",
@@ -347,6 +356,7 @@ export const runnerConfigSchema = z.strictObject({
   k8sNodeWaitMinutes: whole(1, 1440).default(15).describe(describe("k8sNodeWaitMinutes")),
   k8sRuntimeClass: kubernetesName.optional().describe(describe("k8sRuntimeClass")),
   egressAllow: z.array(z.string().min(1).max(253).regex(/^[^\s,]+$/, "an address")).max(64).default([]).describe(describe("egressAllow")),
+  egressCheck: z.enum(["refuse", "warn"]).default("refuse").describe(describe("egressCheck")),
   sidecarCpuMillis: whole(1, 1_000_000).default(1000).describe(describe("sidecarCpuMillis")),
   sidecarMemoryMiB: whole(1, 16_777_216).default(256).describe(describe("sidecarMemoryMiB")),
   serviceCpuMillis: whole(1, 1_000_000).default(1000).describe(describe("serviceCpuMillis")),

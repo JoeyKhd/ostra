@@ -19,6 +19,9 @@ import type { AddressInfo } from "node:net";
 // as moby refuses it (403, `ErrPoolOverlap`); one that names none gets the next of Docker's default
 // pools, 31 networks at most, and once they are all in use the create is refused as moby refuses
 // it (400, `ErrNoMoreSubnets`). The networks list shows each network's subnet, as the Engine's does.
+//
+// The security review's box F3 and F7: it answers `version` with the version a test sets, and a
+// container's exec sees the container's create body, so a test answers a probe by its network.
 
 export type FakeContainer = {
   readonly id: string;
@@ -70,8 +73,8 @@ export type FakeEngine = {
   readonly calls: string[];
   /** Fails the next create of this kind with a status; a pull or a push fails in its stream, as the Engine does. */
   readonly failNext: Map<"container" | "network" | "volume" | "pull" | "push", number>;
-  /** Milestone 5: what `info` answers. */
-  readonly info: { cpus: number; memoryBytes: number };
+  /** Milestone 5: what `info` answers; `version` is what `version` answers (the security review's box F7). */
+  readonly info: { cpus: number; memoryBytes: number; version: string };
   /** Every pull, in order. */
   readonly pulls: FakeRegistryCall[];
   /** Every push, in order. */
@@ -215,7 +218,7 @@ export const startFakeEngine = async (): Promise<FakeEngine> => {
   const answerExec: { current: FakeExec } = { current: () => ({ exitCode: 0, output: "" }) };
   const calls: string[] = [];
   const failNext = new Map<"container" | "network" | "volume" | "pull" | "push", number>();
-  const info = { cpus: 16, memoryBytes: 64 * 1024 * 1024 * 1024 };
+  const info = { cpus: 16, memoryBytes: 64 * 1024 * 1024 * 1024, version: "27.5.1" };
   const pulls: FakeRegistryCall[] = [];
   const pushes: FakeRegistryCall[] = [];
   /** What was pulled by digest, so a container can start from it. */
@@ -246,7 +249,11 @@ export const startFakeEngine = async (): Promise<FakeEngine> => {
     };
     // ---- milestone 5: info, pulls by digest, tags and pushes ----
     if (method === "GET" && path === "/info") {
-      send(response, 200, { NCPU: info.cpus, MemTotal: info.memoryBytes, ServerVersion: "fake" });
+      send(response, 200, { NCPU: info.cpus, MemTotal: info.memoryBytes, ServerVersion: info.version });
+      return;
+    }
+    if (method === "GET" && path === "/version") {
+      send(response, 200, { Version: info.version, ApiVersion: "1.47", Os: "linux" });
       return;
     }
     if (method === "POST" && path === "/images/create") {

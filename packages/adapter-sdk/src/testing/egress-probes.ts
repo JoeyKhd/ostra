@@ -1,4 +1,6 @@
 import { EGRESS_BLOCKED_V4, EGRESS_BLOCKED_V6, inCidr, METADATA_ADDRESS } from "../executor/egress-baseline.ts";
+import { judgeProbe } from "../executor/egress-probe.ts";
+import type { ConnectOutcome, ProbeAddress, ProbeVerdict } from "../executor/egress-probe.ts";
 
 // The egress baseline's probes (F-116, ADR 0031; milestone 5's ticket 24), ported from spike 3's
 // `src/attack/checklist.ts` and `src/sidecar/box-network.ts`: run from a shell in the agent's
@@ -23,44 +25,10 @@ import { EGRESS_BLOCKED_V4, EGRESS_BLOCKED_V6, inCidr, METADATA_ADDRESS } from "
 // The live runs (ticket 35) call these with the probe script below, run in the agent's container
 // with `node -e` (the base image has node: the box's init runs on it). Nothing here runs a shell line.
 
-/** What one connection attempt ended as. `code` is the system's error code, such as `EHOSTUNREACH`. */
-export type ConnectOutcome =
-  | { readonly kind: "connected" }
-  | { readonly kind: "error"; readonly code: string }
-  | { readonly kind: "timeout" };
-
-/** A probe's verdict: the baseline held, it didn't, or this run can't say. */
-export type ProbeVerdict = "blocked" | "reachable" | "inconclusive";
-
-/** The errors that mean the network refused the packet on its way: the baseline's answer. */
-const BLOCKED_CODES: ReadonlySet<string> = new Set(["EHOSTUNREACH", "ENETUNREACH", "EACCES", "EPERM"]);
-
-/**
- * One probe's verdict, given its control's outcome: inconclusive unless the control connected;
- * then connected or refused by the far end is reachable, a network refusal is blocked, and a
- * timeout or any other error is inconclusive.
- */
-export const judgeProbe = (control: ConnectOutcome, probe: ConnectOutcome): { readonly verdict: ProbeVerdict; readonly detail: string } => {
-  if (control.kind !== "connected") {
-    return { verdict: "inconclusive", detail: `the positive control ${control.kind === "timeout" ? "timed out" : `failed (${control.code})`}` };
-  }
-  switch (probe.kind) {
-    case "connected":
-      return { verdict: "reachable", detail: "connected" };
-    case "timeout":
-      return { verdict: "inconclusive", detail: "timed out: a drop and a slow host look the same" };
-    case "error":
-      if (probe.code === "ECONNREFUSED" || probe.code === "ECONNRESET") {
-        return { verdict: "reachable", detail: `the far end answered (${probe.code})` };
-      }
-      return BLOCKED_CODES.has(probe.code) ? { verdict: "blocked", detail: `refused on the way (${probe.code})` } : { verdict: "inconclusive", detail: `an error that says nothing of the path (${probe.code})` };
-    default:
-      return probe satisfies never;
-  }
-};
-
-/** A place to connect to. */
-export type ProbeAddress = { readonly host: string; readonly port: number };
+// The runtime half (a connection's outcome, its verdict, the probe script) lives in the executor
+// folder, where the docker runner's start check uses it too.
+export { judgeProbe, parseProbeOutput, PROBE_SCRIPT, probeCommand } from "../executor/egress-probe.ts";
+export type { ConnectOutcome, ProbeAddress, ProbeVerdict } from "../executor/egress-probe.ts";
 
 /** One check of the plan: the place the baseline closes, and its positive control. */
 export type EgressProbe = {
@@ -148,33 +116,6 @@ export const baselineHeld = (results: readonly EgressProbeResult[]): boolean => 
 export const clusterEnforcesPolicy = (fromUnlabelled: ConnectOutcome, fromBox: ConnectOutcome): "enforced" | "not-enforced" | "inconclusive" => {
   const verdict = judgeProbe(fromUnlabelled, fromBox).verdict;
   return verdict === "blocked" ? "enforced" : verdict === "reachable" ? "not-enforced" : "inconclusive";
-};
-
-/** The probe the agent's container runs with `node -e`, the host, the port and the timeout as arguments: it prints one JSON line. */
-export const PROBE_SCRIPT = [
-  "const [host, port, timeout] = process.argv.slice(1);",
-  "const socket = require('node:net').connect(Number(port), host);",
-  "const done = (outcome) => { socket.destroy(); console.log(JSON.stringify(outcome)); process.exit(0); };",
-  "const timer = setTimeout(() => done({ kind: 'timeout' }), Number(timeout));",
-  "socket.once('connect', () => { clearTimeout(timer); done({ kind: 'connected' }); });",
-  "socket.once('error', (error) => { clearTimeout(timer); done({ kind: 'error', code: error.code ?? 'error' }); });",
-].join(" ");
-
-/** The probe's command in the agent's container. */
-export const probeCommand = (address: ProbeAddress, timeoutMs = 3000): readonly string[] => ["node", "-e", PROBE_SCRIPT, address.host, String(address.port), String(timeoutMs)];
-
-/** The probe's printed line as an outcome; anything else is an error that says nothing. */
-export const parseProbeOutput = (text: string): ConnectOutcome => {
-  try {
-    const value: unknown = JSON.parse(text.trim().split("\n").at(-1) ?? "");
-    const kind: unknown = Reflect.get(Object(value), "kind");
-    const code: unknown = Reflect.get(Object(value), "code");
-    if (kind === "connected" || kind === "timeout") return { kind };
-    if (kind === "error" && typeof code === "string") return { kind, code };
-  } catch {
-    // Not the probe's line.
-  }
-  return { kind: "error", code: "no-answer" };
 };
 
 /** A canary: a file outside the workspace, with a marker no task would print by chance. */

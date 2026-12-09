@@ -24,6 +24,7 @@ describe("the runner's config", () => {
         npmRegistry: "https://registry.npmjs.org",
         k8sNodeWaitMinutes: 15,
         egressAllow: [],
+        egressCheck: "refuse",
         sidecarCpuMillis: 1000,
         sidecarMemoryMiB: 256,
         serviceCpuMillis: 1000,
@@ -81,6 +82,16 @@ describe("the runner's config", () => {
       expect(field.description.length).toBeGreaterThan(10);
     }
     expect(runnerEnvNames).toContain("OSTRA_RUNNER_SHELL");
+  });
+
+  it("F-116/c2: a docker runner's start check of the egress baseline refuses by default, and only refuse or warn is taken", () => {
+    const check = (value: string) => parseRunnerConfig({ flags: { server: "http://x" }, env: { OSTRA_EGRESS_CHECK: value } });
+    expect(parseRunnerConfig({ flags: { server: "http://x" }, env: {} })).toMatchObject({ ok: true, config: { egressCheck: "refuse" } });
+    expect(check("warn")).toMatchObject({ ok: true, config: { egressCheck: "warn" } });
+    expect(parseRunnerConfig({ flags: { server: "http://x", "egress-check": "warn" }, env: {} })).toMatchObject({ ok: true, config: { egressCheck: "warn" } });
+    for (const wrong of ["off", "false", "REFUSE"]) {
+      expect(check(wrong).ok, wrong).toBe(false);
+    }
   });
 
   it("F-017/c5: the docker executor's subnet pool has a working default clear of Docker's own pools, and takes only an IPv4 network of /8 to /24", () => {

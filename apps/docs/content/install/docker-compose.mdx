@@ -68,6 +68,17 @@ docker compose up -d
 
 Core's port 8787 is published on every address from the start: runners on other machines, each box's sidecar and the webhooks reach it there, and nothing on it signs anyone in.
 
+## 6. Close the boxes' network
+
+The pool runner takes no task until the [egress baseline](/docs/runners/egress)'s host rules are on this machine. At start it probes for them from where boxes stand, and checks that Docker Engine is 25.0.4 or later. If either fails it stops, and `docker compose logs runner` says what it found, with the egress network's subnet. Apply the rules as root, from a clone of the release, with that subnet:
+
+```sh
+sudo ./deploy/egress-baseline.sh <the egress subnet> 172.17.0.1 8787
+docker compose restart runner
+```
+
+`172.17.0.1` is Docker's default bridge's gateway, where a box reaches core in this compose file (`docker network inspect bridge` shows yours), and `8787` is core's port. The rules aren't saved: apply them again after every reboot. On Docker Desktop, where they can't be applied, add `OSTRA_EGRESS_CHECK: warn` to the runner's `environment` to start it anyway, and only where its boxes run nothing you don't trust.
+
 ## Required settings
 
 None. Every setting has a working default, listed in the [configuration reference](/docs/reference/configuration). The ones you're most likely to set:

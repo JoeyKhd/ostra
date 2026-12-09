@@ -9,6 +9,9 @@ export { createEngine, engineAddressFrom, ENGINE_API_VERSION, registryAuthHeader
 export type { Engine, EngineAddress, EngineError, EngineResult } from "./engine.ts";
 export { BLOCKED_V4, BLOCKED_V6, BOX_BRIDGE_PREFIX, boxBridgeName, BUILD_BRIDGE, DEFAULT_BUILD_SUBNET, egressRules, egressRuleSet, METADATA_ADDRESS } from "./egress.ts";
 export type { EgressInput, EgressRule } from "./egress.ts";
+// The security review's box F3 and F7: the start check of the Engine's version and the host rules.
+export { CHECK_PORT, egressCheckPlan, engineVersionHolds, MIN_ENGINE_VERSION } from "./egress-check.ts";
+export type { CheckedNetwork, EgressCheck, EgressCheckProbe, EgressCheckResult, HostCheck } from "./egress-check.ts";
 export { BRIDGE_DEADLINE_MISSED, initTooOld, listenForInit } from "./bridge/bridge-server.ts";
 export { BRIDGE_FEATURES, bridgeFeatureSchema } from "./bridge/protocol.ts";
 export type { BridgeFeature } from "./bridge/protocol.ts";

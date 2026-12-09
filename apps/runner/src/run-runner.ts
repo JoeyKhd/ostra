@@ -162,6 +162,26 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
         terminal.warn("The docker executor needs a Docker Engine, and none answers here (DOCKER_HOST, or the default socket).");
         return exitCodes.failed;
       }
+      // F-116 (the security review's box F3, F7): the egress baseline's host rules are a root step on
+      // the host, which nothing else notices skipped or lost at a reboot, so the runner probes for
+      // them, and the Engine's version, before it takes a box.
+      const boxServer = new URL(config.boxServerUrl ?? config.serverUrl);
+      const hostCheck = await boxes.checkHost({
+        serverPort: boxServer.port === "" ? (boxServer.protocol === "https:" ? 443 : 80) : Number(boxServer.port),
+        allow: config.egressAllow,
+      });
+      if (!hostCheck.ok) {
+        for (const problem of hostCheck.problems) {
+          terminal.warn(problem);
+        }
+        if (config.egressCheck === "refuse") {
+          terminal.warn(
+            "The docker executor takes no box until the egress baseline holds: run deploy/egress-baseline.sh as root on the Docker host (after every reboot) on Docker Engine 25.0.4 or later, or set OSTRA_EGRESS_CHECK=warn where boxes run nothing you don't trust.",
+          );
+          return exitCodes.failed;
+        }
+        terminal.warn("OSTRA_EGRESS_CHECK=warn: taking boxes without the egress baseline.");
+      }
       // Milestone 5 (ADR 0059): what this host offers, from the Engine's `info` less the reserve.
       const settings = { ...(config.slots === undefined ? {} : { slots: config.slots }), reserveCpuMillis: config.reserveCpuMillis, reserveMemoryMiB: config.reserveMemoryMiB };
       const offer = await boxes.readCapacity(settings);
