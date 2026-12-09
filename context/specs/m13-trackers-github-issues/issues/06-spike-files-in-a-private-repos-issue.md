@@ -1,6 +1,6 @@
 # 06: Spike: files in a private repo's issue
 
-Status: ready-for-agent
+Status: needs-info (steps 2 and 3 ran on a private repo; a non-media file, a public repo and the decision wait for the maintainer)
 Builder: adapters
 Blocked by: none
 Features: F-154 (c6), F-149
@@ -26,3 +26,9 @@ Record the finding in `research/github-issues.md` §12 (what was asked, what Git
 - [ ] Committed as `🧪 spike files in a private GitHub issue`.
 
 ## Comments
+
+- 2026-12-09, core: ran in part, as `🧪 spike files in a private GitHub issue`, with `spikes/github-issue-files/spike.ts` (no dependencies: the App's JWT through `node:crypto`, then `fetch`; it prints statuses, hosts and lifetimes, never a token or a signed URL). The finding is in `research/github-issues.md` §12.
+  - **Ran:** step 1's images, on `ostra-test/test1` issue #322 (a PNG in the body, another in a comment, uploaded with `gh --attach`); step 2 (the `user-attachments` URL is 404 with the installation token and without it); step 3 (`body_html`'s images are signed `private-user-images.githubusercontent.com` URLs, 5 minutes, 200 without a credential).
+  - **Not run, and what it needs:** step 1's `.docx` (`gh` attaches media only: the maintainer drags one into #322, ticket 16), then `node spikes/github-issue-files/spike.ts ostra-test/test1 322` again; step 4 needs a public repo in `ostra-test` (none exists, and making one was refused to this builder: the maintainer's), then `node spikes/github-issue-files/spike.ts ostra-test/<public repo> <n> --public`. GHES has no test host.
+  - **The decision isn't taken:** images work on github.com, which Q369's recommendation (b) asks of github.com and GHES, so `ticketFiles` stays `none` and ticket 13 stays `needs-info` until the maintainer settles Q369.
+  - **For the maintainer:** `GITHUB_APP_INSTALLATION_ID` in `~/.config/ostra-dev/github.env` names no installation of the test App (GitHub answers 404). The App's installation on `ostra-test` is `183411793`; the spike finds it by the repo's owner.
