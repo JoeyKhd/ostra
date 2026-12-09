@@ -1,6 +1,6 @@
 # 14: Web: Account › Claude, the member's subscriptions
 
-Status: ready-for-agent (held: waits for the targets' update for several subscriptions per member, being drawn by another agent in `context/brand/app-targets/m12-claude-code/` since 2026-12-09)
+Status: ready-for-agent (the several-subscriptions targets are drawn and approved: `c5379e65`, 2026-12-09)
 Builder: web
 Blocked by: 12; the targets' update
 Features: F-018 (c6, c7, c11, c14, c15, c16)

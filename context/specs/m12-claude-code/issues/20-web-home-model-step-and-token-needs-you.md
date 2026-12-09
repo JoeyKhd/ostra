@@ -1,6 +1,6 @@
 # 20: Web: Home's model step and the token's needs-you
 
-Status: ready-for-agent (held: waits for the targets' update for several subscriptions per member, being drawn by another agent in `context/brand/app-targets/m12-claude-code/` since 2026-12-09)
+Status: ready-for-agent (the several-subscriptions targets are drawn and approved: `c5379e65`, 2026-12-09)
 Builder: web
 Blocked by: 12, 13; the targets' update
 Features: F-018 (c16, c18), F-076
