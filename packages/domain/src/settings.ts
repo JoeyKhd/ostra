@@ -39,6 +39,8 @@ export const settingNames = [
   "OSTRA_WEB_PORT",
   "OSTRA_CORE_PORT",
   "OSTRA_PUBLIC_URL",
+  // The pre-launch security review's M-2: whose X-Forwarded-For the panel believes.
+  "OSTRA_TRUSTED_PROXIES",
   "OSTRA_CORE_PUBLIC_URL",
   "OSTRA_CORE_INTERNAL_URL",
   "OSTRA_GITHUB_API_URL",
@@ -177,6 +179,11 @@ export const settingFields = {
   OSTRA_PUBLIC_URL: {
     default: "http://localhost:3000",
     description: "The panel's address as browsers reach it. Runners are sent here to approve a device code.",
+  },
+  OSTRA_TRUSTED_PROXIES: {
+    default: "none: the address that connects to the panel is the client's",
+    description:
+      "The reverse proxies in front of the panel whose X-Forwarded-For it believes: comma-separated IP addresses or CIDR ranges, such as 10.0.0.0/8 or the ingress's address. The panel's rate limits, sign-in's included, count each client by its address: the connection's own, or, when that connection comes from a listed proxy, the address the proxy appended to X-Forwarded-For (the nearest one that isn't a listed proxy). Unset, the header is ignored, so a client can't name a fresh address on each try. Behind a proxy, list it, or every client shares the proxy's address and its limits.",
   },
   OSTRA_CORE_PUBLIC_URL: {
     default: "http://localhost:8787",
@@ -686,6 +693,17 @@ const port = z.coerce.number().pipe(z.number().int().min(1).max(65_535));
 const whole = (min: number, max: number) => z.coerce.number().pipe(z.number().int().min(min).max(max));
 const url = z.url({ protocol: /^https?$/ });
 
+/**
+ * The proxies in front of the panel whose `X-Forwarded-For` it believes (the security review's
+ * M-2): IP addresses and CIDR ranges, comma-separated. None by default: the connection's own
+ * address is the client's. Exported for the panel's start, which reads it before the rest.
+ */
+export const trustedProxyList = z
+  .string()
+  .transform((text) => text.split(",").map((entry) => entry.trim().toLowerCase()).filter((entry) => entry !== ""))
+  .pipe(z.array(z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()], { error: "IP addresses or CIDR ranges, comma-separated" })).max(100))
+  .default([]);
+
 /** An operator's own internal hosts a call out may reach (the security review's M-4 and L-7): `*`, or names and addresses with an optional port. */
 const privateHostList = z
   .string()
@@ -702,6 +720,7 @@ const rawSettingsSchema = z.strictObject({
   OSTRA_WEB_PORT: port.default(3000).describe(describe("OSTRA_WEB_PORT")),
   OSTRA_CORE_PORT: port.default(8787).describe(describe("OSTRA_CORE_PORT")),
   OSTRA_PUBLIC_URL: url.default("http://localhost:3000").describe(describe("OSTRA_PUBLIC_URL")),
+  OSTRA_TRUSTED_PROXIES: trustedProxyList.describe(describe("OSTRA_TRUSTED_PROXIES")),
   OSTRA_CORE_PUBLIC_URL: url.default("http://localhost:8787").describe(describe("OSTRA_CORE_PUBLIC_URL")),
   OSTRA_CORE_INTERNAL_URL: url.optional().describe(describe("OSTRA_CORE_INTERNAL_URL")),
   OSTRA_GITHUB_API_URL: url.default("https://api.github.com").describe(describe("OSTRA_GITHUB_API_URL")),
@@ -855,6 +874,8 @@ export type ServerSettings = {
   readonly webPort: number;
   readonly corePort: number;
   readonly publicUrl: string;
+  /** OSTRA_TRUSTED_PROXIES: the proxies whose X-Forwarded-For the panel believes, as IP addresses and CIDR ranges. */
+  readonly trustedProxies: readonly string[];
   readonly corePublicUrl: string;
   /** OSTRA_CORE_INTERNAL_URL: core as the panel reaches it, without a trailing slash. */
   readonly coreInternalUrl: string;
@@ -1219,6 +1240,7 @@ export const parseServerSettings = (env: Readonly<Record<string, string | undefi
       webPort: value.OSTRA_WEB_PORT,
       corePort: value.OSTRA_CORE_PORT,
       publicUrl: value.OSTRA_PUBLIC_URL,
+      trustedProxies: value.OSTRA_TRUSTED_PROXIES,
       corePublicUrl: value.OSTRA_CORE_PUBLIC_URL,
       coreInternalUrl: (value.OSTRA_CORE_INTERNAL_URL ?? `http://127.0.0.1:${String(value.OSTRA_CORE_PORT)}`).replace(/\/+$/, ""),
       githubApiUrl: value.OSTRA_GITHUB_API_URL.replace(/\/+$/, ""),

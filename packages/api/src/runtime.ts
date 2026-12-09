@@ -121,6 +121,8 @@ export const createApiRuntime = async (input: ApiRuntimeInput): Promise<ApiRunti
     secret: secrets.betterAuthSecret,
     settings: { allowDefaultPassword: settings.allowDefaultPassword, invitationDays: settings.invitationDays, resetLinkHours: settings.resetLinkHours },
     logLevel: settings.mode === "production" ? "error" : "warn",
+    // Sign-in's limit, by the address the panel's server stamped (the security review's M-2).
+    rateLimit: settings.mode === "production",
     accounts: { emailOn, jobs: input.jobs, ...ports },
   });
   // F-001: a server that starts with no account seeds the first admin and organization. Every

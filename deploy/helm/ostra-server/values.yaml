@@ -72,6 +72,8 @@ ingress:
   #               name: <release>-ostra-server-core
   #               port:
   #                 name: http
+  # The panel counts sign-in tries per client address, and believes X-Forwarded-For only from the
+  # proxies env.OSTRA_TRUSTED_PROXIES lists: behind this ingress, list its controller's pod range.
   tlsSecretName: ""
   # Runners and the panel hold WebSockets open (ADR 0034): the proxy's idle timeout is raised.
   idleTimeoutSeconds: 3600

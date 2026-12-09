@@ -23,6 +23,7 @@ import { TRPCError } from "@trpc/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
+import { CLIENT_ADDRESS_HEADER, stampOf } from "../services/client-address.ts";
 import { coreAppStarter } from "../services/core-app-start.ts";
 import { PREVIEW_LINK_HEADER, PREVIEW_LINK_MISSES_PER_MINUTE } from "../services/preview-link-tries.ts";
 import { servePreviewInput, servePreviewStream } from "../services/preview-relay.ts";
@@ -63,7 +64,7 @@ const task = (): Promise<PreviewableTask> => seedPreviewableTask(harness, { orga
 
 /** A signed-out visitor from one address, as the viewer page calls its procedures. */
 const visitor = (address: string, deps: ApiDeps = harness.deps): AppCaller =>
-  harness.callerFor({ deps, headers: new Headers({ "x-forwarded-for": address }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
+  harness.callerFor({ deps, headers: new Headers({ [CLIENT_ADDRESS_HEADER]: stampOf(address) }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
 
 /** A fresh address for each visitor, so one test's misses never count against another's. */
 const address = (): string => `203.0.113.${String((unique += 1) % 250)}`;
@@ -768,7 +769,7 @@ describe("the stream and input routes (F-141)", () => {
       throw new Error("no view");
     }
     for (const body of controls) {
-      const dropped = await servePreviewInput(signedOutContext(), inputRequest(page.viewId, { [PREVIEW_LINK_HEADER]: watching.token, "x-forwarded-for": address() }, body), page.viewId);
+      const dropped = await servePreviewInput(signedOutContext(), inputRequest(page.viewId, { [PREVIEW_LINK_HEADER]: watching.token, [CLIENT_ADDRESS_HEADER]: stampOf(address()) }, body), page.viewId);
       expect([dropped.status, await errorCode(dropped)]).toEqual([403, "watch-only"]);
     }
     expect(fakeCore.calls.filter((call) => call.viewId === page.viewId && call.route === "input")).toEqual([]);
@@ -813,7 +814,7 @@ describe("the stream and input routes (F-141)", () => {
     if (watchPage.state !== "live" || usePage.state !== "live") {
       throw new Error("no views");
     }
-    const withToken = (token: string): Record<string, string> => ({ [PREVIEW_LINK_HEADER]: token, "x-forwarded-for": address() });
+    const withToken = (token: string): Record<string, string> => ({ [PREVIEW_LINK_HEADER]: token, [CLIENT_ADDRESS_HEADER]: stampOf(address()) });
 
     const stream = await servePreviewStream(signedOutContext(), streamRequest(watchPage.viewId, withToken(watching.token)), watchPage.viewId);
     expect(stream.status).toBe(200);
@@ -834,7 +835,7 @@ describe("the stream and input routes (F-141)", () => {
     // A token that opens nothing: refused like no credential at all, and an address that keeps
     // trying is turned away for the rest of the minute, with the right token too.
     const from = address();
-    const wrong = { [PREVIEW_LINK_HEADER]: `ostra-preview-${"B".repeat(43)}`, "x-forwarded-for": from };
+    const wrong = { [PREVIEW_LINK_HEADER]: `ostra-preview-${"B".repeat(43)}`, [CLIENT_ADDRESS_HEADER]: stampOf(from) };
     for (let tries = 0; tries < PREVIEW_LINK_MISSES_PER_MINUTE; tries += 1) {
       const response = await servePreviewStream(signedOutContext(), streamRequest(usePage.viewId, wrong), usePage.viewId);
       expect([response.status, await errorCode(response)]).toEqual([401, "unauthorized"]);

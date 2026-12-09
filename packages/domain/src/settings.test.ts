@@ -296,6 +296,19 @@ describe("the first admin's settings (F-001)", () => {
     expect(settingFields.OSTRA_PANEL_BIND_ADDRESS.default).toBe("127.0.0.1");
   });
 
+  // The security review's M-2: no proxy is believed unless it's listed.
+  it("take OSTRA_TRUSTED_PROXIES as IP addresses and CIDR ranges, none by default", () => {
+    const none = parseServerSettings({});
+    expect(none.ok && none.settings.trustedProxies).toEqual([]);
+    const listed = parseServerSettings({ OSTRA_TRUSTED_PROXIES: " 10.0.0.0/8, 192.168.1.20 ,FD00::/8, ::1" });
+    expect(listed.ok && listed.settings.trustedProxies).toEqual(["10.0.0.0/8", "192.168.1.20", "fd00::/8", "::1"]);
+    for (const bad of ["proxy.internal", "10.0.0.0/33", "*", "10.0.0.1:443"]) {
+      const result = parseServerSettings({ OSTRA_TRUSTED_PROXIES: bad });
+      expect(result.ok, bad).toBe(false);
+      expect(result.ok ? "" : result.errors.join("\n"), bad).toContain("OSTRA_TRUSTED_PROXIES");
+    }
+  });
+
   it("refuse the old setup token: Q117 is superseded", () => {
     expect(parseServerSettings({ OSTRA_SETUP_TOKEN: "ostra-setup-0123456789abcdef" }).ok).toBe(false);
   });

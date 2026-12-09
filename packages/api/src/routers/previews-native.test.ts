@@ -8,6 +8,7 @@ import { previewViewIdSchema } from "@ostra/protocol";
 import type { OrganizationId, PreviewLinkId, ProjectId } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { CLIENT_ADDRESS_HEADER, stampOf } from "../services/client-address.ts";
 import { createApiHarness, PREVIEW_SECRET, seedConnectionAndModel, seedPreviewableTask, seedProject, trpcFailure } from "../testing/index.ts";
 import type { ApiHarness, AppCaller, PreviewableTask } from "../testing/index.ts";
 import type { ApiDeps } from "../trpc/context.ts";
@@ -50,7 +51,7 @@ const asMember = async (member: SeededMember, deps: ApiDeps): Promise<AppCaller>
 
 /** A signed-out visitor from an address of its own, as the viewer page calls its procedures. */
 const visitor = (deps: ApiDeps): AppCaller =>
-  harness.callerFor({ deps, headers: new Headers({ "x-forwarded-for": `198.51.100.${String((unique += 1) % 250)}` }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
+  harness.callerFor({ deps, headers: new Headers({ [CLIENT_ADDRESS_HEADER]: stampOf(`198.51.100.${String((unique += 1) % 250)}`) }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
 
 const seedMember = async (): Promise<SeededMember> => {
   const name = label("person");

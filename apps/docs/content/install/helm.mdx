@@ -32,6 +32,8 @@ Each chart's values are checked at install against its `values.schema.json`, and
 - `ostra-server`: the Postgres connection, and the addresses people and runners reach it at.
 - `ostra-runner`: the server's core address and the Kubernetes secret that holds the pool's join token.
 
+Behind an ingress, set `env.OSTRA_TRUSTED_PROXIES` to the ingress controller's pod range: the panel counts sign-in tries per person by the address a listed proxy forwards, and without it every person shares the ingress's address.
+
 Replicas don't share a data folder, so every server process needs the same secrets key, `BETTER_AUTH_SECRET` and runner-token key. The server chart makes one secret holding all three on install and keeps it on upgrade, or uses the one you name with `existingSecret`. **Back that secret up** with the database: without the secrets key, stored secrets can't be read.
 
 ## Pool runners on kubernetes

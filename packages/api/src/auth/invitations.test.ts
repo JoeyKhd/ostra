@@ -8,6 +8,7 @@ import { hashPassword } from "better-auth/crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { CLIENT_ADDRESS_HEADER, stampOf } from "../services/client-address.ts";
 import { createApiHarness, cookieHeaderFrom, TEST_PASSWORD, trpcFailure } from "../testing/index.ts";
 import type { ApiHarness, AppCaller } from "../testing/index.ts";
 import { createContext } from "../trpc/context.ts";
@@ -230,7 +231,7 @@ describe("sign-up through an invitation", () => {
 
   it("F-002: the preview is rate-limited by the client's address", async () => {
     const from = (address: string) =>
-      harness.callerFor({ deps: harness.deps, headers: new Headers({ "x-forwarded-for": address }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
+      harness.callerFor({ deps: harness.deps, headers: new Headers({ [CLIENT_ADDRESS_HEADER]: stampOf(address) }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
     const prober = from("203.0.113.9");
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await prober.invitations.preview({ invitationId: `guess-${String(attempt)}` });
@@ -239,13 +240,13 @@ describe("sign-up through an invitation", () => {
     expect(await from("203.0.113.10").invitations.preview({ invitationId: "guess-31" })).toEqual({ state: "not-found" });
   });
 
-  it("F-002/c4: a forged leading X-Forwarded-For value opens no new window: the proxy's last hop is the address", async () => {
-    // What a proxy forwards: whatever the client sent, a new value each time, then the address it saw.
+  it("F-002/c4: a client's own X-Forwarded-For opens no new window: the address the server stamped counts (M-2)", async () => {
+    // A client that writes a new X-Forwarded-For each time, from one address the server saw.
     const forged = (attempt: number) =>
       harness
         .callerFor({
           deps: harness.deps,
-          headers: new Headers({ "x-forwarded-for": `198.51.100.${String(attempt % 250)}, 203.0.113.77` }),
+          headers: new Headers({ "x-forwarded-for": `198.51.100.${String(attempt % 250)}`, [CLIENT_ADDRESS_HEADER]: stampOf("203.0.113.77") }),
           resHeaders: new Headers(),
           user: null,
           member: null,

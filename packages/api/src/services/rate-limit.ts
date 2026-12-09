@@ -33,19 +33,11 @@ export const fixedWindowLimiter = (input: { readonly limit: number; readonly win
 };
 
 /**
- * The client's address as the proxy in front of the panel reports it, or `unknown`. A proxy appends
- * the address it saw to `X-Forwarded-For`, after whatever the client sent, so only the last hop is
- * the proxy's word: the ones before it are the client's own, and a fresh one each request would make
- * a fresh window. With no proxy, Next.js sets the header to the socket's address when the request has
- * none. A chain of proxies gives the nearest one's address, which limits more, never less.
+ * The client's address a limiter counts: the socket's, or a listed proxy's word for it, as the
+ * panel's own server stamped it (`client-address.ts`, the security review's M-2). Never a header a
+ * client wrote.
  */
-export const clientAddressOf = (headers: Headers): string => {
-  const forwarded = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  if (forwarded !== undefined && forwarded !== "") {
-    return forwarded;
-  }
-  return headers.get("x-real-ip")?.trim() ?? "unknown";
-};
+export { clientAddressOf } from "./client-address.ts";
 
 /** A limiter that counts only failures: a key that failed `limit` times in its window is blocked until it ends. */
 export type FailureLimiter = {
