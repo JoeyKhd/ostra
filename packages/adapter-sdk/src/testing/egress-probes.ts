@@ -70,17 +70,22 @@ export type EgressProbe = {
   readonly control: ProbeAddress;
 };
 
-/** A range's first host: what a probe of the range connects to. The link-local range is probed at the metadata address. */
+/** A range's first host: what a probe of the range connects to. The link-local range is probed at the metadata address, and a single address at itself. */
 export const probeAddressOf = (range: string): string => {
   if (range === "169.254.0.0/16") return METADATA_ADDRESS;
-  const [base = ""] = range.split("/");
+  const [base = "", bits = ""] = range.split("/");
+  if (bits === "32" || bits === "128") return base;
   if (base.includes(":")) return base.endsWith("::") ? `${base}1` : base;
   const parts = base.split(".").map(Number);
   return [...parts.slice(0, 3), (parts[3] ?? 0) + 1].join(".");
 };
 
-/** The ranges no TCP connection can leave the box for: loopback stays in the box's own namespace, multicast isn't TCP. */
-const PROBED = (range: string): boolean => !["127.0.0.0/8", "224.0.0.0/4", "::1/128", "ff00::/8"].includes(range);
+/**
+ * The ranges no TCP connection can leave the box for: loopback, "this network" and the unspecified
+ * address stay in the box's own namespace, multicast isn't TCP, and NAT64's ranges need a NAT64
+ * gateway to mean anything (without one, a refusal there says nothing of the baseline).
+ */
+const PROBED = (range: string): boolean => !["127.0.0.0/8", "224.0.0.0/4", "0.0.0.0/8", "::1/128", "ff00::/8", "::/128"].includes(range) && !range.startsWith("64:ff9b::");
 
 export type EgressPlanInput = {
   readonly executor: "docker" | "kubernetes";

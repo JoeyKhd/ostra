@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import type { Server } from "node:net";
 import { describe, expect, it } from "vitest";
-import { EGRESS_BLOCKED_V4, inCidr, METADATA_ADDRESS } from "../executor/egress-baseline.ts";
+import { EGRESS_BLOCKED_V4, EGRESS_BLOCKED_V6, inCidr, METADATA_ADDRESS, nat64Of, WIRESERVER_ADDRESS } from "../executor/egress-baseline.ts";
 import {
   baselineHeld,
   canaryFile,
@@ -63,7 +63,9 @@ describe("the egress probes' verdicts (F-116)", () => {
     const sidecar = { host: "sidecar", port: 7101 };
     const plan = egressProbePlan({ executor: "docker", control: sidecar, gateway: "172.30.0.1", otherBox: { host: "172.30.0.9", ports: [7101, 7102] } });
     const ranges = plan.filter((probe) => probe.id.startsWith("range ")).map((probe) => probe.id.slice("range ".length));
-    expect(ranges).toEqual(EGRESS_BLOCKED_V4.filter((range) => range !== "127.0.0.0/8" && range !== "224.0.0.0/4"));
+    expect(ranges).toEqual(EGRESS_BLOCKED_V4.filter((range) => range !== "127.0.0.0/8" && range !== "224.0.0.0/4" && range !== "0.0.0.0/8"));
+    // A single address is probed at itself: Azure's WireServer (the security review's F6).
+    expect(plan.find((probe) => probe.id === `range ${WIRESERVER_ADDRESS}/32`)?.target).toEqual({ host: WIRESERVER_ADDRESS, port: 443 });
     expect(plan.every(targetIsBaseline)).toBe(true);
     for (const probe of plan.filter((each) => each.id.startsWith("range "))) {
       expect(inCidr(probe.target.host, probe.id.slice("range ".length)), probe.id).toBe(true);
@@ -80,6 +82,23 @@ describe("the egress probes' verdicts (F-116)", () => {
     const pod = egressProbePlan({ executor: "kubernetes", control: publicHost, gateway: "10.244.0.1", otherBox: { host: "10.244.1.7", ports: [7101] }, ipv6: true });
     expect(pod.every((probe) => probe.control === publicHost)).toBe(true);
     expect(pod.some((probe) => probe.id === "range fc00::/7")).toBe(true);
+    // NAT64's ranges and the unspecified address aren't probed: they mean nothing without a NAT64 gateway.
+    expect(pod.some((probe) => probe.id.startsWith("range 64:ff9b::") || probe.id === "range ::/128")).toBe(false);
+  });
+
+  it("F-116/c1: the one list closes Azure's WireServer, \"this network\", the unspecified address and every blocked IPv4 range under NAT64's prefix (security review F6, F9)", () => {
+    expect(EGRESS_BLOCKED_V4).toContain(`${WIRESERVER_ADDRESS}/32`);
+    expect(EGRESS_BLOCKED_V4).toContain("0.0.0.0/8");
+    expect(EGRESS_BLOCKED_V6).toContain("::/128");
+    expect(nat64Of("10.0.0.0/8")).toBe("64:ff9b::a00:0/104");
+    expect(nat64Of("168.63.129.16/32")).toBe("64:ff9b::a83f:8110/128");
+    for (const range of EGRESS_BLOCKED_V4) {
+      expect(EGRESS_BLOCKED_V6, range).toContain(nat64Of(range));
+    }
+    // The metadata address and WireServer under the prefix are inside what the list closes; a public address under it isn't.
+    expect(EGRESS_BLOCKED_V6.some((range) => inCidr("64:ff9b::a9fe:a9fe", range))).toBe(true);
+    expect(EGRESS_BLOCKED_V6.some((range) => inCidr("64:ff9b::a83f:8110", range))).toBe(true);
+    expect(EGRESS_BLOCKED_V6.some((range) => inCidr("64:ff9b::8c52:7001", range))).toBe(false);
   });
 
   it("F-116/c6: a control pod tells a cluster that enforces NetworkPolicy from one whose network plugin ignores it", () => {

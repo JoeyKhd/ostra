@@ -60,8 +60,9 @@ if [ "$port" -gt 65535 ]; then
 fi
 
 # The baseline's one list: keep it equal to egress-baseline.ts (the test checks it).
-blocked_v4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 127.0.0.0/8 192.0.0.0/24 198.18.0.0/15 224.0.0.0/4"
-blocked_v6="fc00::/7 fe80::/10 ::1/128 ff00::/8"
+# 168.63.129.16 is Azure's WireServer; the 64:ff9b:: ranges are the IPv4 ones under NAT64's prefix.
+blocked_v4="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 127.0.0.0/8 192.0.0.0/24 198.18.0.0/15 224.0.0.0/4 0.0.0.0/8 168.63.129.16/32"
+blocked_v6="fc00::/7 fe80::/10 ::1/128 ff00::/8 ::/128 64:ff9b::a00:0/104 64:ff9b::ac10:0/108 64:ff9b::c0a8:0/112 64:ff9b::a9fe:0/112 64:ff9b::6440:0/106 64:ff9b::7f00:0/104 64:ff9b::c000:0/120 64:ff9b::c612:0/111 64:ff9b::e000:0/100 64:ff9b::0:0/104 64:ff9b::a83f:8110/128"
 
 # An address or a CIDR, nothing else: each becomes one argument, never a shell word of its own.
 for address in "$subnet" "$server" "$@" ${subnet6:+"$subnet6"}; do
