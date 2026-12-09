@@ -190,6 +190,8 @@ test("F-151/c10: at 390 px the composer docks, a 50px box with a 40px Send, and 
   const box = await boxOf(page, "[data-part='composer']");
   expect(box.height).toBeGreaterThanOrEqual(48);
   expect(box.height).toBeLessThanOrEqual(54);
+  // Send is the target's 40px (`s6.md`); on a touch screen F-075 makes it 44 tall, and still 40
+  // wide (`27-thread-live.spec.ts`).
   const send = await boxOf(page, "[data-action='send']");
   expect(send.width).toBeGreaterThanOrEqual(39);
   expect(send.width).toBeLessThanOrEqual(41);

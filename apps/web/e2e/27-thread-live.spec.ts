@@ -191,8 +191,12 @@ test("F-151/c4: the composer is one box: Interrupt and send only while a turn ru
 test("F-151/c4: at phone width the box docks under the chat, its hint and model under it", async ({ browser }) => {
   const page = await openScene(browser, "s1", { width: 390, height: 844 });
   await expect(composer(page)).toBeVisible();
-  // F-075: a touch screen keeps every control 44px; the target draws Send at 40.
-  expect((await send(page).boundingBox())?.width).toBe(44);
+  // Send is the target's 40px wide (`s6.md`), and F-075's touch rule makes every control at least
+  // 44px tall (`globals.css`, `pointer: coarse`), so it's 44 tall here; `27-thread-phone.spec.ts`
+  // reads the same 40 at 390 px without touch (m10's ticket 17).
+  const sendBox = await send(page).boundingBox();
+  expect(sendBox?.width).toBe(40);
+  expect(sendBox?.height).toBeGreaterThanOrEqual(44);
   await expect(under(page).getByTestId("composer-hint")).toHaveText("Send reaches OpenCode after your answer.");
   if (shots !== undefined) await shoot(page, "s1-phone");
   await page.context().close();
