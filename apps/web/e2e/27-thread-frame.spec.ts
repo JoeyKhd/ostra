@@ -32,6 +32,8 @@ const worldSchema = z.object({
   projectId: z.string(),
   tasks: z.record(z.enum(sceneNames), z.string()),
   now: z.record(z.enum(sceneNames), z.number()),
+  /** S2's thread once its session ended: the page offers Reopen. */
+  finished: z.object({ task: z.string(), now: z.number() }),
 });
 type World = z.infer<typeof worldSchema>;
 
@@ -75,17 +77,20 @@ test.beforeAll(async ({ browser }) => {
   world = worldSchema.parse(JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}"));
 });
 
-/** A scene's task page at the scene's own moment, in UTC as the targets draw it. */
-const openScene = async (browser: Browser, scene: SceneName, viewport = { width: 1440, height: 956 }): Promise<Page> => {
+/** A task's page at a moment, in UTC as the targets draw it. */
+const openTask = async (browser: Browser, task: string, now: number, viewport = { width: 1440, height: 956 }, query = ""): Promise<Page> => {
   const context = await browser.newContext({ viewport, timezoneId: "UTC" });
   const page = await context.newPage();
-  await page.clock.setFixedTime(new Date(world.now[scene]));
+  await page.clock.setFixedTime(new Date(now));
   await signIn(page, world.username, e2eAdmin.password);
-  await page.goto(`/tasks/${world.tasks[scene]}`);
+  await page.goto(`/tasks/${task}${query}`);
   await settleRoute(page);
   await page.locator("[data-part='thread-column'] [data-message-id]").first().waitFor();
   return page;
 };
+
+/** A scene's task page at the scene's own moment. */
+const openScene = (browser: Browser, scene: SceneName, viewport?: { width: number; height: number }): Promise<Page> => openTask(browser, world.tasks[scene], world.now[scene], viewport);
 
 /** The page in both themes, for the by-eye check against the targets. */
 const shoot = async (page: Page, name: string): Promise<void> => {
@@ -172,4 +177,78 @@ test("F-151/c1: S2, four turns over two sessions: no save, session end, runner o
   await expect(column.locator("[data-part='receipt']")).toContainText("Sam Rivera answered Replace the display");
   await shoot(page, "s2");
   await page.context().close();
+});
+
+/** How the page scrolls: `main`'s box, the thread's, the composer's foot, and where the focus is. */
+const scrollOf = (page: Page) =>
+  page.evaluate(() => {
+    const main = document.querySelector("main");
+    const thread = document.querySelector("[data-part='thread-column']")?.parentElement;
+    const dock = document.querySelector("[data-part='composer-dock']");
+    const focused = document.activeElement;
+    if (main === null || thread === null || thread === undefined || dock === null) throw new Error("the task page has no main, thread or composer");
+    const view = thread.getBoundingClientRect();
+    const at = focused === null || focused === document.body ? null : focused.getBoundingClientRect();
+    return {
+      main: { scrollHeight: main.scrollHeight, clientHeight: main.clientHeight, scrollTop: main.scrollTop },
+      thread: { scrollHeight: thread.scrollHeight, clientHeight: thread.clientHeight, top: view.top, bottom: view.bottom },
+      dockBottom: dock.getBoundingClientRect().bottom,
+      windowHeight: window.innerHeight,
+      windowScroll: window.scrollY,
+      focused: at === null || !thread.contains(focused) ? null : { top: at.top, bottom: at.bottom },
+    };
+  });
+
+// The maintainer, 2026-12-09: the page scrolled beside the thread, with empty space under the composer.
+// parts.md part 1: the thread scrolls; the header, tabs and composer don't.
+test("F-151/c10: a long thread waiting for a reopen, at 1440 × 900 and 1280 × 800: only the thread scrolls, the header stays and the composer sits on the window's bottom", async ({ browser }) => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800 }]) {
+    const page = await openTask(browser, world.finished.task, world.finished.now, viewport);
+    await expect(page.getByPlaceholder("Reopen with a message…")).toBeVisible();
+    const opened = await scrollOf(page);
+    // `main` has nothing to scroll; the thread does, and its column's every label stays inside it.
+    expect(opened.main.scrollHeight).toBeLessThanOrEqual(opened.main.clientHeight);
+    expect(opened.thread.scrollHeight).toBeGreaterThan(opened.thread.clientHeight);
+    expect(opened.dockBottom).toBeLessThanOrEqual(opened.windowHeight);
+    expect(opened.windowHeight - opened.dockBottom).toBeLessThanOrEqual(24);
+    await expect(page.getByTestId("task-key-line")).toBeInViewport();
+    await expect(page.getByRole("tab", { name: "Activity" })).toBeInViewport();
+
+    // Scrolling on past the thread's end moves nothing else.
+    const middle = (opened.thread.top + opened.thread.bottom) / 2;
+    await page.mouse.move(viewport.width / 2, middle);
+    await page.mouse.wheel(0, 4000);
+    await page.waitForTimeout(300);
+    // `k` and `j` bring their line into the thread's view, and only the thread moves.
+    for (const key of ["k", "k", "k", "k", "j"]) await page.keyboard.press(key);
+    const walked = await scrollOf(page);
+    expect(walked.main.scrollTop).toBe(0);
+    expect(walked.windowScroll).toBe(0);
+    expect(walked.focused).not.toBeNull();
+    if (walked.focused !== null) {
+      expect(walked.focused.top).toBeGreaterThanOrEqual(walked.thread.top - 1);
+      expect(walked.focused.bottom).toBeLessThanOrEqual(walked.thread.bottom + 1);
+    }
+    await expect(page.getByTestId("task-key-line")).toBeInViewport();
+
+    // An event's link (F-080, `?event=`) opens the thread at its message, the page where it was.
+    const firstSeq = await page.locator("[data-first-seq]").first().getAttribute("data-first-seq");
+    expect(firstSeq).not.toBeNull();
+    await page.goto(`/tasks/${world.finished.task}?event=${firstSeq ?? ""}`);
+    await settleRoute(page);
+    const holder = page.locator("[data-event-focus='true']");
+    await expect(holder).toBeVisible();
+    const jumped = await scrollOf(page);
+    // The message is centred in the thread's view (a long one runs past both its edges).
+    const box = await holder.boundingBox();
+    expect(box).not.toBeNull();
+    if (box !== null) {
+      expect(box.y).toBeLessThan(jumped.thread.bottom);
+      expect(box.y + box.height).toBeGreaterThan(jumped.thread.top);
+    }
+    expect(jumped.main.scrollTop).toBe(0);
+    expect(jumped.main.scrollHeight).toBeLessThanOrEqual(jumped.main.clientHeight);
+    await expect(page.getByTestId("task-key-line")).toBeInViewport();
+    await page.context().close();
+  }
 });
