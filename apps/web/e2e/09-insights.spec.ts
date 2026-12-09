@@ -27,6 +27,7 @@ const figuresSchema = z.object({
   waiting: z.object({ totalMs: z.number(), medianMs: z.number().nullable(), count: z.number() }),
   tokens: z.object({ total: z.object({ spentMicroUsd: z.number() }) }),
   period: z.object({ start: z.number(), end: z.number() }),
+  computedAt: z.number().nullable(),
 });
 const responseSchema = z.object({ result: z.object({ data: figuresSchema }) });
 
@@ -97,10 +98,15 @@ test("F-108/c1: the figures on the page equal insights.get's for the picked peri
   await signIn(page);
   await page.goto("/organization/insights");
   await expect(page.getByRole("heading", { name: "Insights", level: 1 })).toBeVisible();
-  await expect(page.getByTestId("insights-computed")).toHaveText(/^Computed [34] min ago$/);
 
   // The default period is 30 days.
   const month = await insightsGet(page, { kind: "preset", days: 30 });
+  // The job's last run, as insights.get gives it: the seed's, three minutes ago, unless the stack's
+  // core ran its own schedule since (every 5 minutes, OSTRA_INSIGHTS_INTERVAL_MINUTES), as it did
+  // on 2026-12-10 a moment after the seed. The page drew it a moment before this reads the clock.
+  if (month.computedAt === null) throw new Error("the seed's last run is missing");
+  const minutes = Math.max(1, Math.round((Date.now() - month.computedAt) / 60_000));
+  await expect(page.getByTestId("insights-computed")).toHaveText(new RegExp(`^Computed (${String(Math.max(1, minutes - 1))}|${String(minutes)}) min ago$`));
   await expect(page.getByRole("radio", { name: "30 days" })).toHaveAttribute("aria-checked", "true");
   await expectFiguresEqual(page, month);
 
