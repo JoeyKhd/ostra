@@ -23,8 +23,9 @@ import { readBody, sendJson } from "../http.ts";
 //   4. answer 200. A duplicate answers 200 too, and enqueues nothing.
 // The insert has a deadline (OSTRA_WEBHOOK_INSERT_DEADLINE_MS): past it, or on any failure, the
 // answer is 503 so the sender retries, instead of an event lost behind a 200. A bad signature or a
-// stale timestamp answers 400 (Jira's bad signature 401, and its connection's `badSignatureAt` is
-// set for step 3's red row) and stores nothing. A disconnected (`revoked`) tracker connection's
+// stale timestamp answers 400 (Jira's bad or missing signature 401; a signature that's there but
+// wrong sets its connection's `badSignatureAt` for step 3's red row, at most once a minute) and
+// stores nothing. A disconnected (`revoked`) tracker connection's
 // address answers 410 Gone and stores nothing, so its sender stops (Q351); so does an unknown
 // Jira one.
 //
@@ -47,6 +48,9 @@ export const WEBHOOK_SKEW_WARN_MS = 10_000;
 
 /** How long a connection's webhook secret is kept in memory before it's read again. */
 const SECRET_CACHE_MS = 5 * 60_000;
+
+/** A Jira connection's `badSignatureAt` is written at most once in this long: a working value (L-6). */
+export const BAD_SIGNATURE_MARK_MS = 60_000;
 
 export type WebhookKind = "linear" | "jira" | "github";
 
@@ -354,11 +358,27 @@ export const createWebhookInbox = (deps: WebhookInboxDeps) => {
       { maxWait: deps.insertDeadlineMs, timeout: deps.insertDeadlineMs },
     );
 
-  /** A Jira delivery refused for its signature: the connection's `badSignatureAt`, and its page told. */
+  /**
+   * A Jira delivery refused for a signature that's there but wrong: the connection's
+   * `badSignatureAt`, and its page told. At most once a minute per connection
+   * (`BAD_SIGNATURE_MARK_MS`): a row marked within it is left as it is and nothing is emitted, so a
+   * flood of forged requests writes one row a minute at most (the security review's L-6).
+   */
   const markBadSignature = (connection: ConnectionRow): Promise<void> =>
     deps.db.$transaction(async (tx) => {
-      await tx.connection.updateMany({ where: { id: connection.id, organizationId: connection.organizationId, kind: "jira" }, data: { badSignatureAt: new Date(deps.clock.now()) } });
-      await deps.notices.emitInTx(tx, { organizationId: connection.organizationId, projectId: null, entity: "connection", entityId: connection.id });
+      const now = deps.clock.now();
+      const marked = await tx.connection.updateMany({
+        where: {
+          id: connection.id,
+          organizationId: connection.organizationId,
+          kind: "jira",
+          OR: [{ badSignatureAt: null }, { badSignatureAt: { lte: new Date(now - BAD_SIGNATURE_MARK_MS) } }],
+        },
+        data: { badSignatureAt: new Date(now) },
+      });
+      if (marked.count > 0) {
+        await deps.notices.emitInTx(tx, { organizationId: connection.organizationId, projectId: null, entity: "connection", entityId: connection.id });
+      }
     });
 
   const withDeadline = <T,>(work: Promise<T>): Promise<{ readonly done: true; readonly value: T } | { readonly done: false }> =>
@@ -444,9 +464,13 @@ export const createWebhookInbox = (deps: WebhookInboxDeps) => {
       connectionLogger.warn("webhook.refused", { reason: verification.reason, bytes: body.length });
       if (kind === "jira" && (verification.reason === "bad-signature" || verification.reason === "missing-signature")) {
         // Step 3's red row (F-008/c1): the time only, never a header or the body. Answered 401.
-        await markBadSignature(connection).catch((error: unknown) => {
-          connectionLogger.warn("webhook.bad-signature-unmarked", { error: error instanceof Error ? error.name : "unknown" });
-        });
+        // Only a signature that's there and wrong marks it: a request with none is anyone's POST to
+        // the address, not Jira signing under another secret, so it writes nothing (L-6).
+        if (verification.reason === "bad-signature") {
+          await markBadSignature(connection).catch((error: unknown) => {
+            connectionLogger.warn("webhook.bad-signature-unmarked", { error: error instanceof Error ? error.name : "unknown" });
+          });
+        }
         sendJson(response, 401, { error: verification.reason });
         return true;
       }
