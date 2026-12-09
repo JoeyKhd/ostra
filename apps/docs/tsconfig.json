@@ -7,11 +7,10 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "paths": {
-      "@/*": ["./src/*"],
-      "fumadocs-mdx:collections/*": ["./.source/*"]
+      "@/*": ["./src/*"]
     },
     "plugins": [{ "name": "next" }]
   },
-  "include": ["src", "scripts", "markdown", "*.ts", ".source"],
+  "include": ["src", "scripts", "markdown", "*.ts"],
   "exclude": ["node_modules", ".next", "out", "next-env.d.ts"]
 }

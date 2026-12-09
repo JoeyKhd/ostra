@@ -10,7 +10,6 @@
     "./heading-anchors": "./markdown/heading-anchors.ts"
   },
   "scripts": {
-    "generate": "fumadocs-mdx",
     "dev": "next dev --port 3990",
     "build": "next build",
     "check:export": "vitest run --config vitest.export.config.ts",
@@ -20,7 +19,7 @@
   },
   "dependencies": {
     "fumadocs-core": "16.20.1",
-    "fumadocs-mdx": "15.6.6",
+    "fumadocs-mdx": "16.0.1",
     "fumadocs-ui": "16.20.1",
     "lucide-react": "1.89.0",
     "mdast-util-from-markdown": "2.1.0",
