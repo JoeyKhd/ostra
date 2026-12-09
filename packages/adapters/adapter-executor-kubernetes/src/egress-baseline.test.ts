@@ -49,7 +49,8 @@ describe("the egress baseline on both executors (F-116)", () => {
     }));
     expect(dockerServerPorts).toEqual([policyServerPorts?.[0], policyServerPorts?.[0]]);
     const dockerAllowRules = rules.filter((rule) => rule.args.includes("ACCEPT") && rule.args[rule.args.indexOf("-d") + 1] === "10.20.0.5/32");
-    expect(dockerAllowRules.length).toBe(2);
+    // Two from the egress subnet and two from the snapshot builds' network (the security review's F4).
+    expect(dockerAllowRules.map((rule) => rule.args[rule.args.indexOf("-s") + 1])).toEqual(["172.30.0.0/16", "172.30.0.0/16", "172.17.0.0/16", "172.17.0.0/16"]);
     expect(dockerAllowRules.every((rule) => !rule.args.includes("--dport"))).toBe(true);
     expect(egress.find((rule) => rule.to?.[0]?.ipBlock?.cidr === "10.20.0.5/32")?.ports).toBeUndefined();
   });

@@ -2,6 +2,7 @@ import { boxIdSchema, DEFAULT_BOX_SUBNET_POOL, leaseEpochSchema, parseBoxSubnetP
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createDockerBoxes } from "./boxes.ts";
 import type { BoxInput } from "./boxes.ts";
+import { BOX_BRIDGE_PREFIX, boxBridgeName } from "./egress.ts";
 import { createEngine } from "./engine.ts";
 import { freeSubnet, subnetsOverlap } from "./subnet-pool.ts";
 import { DOCKER_DEFAULT_SUBNETS, startFakeEngine } from "./testing/fake-engine.ts";
@@ -104,5 +105,23 @@ describe("the docker executor's own subnets (F-017)", () => {
     for (const wrong of ["10.89.0.0/25", "10.89.0.0/7", "10.89.0.1/16", "10.89.0/16", "fd00::/64"]) {
       expect(parseBoxSubnetPool(wrong), wrong).toBeNull();
     }
+  });
+
+  it("F-116/c1: each box network's bridge is named after its /24, the name the host's IPv6 rule closes the host to (security review F5)", async () => {
+    const boxes = createDockerBoxes(createEngine(engine.address), { images });
+    const inputs = [boxFor(1), boxFor(2)];
+    for (const input of inputs) {
+      const created = await boxes.createBox(input);
+      expect(created.ok).toBe(true);
+    }
+    for (const input of inputs) {
+      const network = engine.networks.get(`ostra-box-${input.boxId}`);
+      const options: unknown = network?.["Options"];
+      const subnet = subnetOf(`ostra-box-${input.boxId}`) ?? "none";
+      expect(options).toEqual({ "com.docker.network.bridge.name": boxBridgeName(subnet) });
+      expect(boxBridgeName(subnet).startsWith(BOX_BRIDGE_PREFIX)).toBe(true);
+    }
+    // The shared egress network keeps Docker's own bridge name: its sidecars' IPv6, when it has some, is theirs.
+    expect(engine.networks.get("ostra-egress")?.["Options"]).toEqual({ "com.docker.network.bridge.enable_icc": "false" });
   });
 });
