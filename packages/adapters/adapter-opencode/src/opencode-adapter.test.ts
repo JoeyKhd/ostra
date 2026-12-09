@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createAcpMapper, GIT_GUARD_ENV_NAMES, ok } from "@ostra/adapter-sdk";
+import { acceptsModel, createAcpMapper, GIT_GUARD_ENV_NAMES, ok } from "@ostra/adapter-sdk";
 import type { AdapterResult, PrepareLaunchInput } from "@ostra/adapter-sdk";
 import { memoryAdapterContext } from "@ostra/adapter-sdk/testing";
 import { approvalRuleIdSchema, sessionIdSchema, taskApprovalRuleIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
@@ -293,8 +293,21 @@ describe("the OpenCode adapter's capabilities", () => {
       promptImages: true,
       // Milestone 10 (ticket 07, F-151): words for an enum field, on the pinned binary.
       questionFreeText: true,
+      // Milestone 12 (F-018): a provider's key pays, never a member's subscription.
+      memberSubscription: false,
     });
     expect(adapter().repoConfigPaths).toEqual(["opencode.json", "opencode.jsonc", ".opencode"]);
+  });
+
+  it("F-018/c3: OpenCode comes with the runner, speaks either API format, and takes no options or subscription", async () => {
+    const opencode = adapter();
+    expect(opencode.install).toEqual({ kind: "bundled" });
+    expect(opencode.imageInstall(`sha256:${"a".repeat(64)}`)).toMatchObject({ ok: false, error: { code: "unsupported" } });
+    expect([acceptsModel(opencode, "openai-compatible"), acceptsModel(opencode, "anthropic-messages")]).toEqual([true, true]);
+    expect(opencode.optionsSchema.safeParse({}).success).toBe(true);
+    expect(opencode.optionsSchema.safeParse({ stripExperimentalBetas: true }).success).toBe(false);
+    const base = input();
+    expect(await opencode.launch({ ...base, model: { ...base.model, paidBy: "member-subscription" } })).toMatchObject({ ok: false, error: { code: "unsupported" } });
   });
 });
 

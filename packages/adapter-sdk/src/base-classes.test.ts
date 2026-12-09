@@ -152,6 +152,7 @@ describe("a missing operation", () => {
         subagents: "none" as const,
         promptImages: false,
         questionFreeText: false,
+        memberSubscription: false,
       };
       health(): Promise<HealthReport> {
         return ok();

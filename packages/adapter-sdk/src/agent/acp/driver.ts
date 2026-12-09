@@ -191,11 +191,13 @@ const elicitationSchema = z.looseObject({
   requestedSchema: z.looseObject({ properties: z.record(z.string(), propertySchema).nullish() }).optional(),
 });
 
+// Read loosely, each part on its own (milestone 12, F-018): Claude Code adds `agentCapabilities._meta`
+// and a top-level `_meta` of its own, which an odd shape of never costs the rest.
 const initializeSchema = z.looseObject({
-  agentInfo: z.looseObject({ name: z.string().nullish(), version: z.string().nullish() }).nullish(),
+  agentInfo: z.looseObject({ name: z.string().nullish(), version: z.string().nullish() }).nullish().catch(null),
   // Milestone 9 (F-148): whether the agent takes `image` blocks in a prompt.
-  agentCapabilities: z.looseObject({ promptCapabilities: z.looseObject({ image: z.boolean().nullish() }).nullish() }).nullish(),
-  _meta: z.looseObject({ steering: z.looseObject({ supported: z.boolean().optional() }).optional() }).nullish(),
+  agentCapabilities: z.looseObject({ promptCapabilities: z.looseObject({ image: z.boolean().nullish() }).nullish().catch(null) }).nullish().catch(null),
+  _meta: z.looseObject({ steering: z.looseObject({ supported: z.boolean().optional() }).optional().catch(undefined) }).nullish().catch(null),
 });
 
 const sessionNewSchema = z.looseObject({ sessionId: z.string().min(1) });
@@ -254,6 +256,24 @@ const configResponseSchema = z.looseObject({
 });
 const steerSchema = z.looseObject({ outcome: z.string().optional() });
 const rpcErrorSchema = z.looseObject({ code: z.number() });
+/** Milestone 12 (F-018): a failed call's ACP `data`, the agent's own, read loosely. */
+const errorDataSchema = z.looseObject({ data: z.looseObject({ errorKind: z.string().optional().catch(undefined) }).nullish().catch(null) });
+
+/**
+ * Whether the agent failed a turn because it reached a usage limit: Claude Code fails `session/prompt`
+ * with -32603 and `data.errorKind` `rate_limit` (`research/claude-code-acp.md` §8.9, the spike).
+ */
+const atUsageLimit = (error: unknown): boolean => rpcErrorSchema.safeParse(error).success && errorDataSchema.safeParse(error).data?.data?.errorKind === "rate_limit";
+
+/** The turn's answer when the agent stopped it at a usage limit. */
+const USAGE_LIMIT = Symbol("usage limit");
+
+/**
+ * Notifications an agent sends that ostra reads nothing from, dropped before the SDK sees them: no
+ * event, no log line. Claude Code pushes its auth status after `initialize`, in its own extension
+ * and in ACP's draft one (milestone 12, F-018).
+ */
+const IGNORED_NOTIFICATIONS: ReadonlySet<string> = new Set(["_auth/status_update", "auth/status_update"]);
 
 // ---------- subagents ----------
 //
@@ -626,6 +646,9 @@ const connectAgent = async (
           }
           if ("method" in message && !("id" in message) && message.method === CHILD_UPDATE_METHOD) {
             onChildUpdate(message.params);
+            return;
+          }
+          if ("method" in message && !("id" in message) && IGNORED_NOTIFICATIONS.has(message.method)) {
             return;
           }
           controller.enqueue(message);
@@ -1052,10 +1075,18 @@ const connectAgent = async (
       try {
         const answered = guarded(
           "running the turn",
-          connection.agent.request(acp.methods.agent.session.prompt, {
-            sessionId: agentSessionId,
-            prompt: promptBlocks(input),
-          }),
+          connection.agent
+            .request(acp.methods.agent.session.prompt, {
+              sessionId: agentSessionId,
+              prompt: promptBlocks(input),
+            })
+            // F-018: a turn the agent ended at a usage limit is no failure: the caller ends it.
+            .catch((error: unknown) => {
+              if (atUsageLimit(error)) {
+                return USAGE_LIMIT;
+              }
+              throw error;
+            }),
         );
         // A cancel the agent never answers ends the turn here, and the agent with it.
         const result = await Promise.race([answered, graceExpired.then(() => "grace-expired" as const)]);
@@ -1065,6 +1096,9 @@ const connectAgent = async (
         }
         if (!result.ok) {
           return result;
+        }
+        if (result.value === USAGE_LIMIT) {
+          return ok({ stopReason: "end_turn" satisfies StopReason, limited: true });
         }
         const parsed = promptSchema.safeParse(result.value);
         if (!parsed.success) {

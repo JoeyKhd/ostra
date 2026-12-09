@@ -3,13 +3,16 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { mcpSubjectValue } from "@ostra/protocol";
-import type { ApprovalRequestSubject } from "@ostra/protocol";
+import { mcpSubjectValue, subscriptionUsageStatusSchema, subscriptionWindowSchema } from "@ostra/protocol";
+import type { ApprovalRequestSubject, ApiFormat } from "@ostra/protocol";
+import { z } from "zod";
 
 import { createAcpDriver } from "../../agent/acp/driver.ts";
-import { AgentAdapter, composeLaunchInstructions, effortModelOf, inputModalitiesOf, launchHasAppTools, orderedEffortLevels } from "../../agent/base.ts";
+import { AgentAdapter, composeLaunchInstructions, effortModelOf, inlineSubagentId, inputModalitiesOf, launchHasAppTools, noAgentOptions, orderedEffortLevels } from "../../agent/base.ts";
 import type {
+  AcpUpdate,
   AgentCommand,
+  AgentRequirements,
   AgentLaunch,
   DriverPort,
   EffortModel,
@@ -18,12 +21,15 @@ import type {
   MappedUpdate,
   PermissionRequest,
   PrepareLaunchInput,
+  ReplyHeaders,
+  SubagentRef,
+  SubscriptionReading,
 } from "../../agent/base.ts";
 import type { AgentCapabilities } from "../../agent/capabilities.ts";
 import type { AdapterContext } from "../../common/context.ts";
 import { adapterError, ok } from "../../common/result.ts";
 import type { AdapterResult, HealthReport } from "../../common/result.ts";
-import { FAKE_AGENT_REPO_CONFIG, FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV, fakeAgentCapabilities } from "./agent.ts";
+import { FAKE_AGENT_AUTH_STATUS_ENV, FAKE_AGENT_REPO_CONFIG, FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV, fakeAgentCapabilities } from "./agent.ts";
 import type { FakeAgentConfig, FakeAgentProfile } from "./agent.ts";
 import type { EffortLevel } from "@ostra/protocol";
 
@@ -55,6 +61,51 @@ export type FakeAgentParity = {
    * gets no app tools, and its task's pictures are the ones ostra takes after each turn.
    */
   readonly noMcp?: boolean;
+  /**
+   * Milestone 12 (F-018): a fake shaped as Claude Code on a member's subscription. It declares
+   * `memberSubscription` (its placeholder then in `FAKE_AGENT_OAUTH_TOKEN`, with no
+   * `FAKE_AGENT_API_KEY`), runs its subagents `inline` (read from `_meta.claudeCode.parentToolUseId`
+   * or a plan ID's `plan:<call>`), pushes its auth status after `initialize`, takes Claude Code's
+   * option `stripExperimentalBetas`, and reads a reply's `x-fake-subscription-*` headers.
+   */
+  readonly subscription?: boolean;
+  /** Milestone 12 (F-018): a fake that speaks Anthropic's format only, as Claude Code does (`requires`). */
+  readonly anthropicOnly?: boolean;
+};
+
+/** Milestone 12 (F-018): the variable the subscription fake reads a subscription's token from. */
+export const FAKE_AGENT_SUBSCRIPTION_TOKEN_ENV = "FAKE_AGENT_OAUTH_TOKEN";
+
+/**
+ * Milestone 12 (F-018): the headers the subscription fake reads from a reply, in place of a vendor's:
+ * the status, the 5-hour and weekly shares used (0 to 1) and their resets (Unix seconds), extra
+ * usage, and a refused reply's window.
+ */
+export const FAKE_SUBSCRIPTION_HEADERS = {
+  status: "x-fake-subscription-status",
+  fiveHourUsed: "x-fake-subscription-5h-used",
+  fiveHourReset: "x-fake-subscription-5h-reset",
+  sevenDayUsed: "x-fake-subscription-7d-used",
+  sevenDayReset: "x-fake-subscription-7d-reset",
+  overage: "x-fake-subscription-overage",
+  limitWindow: "x-fake-subscription-limit-window",
+} as const;
+
+/** The subscription fake's option: Claude Code's. */
+const subscriptionOptions = z.strictObject({ stripExperimentalBetas: z.boolean().optional() });
+
+/** `_meta.claudeCode.parentToolUseId`, Claude Code's stamp on an inline subagent's update. */
+const stampSchema = z.looseObject({ _meta: z.looseObject({ claudeCode: z.looseObject({ parentToolUseId: z.string().min(1) }) }) });
+/** A plan operation's plan ID: on `plan_update`'s plan, or on `plan_removed` itself. */
+const planIdSchema = z.union([z.looseObject({ plan: z.looseObject({ planId: z.string() }) }).transform((update) => update.plan.planId), z.looseObject({ planId: z.string() }).transform((update) => update.planId)]);
+
+const fraction = (value: string | null): number | null => {
+  const parsed = value === null ? Number.NaN : Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : null;
+};
+const resetMs = (value: string | null): number | null => {
+  const parsed = value === null ? Number.NaN : Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed * 1000 : null;
 };
 
 /** The SHA-256 of the fake's program, as a pin would name it. */
@@ -74,6 +125,8 @@ export class FakeAgentAdapter extends AgentAdapter {
   readonly name: string;
   readonly capabilities: AgentCapabilities;
   override readonly repoConfigPaths: readonly string[] = [FAKE_AGENT_REPO_CONFIG];
+  override readonly optionsSchema: z.ZodType<Readonly<Record<string, unknown>>>;
+  override readonly requires: AgentRequirements;
   readonly #profile: FakeAgentProfile;
   readonly #parity: FakeAgentParity;
 
@@ -88,7 +141,7 @@ export class FakeAgentAdapter extends AgentAdapter {
     super(driver, context);
     this.#profile = profile;
     this.#parity = parity;
-    this.name = `fake-acp-agent-${profile}${memory === "mcp" ? "" : "-index-only"}${effort === "none" ? "" : "-effort"}${parity.unknownNotification === true ? "-unknown-notification" : ""}${parity.noMcp === true ? "-no-mcp" : ""}`;
+    this.name = `fake-acp-agent-${profile}${memory === "mcp" ? "" : "-index-only"}${effort === "none" ? "" : "-effort"}${parity.unknownNotification === true ? "-unknown-notification" : ""}${parity.noMcp === true ? "-no-mcp" : ""}${parity.subscription === true ? "-subscription" : ""}${parity.anthropicOnly === true ? "-anthropic-only" : ""}`;
     const declared = fakeAgentCapabilities[profile];
     this.capabilities = {
       ...declared,
@@ -98,7 +151,57 @@ export class FakeAgentAdapter extends AgentAdapter {
       memory,
       reasoningEffort: effort,
       ...(parity.noMcp === true ? { mcp: { http: false, stdio: false } } : {}),
+      // Milestone 12 (F-018): Claude Code's shape.
+      memberSubscription: parity.subscription === true,
+      ...(parity.subscription === true ? { subagents: "inline" as const } : {}),
     };
+    this.optionsSchema = parity.subscription === true ? subscriptionOptions : noAgentOptions;
+    const formats: readonly ApiFormat[] = parity.anthropicOnly === true ? ["anthropic-messages"] : ["openai-compatible", "anthropic-messages"];
+    this.requires = { apiFormats: formats };
+  }
+
+  /**
+   * Milestone 12 (F-018): the subscription fake's reading of a reply, from its own headers in place
+   * of a vendor's: the figures when it names a status, and a 429's window and reset as its limit.
+   */
+  override readSubscriptionReply(status: number, headers: ReplyHeaders): SubscriptionReading | null {
+    if (!this.capabilities.memberSubscription) {
+      return super.readSubscriptionReply(status, headers);
+    }
+    const named = subscriptionUsageStatusSchema.safeParse(headers.get(FAKE_SUBSCRIPTION_HEADERS.status));
+    const window = (used: string, reset: string) => {
+      const share = fraction(headers.get(used));
+      return share === null ? null : { used: share, resetAt: resetMs(headers.get(reset)) };
+    };
+    const usage = named.success
+      ? {
+          fiveHour: window(FAKE_SUBSCRIPTION_HEADERS.fiveHourUsed, FAKE_SUBSCRIPTION_HEADERS.fiveHourReset),
+          sevenDay: window(FAKE_SUBSCRIPTION_HEADERS.sevenDayUsed, FAKE_SUBSCRIPTION_HEADERS.sevenDayReset),
+          status: named.data,
+          overageInUse: headers.get(FAKE_SUBSCRIPTION_HEADERS.overage) === "true",
+        }
+      : null;
+    const limitWindow = headers.get(FAKE_SUBSCRIPTION_HEADERS.limitWindow);
+    const limit =
+      status === 429 && limitWindow !== null
+        ? {
+            window: subscriptionWindowSchema.catch("other").parse(limitWindow),
+            resetAt: resetMs(headers.get(limitWindow === "seven_day" ? FAKE_SUBSCRIPTION_HEADERS.sevenDayReset : FAKE_SUBSCRIPTION_HEADERS.fiveHourReset)),
+          }
+        : null;
+    return usage === null && limit === null ? null : { usage, limit };
+  }
+
+  /** Milestone 12 (F-018): an inline subagent's update, by Claude Code's stamp or its plan ID's call. */
+  protected override subagentOf(update: AcpUpdate): SubagentRef | null {
+    if (this.capabilities.subagents !== "inline") {
+      return super.subagentOf(update);
+    }
+    const stamped = stampSchema.safeParse(update);
+    const planId = planIdSchema.safeParse(update);
+    const call = stamped.success ? stamped.data._meta.claudeCode.parentToolUseId : planId.success && planId.data.startsWith("plan:") ? planId.data.slice("plan:".length) : null;
+    const id = call === null ? null : inlineSubagentId(call);
+    return id === null ? null : { id, parentId: null, depth: 1 };
   }
 
   /**
@@ -224,9 +327,11 @@ export class FakeAgentAdapter extends AgentAdapter {
       TMP: path.join(input.agentDir, "tmp"),
       FAKE_AGENT_DATA: FakeAgentAdapter.dataDirOf(input.agentDir),
       FAKE_AGENT_BASE_URL: input.model.baseUrl,
-      FAKE_AGENT_API_KEY: input.model.placeholderKey,
+      // Milestone 12 (F-018): on a member's subscription the placeholder goes where a subscription's token is read, and no key is set.
+      ...(input.model.paidBy === "member-subscription" ? { [FAKE_AGENT_SUBSCRIPTION_TOKEN_ENV]: input.model.placeholderKey } : { FAKE_AGENT_API_KEY: input.model.placeholderKey }),
       FAKE_AGENT_CONFIG: FakeAgentAdapter.configPathOf(input.agentDir),
       ...(this.#parity.unknownNotification === true ? { [FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV]: "1" } : {}),
+      ...(this.#parity.subscription === true ? { [FAKE_AGENT_AUTH_STATUS_ENV]: "1" } : {}),
       ...input.extraEnv,
     });
     return ok({

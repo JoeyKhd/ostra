@@ -64,10 +64,12 @@ export type AgentCapabilities = {
    * How the agent's subagents meet its turn. `background`: they run on after the agent's prompt is
    * answered, and the agent reports each one's state (OpenCode's child-session updates), so a turn
    * ends only once no subagent runs and the agent has finished the turns their reports wake it
-   * for. `none`: the agent has no subagents ostra can tell apart, and a turn ends with its
-   * prompt's answer.
+   * for. `inline` (milestone 12, F-018): the subagent runs inside the call that started it, and its
+   * updates arrive in the parent session stamped with that call (`AgentAdapter.subagentOf`); the
+   * turn ends with its prompt's answer (Claude Code). `none`: the agent has no subagents ostra can
+   * tell apart, and a turn ends with its prompt's answer.
    */
-  readonly subagents: "background" | "none";
+  readonly subagents: "background" | "inline" | "none";
 
   // ---- milestone 9 (ADR 0070, F-148) ----
   /**
@@ -87,4 +89,13 @@ export type AgentCapabilities = {
    * agent's questions; without it, the panel offers only the options, as milestone 3's form did.
    */
   readonly questionFreeText: boolean;
+
+  // ---- milestone 12 (ADR 0062, F-018) ----
+  /**
+   * The agent can run on a member's own subscription to its vendor, with a placeholder the key
+   * proxy swaps for the member's token (Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`). Without it, a
+   * launch paid by a member's subscription is refused before anything starts, and the panel offers
+   * no Paid by for the agent's profiles.
+   */
+  readonly memberSubscription: boolean;
 };

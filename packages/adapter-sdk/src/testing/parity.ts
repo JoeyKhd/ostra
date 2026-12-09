@@ -66,6 +66,9 @@ export const parityFeatures = [
   // Milestone 10 (F-151, its spec's section 6): `Something else…`, a member's own words for an enum
   // field of an agent's question, where the agent takes them; milestone 3's form where it doesn't.
   "F-151 An enum question answered in words",
+  // Milestone 12 (F-018, its spec's section 7): a member's own subscription pays the model calls, where
+  // the agent declares `memberSubscription`; elsewhere a subscription's launch is refused.
+  "F-018 A member's subscription",
 ] as const;
 export type ParityFeature = (typeof parityFeatures)[number];
 
@@ -147,6 +150,15 @@ export const suiteCases = {
     "agent-question-cases.ts",
     "F-151/c5: with questionFreeText, a form's enum field answered with words outside its options reaches the agent as those words, and its turn goes on",
   ),
+  // Milestone 12 (ticket 03).
+  subscriptionRefused: suite("agent-subscription-cases.ts", "F-018/c5: a launch paid by a member's subscription is refused before anything starts on an adapter without memberSubscription"),
+  subscriptionLaunch: suite("agent-subscription-cases.ts", "F-018/c8: a launch paid by a member's subscription holds no real credential, only the placeholder, in the variable the adapter names"),
+  replyReadings: suite("agent-subscription-cases.ts", "F-018/c11: the adapter reads a reply's figures and a refused reply's limit for the key proxy; one without memberSubscription reads none"),
+  limited: suite("agent-subscription-cases.ts", "F-018/c12: a turn the agent ends at its usage limit comes back limited, never failed: it ends with the caller's turn.limited"),
+  inlineSubagent: suite("agent-subscription-cases.ts", "F-018/c2: an inline subagent's start, its thought, call, plan and answer carry its subagentId, and its plan leaves the task's as it was"),
+  planOperations: suite("agent-subscription-cases.ts", "F-018/c2: plan operations reach plan.updated per planId, a markdown plan the turn's message, and none lands as agent.unknown"),
+  authStatus: suite("agent-subscription-cases.ts", "F-018/c2: the agent's auth status after initialize reaches no event, and its session starts and runs"),
+  otherAgent: suite("agent-subscription-cases.ts", "F-018/c17: a task reopened on another agent starts a fresh session there from the rebuild template, never the first agent's"),
 } as const satisfies Record<string, ParityCase>;
 
 /**
@@ -253,10 +265,13 @@ export const capabilityCases: Readonly<Record<keyof AgentCapabilities, { readonl
   projectConfigOverride: { on: [suiteCases.repoAllowsAll], off: [suiteCases.repoConfigHidden] },
   memory: { on: [suiteCases.memoryTools], off: [suiteCases.memoryIndex] },
   reasoningEffort: { on: [suiteCases.effortLevels], off: [suiteCases.noEffort] },
-  subagents: { on: [suiteCases.subagentsWait, suiteCases.subagentsCancel, suiteCases.subagentsOwn], off: [suiteCases.subagentsNone, suiteCases.subagentsFlat] },
+  // `background` or `inline` (milestone 12): either way, a subagent's work is named as its own.
+  subagents: { on: [suiteCases.subagentsWait, suiteCases.subagentsCancel, suiteCases.subagentsOwn, suiteCases.inlineSubagent], off: [suiteCases.subagentsNone, suiteCases.subagentsFlat] },
   promptImages: { on: [suiteCases.imagesInPrompt], off: [suiteCases.imagesAsFiles] },
   // Without it, milestone 3's form, its answers from the options, is all a question asks of the agent.
   questionFreeText: { on: [suiteCases.freeText], off: [suiteCases.question] },
+  // Without it, a launch paid by a member's subscription is refused, and the panel offers no Paid by.
+  memberSubscription: { on: [suiteCases.subscriptionLaunch, suiteCases.replyReadings, suiteCases.limited], off: [suiteCases.subscriptionRefused] },
 };
 
 /** Whether an adapter declares a capability, read the way `capabilityCases` splits it. */
@@ -273,7 +288,7 @@ export const declares = (capabilities: AgentCapabilities, capability: keyof Agen
     case "reasoningEffort":
       return capabilities.reasoningEffort !== "none";
     case "subagents":
-      return capabilities.subagents === "background";
+      return capabilities.subagents !== "none";
     case "steerMidTurn":
     case "sessionLoad":
     case "nativePlan":
@@ -285,6 +300,7 @@ export const declares = (capabilities: AgentCapabilities, capability: keyof Agen
     case "projectConfigOverride":
     case "promptImages":
     case "questionFreeText":
+    case "memberSubscription":
       return capabilities[capability];
     default:
       return capability satisfies never;
@@ -378,6 +394,8 @@ const common = {
   "F-070, F-053, F-054, F-035, F-105 A new turn with a prompt": cases(suiteCases.turn, suiteCases.nextTurn),
   "F-016, F-098 Workspace, several repos": cases(suiteCases.twoRepos),
   "F-116 Egress baseline": cases(sharedCases.egressPlan, suiteCases.everyCall),
+  // Milestone 12: every agent but one that declares `memberSubscription` refuses a subscription's launch.
+  "F-018 A member's subscription": fallback("memberSubscription", suiteCases.subscriptionRefused),
 } as const;
 
 /**
@@ -416,11 +434,11 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
     ...milestone8Fakes,
     ...imagesTaken,
     ...freeTextTaken,
-    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.subagentsWait, suiteCases.subagentsOwn),
+    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.subagentsWait, suiteCases.subagentsOwn),
     "F-025 Stop": cases(suiteCases.cancel, suiteCases.leftover, suiteCases.subagentsCancel),
     "F-089 Key proxy": cases(suiteCases.everyCall, suiteCases.usageMatch, suiteCases.endpoint),
     "F-078 Repo conventions": cases(suiteCases.twoRepos, sharedCases.trailer),
-    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive),
+    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive, suiteCases.otherAgent),
     "F-021 Agent profiles": cases(suiteCases.skillsMcp, suiteCases.repoAllowsAll),
     "F-024 Steer": cases(suiteCases.steer, suiteCases.nextTurn),
     "F-026 Approvals": cases(suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask, suiteCases.deny),
@@ -436,11 +454,11 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
     ...milestone8Fakes,
     ...imagesAsFiles,
     ...freeTextOptionsOnly,
-    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.subagentsNone, suiteCases.subagentsFlat),
+    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.subagentsNone, suiteCases.subagentsFlat),
     "F-025 Stop": cases(suiteCases.cancel, suiteCases.leftover),
     "F-089 Key proxy": cases(suiteCases.everyCall, suiteCases.usageMatch, suiteCases.endpoint),
     "F-078 Repo conventions": cases(suiteCases.twoRepos, sharedCases.trailer),
-    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive),
+    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive, suiteCases.otherAgent),
     "F-021 Agent profiles": fallback("projectConfigOverride", suiteCases.repoConfigHidden, suiteCases.repoAllowsAll, suiteCases.skillsMcp),
     "F-024 Steer": fallback("steerMidTurn", suiteCases.steerGuard, suiteCases.nextTurn),
     "F-026 Approvals": fallback("rejectAndContinue", suiteCases.deny, suiteCases.denyReason, suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask),
@@ -456,11 +474,11 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
     ...milestone8IndexOnly,
     ...imagesAsFiles,
     ...freeTextOptionsOnly,
-    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.subagentsNone, suiteCases.subagentsFlat),
+    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.subagentsNone, suiteCases.subagentsFlat),
     "F-025 Stop": cases(suiteCases.cancel, suiteCases.leftover),
     "F-089 Key proxy": cases(suiteCases.everyCall, suiteCases.usageMatch, suiteCases.endpoint),
     "F-078 Repo conventions": cases(suiteCases.twoRepos, sharedCases.trailer),
-    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive),
+    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive, suiteCases.otherAgent),
     "F-021 Agent profiles": fallback("projectConfigOverride", suiteCases.repoConfigHidden, suiteCases.repoAllowsAll, suiteCases.skillsMcp),
     "F-024 Steer": fallback("steerMidTurn", suiteCases.steerGuard, suiteCases.nextTurn),
     "F-026 Approvals": fallback("rejectAndContinue", suiteCases.deny, suiteCases.denyReason, suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask),
@@ -479,11 +497,11 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
     ...freeTextOptionsOnly,
     "F-121, F-140 The app tools": fallback("mcp", suiteCases.appWithoutMcp),
     "F-145 Library MCP servers": fallback("mcp", suiteCases.skillsMcp),
-    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.subagentsNone, suiteCases.subagentsFlat),
+    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.subagentsNone, suiteCases.subagentsFlat),
     "F-025 Stop": cases(suiteCases.cancel, suiteCases.leftover),
     "F-089 Key proxy": cases(suiteCases.everyCall, suiteCases.usageMatch, suiteCases.endpoint),
     "F-078 Repo conventions": cases(suiteCases.twoRepos, sharedCases.trailer),
-    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive),
+    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive, suiteCases.otherAgent),
     "F-021 Agent profiles": fallback("projectConfigOverride", suiteCases.repoConfigHidden, suiteCases.repoAllowsAll, suiteCases.skillsMcp),
     "F-024 Steer": fallback("steerMidTurn", suiteCases.steerGuard, suiteCases.nextTurn),
     "F-026 Approvals": fallback("rejectAndContinue", suiteCases.deny, suiteCases.denyReason, suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask),
@@ -499,11 +517,11 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
     ...milestone8Fakes,
     ...imagesTaken,
     ...freeTextTaken,
-    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.subagentsWait, suiteCases.subagentsOwn),
+    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.subagentsWait, suiteCases.subagentsOwn),
     "F-025 Stop": cases(suiteCases.cancel, suiteCases.leftover, suiteCases.subagentsCancel),
     "F-089 Key proxy": cases(suiteCases.everyCall, suiteCases.usageMatch, suiteCases.endpoint),
     "F-078 Repo conventions": cases(suiteCases.twoRepos, sharedCases.trailer),
-    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive),
+    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive, suiteCases.otherAgent),
     "F-021 Agent profiles": cases(suiteCases.skillsMcp, suiteCases.repoAllowsAll),
     "F-024 Steer": cases(suiteCases.steer, suiteCases.nextTurn),
     "F-026 Approvals": cases(suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask, suiteCases.deny),
@@ -512,6 +530,29 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
     "F-110, F-111 Memory": cases(suiteCases.memoryBlock, suiteCases.memoryTools),
     "F-039 Three images": cases(suiteCases.checksum),
     "F-019 The agent's launch": cases(suiteCases.noCredential, suiteCases.envAllowlist, suiteCases.unknownNotification, suiteCases.slash, suiteCases.checksum, suiteCases.effortLevels),
+  },
+  // Milestone 12 (ticket 03): the fake shaped as Claude Code on a member's subscription: inline
+  // subagents, plan operations, its auth status after `initialize`, the replies' readings and the limit.
+  "fake-acp-agent-rich-subscription": {
+    ...common,
+    ...milestone6WithTools,
+    ...milestone8Fakes,
+    ...imagesTaken,
+    ...freeTextTaken,
+    "F-018 A member's subscription": cases(suiteCases.subscriptionLaunch, suiteCases.replyReadings, suiteCases.limited),
+    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.inlineSubagent),
+    "F-025 Stop": cases(suiteCases.cancel, suiteCases.leftover),
+    "F-089 Key proxy": cases(suiteCases.everyCall, suiteCases.usageMatch, suiteCases.endpoint),
+    "F-078 Repo conventions": cases(suiteCases.twoRepos, sharedCases.trailer),
+    "F-032, F-033, F-096 Reopen anywhere": cases(suiteCases.archive, suiteCases.otherAgent),
+    "F-021 Agent profiles": cases(suiteCases.skillsMcp, suiteCases.repoAllowsAll),
+    "F-024 Steer": cases(suiteCases.steer, suiteCases.nextTurn),
+    "F-026 Approvals": cases(suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask, suiteCases.deny),
+    "F-063 Plan first": cases(suiteCases.planTurn, suiteCases.buildMode),
+    "F-062 Questions": cases(suiteCases.question),
+    "F-110, F-111 Memory": cases(suiteCases.memoryBlock, suiteCases.memoryTools),
+    "F-039 Three images": cases(suiteCases.checksum),
+    "F-019 The agent's launch": cases(suiteCases.noCredential, suiteCases.envAllowlist, suiteCases.authStatus, suiteCases.slash, suiteCases.checksum, suiteCases.noEffort),
   },
 };
 

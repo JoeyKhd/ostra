@@ -2477,16 +2477,20 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       return { ok: false, error: "the task's proxies aren't running" };
     }
     const dirs = workspaceOf();
-    const launch = await created.prepareLaunch({
+    // Milestone 12 (F-018): through `launch`, which checks who pays, the model's format and the
+    // profile's options against the adapter before it prepares anything.
+    const launch = await created.launch({
       taskId: taskSpec.taskId,
       sessionId: taskSpec.sessionId,
       workspaceDir: dirs.workspaceDir,
       agentDir: dirs.agentDir,
+      ...(taskSpec.agent.options === undefined ? {} : { options: taskSpec.agent.options }),
       model: {
         endpointModelId: taskSpec.agent.endpointModelId,
         apiFormat: taskSpec.agent.apiFormat,
         baseUrl: keyProxy.baseUrl,
         placeholderKey: keyProxy.fakeKey,
+        ...(taskSpec.agent.paidBy === undefined ? {} : { paidBy: taskSpec.agent.paidBy }),
         // F-137 (ADR 0066): the model's own controls and real limits, for the agent's config.
         ...(taskSpec.agent.reasoning === undefined ? {} : { reasoning: taskSpec.agent.reasoning }),
         ...(taskSpec.agent.limits === undefined ? {} : { limits: taskSpec.agent.limits }),

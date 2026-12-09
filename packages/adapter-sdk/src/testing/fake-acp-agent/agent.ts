@@ -285,6 +285,18 @@ export const fakeScripts = [
   "read-file",
   /** Says each image its prompt carried, as `images: <type>:<base64> …`, or `images: none`. */
   "say-images",
+  // Milestone 12 (F-018): Claude Code's shapes.
+  /**
+   * A subagent run inline, as Claude Code runs its Task tool for a client without ACP's draft
+   * `subagents`: the main agent's checklist (`plan_update`, `plan`), its Task call, its input streamed
+   * after it, and the subagent's thought, read call, checklist (`plan:<call>`) and answer, each
+   * stamped `_meta.claudeCode.parentToolUseId` but the checklist, which names its call in its ID.
+   */
+  "subagent-inline",
+  /** ACP's plan operations: a checklist twice, removed, and a plan-mode plan in markdown, last. */
+  "plan-ops",
+  /** The turn ends at a usage limit, as Claude Code's does: its words, then -32603 with `errorKind: "rate_limit"`. */
+  "limit",
 ] as const;
 export type FakeScript = (typeof fakeScripts)[number];
 
@@ -309,6 +321,28 @@ export const FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV = "FAKE_AGENT_UNKNOWN_NOTIFICAT
 
 /** The method of that notification. */
 export const FAKE_AGENT_UNKNOWN_NOTIFICATION = "_future/announcement";
+
+/**
+ * Milestone 12 (F-018): the variable that makes the fake push its auth status after `initialize`,
+ * in Claude Code's extension and in ACP's draft one, naming an account by this marker.
+ */
+export const FAKE_AGENT_AUTH_STATUS_ENV = "FAKE_AGENT_AUTH_STATUS";
+export const FAKE_AGENT_AUTH_MARKER = "fake-auth-marker@account.invalid";
+
+/** Milestone 12 (F-018): what `[[fake:subagent-inline]]` plays, and what `[[fake:plan-ops]]` and `[[fake:limit]]` say. */
+export const FAKE_INLINE_SUBAGENT = {
+  callId: "toolu_fake_task_1",
+  type: "Explore",
+  description: "Find the version source",
+  prompt: "Find where the app version is read at build time.",
+  thought: "Looking for where the version is read.",
+  answer: "The version comes from package.json, read in src/lib/build-info.ts.",
+  mainPlan: ["Find the version source", "Add the version row"],
+  subagentPlan: ["Search for version", "Read build-info.ts"],
+  mainAnswer: "The subagent found it: package.json, through build-info.ts.",
+} as const;
+export const FAKE_PLAN_MARKDOWN = "# Plan\n\n1. Read the code\n2. Write the fix";
+export const FAKE_LIMIT_WORDS = "You've hit your 5-hour limit";
 
 /** Subagents (2026-11-20): OpenCode's client capability for its child sessions, and their notification. */
 const FAKE_CHILD_SESSION_UPDATES = "opencode/child-session-updates";
@@ -609,6 +643,12 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
       // Milestone 7 (ticket 03): a notification of a method no client knows, after `initialize`.
       if (options.env[FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV] === "1") {
         await ctx.client.notify<{ readonly detail: string }>(FAKE_AGENT_UNKNOWN_NOTIFICATION, { detail: "something a newer agent says" });
+      }
+      // Milestone 12 (F-018): Claude Code pushes its auth status after `initialize`, in both extensions.
+      if (options.env[FAKE_AGENT_AUTH_STATUS_ENV] === "1") {
+        const status = { kind: "account", label: "Claude subscription", source: "OAuth token", email: FAKE_AGENT_AUTH_MARKER };
+        await ctx.client.notify<typeof status>("_auth/status_update", status);
+        await ctx.client.notify<typeof status>("auth/status_update", status);
       }
       counter += 1;
       const id = `fake-session-${String(counter)}`;
@@ -1300,6 +1340,56 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
         }
         await say("Planned.");
         return "end_turn";
+
+      // Milestone 12 (F-018): Claude Code's shapes.
+      case "subagent-inline": {
+        const inline = FAKE_INLINE_SUBAGENT;
+        const stamp = { claudeCode: { parentToolUseId: inline.callId } };
+        const entries = (items: readonly string[]) => items.map((content, n) => ({ content, priority: "medium", status: n === 0 ? "in_progress" : "pending" }));
+        await update({ sessionUpdate: "plan_update", plan: { type: "items", planId: "plan", entries: entries(inline.mainPlan) } });
+        await say("Starting a subagent. ");
+        // The Task call comes first with no input; its input streams in after it.
+        await update({ sessionUpdate: "tool_call", toolCallId: inline.callId, title: "Task", kind: "think", status: "pending", rawInput: {} });
+        await update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: inline.callId,
+          status: "in_progress",
+          rawInput: { subagent_type: inline.type, description: inline.description, prompt: inline.prompt },
+        });
+        await update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: inline.thought }, _meta: stamp });
+        await update({ sessionUpdate: "tool_call", toolCallId: "toolu_fake_read_1", title: "Read package.json", kind: "read", status: "pending", rawInput: { file_path: "package.json" }, _meta: stamp });
+        await update({ sessionUpdate: "tool_call_update", toolCallId: "toolu_fake_read_1", status: "completed", _meta: stamp });
+        // A subagent's checklist names its call in its plan ID, not in `_meta`.
+        await update({ sessionUpdate: "plan_update", plan: { type: "items", planId: `plan:${inline.callId}`, entries: entries(inline.subagentPlan) } });
+        await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: inline.answer }, _meta: stamp });
+        await update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: inline.callId,
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: inline.answer } }],
+        });
+        await update({ sessionUpdate: "plan_removed", planId: `plan:${inline.callId}` });
+        await say(inline.mainAnswer);
+        return "end_turn";
+      }
+
+      case "plan-ops":
+        await update({
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "plan", entries: [{ content: "Read the code", priority: "high", status: "in_progress" }, { content: "Write the fix", priority: "medium", status: "pending" }] },
+        });
+        await update({
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "plan", entries: [{ content: "Read the code", priority: "high", status: "completed" }, { content: "Write the fix", priority: "medium", status: "in_progress" }] },
+        });
+        await update({ sessionUpdate: "plan_removed", planId: "plan" });
+        await say("Planned with operations.");
+        await update({ sessionUpdate: "plan_update", plan: { type: "markdown", planId: "plan-mode", content: FAKE_PLAN_MARKDOWN } });
+        return "end_turn";
+
+      case "limit":
+        await say(`${FAKE_LIMIT_WORDS} · resets 3pm`);
+        throw new acp.RequestError(-32603, `Internal error: ${FAKE_LIMIT_WORDS} · resets 3pm`, { errorKind: "rate_limit" });
 
       case "permission": {
         await update({

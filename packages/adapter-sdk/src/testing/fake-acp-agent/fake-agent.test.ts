@@ -23,9 +23,20 @@ import { runAgentSuite } from "../run-agent-suite.ts";
 import { runAgentCommand, spawnAgentProcess } from "../spawn-agent.ts";
 import { startStubModelServer } from "../stub-models/server.ts";
 import type { StubServer } from "../stub-models/server.ts";
-import { FAKE_AGENT_MCP_TOOL, FAKE_AGENT_REPO_CONFIG, FAKE_AGENT_UNKNOWN_NOTIFICATION, FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV, fakeMarker, fakeToolArgs } from "./agent.ts";
+import {
+  FAKE_AGENT_AUTH_MARKER,
+  FAKE_AGENT_AUTH_STATUS_ENV,
+  FAKE_AGENT_MCP_TOOL,
+  FAKE_AGENT_REPO_CONFIG,
+  FAKE_AGENT_UNKNOWN_NOTIFICATION,
+  FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV,
+  FAKE_INLINE_SUBAGENT,
+  FAKE_PLAN_MARKDOWN,
+  fakeMarker,
+  fakeToolArgs,
+} from "./agent.ts";
 import type { FakeAgentProfile } from "./agent.ts";
-import { FakeAgentAdapter } from "./fake-agent-adapter.ts";
+import { FAKE_AGENT_SUBSCRIPTION_TOKEN_ENV, FAKE_SUBSCRIPTION_HEADERS, FakeAgentAdapter } from "./fake-agent-adapter.ts";
 import type { FakeAgentEffort, FakeAgentMemory, FakeAgentParity } from "./fake-agent-adapter.ts";
 
 // The agent contract suite, against the scripted fake ACP agent in both profiles, as a real child
@@ -179,6 +190,7 @@ const fixtureFor = async (memory: FakeAgentMemory = "mcp", parity: FakeAgentPari
           "FAKE_AGENT_API_KEY",
           "FAKE_AGENT_CONFIG",
           ...(parity.unknownNotification === true ? [FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV] : []),
+          ...(parity.subscription === true ? [FAKE_AGENT_AUTH_STATUS_ENV] : []),
           "NODE_ENV",
           // Windows adds these to every process it starts, from the ones above.
           "HOMEDRIVE",
@@ -253,6 +265,7 @@ const fixtureFor = async (memory: FakeAgentMemory = "mcp", parity: FakeAgentPari
           "FAKE_AGENT_API_KEY",
           "FAKE_AGENT_CONFIG",
           ...(parity.unknownNotification === true ? [FAKE_AGENT_UNKNOWN_NOTIFICATION_ENV] : []),
+          ...(parity.subscription === true ? [FAKE_AGENT_AUTH_STATUS_ENV] : []),
         ],
         ifSet: process.platform === "win32" ? ["PATH", "Path", "SystemRoot"] : ["PATH", "LANG"],
       },
@@ -291,6 +304,59 @@ const fixtureFor = async (memory: FakeAgentMemory = "mcp", parity: FakeAgentPari
     },
     // Milestone 10 (ticket 07, F-151): the form with the `engine` select, its content said back.
     questions: { choices: fakeMarker("elicit") },
+    // Milestone 12 (ticket 03, F-018): plan operations and a reopen on another fake on every fake;
+    // a member's subscription, inline subagents, the auth status and the limit on the one shaped as Claude Code.
+    subscription: {
+      planOperations: { prompt: fakeMarker("plan-ops"), entries: ["Read the code", "Write the fix"], markdown: FAKE_PLAN_MARKDOWN },
+      otherAgent:
+        parity.subscription === true
+          ? { adapter: () => new FakeAgentAdapter("rich"), fixture: () => fixtureFor(), fromTemplate: (template) => `${fakeMarker("read-blocks")}\n\n${template}`, said: (history) => `Read history: ${history}` }
+          : {
+              adapter: () => new FakeAgentAdapter("rich", undefined, undefined, "mcp", "none", { subscription: true }),
+              fixture: () => fixtureFor("mcp", { subscription: true }),
+              fromTemplate: (template) => `${fakeMarker("read-blocks")}\n\n${template}`,
+              said: (history) => `Read history: ${history}`,
+            },
+      ...(parity.subscription === true
+        ? {
+            placeholder: { variable: FAKE_AGENT_SUBSCRIPTION_TOKEN_ENV, unset: ["FAKE_AGENT_API_KEY"] },
+            replies: [
+              {
+                status: 200,
+                headers: {
+                  [FAKE_SUBSCRIPTION_HEADERS.status]: "allowed_warning",
+                  [FAKE_SUBSCRIPTION_HEADERS.fiveHourUsed]: "0.93",
+                  [FAKE_SUBSCRIPTION_HEADERS.fiveHourReset]: "1900000000",
+                  [FAKE_SUBSCRIPTION_HEADERS.sevenDayUsed]: "0.4",
+                  [FAKE_SUBSCRIPTION_HEADERS.sevenDayReset]: "1900300000",
+                },
+                reading: {
+                  usage: { fiveHour: { used: 0.93, resetAt: 1_900_000_000_000 }, sevenDay: { used: 0.4, resetAt: 1_900_300_000_000 }, status: "allowed_warning", overageInUse: false },
+                  limit: null,
+                },
+              },
+              {
+                status: 429,
+                headers: { [FAKE_SUBSCRIPTION_HEADERS.status]: "rejected", [FAKE_SUBSCRIPTION_HEADERS.limitWindow]: "five_hour", [FAKE_SUBSCRIPTION_HEADERS.fiveHourReset]: "1900000000" },
+                reading: {
+                  usage: { fiveHour: null, sevenDay: null, status: "rejected", overageInUse: false },
+                  limit: { window: "five_hour", resetAt: 1_900_000_000_000 },
+                },
+              },
+              { status: 200, headers: { "content-type": "application/json" }, reading: null },
+            ],
+            limit: fakeMarker("limit"),
+            inlineSubagent: {
+              prompt: fakeMarker("subagent-inline"),
+              mainPlan: FAKE_INLINE_SUBAGENT.mainPlan,
+              subagentPlan: FAKE_INLINE_SUBAGENT.subagentPlan,
+              thought: FAKE_INLINE_SUBAGENT.thought,
+              answer: FAKE_INLINE_SUBAGENT.answer,
+            },
+            authStatus: { marker: FAKE_AGENT_AUTH_MARKER },
+          }
+        : {}),
+    },
   };
 };
 
@@ -310,6 +376,12 @@ runAgentSuite(new FakeAgentAdapter("plain", undefined, undefined, "index-only", 
 // Milestone 4 (ticket 57, F-137): the fake that takes a reasoning level as a `thought_level`
 // session option, beside the fakes above, which declare `none`.
 runAgentSuite(new FakeAgentAdapter("rich", undefined, undefined, "mcp", "session-option"), { model: "stub", fixture: () => fixtureFor() });
+
+// Milestone 12 (ticket 03, F-018): the fake shaped as Claude Code on a member's subscription.
+runAgentSuite(new FakeAgentAdapter("rich", undefined, undefined, "mcp", "none", { subscription: true }), {
+  model: "stub",
+  fixture: () => fixtureFor("mcp", { subscription: true }),
+});
 
 // Milestone 8 (ticket 03, spec section 6): the fake without MCP at all, which gets no app tools:
 // its task's pictures are the ones ostra takes after each turn, and the pane's.

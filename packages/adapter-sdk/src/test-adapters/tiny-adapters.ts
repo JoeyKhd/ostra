@@ -1464,6 +1464,7 @@ export class TinyAgent extends AgentAdapter {
     promptImages: false,
     // Milestone 10 (F-151): no words for an enum field: its questions offer only their options.
     questionFreeText: false,
+    memberSubscription: false,
   };
   effortLevels(): readonly EffortLevel[] {
     return ["default"];

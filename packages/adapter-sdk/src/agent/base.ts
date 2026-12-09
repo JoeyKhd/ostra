@@ -1,7 +1,8 @@
 import type { Readable, Writable } from "node:stream";
 
-import { appInstructionsBlock, clampEffort, defaultOstraToolSets, effortLevels as allEffortLevels, noReasoning } from "@ostra/protocol";
+import { appInstructionsBlock, apiFormatSchema, clampEffort, defaultOstraToolSets, effortLevels as allEffortLevels, noReasoning, subagentIdSchema } from "@ostra/protocol";
 import type {
+  AgentPaidBy,
   ApiFormat,
   AppBlockProcess,
   AppBlockService,
@@ -18,6 +19,8 @@ import type {
   StopReason,
   SubagentId,
   SubagentStatus,
+  SubscriptionLimit,
+  SubscriptionUsage,
   TaskEvent,
   TaskId,
   TaskKind,
@@ -27,12 +30,15 @@ import type {
   TurnId,
   TurnMode,
 } from "@ostra/protocol";
+import { z } from "zod";
 
 import { createPlumbing, defaultAdapterContext } from "../common/context.ts";
 import type { AdapterContext, Plumbing } from "../common/context.ts";
 import { adapterError, ok } from "../common/result.ts";
 import type { AdapterResult, HealthReport } from "../common/result.ts";
 import type { AgentCapabilities } from "./capabilities.ts";
+import { agentImageLines } from "./install.ts";
+import type { AgentInstall } from "./install.ts";
 import { describeStandardPermission } from "./permission-subject.ts";
 
 // The agent kind (ADR 0025, ADR 0032): OpenCode first, Claude Code before launch. ACP is the only
@@ -173,7 +179,20 @@ export type PrepareLaunchInput = {
      * only (`inputModalitiesOf`).
      */
     readonly inputModalities?: readonly InputModality[];
+    /**
+     * Milestone 12 (F-018, ADR 0062): who pays the model calls. `member-subscription`: the
+     * starting member's own subscription to the agent's vendor, whose token the key proxy swaps in
+     * for `placeholderKey`; the adapter puts the placeholder where its agent reads a subscription's
+     * token (Claude Code's `CLAUDE_CODE_OAUTH_TOKEN`), and only an adapter that declares
+     * `memberSubscription` is launched so (`launch`). Absent: `key`.
+     */
+    readonly paidBy?: AgentPaidBy;
   };
+  /**
+   * Milestone 12 (F-018): the profile's options for its agent (`AgentProfile.agentOptions`), which
+   * `launch` checks against the adapter's `optionsSchema` first. Absent: none.
+   */
+  readonly options?: Readonly<Record<string, unknown>>;
   /** ostra's MCP tools for this task (ticket 20). */
   readonly mcp: {
     readonly url: string;
@@ -415,6 +434,12 @@ export type PromptOutcome = {
    * the driver never saw that call. Absent: no subagent outlived the wait.
    */
   readonly subagentsStopped?: { readonly waitedMs: number; readonly startedBy: readonly (ToolCallId | null)[] };
+  /**
+   * Milestone 12 (F-018): the agent said the turn ended at a usage limit (Claude Code fails
+   * `session/prompt` with `data.errorKind` `rate_limit`). The turn ended without failing: the
+   * caller ends it (`turn.limited` on a member's subscription), and the task moves on or waits.
+   */
+  readonly limited?: true;
 };
 
 /** What the base class tells the driver about its agent when it connects. */
@@ -475,6 +500,11 @@ export type MapContext = {
   readonly subagent?: SubagentRef;
   /** F-138: the adapter reports subagents (`subagents` isn't `none`), so a call that starts one says so. */
   readonly reportsSubagents?: boolean;
+  /**
+   * Milestone 12 (F-018): the adapter's subagents are `inline`: a call whose input carries a
+   * subagent's prompt starts one, named `inlineSubagentId` of the call, and its completion ends it.
+   */
+  readonly inlineSubagents?: boolean;
 };
 
 /** ostra's ACP driver, as the base class uses it (ticket 09 provides the real one). */
@@ -613,6 +643,38 @@ export type MappedUpdate =
    */
   | { readonly handled: false; readonly update?: AcpUpdate };
 
+// ---------- milestone 12: options, models, installs, subscriptions (ADR 0062, F-018) ----------
+
+/** What an agent needs of the task's model. */
+export type AgentRequirements = {
+  /** The API formats the agent speaks: a model served in another can't run it (Claude Code: `anthropic-messages`). */
+  readonly apiFormats: readonly ApiFormat[];
+};
+
+/** Whether an agent takes a model served in this API format (F-018). */
+export const acceptsModel = (adapter: { readonly requires: AgentRequirements }, apiFormat: ApiFormat): boolean => adapter.requires.apiFormats.includes(apiFormat);
+
+/** An agent that takes no options parses a profile's with this: an empty object, and nothing else. */
+export const noAgentOptions = z.strictObject({});
+
+/** A reply's headers, as the key proxy hands them to the adapter: by name, any case, `null` when absent. */
+export type ReplyHeaders = { readonly get: (name: string) => string | null };
+
+/**
+ * What one reply of the agent's vendor says of the member's subscription (F-018): its figures,
+ * when the reply carried any, and the limit a refused reply names. Numbers and enums only.
+ */
+export type SubscriptionReading = { readonly usage: SubscriptionUsage | null; readonly limit: SubscriptionLimit | null };
+
+/**
+ * An inline subagent's ID (F-018): the ID of the call that started it, as the adapter's
+ * `subagentOf` and the shared mapping both name it. `null` when the call's ID can't be one.
+ */
+export const inlineSubagentId = (toolCallId: string): SubagentId | null => {
+  const parsed = subagentIdSchema.safeParse(toolCallId);
+  return parsed.success ? parsed.data : null;
+};
+
 /**
  * The agent kind's base class. **Native memory is off** (ADR 0044, Q91): an adapter turns its agent's
  * own memory feature off at launch, so nothing an agent keeps for itself outlives the task, skips a
@@ -635,6 +697,8 @@ export abstract class AgentAdapter {
   readonly #starts = new Map<string, StartSessionInput>();
   /** Milestone 4 (F-137): each session's config options, as last advertised or set. */
   readonly #configs = new Map<string, readonly SessionConfigOption[]>();
+  /** Milestone 12 (F-018): each session's inline subagents, by ID, as their `subagent.started` placed them in the tree. */
+  readonly #inlineRefs = new Map<string, Map<string, SubagentRef>>();
 
   /**
    * Milestone 3 (ADR 0049, Q171): the repo files that hold this agent's own config, relative to a
@@ -642,6 +706,24 @@ export abstract class AgentAdapter {
    * from the agent for the task and puts them back before the commit.
    */
   readonly repoConfigPaths: readonly string[] = [];
+
+  /**
+   * Milestone 12 (F-018): the options a profile can set for this agent (`AgentProfile.agentOptions`),
+   * parsed on core's side before dispatch and by `launch` before the agent starts. The default
+   * takes none. An option only chooses among what the adapter itself sets: never a secret, a path or
+   * a variable for the agent's environment.
+   */
+  readonly optionsSchema: z.ZodType<Readonly<Record<string, unknown>>> = noAgentOptions;
+
+  /** Milestone 12 (F-018): what the agent needs of the task's model. The default: either API format. */
+  readonly requires: AgentRequirements = { apiFormats: apiFormatSchema.options };
+
+  /**
+   * Milestone 12 (F-018, ADR 0062): how the agent reaches a runner. The default comes with the
+   * runner (`bundled`, OpenCode); an `npm` agent is installed at its pins, its binary's SHA-256
+   * checked before every launch (`verifyAgentBinary`).
+   */
+  readonly install: AgentInstall = { kind: "bundled" };
 
   constructor(driver: DriverPort, context: AdapterContext = defaultAdapterContext) {
     this.#driver = driver;
@@ -662,6 +744,77 @@ export abstract class AgentAdapter {
 
   /** The agent's own ACP quirks. Return `{ handled: false }` for the shared mapping. */
   protected abstract mapUpdate(update: AcpUpdate, context: MapContext): MappedUpdate;
+
+  /**
+   * Milestone 12 (F-018): `prepareLaunch` behind the checks every agent shares, made before anything
+   * starts: a launch paid by a member's subscription needs `memberSubscription`, the model's API
+   * format must be one the agent speaks (`requires`), and the profile's options must parse with
+   * `optionsSchema`, which the launch then carries parsed. The runner launches through this.
+   */
+  async launch(input: PrepareLaunchInput): Promise<AdapterResult<AgentLaunch>> {
+    if (input.model.paidBy === "member-subscription" && !this.capabilities.memberSubscription) {
+      return adapterError("unsupported", `${this.name} can't run on a member's own subscription`);
+    }
+    if (!acceptsModel(this, input.model.apiFormat)) {
+      return adapterError("invalid-input", `${this.name} can't use a model served in the ${input.model.apiFormat} format`);
+    }
+    const options = this.optionsSchema.safeParse(input.options ?? {});
+    if (!options.success) {
+      return adapterError("invalid-input", `the profile's options aren't ones ${this.name} takes`);
+    }
+    return this.prepareLaunch({ ...input, options: options.data });
+  }
+
+  /**
+   * Milestone 12 (F-018, ADR 0062): the lines an agent image adds on the base image, by the base's
+   * digest, built from the adapter's install constants only. A bundled agent has no image of its own.
+   */
+  imageInstall(baseDigest: string): AdapterResult<readonly string[]> {
+    return agentImageLines(this.name, this.install, baseDigest);
+  }
+
+  /**
+   * Milestone 12 (F-018): what one reply of the agent's vendor says of the member's subscription,
+   * from its status and headers: the figures, and a refused reply's limit. The key proxy calls it
+   * on every reply of a subscription session, so the proxy holds no vendor's header names. The
+   * default reads nothing: an adapter without `memberSubscription` is never paid so.
+   */
+  readSubscriptionReply(status: number, headers: ReplyHeaders): SubscriptionReading | null {
+    this.plumbing.logger.debug("readSubscriptionReply is not supported", { status, retryAfter: headers.get("retry-after") !== null });
+    return null;
+  }
+
+  /**
+   * Milestone 12 (F-018): the inline subagent an update is from, for an adapter whose subagents are
+   * `inline`: the agent stamps each of a subagent's updates with the call that started it, and the
+   * adapter reads the stamp (Claude Code's `_meta.claudeCode.parentToolUseId`, or a plan ID's
+   * `plan:<call>`) into a ref named `inlineSubagentId` of that call. The base class corrects its
+   * parent and depth from the subagent's start. The default: none, every update is the agent's own.
+   */
+  protected subagentOf(update: AcpUpdate): SubagentRef | null {
+    this.plumbing.logger.debug("subagentOf is not supported", { update: update.sessionUpdate });
+    return null;
+  }
+
+  /** An inline subagent's ref, as its start placed it in the session's tree; `undefined` for the agent's own update. */
+  #inlineSubagent(sessionKey: string, update: AcpUpdate): SubagentRef | undefined {
+    const ref = this.subagentOf(update);
+    return ref === null ? undefined : (this.#inlineRefs.get(sessionKey)?.get(ref.id) ?? ref);
+  }
+
+  /** Keeps each inline subagent's place in the tree from its `subagent.started`. */
+  #learnInline(sessionKey: string, events: readonly TaskEvent[]): void {
+    for (const event of events) {
+      if (event.kind === "subagent.started") {
+        let refs = this.#inlineRefs.get(sessionKey);
+        if (refs === undefined) {
+          refs = new Map();
+          this.#inlineRefs.set(sessionKey, refs);
+        }
+        refs.set(event.subagentId, { id: event.subagentId, parentId: event.parentSubagentId ?? null, depth: event.depth });
+      }
+    }
+  }
 
   /**
    * Milestone 2: the command that exports a session to `archivePath`, with the capability
@@ -721,6 +874,8 @@ export abstract class AgentAdapter {
     let replayed = 0;
     // F-138: an adapter that declares no subagents shows their calls flat, whatever the agent sends.
     const reportsSubagents = this.capabilities.subagents !== "none";
+    // F-018: an inline agent's subagents are named by the adapter, from each update's stamp.
+    const inline = this.capabilities.subagents === "inline";
     const connected = await this.#driver.connect(
       input.io,
       {
@@ -735,17 +890,22 @@ export abstract class AgentAdapter {
             replayed += 1;
             return;
           }
+          const named = subagent ?? (inline ? this.#inlineSubagent(sessionKey, update) : undefined);
           const context: MapContext = {
             taskId: input.taskId,
             sessionId: input.sessionId,
             turnId,
             cwd: input.cwd,
             reportsSubagents,
-            ...(subagent === undefined || !reportsSubagents ? {} : { subagent }),
+            ...(inline ? { inlineSubagents: true } : {}),
+            ...(named === undefined || !reportsSubagents ? {} : { subagent: named }),
           };
           const own = this.mapUpdate(update, context);
           const events = own.handled ? own.events : this.#driver.mapUpdate(own.update ?? update, context);
           if (events.length > 0) {
+            if (inline) {
+              this.#learnInline(sessionKey, events);
+            }
             input.onEvents(events);
           }
         },
@@ -827,6 +987,13 @@ export abstract class AgentAdapter {
       /** Milestone 4 (F-137): the level the turn runs at, and the level asked for when the agent's clamp changed it. */
       readonly effort?: EffortLevel;
       readonly adjustedFrom?: EffortLevel;
+      /**
+       * Milestone 12 (F-018): the turn's last event when a usage limit ended it, asked when the
+       * agent stopped the turn at a limit (`PromptOutcome.limited`) or the turn failed: the caller's
+       * `turn.limited`, naming the subscription whose limit it was, or `null` when no limit was met.
+       * A limited turn with no such event fails, saying it stopped at a usage limit.
+       */
+      readonly endAtLimit?: (turnId: TurnId) => TaskEvent | null;
     } = {},
   ): Promise<AdapterResult<PromptOutcome>> {
     // Milestone 9: refused before the turn starts, so the caller sends the paths instead (ticket 13).
@@ -860,14 +1027,25 @@ export abstract class AgentAdapter {
               ? []
               : [{ kind: "tool.failed", toolCallId, error: `the subagent still ran ${waitedText(stopped.waitedMs)} after its agent's turn was answered, so ostra stopped it` }],
           );
-    emit?.([
-      ...held,
-      ...stoppedEvents,
-      result.ok
-        ? { kind: "turn.ended", turnId, stopReason: result.value.stopReason }
-        : { kind: "turn.failed", turnId, error: result.error.message.slice(0, 4000) },
-    ]);
+    emit?.([...held, ...stoppedEvents, this.#turnEnd(turnId, result, options.endAtLimit)]);
     return result;
+  }
+
+  /** A turn's last event: its stop reason, its failure, or, at a usage limit, the caller's `turn.limited` (F-018). */
+  #turnEnd(turnId: TurnId, result: AdapterResult<PromptOutcome>, endAtLimit: ((turnId: TurnId) => TaskEvent | null) | undefined): TaskEvent {
+    const limited = result.ok && result.value.limited === true;
+    if (limited || !result.ok) {
+      const atLimit = endAtLimit?.(turnId) ?? null;
+      if (atLimit !== null) {
+        return atLimit;
+      }
+    }
+    if (!result.ok) {
+      return { kind: "turn.failed", turnId, error: result.error.message.slice(0, 4000) };
+    }
+    return limited
+      ? { kind: "turn.failed", turnId, error: "the agent stopped at its usage limit" }
+      : { kind: "turn.ended", turnId, stopReason: result.value.stopReason };
   }
 
   /** Cancels the running turn; the prompt then resolves with `cancelled`. */
@@ -1044,6 +1222,7 @@ export abstract class AgentAdapter {
     this.#emitters.delete(key);
     this.#starts.delete(key);
     this.#configs.delete(key);
+    this.#inlineRefs.delete(key);
     this.#driver.closeSession?.(session.sessionId);
     await session.connection.close();
   }

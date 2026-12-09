@@ -6,9 +6,9 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 
 import { sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fakeMarker, serveFakeAgent } from "../../testing/fake-acp-agent/agent.ts";
+import { FAKE_AGENT_AUTH_MARKER, FAKE_AGENT_AUTH_STATUS_ENV, FAKE_LIMIT_WORDS, fakeMarker, serveFakeAgent } from "../../testing/fake-acp-agent/agent.ts";
 import type { FakeAgentProfile } from "../../testing/fake-acp-agent/agent.ts";
 import { FakeAgentAdapter } from "../../testing/fake-acp-agent/fake-agent-adapter.ts";
 import { spawnAgentProcess } from "../../testing/spawn-agent.ts";
@@ -48,10 +48,11 @@ const connectInProcess = async (
   options: AcpDriverOptions = {},
   agentProcess: Pick<AgentIo, "pid" | "unitPids"> = {},
   connectOptions: ConnectOptions = {},
+  env: Readonly<Record<string, string>> = {},
 ): Promise<Peer> => {
   const toAgent = new PassThrough();
   const fromAgent = new PassThrough();
-  const served = serveFakeAgent(toAgent, fromAgent, { profile, env: {} });
+  const served = serveFakeAgent(toAgent, fromAgent, { profile, env });
   cleanups.push(async () => {
     toAgent.end();
     // A crashed fake never finishes serving: don't wait for it.
@@ -394,6 +395,33 @@ describe("the ACP driver, in process", () => {
     const turn = peer.connection.prompt(id, { text: fakeMarker("crash"), images: [] });
     expect(await turn).toMatchObject({ ok: false, error: { code: "unavailable" } });
     expect(await peer.connection.prompt(id, { text: fakeMarker("say"), images: [] })).toMatchObject({ ok: false, error: { code: "unavailable" } });
+  });
+});
+
+// Milestone 12 (F-018): what Claude Code does that OpenCode doesn't, through the same driver.
+describe("the ACP driver, with Claude Code's ways (F-018)", () => {
+  it("F-018/c12: a prompt the agent fails with errorKind rate_limit comes back limited, never a crash, and the session takes the next turn", async () => {
+    const peer = await connectInProcess("rich");
+    const id = await newSession(peer);
+    expect(await peer.connection.prompt(id, { text: fakeMarker("limit"), images: [] })).toEqual({ ok: true, value: { stopReason: "end_turn", limited: true } });
+    // Its words before the limit still reached the handler.
+    expect(messageText(peer)).toContain(FAKE_LIMIT_WORDS);
+    expect(await peer.connection.prompt(id, { text: fakeMarker("say"), images: [] })).toEqual({ ok: true, value: { stopReason: "end_turn" } });
+  });
+
+  it("F-018/c2: the agent's auth status after initialize reaches no handler and no console line, and its session starts and runs", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    cleanups.push(() => {
+      error.mockRestore();
+      warn.mockRestore();
+    });
+    const peer = await connectInProcess("rich", {}, {}, {}, {}, { [FAKE_AGENT_AUTH_STATUS_ENV]: "1" });
+    const id = await newSession(peer);
+    expect(await peer.connection.prompt(id, { text: fakeMarker("say"), images: [] })).toEqual({ ok: true, value: { stopReason: "end_turn" } });
+    expect(peer.updates.every((entry) => entry.update.sessionUpdate === "agent_message_chunk")).toBe(true);
+    expect(JSON.stringify(peer.updates)).not.toContain(FAKE_AGENT_AUTH_MARKER);
+    expect(JSON.stringify([...error.mock.calls, ...warn.mock.calls])).not.toContain("auth");
   });
 });
 
