@@ -274,10 +274,16 @@ const jiraDetailOf = async (deps: ApiDeps, scope: MemberScope, view: Extract<Tra
     modeReason: view.webhookMode === "polling" ? address.problem : null,
     pollSeconds: settings.trackerPollSeconds,
     reconcileMinutes: settings.reconcileMinutes,
+    // When, to everyone; what and which ticket, to an admin only: the newest delivery may be about a
+    // restricted project's ticket, which a member can't open (the security review's L-8).
     lastEvent:
       lastEventAt === 0
         ? null
-        : { at: lastEventAt, type: lastEventAt === deliveredAt ? (delivery?.event ?? null) : null, ticketKey: lastEventAt === deliveredAt ? (delivery?.ticketKey ?? null) : null },
+        : {
+            at: lastEventAt,
+            type: admin && lastEventAt === deliveredAt ? (delivery?.event ?? null) : null,
+            ticketKey: admin && lastEventAt === deliveredAt ? (delivery?.ticketKey ?? null) : null,
+          },
     lastPollAt: polled._max.lastPolledAt?.getTime() ?? null,
     activatedAt: row.activatedAt?.getTime() ?? null,
     startedAt: row.createdAt.getTime(),

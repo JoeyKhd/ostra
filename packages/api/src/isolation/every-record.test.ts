@@ -6,7 +6,7 @@ import { buildIsolationRows, isolationModelNames, isolationProjectModels } from 
 import type { IsolationModelName, SeededMember } from "@ostra/db/testing";
 import { postgresChangeNotices, searchTasks } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
-import { memberIdSchema, organizationIdSchema, projectIdSchema, taskIdSchema } from "@ostra/protocol";
+import { connectionIdSchema, memberIdSchema, organizationIdSchema, projectIdSchema, taskIdSchema } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -31,9 +31,14 @@ let harness: ApiHarness;
 let open: ReadonlyMap<IsolationModelName, string>;
 let restricted: ReadonlyMap<IsolationModelName, string>;
 let other: ReadonlyMap<IsolationModelName, string>;
-/** Every ID of a row of B's, and of a row inside A's restricted project. */
+/**
+ * Every ID of a row of B's, and of a row inside A's restricted project, and the words only such a
+ * row holds beyond its ID: a ticket's key and title (the security review's L-8).
+ */
 let idsOfB: readonly string[];
 let idsOfRestricted: readonly string[];
+/** The restricted project's ticket's key and title. */
+let wordsOfRestricted: readonly string[];
 let projectAdmin: SeededMember;
 /** Milestone 11: each organization's tracker connections, by kind, for the procedures that take one. */
 let trackersOf: ReadonlyMap<string, { readonly linear: string; readonly jira: string }>;
@@ -103,8 +108,13 @@ beforeAll(async () => {
     [a.restrictedProject.id, trackers.get(a.organization.id) ?? { linear: "", jira: "" }],
     [b.project.id, trackers.get(b.organization.id) ?? { linear: "", jira: "" }],
   ]);
-  idsOfB = [b.organization.id, ...(await idsWhere(harness.test.db, "organizationId", b.organization.id))];
-  idsOfRestricted = [a.restrictedProject.id, ...(await idsWhere(harness.test.db, "projectId", a.restrictedProject.id))];
+  const wordsOf = async (ticketId: string | undefined): Promise<readonly string[]> => {
+    const ticket = await harness.test.db.ticket.findUniqueOrThrow({ where: { id: need(ticketId) }, select: { key: true, title: true } });
+    return [ticket.key, ticket.title];
+  };
+  wordsOfRestricted = await wordsOf(restricted.get("Ticket"));
+  idsOfB = [b.organization.id, ...(await idsWhere(harness.test.db, "organizationId", b.organization.id)), ...(await wordsOf(other.get("Ticket")))];
+  idsOfRestricted = [a.restrictedProject.id, ...(await idsWhere(harness.test.db, "projectId", a.restrictedProject.id)), ...wordsOfRestricted];
   // A project admin of the restricted project, who is an ordinary member of the organization.
   const user = await harness.test.db.user.create({ data: { id: randomUUID(), name: "Project admin", email: `padmin-${randomUUID()}@example.com`, username: `padmin-${randomUUID().slice(0, 8)}` } });
   const row = await harness.test.db.member.create({ data: { id: randomUUID(), organizationId: a.organization.id, userId: user.id, role: "member", createdAt: new Date() } });
@@ -896,6 +906,23 @@ describe("a person a preview names sees that preview and nothing else of the tas
       expect(hidden).toEqual([]);
     } finally {
       await insider.previews.setLevel({ taskId: named.taskId, key: named.key, level: "members", memberIds: [] });
+    }
+  });
+});
+
+describe("a Jira connection's last event (the security review's L-8)", () => {
+  it("F-087/c4: trackers.get names the newest event's ticket to an organization admin only, so a restricted project's ticket key reaches no one else", async () => {
+    const { a } = harness.fixture;
+    const jira = connectionIdSchema.parse(trackerOf({ rows: restricted, projectId: a.restrictedProject.id }, "jira"));
+    const [key] = wordsOfRestricted;
+    // The newest delivery on A's Jira connection is about the restricted project's ticket.
+    await harness.test.db.webhookDelivery.create({ data: { organizationId: a.organization.id, connectionId: jira, deliveryId: `delivery-${randomUUID()}`, event: "jira:issue_updated", ticketKey: key ?? null, status: "processed" } });
+    const asAdmin = await (await harness.as(a.admin)).trackers.get({ id: jira });
+    expect(asAdmin.kind === "jira" ? asAdmin.jira.lastEvent : null).toMatchObject({ type: "jira:issue_updated", ticketKey: key });
+    for (const member of [a.member, a.insider, projectAdmin]) {
+      const seen = await (await harness.as(member)).trackers.get({ id: jira });
+      expect(seen.kind === "jira" ? seen.jira.lastEvent : null).toMatchObject({ type: null, ticketKey: null });
+      expect(leaked(seen, wordsOfRestricted)).toEqual([]);
     }
   });
 });
