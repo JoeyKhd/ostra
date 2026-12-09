@@ -1,0 +1,22 @@
+# The images' build context: the repo's root, for all three of deploy/'s Dockerfiles (their
+# `COPY . .` before `turbo prune`). What never belongs in an image stays out of it, and so out of
+# every builder stage and cache (the pre-launch security review's box F11): git's history, local
+# installs, environment files and keys, and the planning docs and spikes no image builds from.
+# `pnpm check:images` checks each line below is here (packages/deploy-checks, `build-context`).
+.git
+.github
+.claude
+.agents
+.ostra-dev
+**/node_modules
+**/.env
+**/.env.*
+deploy/.env
+**/*.pem
+**/*.key
+**/.turbo
+**/coverage
+**/test-results
+**/playwright-report
+context
+spikes
