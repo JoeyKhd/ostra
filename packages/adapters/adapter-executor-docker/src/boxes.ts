@@ -5,6 +5,7 @@ import { DEFAULT_BOX_SUBNET_POOL, parseBoxSubnetPool } from "@ostra/protocol";
 import type { BoxId, BoxState, DispatchPurpose, LeaseEpoch, SessionId, TaskId } from "@ostra/protocol";
 import { z } from "zod";
 import { BRIDGE_FEATURES } from "./bridge/protocol.ts";
+import { boxBridgeName } from "./egress.ts";
 import { emptySchema } from "./engine.ts";
 import type { Engine, EngineResult } from "./engine.ts";
 import { freeSubnet } from "./subnet-pool.ts";
@@ -487,7 +488,13 @@ export const createDockerBoxes = (engine: Engine, options: BoxOptions): DockerBo
       if (subnet === null) {
         return { ok: false, error: { status: 503, message: `the box subnet pool ${poolText} has no free /24 left` } };
       }
-      const created = await engine.call("POST", "/networks/create", createdSchema, { ...network, IPAM: { Driver: "default", Config: [{ Subnet: subnet }] } });
+      // Its bridge is named after its /24, so one host rule closes IPv6 from every box network to the
+      // host by interface (`egress.ts`, the security review's box F5).
+      const created = await engine.call("POST", "/networks/create", createdSchema, {
+        ...network,
+        IPAM: { Driver: "default", Config: [{ Subnet: subnet }] },
+        Options: { "com.docker.network.bridge.name": boxBridgeName(subnet) },
+      });
       if (created.ok) {
         return { ok: true, value: subnet };
       }

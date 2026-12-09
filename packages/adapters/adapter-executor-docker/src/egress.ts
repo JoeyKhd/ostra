@@ -26,16 +26,49 @@ import { DEFAULT_BOX_SUBNET_POOL } from "@ostra/protocol";
 // `OSTRA_EGRESS_ALLOW`. The rules go in Docker's own chains, which Docker leaves to the host;
 // applying them needs root on the host, so it's a step of installing a pool runner
 // (`deploy/egress-baseline.sh`, which applies exactly these), not something the runner does.
+//
+// A runner since the pre-launch security review (2026-12-09) also verifies these rules before it
+// takes a box (`egress-check.ts`), and the rules cover two more places:
+//
+// - **Snapshot builds** (box F4). BuildKit, the Engine's own builder, runs a snapshot's setup
+//   script and every `postinstall` it starts on Docker's default bridge (`docker0`), not on a box
+//   network, with the setup secrets mounted. That subnet (`buildSubnet`, Docker's `172.17.0.0/16`
+//   unless the daemon's `bip` says otherwise) gets the egress subnet's rules, without the server's
+//   accept: a build never talks to core.
+// - **IPv6 to the host** (box F5). Docker gives a container on an IPv4-only network an IPv6
+//   link-local address, so a host service bound to `::` answers on the gateway's `fe80::` address,
+//   which no IPv4 rule sees. Every box network's bridge is named `ostrabox<its /24 in hex>`
+//   (`boxBridgeName`), and one `ip6tables` INPUT reject of `ostrabox+` closes the host to them all;
+//   `docker0` gets the same unless the build network has an IPv6 subnet of its own
+//   (`buildSubnetV6`), which then gets the egress subnet's IPv6 rules instead.
 
 /** The ranges a box never reaches (the baseline's one list), kept under their milestone 1 names. */
 export const BLOCKED_V4: readonly string[] = EGRESS_BLOCKED_V4;
 export const BLOCKED_V6: readonly string[] = EGRESS_BLOCKED_V6;
 export { METADATA_ADDRESS };
 
+/** Docker's default bridge's subnet, where BuildKit runs a snapshot build's steps, unless the daemon's `bip` moved it. */
+export const DEFAULT_BUILD_SUBNET = "172.17.0.0/16";
+/** Docker's default bridge's interface. */
+export const BUILD_BRIDGE = "docker0";
+/** What every box network's bridge interface is named with: `ostrabox` and its /24 in hex, 14 characters. */
+export const BOX_BRIDGE_PREFIX = "ostrabox";
+
+/** A box network's bridge interface name, from its /24: `10.89.12.0/24` is `ostrabox0a590c`. Unique on a host, as the subnet is. */
+export const boxBridgeName = (subnet: string): string => {
+  const [base = ""] = subnet.split("/");
+  const hex = base
+    .split(".")
+    .slice(0, 3)
+    .map((octet) => Number(octet).toString(16).padStart(2, "0"))
+    .join("");
+  return `${BOX_BRIDGE_PREFIX}${hex}`;
+};
+
 export type EgressInput = {
   /** The egress network's IPv4 subnet, such as `172.30.0.0/16`. */
   readonly egressSubnet: string;
-  /** Its IPv6 subnet, when the network has one: the `ip6tables` rules are only made with it. */
+  /** Its IPv6 subnet, when the network has one: the egress network's `ip6tables` rules are only made with it. */
   readonly egressSubnetV6?: string;
   /** The ostra server's address as the sidecars reach it: the baseline's one exception, on `serverPort` only. */
   readonly server: string;
@@ -45,6 +78,10 @@ export type EgressInput = {
   readonly allow: readonly string[];
   /** `OSTRA_BOX_SUBNET_POOL`: the IPv4 network the boxes' own networks are carved from (F-017). Default: `DEFAULT_BOX_SUBNET_POOL`. */
   readonly boxSubnetPool?: string;
+  /** Docker's default bridge's IPv4 subnet, where snapshot builds run. Default: `DEFAULT_BUILD_SUBNET`. */
+  readonly buildSubnet?: string;
+  /** Its IPv6 subnet, when the daemon gives `docker0` one. Absent: `docker0` is closed to the host over IPv6 by interface. */
+  readonly buildSubnetV6?: string;
 };
 
 /** One rule: the program and its arguments, an array, never a shell line. */
@@ -65,34 +102,54 @@ const acceptBody = (subnet: string, accept: Accept): string[] => [
   "ACCEPT",
 ];
 
-/** One family's rules, each inserted at its position, ahead of what Docker and the host keep after them. */
-const family = (program: EgressRule["program"], subnet: string, accepts: readonly Accept[], ranges: readonly string[]): readonly EgressRule[] => {
-  const forward: string[][] = [
-    ...accepts.map((accept) => acceptBody(subnet, accept)),
-    ...ranges.map((range) => ["-s", subnet, "-d", range, "-j", "REJECT", "--reject-with", REJECT[program]]),
-  ];
-  const input: string[][] = [...accepts.map((accept) => acceptBody(subnet, accept)), ["-s", subnet, "-j", "REJECT", "--reject-with", REJECT[program]]];
-  return [
-    ...forward.map((body, index) => ({ program, args: ["-I", "DOCKER-USER", String(index + 1), ...body] })),
-    ...input.map((body, index) => ({ program, args: ["-I", "INPUT", String(index + 1), ...body] })),
-  ];
+/** One program's rules in order, each inserted at the next position of its chain, ahead of what Docker and the host keep after them. */
+const chains = (program: EgressRule["program"]) => {
+  const rules: EgressRule[] = [];
+  const next = { "DOCKER-USER": 1, INPUT: 1 };
+  const insert = (chain: keyof typeof next, body: readonly string[]): void => {
+    rules.push({ program, args: ["-I", chain, String(next[chain]), ...body] });
+    next[chain] += 1;
+  };
+  return {
+    rules,
+    insert,
+    /** A subnet's rules: in DOCKER-USER its accepts, then a reject per range; in INPUT its accepts, then a reject of the rest (the host itself). */
+    subnet: (subnet: string, accepts: readonly Accept[], ranges: readonly string[]): void => {
+      for (const accept of accepts) insert("DOCKER-USER", acceptBody(subnet, accept));
+      for (const range of ranges) insert("DOCKER-USER", ["-s", subnet, "-d", range, "-j", "REJECT", "--reject-with", REJECT[program]]);
+      for (const accept of accepts) insert("INPUT", acceptBody(subnet, accept));
+      insert("INPUT", ["-s", subnet, "-j", "REJECT", "--reject-with", REJECT[program]]);
+    },
+  };
 };
-
-/** The host closed to every box network: one `INPUT` reject of the whole pool, after the egress subnet's rules. */
-const boxPoolRule = (pool: string, v4: readonly EgressRule[]): EgressRule => ({
-  program: "iptables",
-  args: ["-I", "INPUT", String(v4.filter((rule) => rule.args[1] === "INPUT").length + 1), "-s", pool, "-j", "REJECT", "--reject-with", REJECT.iptables],
-});
 
 /** Every rule of the baseline, `iptables` then `ip6tables`, in the order `deploy/egress-baseline.sh` applies them. */
 export const egressRuleSet = (input: EgressInput): readonly EgressRule[] => {
-  const accepts: readonly Accept[] = [{ address: input.server, tcpPort: input.serverPort }, ...input.allow.map((address) => ({ address }))];
-  const v4 = family("iptables", input.egressSubnet, accepts.filter((accept) => !isIpv6(accept.address)), EGRESS_BLOCKED_V4);
-  return [
-    ...v4,
-    boxPoolRule(input.boxSubnetPool ?? DEFAULT_BOX_SUBNET_POOL, v4),
-    ...(input.egressSubnetV6 === undefined ? [] : family("ip6tables", input.egressSubnetV6, accepts.filter((accept) => isIpv6(accept.address)), EGRESS_BLOCKED_V6)),
-  ];
+  const server: Accept = { address: input.server, tcpPort: input.serverPort };
+  const allowed: readonly Accept[] = input.allow.map((address) => ({ address }));
+  const ofFamily = (v6: boolean) => (accept: Accept) => isIpv6(accept.address) === v6;
+
+  const v4 = chains("iptables");
+  v4.subnet(input.egressSubnet, [server, ...allowed].filter(ofFamily(false)), EGRESS_BLOCKED_V4);
+  // The boxes' own networks: nothing from them to the host, its gateway on each box network included,
+  // and no accept (the sidecar reaches the server from the egress network). Only in INPUT: an agent's
+  // traffic to its sidecar and services crosses DOCKER-USER on their shared bridge (Docker turns on
+  // `br_netfilter`), and a reject there would cut it.
+  v4.insert("INPUT", ["-s", input.boxSubnetPool ?? DEFAULT_BOX_SUBNET_POOL, "-j", "REJECT", "--reject-with", REJECT.iptables]);
+  // Snapshot builds: the egress subnet's rules, and no accept of the server.
+  v4.subnet(input.buildSubnet ?? DEFAULT_BUILD_SUBNET, allowed.filter(ofFamily(false)), EGRESS_BLOCKED_V4);
+
+  const v6 = chains("ip6tables");
+  if (input.egressSubnetV6 !== undefined) {
+    v6.subnet(input.egressSubnetV6, [server, ...allowed].filter(ofFamily(true)), EGRESS_BLOCKED_V6);
+  }
+  v6.insert("INPUT", ["-i", `${BOX_BRIDGE_PREFIX}+`, "-j", "REJECT", "--reject-with", REJECT.ip6tables]);
+  if (input.buildSubnetV6 === undefined) {
+    v6.insert("INPUT", ["-i", BUILD_BRIDGE, "-j", "REJECT", "--reject-with", REJECT.ip6tables]);
+  } else {
+    v6.subnet(input.buildSubnetV6, allowed.filter(ofFamily(true)), EGRESS_BLOCKED_V6);
+  }
+  return [...v4.rules, ...v6.rules];
 };
 
 /** The `iptables` rules' arguments alone (milestone 1's shape). */
