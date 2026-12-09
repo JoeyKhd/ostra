@@ -3,6 +3,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { adapterError, CodeHostAdapter, err, logTail, ModelProviderAdapter, ok, secretRefSchema, SecretStoreAdapter } from "@ostra/adapter-sdk";
 import { FakeCiHost, FakeReviewsAndChecks } from "@ostra/adapter-sdk/testing";
 import type {
+  AdapterErrorCode,
   AdapterResult,
   CiLog,
   CiLogRef,
@@ -137,6 +138,14 @@ export class FakeCodeHost extends CodeHostAdapter {
   readonly ci = new FakeCiHost();
   /** Every `createReview` call, refused or not, so a test can count the tries. */
   readonly reviewCalls: { readonly repo: string; readonly number: number; readonly comments: number }[] = [];
+  /** Runs at the start of each `createReview`, as a push landing while a review posts would (the review loop's 2026-12-09 bug 7). */
+  beforeCreateReview: (() => Promise<void>) | null = null;
+  /** Refuse every `createReview` with this code, as a host would a review it can't take (a closed PR's, a credential's). */
+  refuseReviewsWith: AdapterErrorCode | null = null;
+  /** Runs at the start of each `compare`, as a push landing while a review reads the PR would (bug 3). */
+  beforeCompare: (() => Promise<void>) | null = null;
+  /** Refuse every `compare` with this code. */
+  refuseComparesWith: AdapterErrorCode | null = null;
   /** Milestone 4 (F-104, ticket 18): the PRs' reviews and the check runs, in memory. */
   readonly reviewsAndChecks = new FakeReviewsAndChecks();
   /** Fail the next `listReviews` this many times, as a flaky host would. */
@@ -447,19 +456,19 @@ export class FakeCodeHost extends CodeHostAdapter {
     return Promise.resolve(ok({ found: true, ...logTail(run.log.text, maxBytes) }));
   }
 
-  override createReview(access: RepoAccess, number: number, review: CommentReviewInput): Promise<Result<CreatedReview, CreateReviewError>> {
-    if (!this.known(access.app)) return Promise.resolve(adapterError("unauthorized", "refused"));
+  override async createReview(access: RepoAccess, number: number, review: CommentReviewInput): Promise<Result<CreatedReview, CreateReviewError>> {
+    if (this.beforeCreateReview !== null) await this.beforeCreateReview();
+    if (!this.known(access.app)) return adapterError("unauthorized", "refused");
     const repo = repoFullNameSchema.parse(access.repo);
     this.reviewCalls.push({ repo, number, comments: review.comments.length });
+    if (this.refuseReviewsWith !== null) return adapterError(this.refuseReviewsWith, "the fake host refused the review");
     const made = this.ci.createReview(repo, number, review, `bot-${access.app.appId}`);
     if ("kind" in made) {
-      return Promise.resolve(
-        made.kind === "event"
-          ? adapterError("invalid-input", "a review from ostra is a comment, never an approval or a change request")
-          : err({ code: "line-outside-diff", message: `line comment ${String(made.commentIndex)} isn't on a line of the diff`, commentIndex: made.commentIndex }),
-      );
+      return made.kind === "event"
+        ? adapterError("invalid-input", "a review from ostra is a comment, never an approval or a change request")
+        : err({ code: "line-outside-diff", message: `line comment ${String(made.commentIndex)} isn't on a line of the diff`, commentIndex: made.commentIndex });
     }
-    return Promise.resolve(ok({ reviewId: made.reviewId, url: `https://github.example/${repo}/pull/${String(number)}#pullrequestreview-${made.reviewId}` }));
+    return ok({ reviewId: made.reviewId, url: `https://github.example/${repo}/pull/${String(number)}#pullrequestreview-${made.reviewId}` });
   }
 
   override diffLines(access: RepoAccess, number: number): Promise<AdapterResult<readonly DiffFileLines[]>> {
@@ -559,13 +568,15 @@ export class FakeCodeHost extends CodeHostAdapter {
     this.compares.set(`${repo}:${base}...${head}`, result);
   }
 
-  override compare(access: RepoAccess, base: string, head: string): Promise<AdapterResult<CompareResult>> {
+  override async compare(access: RepoAccess, base: string, head: string): Promise<AdapterResult<CompareResult>> {
+    if (this.beforeCompare !== null) await this.beforeCompare();
     if (!this.known(access.app)) {
-      return Promise.resolve(adapterError("unauthorized", "refused"));
+      return adapterError("unauthorized", "refused");
     }
     this.compareCalls.push({ repo: access.repo, base, head });
+    if (this.refuseComparesWith !== null) return adapterError(this.refuseComparesWith, "the fake host refused the compare");
     const found = this.compares.get(`${access.repo}:${base}...${head}`) ?? this.compares.get(`${access.repo}:*...${head}`);
-    return Promise.resolve(found === undefined ? adapterError("not-found", "no such commits") : ok(found));
+    return found === undefined ? adapterError("not-found", "no such commits") : ok(found);
   }
 
   override setPullRequestDraft(access: RepoAccess, number: number, draft: boolean): Promise<AdapterResult<PullRequest>> {

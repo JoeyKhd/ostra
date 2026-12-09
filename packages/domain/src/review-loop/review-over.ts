@@ -109,26 +109,34 @@ export const endReviewRoundInTx = async (deps: ReviewOverDeps, codeTaskId: TaskI
   if (review === null) {
     return;
   }
-  if (review.state === "done" || review.state === "stopped") {
-    // Rested already (its round posted): its box goes once no turn of it runs.
-    const stopped = await releaseRestedReviewInTx(deps, tx, review.id, now);
-    deps.logger?.info("review.over", { codeTaskId, reviewTaskId: review.id, end, voided: voided.count, rested: true, stopped });
-    return;
-  }
   const latest = await tx.reviewRun.findFirst({ where: { reviewTaskId: review.id }, orderBy: { round: "desc" }, select: { state: true } });
-  if (latest?.state === "submitted") {
+  if (latest?.state === "submitted" && review.state !== "done" && review.state !== "stopped") {
     // Handed in: its post finishes it, and the review task rests then.
     deps.logger?.info("review.over", { codeTaskId, reviewTaskId: review.id, end, voided: voided.count, rested: false });
     return;
   }
-  await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${review.id} FOR UPDATE`;
+  const { rested, stopped } = await restReviewTaskInTx(deps, review.id, now);
+  deps.logger?.info("review.over", { codeTaskId, reviewTaskId: review.id, end, voided: voided.count, rested, stopped });
+};
+
+/**
+ * A review task whose round is over rests, in the caller's transaction (its code task's lock taken
+ * first): queued, preparing, running or waiting for a person, it's done with its items closed and
+ * its session stopped; already done, its box goes once no turn of it runs.
+ */
+export const restReviewTaskInTx = async (deps: ReviewOverDeps, reviewTaskId: string, now: number): Promise<{ readonly rested: boolean; readonly stopped: number }> => {
+  const { tx } = deps;
+  await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${reviewTaskId} FOR UPDATE`;
+  const review = await tx.task.findUniqueOrThrow({ where: { id: reviewTaskId } });
+  if (review.state === "done" || review.state === "stopped") {
+    return { rested: false, stopped: await releaseRestedReviewInTx(deps, tx, review.id, now) };
+  }
   const rested = await moveTaskInTx(
     { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
     mapTask(review),
     { type: "round_over" },
   );
-  const stopped = await stopReviewSessionsInTx(deps, tx, review.id, now);
-  deps.logger?.info("review.over", { codeTaskId, reviewTaskId: review.id, end, voided: voided.count, rested, stopped });
+  return { rested, stopped: await stopReviewSessionsInTx(deps, tx, review.id, now) };
 };
 
 /**

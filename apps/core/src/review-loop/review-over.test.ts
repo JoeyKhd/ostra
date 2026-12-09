@@ -311,3 +311,25 @@ describe("the review loop's fixes (2026-12-09): each round reviews on the projec
     expect(session.agentProfileId).toBe(other.id);
   });
 });
+
+describe("the review loop's fixes (2026-12-09): a post never brings a void round back", () => {
+  it("F-100/c3: a review posted while its PR's head moved stays void: the run isn't marked posted, and the code task follows CI on the new head", async () => {
+    const { task, pr, reviewTaskId, review } = await reviewing();
+    expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
+    await turnEnds(review, 1);
+    // A person pushes while the review's post is in flight.
+    h.codeHost.beforeCreateReview = async () => {
+      h.codeHost.beforeCreateReview = null;
+      pr.head = newHead(h.codeHost, pr.repo);
+      h.codeHost.pushHead(pr.repo, pr.number, pr.head);
+      await recordTaskPrHead({ db: h.db, jobs: h.jobs, notices: postgresChangeNotices, adapters: { codeHost: h.codeHost, secretStore: h.secretStore } }, { organizationId: h.world.organizationId, taskRepoId: pr.taskRepoId, headSha: pr.head });
+    };
+    await h.drain(["review.post"]);
+    // The review reached the PR, but its round is void: it isn't the round's result.
+    expect(h.codeHost.ci.reviews(pr.repo, pr.number)).toHaveLength(1);
+    expect(await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId } })).toMatchObject({ state: "failed", endReason: "head_moved", postedAt: null });
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ci_running");
+    expect(recorded(h, "round.start")).toEqual([]);
+  });
+});

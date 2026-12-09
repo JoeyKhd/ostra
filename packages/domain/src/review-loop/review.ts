@@ -548,6 +548,11 @@ export const postReview = async (deps: ReviewDeps, input: { readonly organizatio
   const url = posted.value.url;
   const onLine = new Set(comments.map((comment) => comment.findingIndex));
   const done = await db.$transaction(async (tx) => {
+    // The code task's lock first, as every writer of a run's state takes it (a moved head, a new
+    // round, the task leaving its review), then the run as it is now: a run voided while this post
+    // was in flight stays void (the review loop's 2026-12-09 bug 7).
+    await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${run.codeTaskId} FOR UPDATE`;
+    const current = await tx.reviewRun.findUniqueOrThrow({ where: { id: run.id }, select: { state: true } });
     for (const [index, row] of rows.entries()) {
       await tx.finding.update({ where: { id: row.id }, data: { postedAs: onLine.has(index) ? "line_comment" : "review_body" } });
     }
@@ -569,6 +574,11 @@ export const postReview = async (deps: ReviewDeps, input: { readonly organizatio
         });
       }
     }
+    if (current.state !== "submitted") {
+      // On the PR, as the events say; the run, its review task and its code task stay as they are.
+      deps.logger?.info("review.posted-after-void", { reviewRunId: run.id, repoId: input.repoId, state: current.state });
+      return false;
+    }
     return finishRunIfPostedInTx(deps, tx, run.id, lines.value, input.repoId);
   });
   deps.logger?.info("review.posted", { reviewRunId: run.id, repoId: input.repoId, prNumber: head.prNumber, lineComments: comments.length, inBody: inBody.length, done });
@@ -589,7 +599,7 @@ const finishRunIfPostedInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: stri
     return parsed.success ? [parsed.data.repoId] : [];
   }));
   postedRepos.add(repoId);
-  if (!heads.every((head) => postedRepos.has(head.repoId)) || run.state === "posted") {
+  if (!heads.every((head) => postedRepos.has(head.repoId)) || run.state !== "submitted") {
     return false;
   }
   const now = deps.clock.now();
