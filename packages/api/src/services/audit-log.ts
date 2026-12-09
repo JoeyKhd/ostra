@@ -280,6 +280,9 @@ export const serveAuditExport = async (ctx: Context, url: URL, options: { readon
   if (ctx.user === null || ctx.member === null) {
     return textResponse(401, "Sign in first");
   }
+  if (ctx.user.mustChangePassword && !ctx.deps.settings.allowDefaultPassword) {
+    return textResponse(403, "Choose a new password first");
+  }
   const filter = auditFilterFromQuery(url.searchParams);
   if (!filter.success) {
     return textResponse(400, "Those filters aren't valid");

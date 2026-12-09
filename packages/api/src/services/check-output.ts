@@ -28,6 +28,9 @@ export const serveCheckOutput = async (ctx: Context, taskId: string, runId: stri
   if (ctx.user === null || ctx.member === null) {
     return new Response("Sign in first", { status: 401, headers: textHeaders });
   }
+  if (ctx.user.mustChangePassword && !ctx.deps.settings.allowDefaultPassword) {
+    return new Response("Choose a new password first", { status: 403, headers: textHeaders });
+  }
   const { db, blobStore } = ctx.deps;
   const scope = ctx.member.scope;
   const run = await db.checkRun.findFirst({
