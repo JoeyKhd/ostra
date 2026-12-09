@@ -4993,11 +4993,11 @@
       "4": "Low"
     },
     "empty": {
-      "noConnection": "Linear isn't connected",
-      "noConnectionBody": "An admin connects Linear once for the organization. Then a project attaches its teams as boards.",
-      "connect": "Connect Linear",
+      "noConnection": "No tracker connected",
+      "noConnectionBody": "An admin connects the organization's trackers, Linear or Jira, on the Trackers page. Then a project attaches their teams and projects as boards.",
+      "connect": "Connect a tracker",
       "noBoards": "No boards yet",
-      "noBoardsBody": "Attach a Linear team to this project, and its open tickets show here.",
+      "noBoardsBody": "Attach a team or project from one of the organization's trackers, and its open tickets show here.",
       "attach": "Attach a board",
       "nothingOpen": "Nothing open on {board}",
       "nothingOpenMany": "Nothing open on this project's boards",

@@ -270,7 +270,7 @@ export const InboxEmpty = ({ kind, board, projectId, admin }: { readonly kind: "
       {kind === "no-connection" ? t("inbox.empty.noConnectionBody") : kind === "no-boards" ? t("inbox.empty.noBoardsBody") : t("inbox.empty.nothingOpenBody")}
     </p>
     {admin && kind !== "nothing-open" ? (
-      <Link href={kind === "no-connection" ? "/organization/linear" : `/projects/${projectId}/boards`} className={cn(buttonVariants({ variant: "primary", size: "lg" }), "mt-4")}>
+      <Link href={kind === "no-connection" ? "/organization/trackers" : `/projects/${projectId}/boards`} className={cn(buttonVariants({ variant: "primary", size: "lg" }), "mt-4")}>
         {kind === "no-boards" ? <PlusIcon aria-hidden /> : null}
         {kind === "no-connection" ? t("inbox.empty.connect") : t("inbox.empty.attach")}
       </Link>
