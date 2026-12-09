@@ -1,4 +1,5 @@
 import { JiraAdapter } from "@ostra/adapter-jira";
+import { createGuardedFetch } from "@ostra/adapter-sdk";
 import type { Logger, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import { randomBytes } from "node:crypto";
@@ -72,7 +73,7 @@ export type ApiRuntimeInput = {
    * (the panel and core ship as one release, ADR 0046). Unset, `0.0.0`.
    */
   readonly serverVersion?: string;
-  /** The fetch the library's calls out go through. Unset, the platform's. */
+  /** The fetch the library's calls out go through. Unset, the guarded fetch: an admin's source at a private address is refused unless OSTRA_LIBRARY_PRIVATE_HOSTS lists it. */
   readonly libraryFetch?: typeof fetch;
   /**
    * Milestone 9 (F-148, ticket 14): how a member's upload reaches core. Unset, core's
@@ -162,7 +163,10 @@ export const createApiRuntime = async (input: ApiRuntimeInput): Promise<ApiRunti
       checkMark: (host) => previewCheckMark(previewSecret, host),
     },
     appStart: coreAppStarter({ coreUrl: settings.coreInternalUrl, secret: previewSecret, logger: input.logger }),
-    library: { fetch: input.libraryFetch ?? globalThis.fetch, serverVersion: input.serverVersion ?? "0.0.0" },
+    library: {
+      fetch: input.libraryFetch ?? createGuardedFetch({ privateHosts: settings.libraryPrivateHosts, setting: "OSTRA_LIBRARY_PRIVATE_HOSTS" }),
+      serverVersion: input.serverVersion ?? "0.0.0",
+    },
     messageFiles: panelMessageFilesDeps(settings.files),
     fileUploader: input.fileUploader ?? corePanelFileUploader({ coreUrl: settings.coreInternalUrl, secret: previewSecret, logger: input.logger }),
   };

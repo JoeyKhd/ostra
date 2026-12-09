@@ -1,3 +1,5 @@
+import { isPrivateAddressRefusal } from "@ostra/adapter-sdk";
+
 // F-145 (ADR 0069, ADR 0021 amended, ticket 27): the library's calls out, other than GitHub's
 // (which go through the code host adapter). Every one goes only to the source an admin named: a
 // redirect is followed only on the same origin, and never to another host. Each carries a fixed
@@ -5,6 +7,11 @@
 // or the member: no cookie, and no credential but the ones an admin gave for that source (an MCP
 // server's headers). A body is read up to a cap,
 // under a deadline. Nothing a source answers reaches a log line or an error's words.
+//
+// The server's fetch is the SDK's guarded one (the pre-launch security review's L-7): each call,
+// so each redirect's hop, is resolved, refused at a private, loopback, link-local or metadata
+// address unless OSTRA_LIBRARY_PRIVATE_HOSTS lists its host, and connected to at the address that
+// was checked. A refusal is its own failure, `private-address`, so the admin reads why.
 
 /** The deps a call out needs: the fetch the server was given, and its version for the `User-Agent`. */
 export type OutboundDeps = { readonly fetch: typeof fetch; readonly serverVersion: string };
@@ -24,8 +31,8 @@ export type OutboundAnswer = {
 };
 
 export type OutboundFailure =
-  /** No answer: refused, timed out, or redirected to another origin. */
-  | { readonly kind: "unavailable"; readonly reason: "unreachable" | "timeout" | "other-origin" | "too-many-redirects" }
+  /** No answer: refused, timed out, redirected to another origin, or at a private address ostra doesn't call. */
+  | { readonly kind: "unavailable"; readonly reason: "unreachable" | "timeout" | "other-origin" | "too-many-redirects" | "private-address" }
   /** The body was longer than the cap. */
   | { readonly kind: "too-large" };
 
@@ -46,6 +53,10 @@ export type OutboundRequest = {
 };
 
 const isTimeout = (error: unknown): boolean => error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+
+/** Why a call threw: its deadline, a private address the guarded fetch refused, or no answer. */
+const thrownReason = (error: unknown): "timeout" | "private-address" | "unreachable" =>
+  isTimeout(error) ? "timeout" : isPrivateAddressRefusal(error) ? "private-address" : "unreachable";
 
 const concat = (chunks: readonly Uint8Array[], total: number): Uint8Array => {
   const bytes = new Uint8Array(total);
@@ -109,7 +120,7 @@ export const callOut = async (deps: OutboundDeps, url: string, request: Outbound
         signal: request.signal,
       });
     } catch (error) {
-      return { ok: false, failure: { kind: "unavailable", reason: isTimeout(error) ? "timeout" : "unreachable" } };
+      return { ok: false, failure: { kind: "unavailable", reason: thrownReason(error) } };
     }
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location !== null) {
@@ -163,6 +174,8 @@ export const outboundFailureWords = (what: string, failure: OutboundFailure): st
           return `${what} redirected to another address, which ostra doesn't follow`;
         case "too-many-redirects":
           return `${what} redirected too many times`;
+        case "private-address":
+          return `${what} is at a private, loopback, link-local or metadata address, which ostra doesn't call unless OSTRA_LIBRARY_PRIVATE_HOSTS lists its host`;
         case "unreachable":
           return `${what} couldn't be reached`;
         default:

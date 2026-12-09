@@ -152,4 +152,6 @@ The library is the one part of ostra that makes outbound calls a person asks for
 
 Each goes from the ostra server with `User-Agent: ostra/<version>`, follows redirects on the same origin only, and reads a capped answer.
 
+Each call, and each redirect it follows, goes only to a public address: the server resolves the source's host, refuses a private, loopback, link-local or cloud metadata address, and connects to the address it checked. A source on your own network, such as an internal MCP server or registry, is refused and says so, unless the server's `OSTRA_LIBRARY_PRIVATE_HOSTS` lists its host. See the [configuration reference](/docs/reference/configuration).
+
 Every install, attach, detach, **Every profile** switch, **Read-only** change, update accepted or kept, removal, source added or removed, suggestion decided and marketplace switch is in the audit log, with names, never content.

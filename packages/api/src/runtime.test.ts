@@ -1,8 +1,10 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createLogger } from "@ostra/adapter-sdk";
+import { createLogger, isPrivateAddressRefusal } from "@ostra/adapter-sdk";
 import { createJiraSite, JiraFakeAdapter } from "@ostra/adapter-sdk/testing";
 import type { LogRecord } from "@ostra/adapter-sdk";
 import { createTestDatabase } from "@ostra/db/testing";
@@ -256,5 +258,38 @@ describe("an install upgraded with the retired OSTRA_OPEN_SIGNUP_* settings stil
     const created = await runtime.auth.api.createOrganization({ body: { name: "Second Org", slug: "second-org" }, headers: await signIn("ada") });
     expect(created.name).toBe("Second Org");
     expect(await install.test.db.organization.count()).toBe(2);
+  });
+});
+
+describe("the library's calls out from the panel", () => {
+  it("refuse a source at a private address unless OSTRA_LIBRARY_PRIVATE_HOSTS lists its host (L-7)", async () => {
+    const seen: string[] = [];
+    const server = createServer((request, response) => {
+      seen.push(request.url ?? "");
+      response.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const source = `http://127.0.0.1:${String(typeof address === "object" && address !== null ? (address satisfies AddressInfo).port : 0)}/index.json`;
+    try {
+      const install = await freshInstall();
+      const guarded = (await start(install)).runtime;
+      const refused = await guarded.deps.library.fetch(source).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(isPrivateAddressRefusal(refused)).toBe(true);
+      expect(seen).toEqual([]);
+      const listed = (await start(install, { OSTRA_LIBRARY_PRIVATE_HOSTS: "127.0.0.1" })).runtime;
+      expect((await listed.deps.library.fetch(source)).status).toBe(200);
+      expect(seen).toEqual(["/index.json"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
   });
 });
