@@ -107,6 +107,13 @@ export type AgentLaunch = {
   readonly env: Readonly<Record<string, string>>;
   readonly cwd: string;
   readonly files: readonly LaunchFile[];
+  /**
+   * Folders inside the task's agent folder that the executor empties before it writes `files`: the
+   * agent's own config folder, which the agent can write between turns, so nothing it left there
+   * (another config file, a plugin, global instructions) is read by the next launch (the pre-launch
+   * security review's box F14). Every executor honours it; one outside the agent folder is refused.
+   */
+  readonly freshFolders?: readonly string[];
 };
 
 /**

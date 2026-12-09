@@ -195,6 +195,15 @@ describe("the OpenCode adapter's launch", () => {
     }
   });
 
+  it("F-021/c5: empties OpenCode's whole global config folder at each launch, where its config is the one file ostra writes, so nothing the agent left there is read (security review box F14)", async () => {
+    const { files, env, freshFolders } = await launch();
+    const folder = path.join(input().agentDir, "xdg", "config", "opencode");
+    // The folder OpenCode reads its global config, agents, commands, plugins and AGENTS.md from.
+    expect(path.join(env["XDG_CONFIG_HOME"] ?? "", "opencode")).toBe(folder);
+    expect(freshFolders).toEqual([folder]);
+    expect(files.filter((file) => path.dirname(file.path) === folder).map((file) => path.basename(file.path))).toEqual(["opencode.json"]);
+  });
+
   it("gives the agent an environment of an allowlist only: the fake key and base config, never the runner's own", async () => {
     const hostile = { OSTRA_RUNNER_TOKEN: "runner-secret", GITHUB_TOKEN: "ghs_real", AWS_SECRET_ACCESS_KEY: "aws", OPENAI_API_KEY: "sk-real" };
     const saved = Object.entries(hostile).map(([name, value]) => [name, process.env[name], value] as const);

@@ -194,6 +194,9 @@ export class OpenCodeAdapter extends AgentAdapter {
       env: buildAgentEnv(input, dirs),
       cwd: input.workspaceDir,
       files: launchFiles(input, dirs, folders),
+      // OpenCode reads every config file, agent, command, plugin and `AGENTS.md` in its global
+      // config folder, which is in the agent's tree: emptied at each launch, so only ostra's is there.
+      freshFolders: [path.dirname(dirs.config)],
     });
   }
 
