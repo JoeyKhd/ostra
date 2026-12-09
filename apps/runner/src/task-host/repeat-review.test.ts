@@ -5,13 +5,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { startHarness, startShared } from "../testing/task-host-harness.ts";
 import type { Harness, HarnessOptions, Shared } from "../testing/task-host-harness.ts";
 
-// Milestone 10 (ticket 06, F-151, protocol minor 9): this runner says minor 9 in `hello` and speaks
-// the lower of its own and the server's, with minor 8's codecs for an older core. Against a minor-9
-// core, a review task's repeat `submit_review` (the member asked it to check again) is a completed
-// call in the already words, so the thread never draws it failed. Against a minor-8 core, which knows
-// no `already` and refuses a repeat as cores did before, the two speak 8 with no protocol error and
-// the agent hears that core's refusal. Either way the review task's saves list no repos. On the
-// scripted fake agent, on `host`; neither change reads the executor.
+// Milestone 10 (ticket 06, F-151, protocol minor 9): a review task's repeat `submit_review` (the
+// member asked it to check again) is a completed call in the already words, so the thread never draws
+// it failed. Every core from minor 9 sends `already`. This runner says its own minor in `hello` and
+// speaks the lower of its own and the server's, so the cases are today's core and a core one minor
+// behind, the oldest whose window still takes this runner. (Minor 8's refusal of a repeat was tested
+// here until minor 10, 2026-11-23: a minor-8 core's window no longer takes this runner.) Either way
+// the review task's saves list no repos. On the scripted fake agent, on `host`; neither change reads
+// the executor.
 
 let shared: Shared;
 let harness: Harness | undefined;
@@ -60,39 +61,34 @@ const reviewTwice = async (h: Harness, beforeRepeat: () => void): Promise<TaskSp
   return spec;
 };
 
-describe("a repeat review against a minor-8 and a minor-9 core (ticket 06)", () => {
-  it("F-151/c7: against a minor-9 core, the runner says minor 9 in hello and speaks it, and a repeat submit_review is a completed call in the already words that records nothing", async () => {
-    expect(PROTOCOL_MINOR).toBe(10);
-    const h = await start();
-    // The round's review is in: core answers the run before, `already`, by the sidecar's minor.
-    const spec = await reviewTwice(h, () => {
-      h.server.team.reviewIn = true;
-    });
-    expect(said(h, spec)).toContain("submit_review: This round's review is already handed in, and it stands as it was. Nothing more is needed.");
-    expect(reviewCalls(h, spec)).toEqual(["completed", "completed"]);
-    expect(h.server.team.reviews).toHaveLength(1);
-    expect(h.server.team.calls.map((call) => call.minor)).toEqual([String(REVIEW_ALREADY_MINOR), String(REVIEW_ALREADY_MINOR)]);
-    expect(h.logs.filter((record) => record.message === "review submitted").map((record) => record.fields["already"])).toEqual([undefined, true]);
-    expect(h.gateway.hellos.length).toBeGreaterThan(0);
-    expect(h.gateway.hellos.every((hello) => hello.protocolMinor === 9)).toBe(true);
-    expect(h.gateway.protocolErrors).toEqual([]);
-    expect(h.ofKind(spec, "session.saved").map((saved) => saved.repos)).toEqual([[], []]);
+/** A review whose round is already in, against a core at `serverMinor`: both hand-ins complete, and only the first records. */
+const repeatAgainst = async (serverMinor: number): Promise<void> => {
+  expect(serverMinor).toBeGreaterThanOrEqual(REVIEW_ALREADY_MINOR);
+  const h = await start(serverMinor === PROTOCOL_MINOR ? {} : { serverMinor });
+  // The round's review is in: core answers the run before, `already`, by the sidecar's minor.
+  const spec = await reviewTwice(h, () => {
+    h.server.team.reviewIn = true;
+  });
+  expect(said(h, spec)).toContain("submit_review: This round's review is already handed in, and it stands as it was. Nothing more is needed.");
+  expect(reviewCalls(h, spec)).toEqual(["completed", "completed"]);
+  expect(h.server.team.reviews).toHaveLength(1);
+  // The sidecar's calls carry its own minor, whatever the connection negotiated: core sends `already` to any from minor 9.
+  expect(h.server.team.calls.map((call) => call.minor)).toEqual([String(PROTOCOL_MINOR), String(PROTOCOL_MINOR)]);
+  expect(h.logs.filter((record) => record.message === "review submitted").map((record) => record.fields["already"])).toEqual([undefined, true]);
+  expect(h.gateway.hellos.length).toBeGreaterThan(0);
+  expect(h.gateway.hellos.every((hello) => hello.protocolMinor === PROTOCOL_MINOR)).toBe(true);
+  // Every frame the runner sent parsed at the negotiated minor, `session.saved` with no repos among them.
+  expect(h.gateway.protocolErrors).toEqual([]);
+  expect(h.ofKind(spec, "session.saved").map((saved) => saved.repos)).toEqual([[], []]);
+  expect(h.everyEventOnce()).toBe(true);
+};
+
+describe("a repeat review against today's core and one a minor behind (ticket 06)", () => {
+  it("F-151/c7: against today's core, the runner says its minor in hello and speaks it, and a repeat submit_review is a completed call in the already words that records nothing", async () => {
+    await repeatAgainst(PROTOCOL_MINOR);
   }, 180_000);
 
-  it("F-151/c7: against a minor-8 core, the runner still says minor 9 in hello, the two speak 8 with no protocol error, the review task's saves list no repos, and the repeat gets that core's refusal", async () => {
-    const h = await start({ serverMinor: 8 });
-    // A minor-8 core knows no `already`: a repeat is refused `not-in-review`, an error, as before.
-    const spec = await reviewTwice(h, () => {
-      h.server.team.refusals.review = { code: "not-in-review" };
-    });
-    expect(said(h, spec)).toContain(`submit_review: ${reviewResultText({ code: "not-in-review" })}`);
-    expect(reviewCalls(h, spec)).toEqual(["completed", "failed"]);
-    expect(h.server.team.reviews).toHaveLength(1);
-    expect(h.gateway.hellos.length).toBeGreaterThan(0);
-    expect(h.gateway.hellos.every((hello) => hello.protocolMinor === 9)).toBe(true);
-    // Every frame the runner sent parsed at minor 8, `session.saved` with no repos among them.
-    expect(h.gateway.protocolErrors).toEqual([]);
-    expect(h.ofKind(spec, "session.saved").map((saved) => saved.repos)).toEqual([[], []]);
-    expect(h.everyEventOnce()).toBe(true);
+  it("F-151/c7: against a core one minor behind, the runner still says its own minor in hello, the two speak the core's with no protocol error, and the repeat is a completed call in the already words", async () => {
+    await repeatAgainst(PROTOCOL_MINOR - 1);
   }, 180_000);
 });
