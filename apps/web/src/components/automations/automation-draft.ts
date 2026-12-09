@@ -145,7 +145,8 @@ export const filterOf = (conditions: readonly Condition[]): FilterInput | null =
     const parsed = boardIdSchema.safeParse(id);
     return parsed.success ? [parsed.data] : [];
   });
-  return { labels, excludeLabels, status, assignees, boardIds: boards, trackerProjectIds } satisfies Record<keyof IntakeFilter, unknown>;
+  // The Authors condition (a GitHub board's, milestone 13) is m13 ticket 10's: absent, a filter takes authors with access.
+  return { labels, excludeLabels, status, assignees, boardIds: boards, trackerProjectIds } satisfies Record<Exclude<keyof IntakeFilter, "authors">, unknown>;
 };
 
 /** A saved filter as the form's condition rows. */

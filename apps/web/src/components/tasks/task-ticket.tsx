@@ -50,6 +50,8 @@ export const trackerName = (kind: TicketConnection["kind"]): string => {
       return t("taskPage.tracker.linear");
     case "jira":
       return t("taskPage.tracker.jira");
+    case "github_issues":
+      return t("taskPage.tracker.github_issues");
     default:
       return kind satisfies never;
   }

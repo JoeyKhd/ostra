@@ -22,6 +22,22 @@ export type DoneBy = z.infer<typeof doneBySchema>;
 export const magicWordSchema = z.enum(["Closes", "Refs"]);
 export type MagicWord = z.infer<typeof magicWordSchema>;
 
+/** The longest label filter a board takes: a label's name, as GitHub limits it. */
+export const LABEL_FILTER_MAX = 50;
+
+/**
+ * Milestone 13 (F-154, ADR 0076 section 3, ticket 11): the GitHub Project a repo board also moves:
+ * the project's number and node ID, its single-select Status field, and the option each step sets.
+ * IDs only.
+ */
+export const boardProjectSchema = z.strictObject({
+  projectNumber: z.number().int().positive(),
+  projectNodeId: z.string().min(1).max(256),
+  statusFieldId: z.string().min(1).max(256),
+  options: z.strictObject({ started: z.string().min(1).max(256), inReview: z.string().min(1).max(256), done: z.string().min(1).max(256) }),
+});
+export type BoardProject = z.infer<typeof boardProjectSchema>;
+
 export const boardMappingSchema = z.strictObject({
   /** The statuses the Inbox lists by default (spec section 11, item 10). */
   open: z.array(statusIdSchema).max(100),
@@ -32,6 +48,18 @@ export const boardMappingSchema = z.strictObject({
   ready: statusIdSchema.optional(),
   doneBy: doneBySchema,
   magicWord: magicWordSchema.default("Closes"),
+  /**
+   * Milestone 13 (F-154): on a GitHub repo board, the label an issue must carry to be the board's,
+   * so two projects can work one repo by label. Absent: every issue of the repo.
+   */
+  labelFilter: z.string().trim().min(1).max(LABEL_FILTER_MAX).optional(),
+  /**
+   * Milestone 13 (F-154, ADR 0076 section 5): on a public repo, whether comments by outside authors
+   * reach the agent's context. Absent or off: they're left out, and counted.
+   */
+  commentsFromAnyone: z.boolean().optional(),
+  /** Milestone 13 (ticket 11): the GitHub Project a repo board also moves; absent: none. */
+  project: boardProjectSchema.optional(),
 });
 export type BoardMapping = z.infer<typeof boardMappingSchema>;
 
@@ -61,6 +89,34 @@ const REVIEW_NAME = /review/i;
 export type MappingDraftContext = Pick<CodeHostIntegration, "installed"> & {
   /** The adapter declares `transitions` (Jira): Done is moved by ostra by default (milestone 11, choice 8). */
   readonly transitions?: boolean;
+  /**
+   * Milestone 13 (GitHub Issues, ADR 0076 section 3): the board's started statuses are labels, any
+   * of the repo's. Only a label named like a step is drafted ("in progress", "review"); without one,
+   * the step is the open status. Done is ostra's.
+   */
+  readonly labelSteps?: boolean;
+};
+
+const IN_PROGRESS_NAME = /\b(in[\s_-]*progress|doing|wip)\b/i;
+
+/** The draft of a board whose steps are labels (GitHub Issues): step labels only when the repo has some named like steps. */
+const draftLabelMapping = (ordered: readonly MappableStatus[]): MappingDraft => {
+  const open = ordered.filter((status) => status.category === "open");
+  const labels = ordered.filter((status) => status.category === "started");
+  const done = ordered.find((status) => status.category === "done");
+  const fallback = open[0];
+  if (fallback === undefined) {
+    return { ok: false, reason: "no-started-status" };
+  }
+  if (done === undefined) {
+    return { ok: false, reason: "no-done-status" };
+  }
+  const started = labels.find((status) => IN_PROGRESS_NAME.test(status.name)) ?? fallback;
+  const review = labels.find((status) => REVIEW_NAME.test(status.name)) ?? started;
+  return {
+    ok: true,
+    mapping: { open: open.map((status) => status.id), started: started.id, inReview: review.id, done: done.id, doneBy: "ostra", magicWord: "Closes" },
+  };
 };
 
 /**
@@ -74,6 +130,9 @@ export type MappingDraftContext = Pick<CodeHostIntegration, "installed"> & {
  */
 export const draftBoardMapping = (statuses: readonly MappableStatus[], integration: MappingDraftContext): MappingDraft => {
   const ordered = [...statuses].sort((a, b) => a.position - b.position);
+  if (integration.labelSteps === true) {
+    return draftLabelMapping(ordered);
+  }
   const started = ordered.filter((status) => status.category === "started");
   const plainStarted = started.find((status) => !REVIEW_NAME.test(status.name)) ?? started[0];
   if (plainStarted === undefined) {

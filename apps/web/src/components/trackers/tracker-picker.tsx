@@ -16,7 +16,7 @@ import { useTRPC } from "@/lib/trpc";
 
 import { TrackerMark, trackerMarkAt, trackerName } from "./tracker-mark";
 import { capabilityChips, comingSoonKinds, pickerKinds } from "./tracker-words";
-import type { PickerKinds, TrackerKind } from "./tracker-words";
+import type { PickerKinds, PickerKind } from "./tracker-words";
 
 // "Connect a tracker" (F-152, F-008; trackers.md, "Connect a tracker" and "No connection yet"): the
 // kinds as tiles, Linear and Jira to pick, each with its adapter's declared capabilities as chips;
@@ -43,7 +43,7 @@ export const useConnectTracker = () => {
     }),
   );
   return {
-    run: (kind: TrackerKind) => { create.mutate({ kind }); },
+    run: (kind: PickerKind) => { create.mutate({ kind }); },
     pending: create.isPending || create.isSuccess,
     error: errorText(create.error),
   };
@@ -58,10 +58,10 @@ export const KindTiles = ({
   stacked = false,
 }: {
   readonly kinds: PickerKinds;
-  readonly picked: TrackerKind | null;
-  readonly onPick: (kind: TrackerKind) => void;
+  readonly picked: PickerKind | null;
+  readonly onPick: (kind: PickerKind) => void;
   /** `Enter` on a tile picks it and continues. */
-  readonly onContinue: (kind: TrackerKind) => void;
+  readonly onContinue: (kind: PickerKind) => void;
   /** One column (the phone's sheet). */
   readonly stacked?: boolean;
 }) => {
@@ -144,7 +144,7 @@ export const KindTiles = ({
 };
 
 /** The Continue button's words: the picked kind's name, or `Continue` until one is picked. */
-export const continueWords = (picked: TrackerKind | null): string =>
+export const continueWords = (picked: PickerKind | null): string =>
   picked === null ? t("trackers.empty.continue") : t("trackers.picker.continue", { kind: trackerName[picked] });
 
 /**
@@ -161,8 +161,8 @@ export const TrackerPickerDialog = ({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly kinds: PickerKinds;
-  readonly picked: TrackerKind | null;
-  readonly onPick: (kind: TrackerKind | null) => void;
+  readonly picked: PickerKind | null;
+  readonly onPick: (kind: PickerKind | null) => void;
 }) => {
   const connect = useConnectTracker();
   return (
@@ -213,7 +213,7 @@ export const TrackerPickerDialog = ({
 };
 
 /** No connection yet (`trackers-empty`): the tiles on the page itself, `Continue` and its hint. */
-export const EmptyPicker = ({ kinds, picked, onPick }: { readonly kinds: PickerKinds; readonly picked: TrackerKind | null; readonly onPick: (kind: TrackerKind) => void }) => {
+export const EmptyPicker = ({ kinds, picked, onPick }: { readonly kinds: PickerKinds; readonly picked: PickerKind | null; readonly onPick: (kind: PickerKind) => void }) => {
   const connect = useConnectTracker();
   return (
     <section className="mt-[26px] border-t border-line pt-[22px]" data-testid="trackers-empty">

@@ -3455,7 +3455,8 @@
     "codeTaskTitle": "{key} {title}",
     "tracker": {
       "linear": "Linear",
-      "jira": "Jira"
+      "jira": "Jira",
+      "github_issues": "GitHub"
     },
     "ticketTracker": "Tracker",
     "subTasks": "Sub-tasks",
@@ -3639,7 +3640,8 @@
     },
     "kind": {
       "linear": "Linear",
-      "jira": "Jira Cloud"
+      "jira": "Jira Cloud",
+      "github_issues": "GitHub Issues"
     },
     "mode": {
       "webhooks": "Webhooks",

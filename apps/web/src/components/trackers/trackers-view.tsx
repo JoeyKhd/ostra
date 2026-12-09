@@ -19,7 +19,7 @@ import { useTRPC } from "@/lib/trpc";
 import { TrackerMark, trackerMarkAt } from "./tracker-mark";
 import { EmptyPicker, TrackerPickerDialog } from "./tracker-picker";
 import { agoText, keptApartText, kindWord, modeWord, rowStatus } from "./tracker-words";
-import type { PickerKinds, TrackerItem, TrackerKind } from "./tracker-words";
+import type { PickerKind, PickerKinds, TrackerItem } from "./tracker-words";
 import { HowItWorksPanel, StatusLabel, TrackerPanel, TrackerPanelLoading } from "./trackers-panel";
 
 // Organization › Trackers (F-152, F-008, F-005; app-targets/m11-trackers/trackers.md): every
@@ -147,7 +147,7 @@ export const TrackersView = ({ kinds }: { readonly kinds: PickerKinds }) => {
   const list = useQuery({ ...trpc.trackers.list.queryOptions(), refetchInterval: 30_000 });
   const now = list.dataUpdatedAt === 0 ? mounted : list.dataUpdatedAt;
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [picked, setPicked] = useState<TrackerKind | null>(null);
+  const [picked, setPicked] = useState<PickerKind | null>(null);
   const tableRef = useRef<HTMLTableSectionElement | null>(null);
   const emptyRef = useRef<HTMLDivElement | null>(null);
 

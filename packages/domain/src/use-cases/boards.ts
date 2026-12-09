@@ -1,4 +1,4 @@
-import type { AdapterError } from "@ostra/adapter-sdk";
+import type { AdapterError, TrackerStatus } from "@ostra/adapter-sdk";
 import type { Tx } from "@ostra/db";
 import { boardIdSchema, connectionIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { BoardId } from "@ostra/protocol";
@@ -30,6 +30,8 @@ export const attachBoardInputSchema = z.strictObject({
   connectionId: connectionIdSchema,
   /** The tracker's ID of the team or project (`listBoards`). */
   externalId: z.string().min(1).max(256),
+  /** Milestone 13 (F-154): on a GitHub repo, the label an issue must carry to be the board's. */
+  labelFilter: boardMappingSchema.shape.labelFilter,
 });
 export type AttachBoardInput = z.infer<typeof attachBoardInputSchema>;
 
@@ -104,14 +106,18 @@ export const attachBoard: AttachBoard = async (deps, input) => {
   const integration = await tracker.tracker.detectCodeHostIntegration({ externalId: team.externalId });
   const installed = integration.ok && integration.value.installed;
 
-  // A tracker that moves by transitions (Jira) has Done moved by ostra by default (choice 8).
-  const draft = draftBoardMapping(statuses.value, { installed, transitions: tracker.tracker.capabilities.transitions });
+  // A tracker that moves by transitions (Jira) has Done moved by ostra by default (choice 8); a
+  // GitHub repo's steps are labels, drafted only when the repo has some named like steps (ADR 0076).
+  const labelSteps = connection.kind === "github_issues";
+  const draft = draftBoardMapping(statuses.value, { installed, transitions: tracker.tracker.capabilities.transitions, labelSteps });
   if (!draft.ok) {
     return refuseAttach(draft.reason, draft.reason === "no-started-status" ? "The team has no started status to move tickets to" : "The team has no done status to move tickets to");
   }
   // Attaching a team again keeps the mapping it had, when every status in it still exists.
   const kept = existing === null ? null : parseBoardMapping(existing.statusMap);
-  const mapping = kept !== null && unknownMappedStatuses(kept, statuses.value).length === 0 ? kept : draft.mapping;
+  const chosen = kept !== null && unknownMappedStatuses(kept, statuses.value).length === 0 ? kept : draft.mapping;
+  // The label filter is a repo board's only (other trackers ignore it); one given now replaces the one kept.
+  const mapping: BoardMapping = labelSteps && input.labelFilter !== undefined ? { ...chosen, labelFilter: input.labelFilter } : chosen;
 
   const data = { name: team.name, key: team.key, statusMap: mapping, integrationDetected: integration.ok ? installed : null, detachedAt: null };
   const board =
@@ -240,4 +246,69 @@ export const detachBoard = async (deps: DetachBoardDeps, input: DetachBoardInput
   });
   await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "project", entityId: projectId });
   return { ok: true, boardId: input.boardId };
+};
+
+// ---------- step labels (milestone 13, F-154, ADR 0076 section 3) ----------
+
+/** The two labels "Create step labels" makes on a GitHub repo, in step order. */
+export const ostraStepLabels = ["ostra: in progress", "ostra: in review"] as const;
+
+export const createStepLabelsInputSchema = z.strictObject({ boardId: boardIdSchema });
+export type CreateStepLabelsInput = z.infer<typeof createStepLabelsInputSchema>;
+
+export type CreateStepLabelsResult = UseCaseResult<
+  { readonly started: TrackerStatus; readonly inReview: TrackerStatus },
+  "not-found" | "forbidden" | "board-paused" | "unsupported" | "tracker-failed"
+>;
+
+/**
+ * "Create step labels" on a GitHub repo board (`boards.createStepLabels`, project admins): asks the
+ * board's own tracker to make `ostra: in progress` and `ostra: in review` (a label the repo has
+ * already is kept) and answers their statuses, for the admin to map. Nothing is made without the
+ * click, and the mapping isn't changed here. Audited `tracker.step-labels-created`.
+ */
+export const createStepLabels = async (deps: AttachBoardDeps, input: CreateStepLabelsInput): Promise<CreateStepLabelsResult> => {
+  const { tx, scope, tracker } = deps;
+  const organizationId = scope.organizationId;
+  const refuse = (error: Exclude<CreateStepLabelsResult, { readonly ok: true }>["error"], message: string): CreateStepLabelsResult => ({ ok: false, error, message });
+  const board = await tx.board.findFirst({
+    where: { id: input.boardId, organizationId },
+    include: { project: { select: { id: true, access: true } }, connection: { select: { state: true, kind: true } } },
+  });
+  if (board === null) {
+    return refuse("not-found", "No such board");
+  }
+  const access = requireProjectAccess(scope, { id: projectIdSchema.parse(board.project.id), organizationId, access: board.project.access }, "admin");
+  if (!access.ok) {
+    return access.code === "not-found" ? refuse("not-found", "No such board") : refuse("forbidden", "Only the project's admins create a board's step labels");
+  }
+  if (board.connection.kind !== "github_issues") {
+    return refuse("unsupported", "Only a GitHub repo board has step labels");
+  }
+  if (boardStateOf(board, board.connection).state !== "attached") {
+    return refuse("board-paused", "This board's tracker connection isn't connected: nothing is made until it is");
+  }
+  if (!trackerServesBoard(tracker, board)) {
+    return refuse("tracker-failed", "That tracker isn't this board's connection's");
+  }
+  const made = await tracker.tracker.createLabels({ externalId: board.externalId }, ostraStepLabels);
+  if (!made.ok) {
+    return refuse("tracker-failed", trackerWords(made.error));
+  }
+  const [started, inReview] = made.value;
+  if (started === undefined || inReview === undefined) {
+    return refuse("tracker-failed", "The tracker didn't answer both labels");
+  }
+  const projectId = projectIdSchema.parse(board.project.id);
+  await deps.audit.recordInTx(tx, {
+    organizationId,
+    projectId,
+    actor: { kind: "member", id: scope.memberId },
+    action: "tracker.step-labels-created",
+    entity: "project",
+    entityId: projectId,
+    data: { boardId: input.boardId, labels: made.value.length },
+  });
+  await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "project", entityId: projectId });
+  return { ok: true, started, inReview };
 };

@@ -1,3 +1,4 @@
+import { GitHubIssuesAdapter } from "@ostra/adapter-github";
 import { JiraAdapter } from "@ostra/adapter-jira";
 import { createGuardedFetch } from "@ostra/adapter-sdk";
 import type { Logger, TrackerAdapter } from "@ostra/adapter-sdk";
@@ -26,7 +27,7 @@ import { createJiraConnectKit } from "./services/jira-connect.ts";
 import { createLinearAppKit } from "./services/linear-app.ts";
 import type { LinearEndpoints } from "./services/linear-app.ts";
 import { createTrackerDirectory } from "./services/trackers.ts";
-import type { JiraTrackerAuth, LinearTrackerAuth } from "./services/trackers.ts";
+import type { GitHubIssuesTrackerAuth, JiraTrackerAuth, LinearTrackerAuth } from "./services/trackers.ts";
 import { createStreamHub } from "./stream/hub.ts";
 import type { ApiDeps, Context } from "./trpc/context.ts";
 import { createContext } from "./trpc/context.ts";
@@ -56,6 +57,11 @@ export type ApiRuntimeInput = {
    * `JiraAdapter` through Atlassian's gateway, or the fake Jira at `OSTRA_JIRA_API_URL`.
    */
   readonly makeJiraTracker?: (auth: JiraTrackerAuth) => TrackerAdapter;
+  /**
+   * Milestone 13 (F-154): builds a GitHub Issues adapter from a connection's installation and its
+   * App's key. Unset, `GitHubIssuesAdapter` on `OSTRA_GITHUB_API_URL`.
+   */
+  readonly makeGitHubIssuesTracker?: (auth: GitHubIssuesTrackerAuth) => TrackerAdapter;
   /** The fetch Jira's connect steps go through. Unset, the platform's. */
   readonly jiraFetch?: typeof fetch;
   /** Builds the adapter that sends mail for the install's email (Resend, SMTP). Unset, the build has none and "Send a test mail" says so. */
@@ -108,6 +114,22 @@ export const jiraTrackerOn =
       ...(jiraApiUrl === null ? {} : { gatewayUrl: jiraApiUrl }),
     });
 
+/**
+ * GitHub Issues' adapter for one connection (F-154, ADR 0076): the installation's tokens, minted
+ * from its App's key, on `OSTRA_GITHUB_API_URL` (github.com's API, a GHES host's, or the fake GitHub).
+ */
+export const githubIssuesTrackerOn =
+  (githubApiUrl: string) =>
+  (auth: GitHubIssuesTrackerAuth): TrackerAdapter =>
+    new GitHubIssuesAdapter({
+      app: auth.app,
+      installationId: auth.installationId,
+      apiUrl: githubApiUrl,
+      userAgent: "ostra-panel",
+      appBotUserId: auth.appBotUserId,
+      subIssues: auth.subIssues,
+    });
+
 export const createApiRuntime = async (input: ApiRuntimeInput): Promise<ApiRuntime> => {
   const { settings, db } = input;
   // An upgraded install may still set a retired setting: it starts, and says it ignores it.
@@ -155,6 +177,7 @@ export const createApiRuntime = async (input: ApiRuntimeInput): Promise<ApiRunti
       secretStore: input.adapters.secretStore,
       makeLinear: input.makeLinearTracker,
       makeJira: input.makeJiraTracker ?? jiraTrackerOn(settings.jiraApiUrl),
+      makeGitHubIssues: input.makeGitHubIssuesTracker ?? githubIssuesTrackerOn(settings.githubApiUrl),
     }),
     email: input.email ?? noEmailDirectory,
     emailOn,

@@ -6,6 +6,7 @@ import type { M6Deps, RunOccurrence, StartTaskOptions, TickScheduler } from "../
 import { startTask } from "../starts/start-task-body.ts";
 import type { StartPorts } from "../starts/start-task-body.ts";
 import { BULK_START_MAX_DEFAULT } from "../starts/bulk.ts";
+import { linkedMembersByGitHubIdInTx } from "../tickets/authors.ts";
 import { minimumIntervalOk, nextOccurrence, parseCron, planOccurrences } from "./cron.ts";
 import type { Cron } from "./cron.ts";
 import { filterTicketOf, openAttachedTicketsInTx } from "./intake.ts";
@@ -260,7 +261,9 @@ const startFilterMatches = async (deps: StartPorts & SchedulerOptions, organizat
   const already = await deps.db.automationRun.findMany({ where: { automationId, kind: "ticket_match" }, select: { ticketId: true } });
   const done = new Set(already.map((row) => row.ticketId));
   const tickets = await openAttachedTicketsInTx(deps.db, { organizationId, projectId: automation.projectId, order: "asc" });
-  const matches = tickets.filter((ticket) => !done.has(ticket.id) && matchesFilter(filterTicketOf(ticket), filter.filter, { appUserId: ticket.connection.appUserId }));
+  const linked = await linkedMembersByGitHubIdInTx(deps.db, organizationId, tickets.map((ticket) => ticket.authorExternalId));
+  const outsideOf = new Map(tickets.map((ticket) => [ticket.id, filterTicketOf(ticket, linked).outsideAuthor]));
+  const matches = tickets.filter((ticket) => !done.has(ticket.id) && matchesFilter(filterTicketOf(ticket, linked), filter.filter, { appUserId: ticket.connection.appUserId }));
   const started: TaskId[] = [];
   for (const ticket of matches.slice(0, deps.bulkStartMax ?? BULK_START_MAX_DEFAULT)) {
     const taskId = await deps.db.$transaction(async (tx): Promise<TaskId | null> => {
@@ -277,7 +280,7 @@ const startFilterMatches = async (deps: StartPorts & SchedulerOptions, organizat
         {
           organizationId,
           projectId: projectIdSchema.parse(automation.projectId),
-          origin: { kind: "occurrence", automationId, occurrenceAt, requireApproval: automation.requireApproval },
+          origin: { kind: "occurrence", automationId, occurrenceAt, requireApproval: automation.requireApproval, outsideAuthor: outsideOf.get(ticket.id) === true },
           kind: automation.taskKind,
           ticketId: ticketIdSchema.parse(ticket.id),
           prompt: null,

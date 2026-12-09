@@ -20,8 +20,8 @@ import type { UseCaseResult } from "./common.ts";
 
 // ---------- the kinds ----------
 
-/** The trackers ostra has adapters for. */
-export const trackerKinds = ["linear", "jira"] as const satisfies readonly DbEnum.ConnectionKind[];
+/** The trackers ostra has adapters for. Milestone 13 (F-154, ADR 0076): GitHub Issues, through a linked installation of the organization's GitHub App. */
+export const trackerKinds = ["linear", "jira", "github_issues"] as const satisfies readonly DbEnum.ConnectionKind[];
 export type TrackerKind = (typeof trackerKinds)[number];
 
 /** The picker's tiles with no adapter yet: shown "Coming soon", disabled, with nothing to fill in (F-152/c8). */
@@ -33,10 +33,9 @@ export const isTrackerKind = (kind: DbEnum.ConnectionKind): kind is TrackerKind 
   switch (kind) {
     case "linear":
     case "jira":
+    case "github_issues":
       return true;
     case "github":
-    // Milestone 13 (F-154): a tracker once the domain connects it (ticket 07).
-    case "github_issues":
       return false;
     default:
       return kind satisfies never;
@@ -44,7 +43,7 @@ export const isTrackerKind = (kind: DbEnum.ConnectionKind): kind is TrackerKind 
 };
 
 /** Each kind's word, as a connection's default name and the paused line say it. */
-export const trackerKindNames = { linear: "Linear", jira: "Jira" } as const satisfies Record<TrackerKind, string>;
+export const trackerKindNames = { linear: "Linear", jira: "Jira", github_issues: "GitHub Issues" } as const satisfies Record<TrackerKind, string>;
 
 /** What each kind's adapter declares (`LINEAR_CAPABILITIES`, `JIRA_CAPABILITIES`): injected, as the domain builds no adapter. */
 export type TrackerKindCapabilities = Readonly<Record<TrackerKind, TrackerCapabilities>>;
@@ -79,11 +78,12 @@ export const connectionNameSchema = z.string().trim().min(1).max(CONNECTION_NAME
  * Jira`, `Acme Linear`), or the kind alone while the title isn't known.
  */
 export const defaultConnectionName = (kind: TrackerKind, siteTitle: string | null): string => {
-  const word = trackerKindNames[kind];
   const title = (siteTitle ?? "").replace(/\s+/g, " ").trim();
   if (title === "") {
-    return word;
+    return trackerKindNames[kind];
   }
+  // GitHub Issues is named after the account's login: `acme Issues` (ADR 0076 section 2).
+  const word = kind === "github_issues" ? "Issues" : trackerKindNames[kind];
   if (title.toLowerCase().endsWith(` ${word.toLowerCase()}`) || title.toLowerCase() === word.toLowerCase()) {
     return title.slice(0, CONNECTION_NAME_MAX).trim();
   }
@@ -198,6 +198,53 @@ export const parseTrackerAccessCheck = (value: unknown): TrackerAccessCheck | nu
   return parsed.success ? parsed.data : null;
 };
 
+// ---------- GitHub Issues' last read-back (milestone 13, F-154) ----------
+
+/**
+ * What GitHub Issues may lack (ADR 0076 section 1): Issues write on the installation, which its
+ * account's owner approves, and the `issues` and `sub_issues` events on the App, which its settings add.
+ */
+export const githubIssuesAccessGaps = ["issues-write", "issues-event", "sub-issues-event"] as const;
+export type GitHubIssuesAccessGap = (typeof githubIssuesAccessGaps)[number];
+
+/**
+ * `Connection.accessCheck` on a GitHub Issues row: what the last read of the installation and its App
+ * found missing, and the probes (sub-issues routes, the Projects REST API; `null` until probed).
+ * ostra owns the format: strict.
+ */
+export const githubIssuesAccessCheckSchema = z.strictObject({
+  missing: z.array(z.enum(githubIssuesAccessGaps)).max(githubIssuesAccessGaps.length),
+  subIssues: z.boolean().nullable(),
+  projectsRest: z.boolean().nullable(),
+});
+export type GitHubIssuesAccessCheck = z.infer<typeof githubIssuesAccessCheckSchema>;
+
+/** Reads a GitHub Issues row's `Connection.accessCheck`; `null` when there's none, or it can't be read. */
+export const parseGitHubIssuesAccessCheck = (value: unknown): GitHubIssuesAccessCheck | null => {
+  const parsed = githubIssuesAccessCheckSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+/**
+ * A GitHub Issues connection's access as its page draws it: `ready`; `needs-issues-access` (pending,
+ * or Issues write is missing: the walk); `github-not-connected` (its installation was removed, or its
+ * App's connection isn't active).
+ */
+export const githubIssuesAccessStates = ["ready", "needs-issues-access", "github-not-connected"] as const;
+export type GitHubIssuesAccessState = (typeof githubIssuesAccessStates)[number];
+
+/** The access a GitHub Issues row has, from its state, its last read-back and its installation's. */
+export const githubIssuesAccessOf = (input: {
+  readonly state: DbEnum.ConnectionState;
+  readonly missing: readonly GitHubIssuesAccessGap[];
+  readonly installation: { readonly state: DbEnum.InstallationState; readonly appConnectionState: DbEnum.ConnectionState } | null;
+}): GitHubIssuesAccessState => {
+  if (input.installation?.state !== "linked" || input.installation.appConnectionState !== "active") {
+    return "github-not-connected";
+  }
+  return input.state === "pending" || input.missing.includes("issues-write") ? "needs-issues-access" : "ready";
+};
+
 // ---------- the view ----------
 
 /** A board a connection's boards list names: its team or project, and the project it's attached to. */
@@ -251,8 +298,23 @@ export type JiraTrackerConnection = TrackerConnectionCommon & {
   readonly badSignatureAt: number | null;
 };
 
+export type GitHubIssuesTrackerConnection = TrackerConnectionCommon & {
+  readonly kind: "github_issues";
+  /** The GitHub account the installation is on: its login, and whether it's an organization or a person's. */
+  readonly account: { readonly login: string; readonly kind: "organization" | "user" | null };
+  /** GitHub's ID of the installation it reads through; `null` when its row is gone. */
+  readonly installationId: string | null;
+  /** The App's connection, and its slug on GitHub (what its settings link names). */
+  readonly appConnectionId: ConnectionId | null;
+  readonly appName: string | null;
+  readonly access: GitHubIssuesAccessState;
+  /** What the last read found missing: the walk's steps. An admin's to see. */
+  readonly missing: readonly GitHubIssuesAccessGap[];
+  readonly boardsCount: number;
+};
+
 /** A tracker connection as the panel lists it, one shape per kind. */
-export type TrackerConnection = LinearTrackerConnection | JiraTrackerConnection;
+export type TrackerConnection = LinearTrackerConnection | JiraTrackerConnection | GitHubIssuesTrackerConnection;
 
 type ConnectionViewRow = Awaited<ReturnType<typeof readConnectionRows>>[number];
 
@@ -281,6 +343,9 @@ const readConnectionRows = (db: ConnectionReader, where: { readonly organization
       firstDeliveryAt: true,
       badSignatureAt: true,
       createdAt: true,
+      codeHostInstallation: {
+        select: { installationId: true, accountLogin: true, accountKind: true, state: true, connection: { select: { id: true, state: true, slug: true } } },
+      },
       boards: {
         where: { detachedAt: null },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -338,8 +403,28 @@ const viewOf = (row: ConnectionViewRow, capabilities: TrackerKindCapabilities): 
         badSignatureAt: timeOf(row.badSignatureAt),
       };
     }
+    case "github_issues": {
+      const installation = row.codeHostInstallation;
+      const missing = parseGitHubIssuesAccessCheck(row.accessCheck)?.missing ?? [];
+      return {
+        ...common,
+        kind: "github_issues",
+        name: row.name ?? defaultConnectionName("github_issues", row.externalWorkspaceKey),
+        capabilities: capabilities.github_issues,
+        account: { login: installation?.accountLogin ?? row.externalWorkspaceKey ?? "", kind: installation?.accountKind ?? null },
+        installationId: installation?.installationId ?? null,
+        appConnectionId: installation === null ? null : connectionIdSchema.parse(installation.connection.id),
+        appName: installation?.connection.slug ?? null,
+        access: githubIssuesAccessOf({
+          state: row.state,
+          missing,
+          installation: installation === null ? null : { state: installation.state, appConnectionState: installation.connection.state },
+        }),
+        missing,
+        boardsCount: common.boards.length,
+      };
+    }
     case "github":
-    case "github_issues":
       return null;
     default:
       return row.kind satisfies never;
@@ -541,8 +626,12 @@ export const renameConnection = async (
   });
 };
 
-/** Why a connection failed on its own: its token's date passed, or the tracker refused its token. */
-export const connectionFailureReasons = ["token-expired", "token-refused"] as const;
+/**
+ * Why a connection failed on its own: its token's date passed, or the tracker refused its token.
+ * Milestone 13 (F-154, ADR 0076 section 1), a GitHub Issues connection's: the installation lost
+ * Issues write (`issues-access-lost`), was removed or suspended, or its App's connection went away.
+ */
+export const connectionFailureReasons = ["token-expired", "token-refused", "issues-access-lost", "installation-removed", "installation-suspended", "github-disconnected"] as const;
 export type ConnectionFailureReason = (typeof connectionFailureReasons)[number];
 
 /**

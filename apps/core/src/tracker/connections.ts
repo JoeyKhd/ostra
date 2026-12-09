@@ -1,5 +1,6 @@
 import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { AdapterContext, Logger, SecretStoreAdapter, TrackerAdapter } from "@ostra/adapter-sdk";
+import { GITHUB_ISSUES_CAPABILITIES } from "@ostra/adapter-github";
 import { JIRA_CAPABILITIES, JiraAdapter } from "@ostra/adapter-jira";
 import { LINEAR_CAPABILITIES, LinearAdapter } from "@ostra/adapter-linear";
 import type { Db, DbEnum } from "@ostra/db";
@@ -61,7 +62,7 @@ export type TrackerEndpoints = {
 };
 
 /** What each kind's shipped adapter declares, for the domain's choices that build no adapter (a PR's magic word). */
-export const trackerKindCapabilities: TrackerKindCapabilities = { linear: LINEAR_CAPABILITIES, jira: JIRA_CAPABILITIES };
+export const trackerKindCapabilities: TrackerKindCapabilities = { linear: LINEAR_CAPABILITIES, jira: JIRA_CAPABILITIES, github_issues: GITHUB_ISSUES_CAPABILITIES };
 
 /** Linear's own file host: where its uploads live, and the only host `downloadFile` sends the token to. */
 const LINEAR_FILE_HOST = "https://uploads.linear.app";

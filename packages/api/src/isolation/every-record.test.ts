@@ -83,8 +83,9 @@ beforeAll(async () => {
   other = need(rowsB.get(b.project.id));
   // Milestone 11 (F-152, ADR 0071): B holds several tracker connections, two of one kind and one of
   // another, each with a board and a ticket on its project; none of them may reach A's answers.
+  // Milestone 13 (F-154): and a GitHub Issues connection, its repo's board and a cached issue.
   const jiraOf = new Map<string, string>();
-  for (const [kind, name] of [["linear", "B's second Linear"], ["jira", "B's Jira"], ["jira", "B's second Jira"]] as const) {
+  for (const [kind, name] of [["linear", "B's second Linear"], ["jira", "B's Jira"], ["jira", "B's second Jira"], ["github_issues", "B's GitHub Issues"]] as const) {
     const connection = await harness.test.db.connection.create({ data: { organizationId: b.organization.id, kind, name, appId: `${kind}-${randomUUID()}`, externalWorkspaceId: randomUUID() } });
     if (kind === "jira" && !jiraOf.has(b.organization.id)) jiraOf.set(b.organization.id, connection.id);
     const board = await harness.test.db.board.create({ data: { organizationId: b.organization.id, projectId: b.project.id, connectionId: connection.id, externalId: "10000", name, statusMap: {} } });

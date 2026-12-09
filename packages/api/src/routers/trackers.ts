@@ -3,6 +3,8 @@ import {
   disconnectTracker,
   findJiraSite,
   findJiraSiteInputSchema,
+  githubIssuesAccessGaps,
+  githubIssuesAccessStates,
   finishJiraPolling,
   jiraConnectionInputSchema,
   jiraProjectPermissions,
@@ -18,6 +20,7 @@ import {
   rotateJiraSecret,
   saveJiraToken,
   startTrackerConnection,
+  startableTrackerKinds,
   tokenExpiryState,
   trackerKinds,
   visibleProjects,
@@ -145,6 +148,17 @@ const jiraDetailSchema = z.object({
   startedByName: z.string().nullable(),
 });
 
+/** GitHub Issues' part of a connection's page (milestone 13, F-154): no token, key or secret. */
+const githubIssuesDetailSchema = z.object({
+  /** The account the installation is on. */
+  account: z.object({ login: z.string(), kind: z.enum(["organization", "user"]).nullable() }),
+  /** The App's slug on GitHub; `null` when its connection is gone. */
+  appName: z.string().nullable(),
+  access: z.enum(githubIssuesAccessStates),
+  /** Admins: what the last read found missing (the walk's steps); `null` for a member. */
+  missing: z.array(z.enum(githubIssuesAccessGaps)).nullable(),
+});
+
 const getSchema = z.discriminatedUnion("kind", [
   z.object({
     ...connectionFields,
@@ -153,6 +167,7 @@ const getSchema = z.discriminatedUnion("kind", [
     linear: linearConnectionStatusSchema.nullable(),
   }),
   z.object({ ...connectionFields, kind: z.literal("jira"), jira: jiraDetailSchema }),
+  z.object({ ...connectionFields, kind: z.literal("github_issues"), githubIssues: githubIssuesDetailSchema }),
 ]);
 
 const isAdmin = (scope: MemberScope): boolean => requireOrganizationAdmin(scope, scope.organizationId).ok;
@@ -630,6 +645,12 @@ export const trackersRouter = router({
         }
         case "jira":
           return { ...item, kind: "jira" as const, jira: await jiraDetailOf(ctx.deps, ctx.scope, view) };
+        case "github_issues":
+          return {
+            ...item,
+            kind: "github_issues" as const,
+            githubIssues: { account: view.account, appName: view.appName, access: view.access, missing: isAdmin(ctx.scope) ? [...view.missing] : null },
+          };
         default:
           return view satisfies never;
       }
@@ -640,7 +661,7 @@ export const trackersRouter = router({
    * manifest link, Jira's waiting for its three steps). Audited `tracker.connection-created`.
    */
   create: adminProcedure
-    .input(z.strictObject({ kind: kindSchema, name: z.string().optional() }))
+    .input(z.strictObject({ kind: z.enum(startableTrackerKinds), name: z.string().optional() }))
     .output(createdSchema)
     .mutation(async ({ ctx, input }) => {
       const result = await startTrackerConnection(trackerChangeDepsOf(ctx), input.name === undefined ? { kind: input.kind } : { kind: input.kind, name: input.name });

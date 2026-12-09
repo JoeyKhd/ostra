@@ -20,6 +20,7 @@ const ticket: FilterTicket = {
   trackerProjectId: "proj-payments",
   trackerProjectName: "Payments",
   open: true,
+  outsideAuthor: false,
 };
 
 const filter = (fields: Partial<Record<keyof IntakeFilter, unknown>>): IntakeFilter => intakeFilterSchema.parse(fields);

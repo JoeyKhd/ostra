@@ -1,9 +1,10 @@
+import { GITHUB_ISSUES_CAPABILITIES } from "@ostra/adapter-github";
 import { JIRA_CAPABILITIES } from "@ostra/adapter-jira";
 import { LINEAR_CAPABILITIES } from "@ostra/adapter-linear";
 import { secretRefSchema } from "@ostra/adapter-sdk";
-import type { SecretStoreAdapter, TrackerAdapter } from "@ostra/adapter-sdk";
+import type { CodeHostAppCredentials, SecretStoreAdapter, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { defaultConnectionName, isTrackerKind, trackerConnectionOf, trackerConnectionsOf } from "@ostra/domain";
+import { defaultConnectionName, isTrackerKind, parseGitHubIssuesAccessCheck, trackerConnectionOf, trackerConnectionsOf } from "@ostra/domain";
 import type { ConnectionTracker, TrackerConnection, TrackerKindCapabilities } from "@ostra/domain";
 import { connectionIdSchema } from "@ostra/protocol";
 import type { ConnectionId, OrganizationId } from "@ostra/protocol";
@@ -30,8 +31,22 @@ export type JiraTrackerAuth = {
   readonly token: string;
 };
 
+/**
+ * How a GitHub Issues adapter reaches its repos (milestone 13, ADR 0076): through the installation
+ * the connection names, with tokens minted from its App's key. The key is read from the secret store
+ * for the call; the connection stores no secret of its own.
+ */
+export type GitHubIssuesTrackerAuth = {
+  readonly app: CodeHostAppCredentials;
+  readonly installationId: string;
+  /** The App's bot user, whose writes are ostra's; `null` when it isn't known. */
+  readonly appBotUserId: string | null;
+  /** The last probe's answer: `false` on a GHES without the sub-issues routes. */
+  readonly subIssues: boolean;
+};
+
 /** What each kind's adapter declares, for the panel's rows: the adapters' own declarations, not a list of the panel's. */
-export const trackerKindCapabilities: TrackerKindCapabilities = { linear: LINEAR_CAPABILITIES, jira: JIRA_CAPABILITIES };
+export const trackerKindCapabilities: TrackerKindCapabilities = { linear: LINEAR_CAPABILITIES, jira: JIRA_CAPABILITIES, github_issues: GITHUB_ISSUES_CAPABILITIES };
 
 export type TrackerLookup =
   | { readonly ok: true; readonly tracker: ConnectionTracker }
@@ -59,6 +74,41 @@ export type TrackerDirectoryInput = {
   readonly makeLinear: (auth: LinearTrackerAuth) => TrackerAdapter;
   /** Builds a Jira adapter. The panel's composition root passes `new JiraAdapter(...)` on `OSTRA_JIRA_API_URL`. */
   readonly makeJira: (auth: JiraTrackerAuth) => TrackerAdapter;
+  /** Milestone 13: builds a GitHub Issues adapter, `new GitHubIssuesAdapter(...)` on `OSTRA_GITHUB_API_URL`. */
+  readonly makeGitHubIssues: (auth: GitHubIssuesTrackerAuth) => TrackerAdapter;
+};
+
+/**
+ * A GitHub Issues connection's adapter: its installation's App, the App's key from the secret store,
+ * the bot user and the sub-issues probe. A connection whose installation or App is gone isn't usable.
+ */
+const githubIssuesTracker = async (
+  input: TrackerDirectoryInput,
+  organizationId: OrganizationId,
+  row: { readonly id: string; readonly appUserId: string | null; readonly accessCheck: unknown },
+  name: string,
+): Promise<{ readonly ok: true; readonly tracker: TrackerAdapter } | { readonly ok: false; readonly error: "not-usable"; readonly message: string }> => {
+  const installation = await input.db.codeHostInstallation.findFirst({
+    where: { organizationId, issuesConnections: { some: { id: row.id, organizationId } }, state: "linked" },
+    select: { installationId: true, connection: { select: { appId: true, state: true, privateKeySecretRef: true } } },
+  });
+  if (installation?.connection.state !== "active") {
+    return { ok: false, error: "not-usable", message: `${name} reads through a GitHub App that isn't connected: open it under Trackers` };
+  }
+  const ref = secretRefSchema.safeParse(installation.connection.privateKeySecretRef);
+  const key = ref.success ? await input.secretStore.get(organizationId, ref.data) : null;
+  if (key?.ok !== true) {
+    return { ok: false, error: "not-usable", message: `${name}'s GitHub App key could not be read from the secret store` };
+  }
+  return {
+    ok: true,
+    tracker: input.makeGitHubIssues({
+      app: { appId: installation.connection.appId, privateKey: key.value },
+      installationId: installation.installationId,
+      appBotUserId: row.appUserId,
+      subIssues: parseGitHubIssuesAccessCheck(row.accessCheck)?.subIssues ?? true,
+    }),
+  };
 };
 
 export const createTrackerDirectory = (input: TrackerDirectoryInput): TrackerDirectory => ({
@@ -74,6 +124,11 @@ export const createTrackerDirectory = (input: TrackerDirectoryInput): TrackerDir
     const name = row.name ?? defaultConnectionName(kind, row.externalWorkspaceName);
     if (row.state !== "active") {
       return { ok: false, error: "not-usable", message: `${name} isn't connected: open it under Trackers` };
+    }
+    if (kind === "github_issues") {
+      // No token of its own: the installation's App mints one per repo and call.
+      const built = await githubIssuesTracker(input, organizationId, row, name);
+      return built.ok ? { ok: true, tracker: { connectionId: connectionIdSchema.parse(row.id), kind, name, tracker: built.tracker, ownUserId: row.appUserId } } : built;
     }
     const ref = secretRefSchema.safeParse(row.accessTokenSecretRef);
     if (!ref.success) {

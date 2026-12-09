@@ -22,10 +22,14 @@ import type {
 export type StartOrigin =
   /** A member pressed Start in the panel, or the CLI. */
   | { readonly kind: "member"; readonly memberId: MemberId }
-  /** An intake rule matched a ticket (ADR 0056): once per ticket per rule. */
-  | { readonly kind: "intake-rule"; readonly automationId: AutomationId; readonly requireApproval: boolean }
-  /** A schedule's occurrence started its prompt task. */
-  | { readonly kind: "occurrence"; readonly automationId: AutomationId; readonly occurrenceAt: number; readonly requireApproval: boolean }
+  /**
+   * An intake rule matched a ticket (ADR 0056): once per ticket per rule. `outsideAuthor`: the
+   * ticket's author is outside its public repo (milestone 13, ADR 0076 section 5), and the rule takes
+   * anyone's: the task is an outside task.
+   */
+  | { readonly kind: "intake-rule"; readonly automationId: AutomationId; readonly requireApproval: boolean; readonly outsideAuthor?: boolean }
+  /** A schedule's occurrence started its prompt task; `outsideAuthor` as an intake rule's, for a filter schedule's ticket. */
+  | { readonly kind: "occurrence"; readonly automationId: AutomationId; readonly occurrenceAt: number; readonly requireApproval: boolean; readonly outsideAuthor?: boolean }
   /** A webhook automation took a request (F-139): its one prompt task. */
   | { readonly kind: "webhook"; readonly automationId: AutomationId; readonly requireApproval: boolean }
   /** One ticket of a bulk start (the Inbox, or a dry run's "Start all"). */
@@ -110,6 +114,11 @@ export const startRuleFor = (origin: StartOrigin, project: { readonly outsideApp
         : { outside: false, needsApproval: false, poolOnly: false, profile: "project-default" };
     case "intake-rule":
     case "occurrence":
+      // Milestone 13 (ADR 0076 section 5, amending ADR 0056): an automation's task from an outside
+      // author's issue is an outside task: approval while the project's switch is on, a pool always.
+      return origin.outsideAuthor === true
+        ? { outside: true, needsApproval: project.outsideApproval || origin.requireApproval, poolOnly: true, profile: "project-default" }
+        : { outside: false, needsApproval: origin.requireApproval, poolOnly: false, profile: "requested" };
     case "webhook":
       return { outside: false, needsApproval: origin.requireApproval, poolOnly: false, profile: "requested" };
     case "member":

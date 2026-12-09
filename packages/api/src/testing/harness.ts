@@ -118,6 +118,8 @@ export type BareHarness = {
     readonly trackerTokens: string[];
     /** Milestone 11: the sites and service accounts the tracker directory built a Jira adapter for (never the token). */
     readonly jiraTrackers: { readonly host: string; readonly cloudId: string; readonly email: string }[];
+    /** Milestone 13: the installations the tracker directory built a GitHub Issues adapter for (never the App's key). */
+    readonly githubIssuesTrackers: { readonly appId: string; readonly installationId: string; readonly appBotUserId: string | null; readonly subIssues: boolean }[];
     /** Milestone 8 (ticket 30): the library's sources, which the library's calls out reach and nothing else. */
     readonly library: FakeLibrary;
     /** Milestone 9 (ticket 14): core's side of a member's upload (`deps.fileUploader`), and every upload it was asked for. */
@@ -207,6 +209,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
   const tracker: BareHarness["fakes"]["tracker"] = { adapter: new JiraFakeAdapter({ site: createJiraSite() }), byConnection: new Map() };
   const trackerTokens: string[] = [];
   const jiraTrackers: { readonly host: string; readonly cloudId: string; readonly email: string }[] = [];
+  const githubIssuesTrackers: BareHarness["fakes"]["githubIssuesTrackers"] = [];
   const hub = createStreamHub({ db: test.db, databaseUrl: test.url, logger: silentLogger, pollMs: 50 });
   const catalogEntries: CatalogEntry[] = [];
   const uploads: UploadedBlob[] = [];
@@ -305,6 +308,11 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
         jiraTrackers.push({ host: auth.host, cloudId: auth.cloudId, email: auth.email });
         return tracker.byConnection.get(auth.host) ?? tracker.adapter;
       },
+      makeGitHubIssues: (auth) => {
+        trackerTokens.push(auth.app.privateKey);
+        githubIssuesTrackers.push({ appId: auth.app.appId, installationId: auth.installationId, appBotUserId: auth.appBotUserId, subIssues: auth.subIssues });
+        return tracker.byConnection.get(auth.installationId) ?? tracker.adapter;
+      },
     }),
     ports: {
       jobs,
@@ -377,7 +385,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
     deps,
     auth,
     hub,
-    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, library, core },
+    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, githubIssuesTrackers, library, core },
     emailSwitch,
     logs,
     uploads,

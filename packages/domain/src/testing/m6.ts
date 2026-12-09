@@ -39,6 +39,7 @@ export const filterTicket = (fields: Partial<FilterTicket> = {}): FilterTicket =
   trackerProjectId: null,
   trackerProjectName: null,
   open: true,
+  outsideAuthor: false,
   ...fields,
 });
 
