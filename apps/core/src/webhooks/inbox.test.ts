@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createCoreServer } from "../server.ts";
 import type { CoreServer } from "../server.ts";
 import { FakeCodeHost, FakeSecretStore } from "../testing/fake-adapters.ts";
-import { createWebhookInbox, parseBlockedWebhooks, WEBHOOK_BODY_MAX_BYTES } from "./inbox.ts";
+import { BAD_SIGNATURE_MARK_MS, createWebhookInbox, parseBlockedWebhooks, WEBHOOK_BODY_MAX_BYTES } from "./inbox.ts";
 import type { TrackerVerifier, WebhookKind } from "./inbox.ts";
 import { webhookProcessHandler } from "./process.ts";
 import type { WebhookDeliveryContext, WebhookOutcome } from "./process.ts";
@@ -256,6 +256,38 @@ describe("the webhook inbox", () => {
     // A GitHub connection's ID on the Linear route is no Linear connection.
     expect((await post(`/webhooks/linear/${githubA}`, delivery)).status).toBe(404);
     expect(await test.db.webhookDelivery.count({ where: { deliveryId: deliveryIdOf(delivery) } })).toBe(0);
+  });
+
+  // The security review's L-6: anyone who knows a Jira connection's address could POST to it and
+  // turn step 3's row red, one transaction a request. Only Jira signing under another secret does now.
+  it("F-008/c1: a Jira delivery with no signature is answered 401 and marks nothing; a wrong one marks badSignatureAt, at most once a minute", async () => {
+    const organizationId = fixture.a.organization.id;
+    const row = await test.db.connection.create({
+      data: { organizationId, kind: "jira", name: "Inbox Jira", appId: `cloud-${randomUUID()}`, state: "active", credentialKind: "service_account_token", webhookSecretSecretRef: await keep(organizationId, site.webhookSecret) },
+    });
+    const jira = connectionIdSchema.parse(row.id);
+    const markOf = async (): Promise<Date | null> => (await test.db.connection.findUniqueOrThrow({ where: { id: jira }, select: { badSignatureAt: true } })).badSignatureAt;
+    const forged = (): Delivery => customDelivery({ timestamp: Date.now(), webhookEvent: "jira:issue_updated" }, "not-the-secret");
+
+    for (const headers of [{ "content-type": "application/json" }, { "content-type": "application/json", "x-hub-signature": "" }]) {
+      expect(await post(`/webhooks/jira/${jira}`, { rawBody: "{}", headers })).toEqual({ status: 401, body: { error: "missing-signature" } });
+    }
+    expect(await markOf()).toBeNull();
+
+    expect(await post(`/webhooks/jira/${jira}`, forged())).toEqual({ status: 401, body: { error: "bad-signature" } });
+    const first = await markOf();
+    expect(first).not.toBeNull();
+    // A flood inside the minute is answered the same and writes nothing more.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect((await post(`/webhooks/jira/${jira}`, forged())).status).toBe(401);
+    }
+    expect(await markOf()).toEqual(first);
+    // Past the minute, the next wrong signature marks it again.
+    const backdated = new Date(Date.now() - BAD_SIGNATURE_MARK_MS - 1_000);
+    await test.db.connection.update({ where: { id: jira }, data: { badSignatureAt: backdated } });
+    expect((await post(`/webhooks/jira/${jira}`, forged())).status).toBe(401);
+    expect((await markOf())?.getTime() ?? 0).toBeGreaterThan(backdated.getTime());
+    expect(await test.db.webhookDelivery.count({ where: { connectionId: jira } })).toBe(0);
   });
 
   it("F-005/c2: each organization's own Linear app signs its deliveries, and each lands on its own connection only, by its address", async () => {
