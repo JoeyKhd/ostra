@@ -11,6 +11,9 @@ import type { TarEntry } from "@ostra/adapter-sdk/testing/net";
 import { repoFullNameSchema } from "@ostra/protocol";
 import { z } from "zod";
 
+import { createFakeIssues } from "./issues/fake-issues.ts";
+import type { FakeIssues } from "./issues/fake-issues.ts";
+
 // A fake GitHub for this package's tests: enough of the REST API for the code host contract suite
 // and the adapter's own cases. Like the real one it refuses a request with no `User-Agent`, checks
 // an App's JWT against the App's public key, and refuses a token a repo or a permission it was not
@@ -26,8 +29,12 @@ export type FakeRepo = {
   readonly defaultBranch: string;
   readonly files: Readonly<Record<string, string>>;
   readonly branches: readonly string[];
-  /** Defaults to true. */
+  /** Defaults to true, unless `visibility` is `public`. */
   readonly private?: boolean;
+  /** Milestone 13 (F-154/c8): who may see it. Default: `private`, or `public` for a repo that isn't. */
+  readonly visibility?: "public" | "private" | "internal";
+  /** Milestone 13 (F-154): whether the repo has issues turned on. Default true. */
+  readonly hasIssues?: boolean;
   /** Branches with classic branch protection. Its `required_signatures` needs `administration`, which the App lacks. */
   readonly protectedBranches?: readonly string[];
   /** Branch to the rule types of the rulesets that apply to it (`required_signatures`, `deletion`, …). */
@@ -212,6 +219,9 @@ const DEFAULT_INSTALLATION_PERMISSIONS: Readonly<Record<string, string>> = {
 
 const LEVELS: Readonly<Record<string, number>> = { read: 1, write: 2 };
 
+/** A repo's visibility: as given, else from `private`, which defaults to true. */
+const visibilityOf = (repo: FakeRepo): "public" | "private" | "internal" => repo.visibility ?? (repo.private === false ? "public" : "private");
+
 /**
  * The permission each event of ostra's manifest needs: "you would first need to give your app
  * permission to access 'Issues' under 'Repository permissions.' Then under 'Subscribe to events'
@@ -274,6 +284,20 @@ export type FakeRequest = {
   readonly method: string;
   readonly path: string;
   readonly userAgent: string | undefined;
+  // ---- milestone 13 (F-154/c1, c3) ----
+  /** The query, as sent (`?state=all&…`), or `""`. */
+  readonly search?: string;
+  /** The `If-None-Match` it carried. */
+  readonly ifNoneMatch?: string;
+  /** What the installation token it carried was narrowed to; `null` for none, a JWT or a user's token. */
+  readonly scope?: FakeTokenScope | null;
+};
+
+/** What an installation token was minted for: its installation, its repos (`null`: every one) and its permissions. */
+export type FakeTokenScope = {
+  readonly installationId: number;
+  readonly repos: readonly string[] | null;
+  readonly permissions: Readonly<Record<string, string>>;
 };
 
 /** A failure to answer instead of the real answer, for the next requests whose path matches. */
@@ -424,6 +448,11 @@ export type FakeGitHub = {
   readonly authorizedArchiveDownloads: () => number;
   /** The repos read at a commit, as the fake was started with them. */
   readonly trees: FakeRepoTrees | undefined;
+  // ---- milestone 13 (ticket 04, F-154) ----
+  /** The repos' issues, labels, sub-issues and dependencies, as people change them on GitHub. */
+  readonly issues: FakeIssues;
+  /** The fake App's bot user, the author of what the App writes. */
+  readonly bot: { readonly id: number; readonly login: string };
   readonly close: () => Promise<void>;
 };
 
@@ -778,7 +807,10 @@ export const createFakeGitHub = async (options: {
     id: repo.id,
     full_name: `${repo.owner}/${repo.name}`,
     default_branch: repo.defaultBranch,
-    private: repo.private ?? true,
+    private: visibilityOf(repo) !== "public",
+    // Milestone 13 (F-154): who may see it, and whether it has issues.
+    visibility: visibilityOf(repo),
+    has_issues: repo.hasIssues ?? true,
     clone_url: `https://github.example/${repo.owner}/${repo.name}.git`,
   });
 
@@ -832,11 +864,50 @@ export const createFakeGitHub = async (options: {
     return pr;
   };
 
+  // ---- milestone 13 (ticket 04, F-154): the repos' issues, on the fake's one clock
+  const fullNameOf = (repo: FakeRepo): string => `${repo.owner}/${repo.name}`;
+  const repoByFullName = (fullName: string): FakeRepo | undefined => options.repos.find((repo) => fullNameOf(repo) === fullName);
+  const ownerOf = (fullName: string): string => fullName.slice(0, fullName.indexOf("/"));
+  const bot = { id: botId, login: `${appSlug}[bot]`, type: "Bot" } as const;
+  const fakeIssues = createFakeIssues({
+    apiBase,
+    webBase: "https://github.example",
+    now: () => clock,
+    tick,
+    advance: (ms) => {
+      clock += ms;
+    },
+    repoExists: (fullName) => repoByFullName(fullName) !== undefined,
+    sameOwner: (a, b) => ownerOf(a) === ownerOf(b),
+    repoIdOf: (fullName) => repoByFullName(fullName)?.id ?? 0,
+    pullsOf: (fullName) => pulls.filter((pr) => pr.repo === fullName),
+    bot,
+    app: { id: Number(appId), slug: appSlug },
+    installationId,
+    actorOf: (id) =>
+      second !== null && id === second.owner.installationId
+        ? { bot: { id: botId + 1, login: `${second.appSlug}[bot]`, type: "Bot" }, app: { id: Number(second.appId), slug: second.appSlug } }
+        : { bot, app: { id: Number(appId), slug: appSlug } },
+    signWebhook: (body) => `sha256=${createHmac("sha256", webhookSecret).update(body).digest("hex")}`,
+    send,
+    readBody,
+  });
+
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const url = new URL(request.url ?? "/", "http://fake");
     const method = request.method ?? "GET";
     const userAgent = request.headers["user-agent"];
-    requests.push({ method, path: url.pathname, userAgent });
+    const presented = bearer(request);
+    const presentedScope = presented === undefined ? undefined : tokens.get(presented);
+    const ifNoneMatch = request.headers["if-none-match"];
+    requests.push({
+      method,
+      path: url.pathname,
+      userAgent,
+      search: url.search,
+      ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
+      scope: presentedScope === undefined ? null : { installationId: presentedScope.installationId, repos: presentedScope.repos, permissions: presentedScope.permissions },
+    });
     if (userAgent === undefined || userAgent === "") {
       send(response, 403, { message: "Request forbidden by administrative rules. Please make sure your request has a User-Agent header." });
       return;
@@ -1174,6 +1245,17 @@ export const createFakeGitHub = async (options: {
       send(response, 200, { total_count: visible.length, repositories: visible.map(repoJson) });
       return;
     }
+    // Milestone 13 (F-154): "Get a user using their ID", which any token may ask.
+    const userById = /^\/user\/(\d+)$/.exec(path);
+    if (method === "GET" && userById !== null) {
+      const user = fakeIssues.user(Number(userById[1]));
+      if (user === undefined) {
+        send(response, 404, { message: "Not Found" });
+        return;
+      }
+      send(response, 200, { id: user.id, login: user.login, type: user.type, name: user.name ?? null, email: user.email ?? null });
+      return;
+    }
     const repoRoute = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
     if (repoRoute === null) {
       send(response, 404, { message: "Not Found" });
@@ -1193,6 +1275,10 @@ export const createFakeGitHub = async (options: {
     const forbid = (): void => {
       send(response, 403, { message: "Resource not accessible by integration" });
     };
+    // Milestone 13 (F-154): the repo's issues, labels, sub-issues and dependencies; a PR's own routes fall through.
+    if (await fakeIssues.route({ method, rest, url, request, response, fullName: `${owner}/${name}`, installationId: scope.installationId, needs, forbid })) {
+      return;
+    }
 
     if (method === "GET" && rest === "") {
       if (!needs("metadata", "read") && !needs("contents", "read")) {
@@ -1936,6 +2022,8 @@ export const createFakeGitHub = async (options: {
     },
     authorizedArchiveDownloads: () => authorizedArchiveDownloads,
     trees: options.trees,
+    issues: fakeIssues.issues,
+    bot: { id: bot.id, login: bot.login },
     setAppEvents: (events) => {
       appEvents = [...events];
     },

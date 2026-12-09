@@ -69,16 +69,18 @@ export const defineTrackerLabelCases = (subject: Subject): void => {
       return;
     }
     const [first, second] = hooks.board.stepLabels;
+    // The board's step labels without its label filter: the tickets here don't carry it.
+    const stepBoard: BoardRef = { externalId: hooks.board.externalId, stepLabels: hooks.board.stepLabels };
     const none = await fixture.seedTicket({ title: "No step yet", labels: ["bug"] });
     const started = await fixture.seedTicket({ title: "Started", labels: [first] });
     // The order of a ticket's labels doesn't matter: the later step wins.
     const both = await fixture.seedTicket({ title: "Both steps", labels: [second, first] });
-    const statusOf = async (externalId: Ticket["externalId"]): Promise<string> => must(await adapter.getTicket(hooks.board, { externalId }), "getTicket").status.id;
+    const statusOf = async (externalId: Ticket["externalId"]): Promise<string> => must(await adapter.getTicket(stepBoard, { externalId }), "getTicket").status.id;
     expect(await statusOf(none.externalId)).toBe(hooks.openStatusId);
     expect(await statusOf(started.externalId)).toBe(hooks.mapping.started);
     expect(await statusOf(both.externalId)).toBe(hooks.mapping.inReview);
     // The list reports what the read does.
-    const listed = new Map((await everyTicket(adapter, { externalId: hooks.board.externalId, stepLabels: hooks.board.stepLabels })).map((ticket) => [ticket.externalId, ticket.status.id]));
+    const listed = new Map((await everyTicket(adapter, stepBoard)).map((ticket) => [ticket.externalId, ticket.status.id]));
     expect([listed.get(none.externalId), listed.get(started.externalId), listed.get(both.externalId)]).toEqual([hooks.openStatusId, hooks.mapping.started, hooks.mapping.inReview]);
     // Each step label is one of the board's statuses, in the started category.
     const statuses = must(await adapter.listStatuses(hooks.board), "listStatuses");

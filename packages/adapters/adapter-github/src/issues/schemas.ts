@@ -1,0 +1,112 @@
+import { z } from "zod";
+
+// GitHub's issues, as its REST API and its webhooks give them (docs.github.com, "REST API endpoints
+// for issues", "... for issue comments", "... for labels", "... for sub-issues", "Webhook events and
+// payloads"). GitHub owns the format, so every schema tolerates unknown fields (AGENTS.md), and
+// reads only what the tracker uses.
+
+/** A label: an object on the API and in webhooks; a name where a list of names is written. */
+export const issueLabelSchema = z.union([z.string(), z.looseObject({ name: z.string() })]);
+
+/** A person or a bot. */
+export const issueUserSchema = z.looseObject({ id: z.number().int(), login: z.string(), type: z.string().optional() });
+
+/** The App a write was made through, when it was. */
+export const viaAppSchema = z.looseObject({ id: z.number().int() }).nullish();
+
+export const issueSchema = z.looseObject({
+  id: z.number().int().positive(),
+  number: z.number().int().positive(),
+  title: z.string(),
+  body: z.string().nullish(),
+  state: z.string(),
+  state_reason: z.string().nullish(),
+  labels: z.array(issueLabelSchema).default([]),
+  assignee: issueUserSchema.nullish(),
+  assignees: z.array(issueUserSchema).nullish(),
+  milestone: z.looseObject({ id: z.number().int(), title: z.string() }).nullish(),
+  user: issueUserSchema.nullish(),
+  author_association: z.string().optional(),
+  performed_via_github_app: viaAppSchema,
+  html_url: z.string(),
+  repository_url: z.string().optional(),
+  updated_at: z.string(),
+  parent_issue_url: z.string().nullish(),
+  /** Present on a pull request: "GitHub's REST API considers every pull request an issue". */
+  pull_request: z.looseObject({}).nullish(),
+});
+export type GitHubIssue = z.infer<typeof issueSchema>;
+
+export const issueListSchema = z.array(issueSchema);
+
+export const issueCommentSchema = z.looseObject({
+  id: z.number().int().positive(),
+  body: z.string().nullish(),
+  user: issueUserSchema.nullish(),
+  author_association: z.string().optional(),
+  performed_via_github_app: viaAppSchema,
+  issue_url: z.string().optional(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+export type GitHubIssueComment = z.infer<typeof issueCommentSchema>;
+
+export const issueCommentListSchema = z.array(issueCommentSchema);
+
+export const repoLabelListSchema = z.array(z.looseObject({ name: z.string() }));
+
+/** A repo of the installation, as `GET /installation/repositories` lists it. */
+export const installationRepoSchema = z.looseObject({
+  id: z.number().int().positive(),
+  full_name: z.string().min(1),
+  private: z.boolean(),
+  visibility: z.string().optional(),
+  has_issues: z.boolean().optional(),
+});
+
+export const installationReposSchema = z.looseObject({ repositories: z.array(installationRepoSchema) });
+
+/** "Get a user using their ID". */
+export const gitHubPersonSchema = z.looseObject({
+  id: z.number().int(),
+  login: z.string(),
+  name: z.string().nullish(),
+  email: z.string().nullish(),
+});
+
+// ---------- webhooks: `issues`, `issue_comment` and `sub_issues` ----------
+
+const webhookRepositorySchema = z.looseObject({ id: z.number().int(), full_name: z.string().min(1) });
+const webhookSenderSchema = z.looseObject({ id: z.number().int() });
+
+/** An issue as a delivery names it: enough to find it again, which ingest does from GitHub. */
+const webhookIssueSchema = z.looseObject({
+  id: z.number().int().positive(),
+  number: z.number().int().positive(),
+  repository_url: z.string().optional(),
+  performed_via_github_app: viaAppSchema,
+  pull_request: z.looseObject({}).nullish(),
+});
+
+export const issuesWebhookSchema = z.looseObject({
+  action: z.string(),
+  issue: webhookIssueSchema,
+  repository: webhookRepositorySchema,
+  sender: webhookSenderSchema.optional(),
+});
+
+export const issueCommentWebhookSchema = z.looseObject({
+  action: z.string(),
+  issue: webhookIssueSchema,
+  comment: z.looseObject({ id: z.number().int(), performed_via_github_app: viaAppSchema }),
+  repository: webhookRepositorySchema,
+  sender: webhookSenderSchema.optional(),
+});
+
+export const subIssuesWebhookSchema = z.looseObject({
+  action: z.string(),
+  sub_issue: webhookIssueSchema,
+  sub_issue_repo: webhookRepositorySchema.optional(),
+  repository: webhookRepositorySchema.optional(),
+  sender: webhookSenderSchema.optional(),
+});
