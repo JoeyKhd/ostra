@@ -29,6 +29,7 @@ import {
   rewriteRequest,
   rewriteResponse,
 } from "./previews/host.ts";
+import type { HeaderMap } from "./previews/host.ts";
 import { newPreviewId } from "./previews/native.ts";
 import { createPreviewCookies } from "./previews/tokens.ts";
 import type { PreviewCookieClaims } from "./previews/tokens.ts";
@@ -240,6 +241,38 @@ describe("the proxy's strips, added by ticket 25 (F-144/c4)", () => {
       ok: false,
       reason: "bad-origin",
     });
+  });
+
+  // The security review's L-5: the preview's cookie rides another preview's requests, so the proxy
+  // checks who sent every request, not only an upgrade.
+  it("F-144/c4: another preview's page can't send the member's cookie to this one: a request it starts is refused, a navigation and the preview's own requests pass", () => {
+    const options = { port: 5173, previewHost: host, hostRewrite: true, outsideLink: false, scheme: "http" } as const;
+    const own = `http://${host}`;
+    const other = `http://${previewHost(3000, previewId, "preview.localhost")}:8787`;
+    const refused: readonly (readonly [label: string, headers: HeaderMap, reason: "bad-origin" | "cross-site"])[] = [
+      ["another preview's fetch, no-cors", { host, "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors" }, "cross-site"],
+      ["another site's fetch", { host, "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", origin: "https://evil.example" }, "bad-origin"],
+      ["another preview's POST", { host, "sec-fetch-site": "same-site", "sec-fetch-mode": "cors", origin: other }, "bad-origin"],
+      ["another preview's <img>", { host, "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" }, "cross-site"],
+      ["a form posted from another preview", { host, "sec-fetch-site": "same-site", "sec-fetch-mode": "navigate", origin: other }, "bad-origin"],
+      ["an Origin of null", { host, origin: "null" }, "bad-origin"],
+      ["an Origin on another scheme", { host, origin: `https://${host}` }, "bad-origin"],
+      ["a header in capitals", { host, "sec-fetch-site": "Cross-Site", "sec-fetch-mode": "No-Cors" }, "cross-site"],
+    ];
+    for (const [label, headers, reason] of refused) {
+      expect(rewriteRequest(headers, options), label).toEqual({ ok: false, reason });
+    }
+    const passed: readonly (readonly [label: string, headers: HeaderMap])[] = [
+      ["the preview's own fetch", { host, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" }],
+      ["the preview's own POST", { host, "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", origin: own }],
+      ["the panel's frame", { host, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" }],
+      ["a frame on the panel's site", { host, "sec-fetch-site": "same-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" }],
+      ["a typed address", { host, "sec-fetch-site": "none", "sec-fetch-mode": "navigate" }],
+      ["a client that says nothing (curl)", { host }],
+    ];
+    for (const [label, headers] of passed) {
+      expect(rewriteRequest(headers, options).ok, label).toBe(true);
+    }
   });
 
   it("F-144/c4: the app can't set or clear the preview's own cookie, and Location follows the scheme", () => {

@@ -695,6 +695,36 @@ describe("the proxy on every request", () => {
     expect(socketSeenSchema.parse(JSON.parse(keptSaid[0] ?? "{}"))).toEqual({ origin: outside.origin, host: `localhost:${String(probePort)}` });
   }, 60_000);
 
+  // The security review's L-5: the member's preview cookie rides a request another preview's page
+  // starts (a `no-cors` fetch, an `<img>`, a posted form), so the proxy refuses those before the app.
+  it("F-144/c4: a request another preview's page starts never reaches the app, the member's cookie on it or not; the preview's own requests and a navigation do", async () => {
+    const taskId = await boxedTask();
+    const entered = await enter(a, taskId, probeKey, await memberOpener());
+    // Another preview host of the same site: the same preview on another port.
+    const otherOrigin = entered.origin.replace(/\/\/\d+-/, "//3000-");
+    expect(otherOrigin).not.toBe(entered.origin);
+    const refused: readonly (readonly [label: string, method: string, headers: Readonly<Record<string, string>>])[] = [
+      ["a no-cors POST from another preview", "POST", { "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "empty" }],
+      ["an <img> on another site", "GET", { "sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" }],
+      ["a form posted from another preview", "POST", { "sec-fetch-site": "same-site", "sec-fetch-mode": "navigate", origin: otherOrigin }],
+      ["a fetch that names another origin and no fetch metadata", "POST", { origin: otherOrigin }],
+    ];
+    for (const [label, method, headers] of refused) {
+      const answer = await hit(a.url, entered.host, "/echo", { method, headers: { cookie: entered.cookie, ...headers }, ...(method === "POST" ? { body: "{}" } : {}) });
+      expect([answer.status, answer.body.includes('"headers"')], label).toEqual([403, false]);
+    }
+    const passed: readonly (readonly [label: string, method: string, headers: Readonly<Record<string, string>>])[] = [
+      ["the preview's own POST", "POST", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", origin: entered.origin }],
+      ["the panel's frame", "GET", { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" }],
+      ["a new tab", "GET", { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" }],
+      ["a client that sends neither header", "GET", {}],
+    ];
+    for (const [label, method, headers] of passed) {
+      const answer = await hit(a.url, entered.host, "/echo", { method, headers: { cookie: entered.cookie, ...headers }, ...(method === "POST" ? { body: "{}" } : {}) });
+      expect([answer.status, answer.body.includes('"headers"')], label).toEqual([200, true]);
+    }
+  }, 60_000);
+
   it("F-144/c4: a page that sent X-Frame-Options: DENY, or frame-ancestors 'none', has the panel's origin as its only frame-ancestor", async () => {
     const taskId = await boxedTask();
     const vite = await enter(a, taskId, web, await memberOpener());
