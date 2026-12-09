@@ -1393,6 +1393,57 @@ export const defineExecutorContractSuite = (options: ContractSuiteOptions<Execut
       }, context);
     }, CASE_TIMEOUT_MS);
 
+    it("F-015/c4: the hidden ref's save and restore never put the file the agent's `.git/index` links to where the agent reads: `.git/index.ostra-wip` and `.ostra-restore` linked to a file outside", async (context) => {
+      await wipCase(async () => {
+        const { adapter, fixture } = subject();
+        const wip = fixture.workInProgress;
+        if (wip === undefined) return;
+        const checkoutDir = fixture.spec.repos[0]?.checkoutDir ?? "";
+        const first = await createAndPrepare(fixture.spec);
+        let firstReleased = false;
+        const outside = await mkdtemp(path.join(tmpdir(), "ostra-suite-outside-"));
+        try {
+          const token = path.join(outside, "token");
+          const readable = path.join(outside, "readable");
+          await writeFile(token, STAND_IN_TOKEN);
+          await writeFile(readable, "");
+          // A turn's work, saved before any link, so there's a hidden ref to restore.
+          await wip.checkout(first.created).write("suite-index.txt", "the turn's work");
+          const saved = await adapter.saveWorkInProgress({ box: first.box, turnOrdinal: 1 });
+          if (!saved.ok) throw new Error(`saveWorkInProgress: ${saved.error.message}`);
+          const repo = saved.value[0];
+          if (repo?.sha === null || repo?.sha === undefined || repo.baseSha === null) throw new Error("no hidden ref was saved");
+          // The agent's links: its index at the file standing for the token, the temporary one at a file it reads.
+          const plant = async (gitDir: string, temp: string): Promise<boolean> => {
+            await rm(path.join(gitDir, "index"), { force: true });
+            await rm(path.join(gitDir, temp), { force: true });
+            return (await linkFile(token, path.join(gitDir, "index"))) && (await linkFile(readable, path.join(gitDir, temp)));
+          };
+          if (!(await plant(path.join(first.created.workspaceDir, checkoutDir, ".git"), "index.ostra-wip"))) {
+            context.skip();
+            return;
+          }
+          await wip.checkout(first.created).write("suite-index.txt", "the next turn's work");
+          await adapter.saveWorkInProgress({ box: first.box, turnOrdinal: 2 });
+          expect(await readFile(readable, "utf8"), "the save put the token where the agent reads").not.toContain(STAND_IN_TOKEN);
+          firstReleased = true;
+          await adapter.release(first.box, "requested");
+          const second = await createAndPrepare(fixture.spec, first.box);
+          try {
+            await plant(path.join(second.created.workspaceDir, checkoutDir, ".git"), "index.ostra-restore");
+            await adapter.restoreWorkInProgress({ box: second.box, refs: [{ repoId: repo.repoId, sha: repo.sha, baseSha: repo.baseSha }] });
+            expect(await readFile(readable, "utf8"), "the restore put the token where the agent reads").not.toContain(STAND_IN_TOKEN);
+            expect(await readFile(token, "utf8")).toBe(STAND_IN_TOKEN);
+          } finally {
+            await adapter.release(second.box, "requested");
+          }
+        } finally {
+          if (!firstReleased) await adapter.release(first.box, "requested");
+          await rm(outside, { recursive: true, force: true });
+        }
+      }, context);
+    }, CASE_TIMEOUT_MS);
+
     it("F-015/c4: a repo's hooks, its own `core.hooksPath` and `core.fsmonitor` never run on ostra's git: its commit, the hidden ref's save and the push", async (context) => {
       await wipCase(async () => {
         const { adapter, fixture } = subject();
