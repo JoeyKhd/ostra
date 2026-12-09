@@ -1,6 +1,6 @@
 # 27: Security review: the threat model, the checklist and the findings
 
-Status: in-progress
+Status: done
 Held: until the maintainer says it is time for the launch gate. The maintainer, 2026-11-20: "make sure you skip the things that you might need to redo later. for example i might add more features in between. so perhaps a security review should come at the absolute end when i tell you it's time to do it?" *Released 2026-12-09: the maintainer called the gate, and the review is running.*
 Builder: an independent session that built none of the box's code (core assigns it), then the maintainer's signature (*changed 2026-12-09: no signature; the maintainer reads its summary*)
 Blocked by: 29 (it was also 28, `wontfix` since 2026-12-09, and 07, 08, 31, 35 and 38, which are `wontfix` since 2026-11-19)
@@ -23,13 +23,20 @@ Note: changed 2026-12-09, on the maintainer's word ("i think some in number 2 ar
 
 ## Done when
 
-- [ ] `security-review.md` holds the threat model, every checklist item with its evidence, every finding with its outcome, and what wasn't tested.
-- [ ] No critical or high finding is open.
-- [ ] `SECURITY.md` exists, and the docs' security page states the open mediums and lows.
+- [x] `security-review.md` holds the threat model, every checklist item with its evidence, every finding with its outcome, and what wasn't tested.
+- [x] No critical or high finding is open. *2026-12-10: fixed in code and tests; the runs that would replay them on Linux wait for the line below.*
+- [x] `SECURITY.md` exists, and the docs' security page states the open mediums and lows.
 - *Withdrawn 2026-12-09 (the maintainer: "i think some in number 2 are overengineering"):* the maintainer's signature is under `## Comments`.
-- [ ] `security-review.md` opens with a summary for the maintainer to read. *Added 2026-12-09.*
-- [ ] Committed as `📝 record the security review of the box`.
+- [x] `security-review.md` opens with a summary for the maintainer to read. *Added 2026-12-09.*
+- [x] Committed as `📝 record the launch security review`. *Changed 2026-12-10, the lead: this name. The review covers the server and the panel as well as the box.*
+- [ ] The checks only a live run shows, `security-review.md` section 7, pass in the launch gate's Proof run. *Added 2026-12-10. Waits for the launch-gate Proof run (ticket 32).*
 
 ## Comments
 - 2026-11-20: held for the launch gate, on the maintainer's word; set back to `ready-for-agent` when they call it.
 - 2026-12-09, lead: the maintainer called the launch gate, and the review is running. It's slimmed: no adversarial run (ticket 28 `wontfix`) and no signature, the maintainer reading its summary instead. The ticket stays open until its record lands.
+- 2026-12-10: the record landed with `📝 record the launch security review`, and `SECURITY.md` beside it.
+  - **The review:** three read-only agent passes on 2026-12-09 (the server and the panel, the credentials and the sidecar, the box with its network and deploy files), at `99300148` and `4c4d93c0`.
+  - **Found:** 1 critical, 2 high, 10 medium, 22 low, 12 informational. The fixes are `f4220037` to `bb08c6f2`, each named in the record's table.
+  - **Open:** one medium, a `host` pool's shared agent user, recorded as ADR 0029's allowed difference 6; the accepted limits in ADR 0030 and ADR 0031; Q380 to Q387, of which Q385 to Q387 came with the record.
+  - **Waits for the Proof run:** the record's section 7, the network and box fixes on Linux with Docker and on kind. WireServer on AKS has no job, so it stays untested.
+  - **The docs:** `apps/docs/content/security/review.mdx` gives the summary and the open mediums and lows; `reporting.mdx` points at `SECURITY.md`.

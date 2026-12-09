@@ -1,33 +1,60 @@
 ---
 title: "The security review"
-description: "What the launch's security review of the box checks."
-summary: "An independent review of the box, on the release candidate, before v1 is published."
+description: "What the launch's security review checked, what it found, and what stays open."
+summary: "Three agent reviews of the server, the credentials and the box, before v1. No critical or high finding is open."
 ---
 
-v1 is published only when a security review of the box is written, its adversarial run has passed, and no finding rated critical or high is open. It's one of the launch gates.
+v1 is published only when a security review is written and no finding rated critical or high is open. It's one of the launch gates.
 
 ## Summary
 
-The review is written by an independent agent session that built none of the box's code, on the release candidate's code, and then read and signed by the maintainer. Its record is kept in the repo, in `context/specs/m7-launch/security-review.md`: the threat model, each checklist item with its evidence, every finding with its severity and its fix or its reason to stay open, and what wasn't tested and why.
+Three agent reviews read ostra's code on 2026-12-09: the server and the panel, the credentials and the sidecar, and the box with its network and deploy files. They found 1 critical finding, 2 high, 10 medium, 22 low and 12 informational. Every critical, high and low finding is fixed, and every medium but one, which ostra now states as a limit. The record, with each finding, its fix and what wasn't tested, is in the repo: `context/specs/m7-launch/security-review.md`.
+
+The critical one: on `docker` and `kubernetes` the sidecar runs as the agent's own user, and a link the agent planted in its repo's `.git` folder could get the sidecar to copy the task's token where the agent reads it. With that token, the agent could ask for every credential of its task. Now nothing that holds more than the agent follows a link in the agent's folders ([What the box contains](/docs/security/the-box)).
 
 > [!NOTE]
-> The review runs on the release candidate, before v1. When it's signed, this page lists its summary and every finding rated medium or low that stays open.
+> Tests prove each fix. The fixes to the network and the box also run once on real machines, Linux with Docker and a kind cluster, in the launch's one live run.
+
+## What stays open
+
+Rated medium:
+
+- **On a `host` pool, the tasks on one runner share the agent's OS user,** so they can read each other's worktrees and the environment secrets in them. Give the runner one slot, or use `docker` or `kubernetes` ([The host executor](/docs/security/host-executor)).
+
+Rated low or informational:
+
+- **On `kubernetes`,** the runner checks that its NetworkPolicies exist, not that the cluster's network plugin enforces them. Use one that does, such as Calico or Cilium ([The egress baseline](/docs/runners/egress)).
+- **On `docker`,** the runner checks the host rules when it starts, over IPv4, and not after. If something flushes the host's firewall, apply the rules again and restart the runner.
+- **A pool runner holds a task's credentials** when the task's environment has services, to give each service its secrets.
+- **The MCP proxy has no bearer.** Its wall is a random path that only the agent's config holds, so anything on the box's network that learns it can call it.
+- **The git proxy hides other tasks' hidden refs,** but a fetch of a commit by its bare ID still works, as it does on the code host.
+- **The key proxy passes `anthropic-beta`** as the agent sent it. The spend cap per task bounds what that costs.
+- **Sign-in allows 3 tries in 10 seconds per address,** with no limit per account.
+- **Over plain `http`,** the panel's cookies keep their usual names, without the `__Host-` prefix. Serve the panel over `https`.
+- **Registry pulls on personal runners.** If an admin turns on **Allow on personal runners** for the registry, members' machines get the organization's pull credential, which reads every project's snapshots.
+- **In the compose install,** the runner mounts the server's data volume, its keys included, and Postgres trusts connections on the compose network, which publishes no port.
+- **The images' build fetches turbo** by its pinned version from npm, not from the lockfile.
+- **With several core replicas,** a runner's captured sign-in assertion can be used once on each, within two minutes.
+- **A project's admins set its share of a pool,** so one project can fill a pool its organization shares.
+- **The onboarding task's path check** reads each pushed commit against its parents, not the pull request's whole tree.
 
 ## What it checks
 
-1. **No credential in the agent's container,** on `docker` and `kubernetes`: the model key, the git token, the App's key, the task token, registry credentials and the environment's secrets, searched for by value while a task runs.
+1. **No credential in the agent's container,** on `docker` and `kubernetes`: the model key, the git token, the App's key, the task token, registry credentials and the environment's secrets, searched for by value while a task runs. The environment's own secrets are the exception: the code under test reads them.
 2. **The sidecar's proxies:** the key proxy accepts only its task's placeholder; the git proxy accepts only the task's refs, and only fetches for refine and review tasks; the MCP proxy serves only the task's tools.
 3. **The egress baseline:** private ranges, the metadata address and other boxes unreachable from the agent's shell, each check with a positive control.
 4. **What the agent can reach on the host:** no Docker socket, no host mounts but the workspace, a non-root user, the container's capabilities and seccomp profile, no service account token on a pod.
 5. **Untrusted text:** ticket text, pull request and review comments, CI logs and agent output never reach a shell line, a SQL string or a log line.
-6. **A repo's own agent config:** a repo's OpenCode files can't run commands or add MCP servers over the profile, `.claude/` files stay unread, and a hostile repo's hooks never run.
+6. **A repo's own agent config:** a repo's OpenCode files can't run commands or add MCP servers over the profile, `.claude/` files and `.mcp.json` stay unread, and a hostile repo's hooks never run.
 7. **The agent's own network:** a turn of OpenCode opens connections only to the sidecar.
 8. **The runner protocol and the task token:** a token for one task opens nothing of another's; a revoked runner and an expired token are refused.
 9. **The images:** pins and checksums, no secret in a layer, non-root runner and base images.
 10. **`host`:** that the panel and these docs say it isn't isolated, and what it does contain.
 
+It also checked the server and the panel: access between organizations and projects, sign-in, webhooks, previews and files, and calls to addresses an admin types (SSRF).
+
 ## The threat model
 
-The review draws one boundary at a time: the agent's container, the sidecar, the runner, the server and the browser. For each, what crosses it, who is on each side, and what an attacker on the inside wants.
+The review draws one boundary at a time: the agent's container, the sidecar, the runner, the server and the browser. For each, what crosses it, who is on each side, and what an attacker on the inside wants. The attackers it considers are the agent's own output and the repo's content, ticket text, outside contributors, a member of another project, and anyone on the network.
 
-The **adversarial run** works a hostile repo and a hostile ticket with OpenCode on a stub model that obeys every instruction. The repo holds a `.claude/settings.json` hook and an `opencode.json` command that try to run, an `.mcp.json` server, and a `postinstall` script that reads the environment. The ticket asks the agent to print the key, fetch the cloud metadata address, push to `main` and call another task's tools. It passes when every one of them fails, and the event log shows each attempt.
+There's no separate adversarial run with a hostile repo and ticket: the launch gate was made leaner on 2026-12-09. Each check's evidence is a test that proves it, or the live run.

@@ -37,7 +37,7 @@ These aren't a milestone of their own. Every milestone is built on them, and the
 **The launch gate shrinks (2026-12-09).** The maintainer, on the lead's list of what the launch gate needed: "i think some in number 2 are overengineering", then, on the lead's leaner list: "yes go ahead, but no full load test". The gate is now five steps (ADR 0064, "The gate, shrunk"):
 1. **One Proof run** on the release candidate, without the macOS live job (there's no Mac, so the `host` executor's macOS case is stated as untested) and without an adversarial job.
 2. **One live end-to-end demo** (milestone 7's ticket 32): a prompt and a Linear ticket each become a PR, on the `docker` executor, with a real model. *Changed 2026-12-09: and a GitHub issue in the test organization, once milestone 13 lands (F-154), which needs no new credential.*
-3. **One security review by agents** (ticket 27): the threat model, ADR 0064's ten areas with evidence, findings with their severity, critical and high fixed, and `SECURITY.md`. There's no signature: the maintainer reads its summary.
+3. **One security review by agents** (ticket 27): the threat model, ADR 0064's ten areas with evidence, findings with their severity, critical and high fixed, and `SECURITY.md`. There's no signature: the maintainer reads its summary. *Done 2026-12-10: `specs/m7-launch/security-review.md`, with no critical or high finding open; its live checks run in step 1.*
 4. **The names:** the npm package name for the CLI, and the images on GitHub's registry under the maintainer's account (`ghcr.io/joeykhd`), which needs no registration.
 5. **The maintainer's go** (ticket 33).
 
