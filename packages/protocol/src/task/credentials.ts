@@ -52,7 +52,7 @@ export const modelEndpointCredentialsSchema = z
     subscriptionId: claudeSubscriptionIdSchema.optional(),
   })
   .refine((model) => model.subscriptionId === undefined || (model.apiFormat === "anthropic-messages" && model.authScheme === "bearer"), {
-    message: "a subscription's token is sent to an anthropic-messages endpoint as a bearer token",
+    error: "a subscription's token is sent to an anthropic-messages endpoint as a bearer token",
     path: ["subscriptionId"],
   });
 export type ModelEndpointCredentials = z.infer<typeof modelEndpointCredentialsSchema>;

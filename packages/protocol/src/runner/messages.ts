@@ -178,7 +178,7 @@ export const runnerAgentProgressSchema = z
     of: z.number().int().positive().max(100),
     label: z.string().min(1).max(200),
   })
-  .refine((progress) => progress.step <= progress.of, { message: "a step of its steps", path: ["step"] });
+  .refine((progress) => progress.step <= progress.of, { error: "a step of its steps", path: ["step"] });
 export type RunnerAgentProgress = z.infer<typeof runnerAgentProgressSchema>;
 
 /** The most agents a runner reports. */
@@ -477,7 +477,7 @@ export type RunnerEventFrame = z.infer<typeof runnerEventFrameSchema>;
 
 /** `runner-event` at minors 9 and 10: an agent's preparation is new in minor 11. */
 const runnerEventFrameSchemaV10 = runnerEventFrameSchema.refine((frame) => runnerScopedEventMinMinor(frame.event) < 11, {
-  message: "an agent's preparation is a runner event from minor 11",
+  error: "an agent's preparation is a runner event from minor 11",
 });
 
 /** `runner-event` at minor 8: a box never placed is new in minor 9. */
