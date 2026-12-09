@@ -126,6 +126,8 @@ export const activityText = (activity: TaskActivity): string => {
       return activity.stopReason === "cancelled" ? t("doing.stopped") : t("doing.turnEnded");
     case "turn-failed":
       return t("doing.turnFailed");
+    case "turn-limited":
+      return t("doing.usageLimit");
     case "crashed":
       return t("doing.crashed");
     case "runner-lost":

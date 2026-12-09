@@ -167,6 +167,20 @@ const withPreviousBox = async (tx: Tx, taskId: TaskId, session: Session, item: R
 /** A turn's agent time in ms, clamped to the column. */
 const agentTimeMs = (startedAt: number, endedAt: number): number => Math.min(Math.max(0, endedAt - startedAt), 2_147_483_647);
 
+/** A turn row's stop reason: the agent's own, `failed`, or (minor 11, F-018) `limited` at a subscription's limit. */
+const turnStopReason = (event: TaskEventOf<"turn.ended"> | TaskEventOf<"turn.failed"> | TaskEventOf<"turn.limited">): string => {
+  switch (event.kind) {
+    case "turn.ended":
+      return event.stopReason;
+    case "turn.failed":
+      return "failed";
+    case "turn.limited":
+      return "limited";
+    default:
+      return event satisfies never;
+  }
+};
+
 /** The session's ID, branded: the row was found by it. */
 const item0SessionId = (session: Session): SessionId => sessionIdSchema.parse(session.id);
 
@@ -304,7 +318,10 @@ const applyEffects = async (
         break;
       }
       case "turn.ended":
-      case "turn.failed": {
+      case "turn.failed":
+      // Protocol minor 11 (F-018): a turn that ended at its payer's subscription's limit is ended,
+      // never failed. Moving on or waiting is core's (milestone 12, ticket 11).
+      case "turn.limited": {
         const open = await tx.turn.findFirst({
           where: { sessionId: session.id, endedAt: null },
           orderBy: { ordinal: "desc" },
@@ -315,7 +332,7 @@ const applyEffects = async (
             where: { id: open.id },
             data: {
               endedAt: new Date(item.at),
-              stopReason: event.kind === "turn.ended" ? event.stopReason : "failed",
+              stopReason: turnStopReason(event),
               // F-084: the agent's time in the turn, from its start to its end. The wait between turns is in neither.
               agentMs: agentTimeMs(open.startedAt.getTime(), item.at),
             },
@@ -340,10 +357,15 @@ const applyEffects = async (
         if ((current.providerId !== null && event.providerId !== current.providerId) || ownModelId !== event.modelId) {
           deps.logger?.warn("usage.provider-mismatch", { taskId: task.id, sessionId: session.id, providerId: event.providerId, modelId: event.modelId });
         }
-        const model = await tx.model.findFirst({
-          where: { id: ownModelId, organizationId },
-          select: { inputPricePerMTok: true, outputPricePerMTok: true, cacheReadPricePerMTok: true, cacheWritePricePerMTok: true },
-        });
+        // Protocol minor 11 (F-018): a call a member's subscription paid names no provider and no
+        // model: counted in tokens only, never priced.
+        const model =
+          ownModelId === null
+            ? null
+            : await tx.model.findFirst({
+                where: { id: ownModelId, organizationId },
+                select: { inputPricePerMTok: true, outputPricePerMTok: true, cacheReadPricePerMTok: true, cacheWritePricePerMTok: true },
+              });
         const prices = model === null ? null : modelTokenPrices(model);
         const cost = prices === null ? 0 : priceTokens(prices, event);
         await tx.session.update({
@@ -364,7 +386,7 @@ const applyEffects = async (
         // Milestone 4 (F-037, ticket 12): the project's, day's and model's rollup, and a `budget.check`
         // when this call takes a budget's month past its warn share or 100%. A model of another
         // organization has no row here, so it's never counted.
-        if (model !== null) {
+        if (model !== null && ownModelId !== null) {
           await recordSpendInTx({ jobs: deps.jobs, budgetWarnPercent: deps.budgetWarnPercent }, tx, {
             organizationId,
             projectId: projectIdSchema.parse(task.projectId),
@@ -743,6 +765,10 @@ const applyEffects = async (
       // Post-v1 (F-052): a refused destination is stored for the task's Event log; nothing else
       // moves (the proxy already refused the request).
       case "egress.blocked":
+      // Protocol minor 11 (F-018): a subscription's figures and a refused token are stored; what
+      // they move (its figures, its end, the task moving on) is core's (milestone 12, tickets 09, 11).
+      case "subscription.usage":
+      case "subscription.refused":
         // Stored for the task page; nothing else moves.
         break;
       default:

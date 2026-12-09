@@ -1066,6 +1066,16 @@ export const foldTaskEvents = (
         endOpenCalls(turn, stored.at, false);
         break;
       }
+      case "turn.limited": {
+        // Protocol minor 11 (F-018): the turn ended at its payer's subscription's limit, never
+        // failed; core moves the session to another subscription, or waits for the reset.
+        const turn = ensureTurn(event.turnId, sessionId, seq);
+        turn.meta.turnState = "ended";
+        turn.meta.limit = { window: event.window, resetAt: event.resetAt };
+        turn.meta.endedAt = stored.at;
+        endOpenCalls(turn, stored.at, false);
+        break;
+      }
       case "agent.message": {
         committedSegments.add(event.segmentId);
         const turn = ensureTurn(event.turnId, sessionId, seq);
@@ -1648,6 +1658,11 @@ export const foldTaskEvents = (
         break;
       case "egress.blocked":
         // Post-v1 (F-052, ADR 0073): bookkeeping for the Event log; the thread draws nothing.
+        break;
+      case "subscription.usage":
+      case "subscription.refused":
+        // Protocol minor 11 (F-018): the payer's figures, and a token refused, are core's to act on;
+        // the thread draws core's own lines about them.
         break;
       case "subagent.started": {
         // F-138: placed in the tree of its parent's turn, or of the turn of the call that started it.

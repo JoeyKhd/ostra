@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { repoIdSchema, snapshotIdSchema, taskIdSchema } from "../ids.ts";
+import { claudeSubscriptionIdSchema, repoIdSchema, snapshotIdSchema, taskIdSchema } from "../ids.ts";
 import { apiFormatSchema, authSchemeSchema, envNameSchema, epochMsSchema, leaseEpochSchema, serviceNameSchema } from "../common.ts";
 import { runnerLimits } from "../runner/limits.ts";
 import { agentItemNameSchema, repoRelativePathSchema } from "./spec.ts";
@@ -25,13 +25,37 @@ const secretValue = z.string().min(1).max(65_536);
 export const HTTP_HEADER_VALUE = /^[\t\u0020-\u007e\u0080-\u00ff]+$/;
 export const mcpHeaderValueSchema = secretValue.regex(HTTP_HEADER_VALUE, "a header value can't hold a line break or another control character");
 
-export const modelEndpointCredentialsSchema = z.strictObject({
+const modelEndpointShapeV10 = {
   baseUrl: z.url({ protocol: /^https?$/ }),
   apiFormat: apiFormatSchema,
   authScheme: authSchemeSchema,
-  /** The provider's real token. The key proxy swaps it in for the task's fake key. */
+  /** The provider's real token, or the subscription's. The key proxy swaps it in for the task's fake key. */
   token: secretValue,
-});
+};
+
+/** The model endpoint up to minor 10: a provider's key only, as a minor-10 runner reads it. */
+const modelEndpointCredentialsSchemaV10 = z.strictObject(modelEndpointShapeV10);
+
+/**
+ * The model endpoint the key proxy calls, and the one token it swaps in for the task's fake key:
+ * a provider's key, or (minor 11, F-018, ADR 0062) the token of the member's subscription in use,
+ * which `subscriptionId` names. One model token at a time: when the session moves to another
+ * subscription, `credentials.changed` has the runner fetch them again.
+ */
+export const modelEndpointCredentialsSchema = z
+  .strictObject({
+    ...modelEndpointShapeV10,
+    /**
+     * Minor 11: the member's subscription whose token this is, which the key proxy names in the
+     * events it sends about it. Absent for a provider's key. Never an account, never a token.
+     */
+    subscriptionId: claudeSubscriptionIdSchema.optional(),
+  })
+  .refine((model) => model.subscriptionId === undefined || (model.apiFormat === "anthropic-messages" && model.authScheme === "bearer"), {
+    message: "a subscription's token is sent to an anthropic-messages endpoint as a bearer token",
+    path: ["subscriptionId"],
+  });
+export type ModelEndpointCredentials = z.infer<typeof modelEndpointCredentialsSchema>;
 
 export const repoCredentialsSchema = z.strictObject({
   repoId: repoIdSchema,
@@ -59,7 +83,7 @@ export type RepoSecret = z.infer<typeof repoSecretSchema>;
 const taskCredentialsShapeV1 = {
   taskId: taskIdSchema,
   leaseEpoch: leaseEpochSchema,
-  model: modelEndpointCredentialsSchema,
+  model: modelEndpointCredentialsSchemaV10,
   repos: z.array(repoCredentialsSchema),
   /** The environment's secrets, per repo (F-050). */
   secrets: z.array(z.strictObject({ repoId: repoIdSchema, entries: z.array(repoSecretSchema) })),
@@ -119,25 +143,48 @@ export const taskCredentialsSchemaV1 = z
   .describe(NEVER_LOGGED)
   .brand<"TaskCredentials">();
 
-/** The credentials at the current minor (7): minor 2's, with a server's `plainHeaders` from minor 7. */
+const taskCredentialsShapeV10 = {
+  ...taskCredentialsShapeV1,
+  /** Minor 2: the profile's HTTP MCP servers; minor 7 adds their `plainHeaders`. Never logged. */
+  mcpServers: z.array(mcpServerCredentialsSchema).max(runnerLimits.mcpServersMax).optional(),
+  /** Minor 2: the environment's services' secret variables, by service. Never logged. */
+  services: z.array(serviceSecretsSchema).max(runnerLimits.servicesMax).optional(),
+};
+
+/** Minors 2 to 10's credentials: a provider's key only, kept for the endpoint's answer to such a runner. */
+export const taskCredentialsSchemaV10 = z.strictObject(taskCredentialsShapeV10).describe(NEVER_LOGGED).brand<"TaskCredentials">();
+
+/**
+ * The credentials at the current minor (11): minor 2's, with a server's `plainHeaders` from minor 7
+ * and the model's `subscriptionId` from minor 11.
+ */
 export const taskCredentialsSchema = z
-  .strictObject({
-    ...taskCredentialsShapeV1,
-    /** Minor 2: the profile's HTTP MCP servers; minor 7 adds their `plainHeaders`. Never logged. */
-    mcpServers: z.array(mcpServerCredentialsSchema).max(runnerLimits.mcpServersMax).optional(),
-    /** Minor 2: the environment's services' secret variables, by service. Never logged. */
-    services: z.array(serviceSecretsSchema).max(runnerLimits.servicesMax).optional(),
-  })
+  .strictObject({ ...taskCredentialsShapeV10, model: modelEndpointCredentialsSchema })
   .describe(NEVER_LOGGED)
   .brand<"TaskCredentials">();
 export type TaskCredentials = z.infer<typeof taskCredentialsSchema>;
 
+/** The credentials without the model's `subscriptionId` (minor 11): what a minor-10 runner reads. */
+const withoutSubscriptionId = (credentials: TaskCredentials): TaskCredentials => {
+  if (credentials.model.subscriptionId === undefined) {
+    return credentials;
+  }
+  const model: Record<string, unknown> = { ...credentials.model };
+  Reflect.deleteProperty(model, "subscriptionId");
+  return taskCredentialsSchema.parse({ ...credentials, model });
+};
+
 /**
- * The credentials as a runner at `minor` reads them: below minor 7, each server without its
- * `plainHeaders` (every header still sent, and searched for as a secret, as before); below minor 2,
- * without the MCP servers and the services' secrets.
+ * The credentials as a runner at `minor` reads them: below minor 11, the model without its
+ * `subscriptionId` (such a runner is never given a session a subscription pays); below minor 7,
+ * each server without its `plainHeaders` (every header still sent, and searched for as a secret, as
+ * before); below minor 2, without the MCP servers and the services' secrets.
  */
-export const encodeTaskCredentialsForMinor = (credentials: TaskCredentials, minor: number): TaskCredentials => {
+export const encodeTaskCredentialsForMinor = (current: TaskCredentials, minor: number): TaskCredentials => {
+  if (minor >= 11) {
+    return current;
+  }
+  const credentials = withoutSubscriptionId(current);
   if (minor >= 7) {
     return credentials;
   }
@@ -158,8 +205,12 @@ export const encodeTaskCredentialsForMinor = (credentials: TaskCredentials, mino
 /** The credentials endpoint's answer schema for a runner at `minor`. */
 export const taskCredentialsResponseSchemaFor = (
   minor: number,
-): typeof taskCredentialsSchema | typeof taskCredentialsSchemaV1 =>
-  minor >= 2 ? taskCredentialsSchema : taskCredentialsSchemaV1;
+): typeof taskCredentialsSchema | typeof taskCredentialsSchemaV10 | typeof taskCredentialsSchemaV1 => {
+  if (minor >= 11) {
+    return taskCredentialsSchema;
+  }
+  return minor >= 2 ? taskCredentialsSchemaV10 : taskCredentialsSchemaV1;
+};
 
 // ---------- a snapshot build's credentials (minor 2, F-051) ----------
 

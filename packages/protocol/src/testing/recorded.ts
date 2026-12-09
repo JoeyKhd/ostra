@@ -26,6 +26,9 @@ import { z } from "zod";
 //   Minor 9's own `hello` is the synthetic one recorded two ahead of minor 7, which now speaks 9.
 // - Post-v1 (F-052) moved the server to minor 10, whose window is minors 9 to 11: minor 11
 //   (synthetic) is one ahead of it, and minor 8's build is one behind the window.
+// - Milestone 12 (F-018) moved the server to minor 11, whose window is minors 10 to 12: minor 12
+//   (synthetic, a `hello` only, with minor 11's `agents`) is one ahead of it, and minor 9's build
+//   is one behind the window.
 
 /** One recorded build. The frames are raw JSON, as they went over the wire. */
 export const recordedBuildSchema = z.strictObject({
@@ -41,7 +44,7 @@ export const recordedBuildSchema = z.strictObject({
 export type RecordedBuild = z.infer<typeof recordedBuildSchema>;
 
 /** The recorded minors, oldest first. */
-export const recordedMinors = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
+export const recordedMinors = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 
 /** The server minor the recordings were made against: `negotiated` in each file is that server's answer. */
 export const RECORDED_SERVER_MINOR = 4;

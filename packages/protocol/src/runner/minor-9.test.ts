@@ -5,6 +5,7 @@ import {
   eventKindMinMinor,
   isTaskEventKind,
   minor10EventKinds,
+  minor11EventKinds,
   QUESTION_OTHER_MAX,
   readEventSchema,
   runnerEventSchema,
@@ -39,7 +40,7 @@ import {
   minor9EventFixtures,
   minor9HttpFixtures,
 } from "../testing/fixtures.ts";
-import { commandSchema, encodeCommandForMinor, questionAnswerBodySchema } from "./commands.ts";
+import { commandKindMinMinor, commandSchema, encodeCommandForMinor, questionAnswerBodySchema } from "./commands.ts";
 import type { Command } from "./commands.ts";
 import {
   REVIEW_ALREADY_MINOR,
@@ -69,8 +70,8 @@ const SAVED_WORDS = "The review is saved. ostra posts it on the pull requests as
 
 describe("the version", () => {
   it("F-061, F-151: minor 9 stays in the codecs after minor 10; its own window is as it was", () => {
-    // Post-v1 (F-052) moved the build to minor 10 (`minor-10.test.ts`).
-    expect(PROTOCOL_MINOR).toBe(10);
+    // Post-v1 (F-052) moved the build to minor 10 (`minor-10.test.ts`), and milestone 12 to minor 11.
+    expect(PROTOCOL_MINOR).toBe(11);
     expect(minorWindow(9)).toEqual({ min: 8, max: 10 });
     expect(negotiate(9, PROTOCOL_MAJOR, 8)).toEqual({ ok: true, minor: 8 });
     expect(negotiate(9, PROTOCOL_MAJOR, 9)).toEqual({ ok: true, minor: 9 });
@@ -79,9 +80,9 @@ describe("the version", () => {
     expect(negotiate(9, PROTOCOL_MAJOR, 11)).toEqual({ ok: false, reason: "minor", window: { min: 8, max: 10 } });
     // A minor-9 runner against a minor-8 server speaks minor 8.
     expect(negotiate(8, PROTOCOL_MAJOR, 9)).toEqual({ ok: true, minor: 8 });
-    expect(upFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(downFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(httpDownFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(upFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(downFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(httpDownFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 });
 
@@ -267,10 +268,10 @@ describe("unchanged at minor 9", () => {
   });
 
   it("F-151: every runner event and every command is minor 8's: encoded for a minor-8 peer exactly as for a minor-9 one", () => {
-    // Minor 10 adds one kind (`egress.blocked`, F-052): 99 in all.
-    expect(taskEventKinds).toHaveLength(99);
+    // Minor 10 adds one kind (`egress.blocked`, F-052), minor 11 three (F-018): 102 in all.
+    expect(taskEventKinds).toHaveLength(102);
     const runnerEvents = [...Object.values(eventFixtures), ...Object.values(minor8EventFixtures)].filter(
-      (event) => !serverOnlyKinds.has(event.kind) && !minor10EventKinds.has(event.kind),
+      (event) => !serverOnlyKinds.has(event.kind) && !minor10EventKinds.has(event.kind) && !minor11EventKinds.has(event.kind),
     );
     expect(runnerEvents.length).toBeGreaterThan(40);
     for (const event of runnerEvents) {
@@ -279,7 +280,9 @@ describe("unchanged at minor 9", () => {
       expect(upFrameCodec.encode(frame, 8), event.kind).toBe(upFrameCodec.encode(frame, 9));
       expect(upFrameCodec.parse(upFrameCodec.encode(frame, 9), 8), event.kind).toEqual({ ok: true, frame });
     }
-    const commands: readonly Command[] = [...Object.values(commandFixtures), ...Object.values(minor7CommandFixtures), ...Object.values(minor8CommandFixtures)];
+    const commands: readonly Command[] = [...Object.values(commandFixtures), ...Object.values(minor7CommandFixtures), ...Object.values(minor8CommandFixtures)].filter(
+      (command) => commandKindMinMinor(command.kind) <= 9,
+    );
     for (const command of commands) {
       expect(encodeCommandForMinor(command, 8), command.kind).toEqual(command);
       expect(httpDownFrameCodec.encode(command, 8), command.kind).toBe(httpDownFrameCodec.encode(command, 9));

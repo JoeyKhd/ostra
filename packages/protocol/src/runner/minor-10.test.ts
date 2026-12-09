@@ -11,6 +11,7 @@ import {
   taskSpecResponseSchemaFor,
   taskSpecSchema,
   taskSpecSchemaV9,
+  taskSpecSchemaV10,
 } from "../task/spec.ts";
 import { eventFixtures, fixtureIds as ids, taskSpecNetworkRulesFixture } from "../testing/fixtures.ts";
 import { downFrameCodec, httpDownFrameCodec, upFrameCodec } from "./messages.ts";
@@ -29,15 +30,17 @@ const eventFrame = (): UpFrame => ({
 });
 
 describe("the version", () => {
-  it("F-052/c6: is minor 10; a minor-9 peer is inside the window and a minor-8 peer is outside it", () => {
-    expect(PROTOCOL_MINOR).toBe(10);
-    expect(minorWindow(PROTOCOL_MINOR)).toEqual({ min: 9, max: 11 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 9)).toEqual({ ok: true, minor: 9 });
+  it("F-052/c6: a minor-10 server took minors 9 to 11, and minor 10 stays in the codecs after minor 11", () => {
+    // Milestone 12 (F-018) moved the build to minor 11 (`minor-11.test.ts`); a minor-10 build's window is as it was.
+    expect(PROTOCOL_MINOR).toBe(11);
+    expect(minorWindow(10)).toEqual({ min: 9, max: 11 });
+    expect(negotiate(10, PROTOCOL_MAJOR, 9)).toEqual({ ok: true, minor: 9 });
+    expect(negotiate(10, PROTOCOL_MAJOR, 10)).toEqual({ ok: true, minor: 10 });
+    expect(negotiate(10, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 10 });
+    expect(negotiate(10, PROTOCOL_MAJOR, 8)).toEqual({ ok: false, reason: "minor", window: { min: 9, max: 11 } });
+    // A minor-10 runner against a minor-9 server speaks minor 9, and against today's minor 10.
+    expect(negotiate(9, PROTOCOL_MAJOR, 10)).toEqual({ ok: true, minor: 9 });
     expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 10)).toEqual({ ok: true, minor: 10 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 10 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 8)).toEqual({ ok: false, reason: "minor", window: { min: 9, max: 11 } });
-    // A minor-10 runner against a minor-9 server speaks minor 9.
-    expect(negotiate(9, PROTOCOL_MAJOR, PROTOCOL_MINOR)).toEqual({ ok: true, minor: 9 });
     expect(upFrameCodec.minors).toContain(10);
     expect(downFrameCodec.minors).toContain(10);
     expect(httpDownFrameCodec.minors).toContain(10);
@@ -59,7 +62,8 @@ describe("the spec at minor 10 and 9 (F-052/c6)", () => {
     expect(taskSpecSchemaV9.parse(roundTrip(at9))).toEqual(at9);
     expect(taskSpecSchemaV9.safeParse(roundTrip(spec)).success).toBe(false);
     expect(taskSpecResponseSchemaFor(9)).toBe(taskSpecSchemaV9);
-    expect(taskSpecResponseSchemaFor(10)).toBe(taskSpecSchema);
+    expect(taskSpecResponseSchemaFor(10)).toBe(taskSpecSchemaV10);
+    expect(taskSpecSchemaV10.parse(roundTrip(spec))).toEqual(spec);
     expect(taskSpecSchemaV9.safeParse(roundTrip(encodeTaskSpecForMinor(spec, 8))).success).toBe(true);
   });
 

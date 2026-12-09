@@ -46,8 +46,12 @@ export type RateLimit = {
 
 export type KeyProxyOptions = {
   readonly taskId: TaskId;
-  readonly providerId: ProviderId;
-  readonly modelId: ModelId;
+  /**
+   * The provider and ostra model the calls are counted against, or both `null` when a member's
+   * subscription pays (protocol minor 11, F-018): its calls are counted in tokens, never priced.
+   */
+  readonly providerId: ProviderId | null;
+  readonly modelId: ModelId | null;
   /** The real endpoint and token. Held in memory, in this process, only. */
   readonly model: ModelCredentials;
   /** The address to listen on: loopback on `host`, the box network's on `docker`. */

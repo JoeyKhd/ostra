@@ -28,6 +28,7 @@ import {
   serviceNameSchema,
   taskKindSchema,
 } from "../common.ts";
+import { agentOptionsSchema, BUNDLED_AGENT_NAME } from "../agent/agents.ts";
 import { effortLevelSchema, reasoningControlsSchema } from "../agent/effort.ts";
 import { approvalRulesSchema, taskRulesSchema } from "../agent/rules.ts";
 import { ticketFileNameSchema, turnModeSchema } from "../events/agent-events.ts";
@@ -242,11 +243,11 @@ export const taskSpecAgentSchemaV6 = taskSpecAgentSchemaV3.extend({
 });
 
 /**
- * The agent section at the current minor (8): minor 6's, with the model's input modalities, for
- * the agent's config (ADR 0070, Q335): OpenCode treats a model without `image` as text-only and
- * swaps every image for an error line. Missing means `["text"]`. A minor-7 runner is never sent it.
+ * The agent section at minors 8 to 10: minor 6's, with the model's input modalities, for the
+ * agent's config (ADR 0070, Q335): OpenCode treats a model without `image` as text-only and swaps
+ * every image for an error line. Missing means `["text"]`. A minor-7 runner is never sent it.
  */
-export const taskSpecAgentSchema = taskSpecAgentSchemaV6.extend({
+export const taskSpecAgentSchemaV8 = taskSpecAgentSchemaV6.extend({
   /** Minor 8: the model's inputs, each once. Missing means `["text"]`. */
   inputModalities: z
     .array(inputModalitySchema)
@@ -255,6 +256,43 @@ export const taskSpecAgentSchema = taskSpecAgentSchemaV6.extend({
     .refine((modalities) => new Set(modalities).size === modalities.length, "each input once")
     .optional(),
 });
+
+/**
+ * Minor 11's agent section paid by a model provider's key: minor 8's, with the profile's options.
+ * `paidBy` is missing or `key`; core leaves it out, and the options too, for an OpenCode task, so a
+ * minor-10 runner can still take it (`isTaskOfferable`).
+ */
+export const taskSpecAgentKeySchema = taskSpecAgentSchemaV8.extend({
+  /** Minor 11: the profile's options for its agent, which the adapter's `optionsSchema` parses. Missing means none. */
+  options: agentOptionsSchema.optional(),
+  /** Minor 11: who pays. Missing means `key`. */
+  paidBy: z.literal("key").optional(),
+});
+
+/**
+ * Minor 11's agent section paid by the starting member's own subscription to the agent's vendor
+ * (F-018, ADR 0062): no provider and no ostra model (`providerId` and `modelId` are `null`);
+ * `endpointModelId` is the vendor's own model ID, such as Claude's. The credentials carry the token
+ * of the member's subscription in use; the agent gets only the placeholder.
+ */
+export const taskSpecAgentSubscriptionSchema = taskSpecAgentSchemaV8.extend({
+  options: agentOptionsSchema.optional(),
+  paidBy: z.literal("member-subscription"),
+  /** No provider: the member's subscription pays, at the vendor's own endpoint. */
+  providerId: z.null(),
+  /** No ostra model: `endpointModelId` names the vendor's. */
+  modelId: z.null(),
+});
+
+/**
+ * The agent section at the current minor (11): paid by a key, with a provider and its model, or by
+ * the member's subscription, with neither. Each shape refuses the other's: a `member-subscription`
+ * section with a `providerId` is refused, and so is a key's with none. Never a token, an install's
+ * path or an agent's environment.
+ */
+export const taskSpecAgentSchema = z
+  .discriminatedUnion("paidBy", [taskSpecAgentKeySchema, taskSpecAgentSubscriptionSchema])
+  .describe("The task's agent: its adapter, its model and who pays. Never a token, an install's path or an agent's environment.");
 export type TaskSpecAgent = z.infer<typeof taskSpecAgentSchema>;
 
 /** A non-secret variable of one repo. Secrets are in the task credentials. */
@@ -832,11 +870,11 @@ const promptedFileIds = (spec: {
   readonly restore?: { readonly pendingMessages: readonly { readonly files?: { readonly fileIds: readonly string[] } | undefined }[] } | undefined;
 }): readonly string[] => [...(spec.promptFiles?.fileIds ?? []), ...(spec.restore?.pendingMessages ?? []).flatMap((message) => message.files?.fileIds ?? [])];
 
-/** The current spec's fields, shared by minor 9's shape and the current one. */
-const taskSpecCurrentShape = {
+/** Minor 8's spec fields, shared by minors 9 and 10's shapes. */
+const taskSpecShapeV8 = {
   ...taskSpecShapeV7,
   /** Minor 8: the model's input modalities. */
-  agent: taskSpecAgentSchema,
+  agent: taskSpecAgentSchemaV8,
   /** Minor 1; minor 8 adds each pending message's files. */
   restore: taskSpecRestoreSchema.optional(),
   /** Minor 8: every sent file of the task, oldest first, within `taskFilesMax` and `taskFilesTotalBytes`. Missing means none. */
@@ -845,20 +883,69 @@ const taskSpecCurrentShape = {
   promptFiles: promptFilesSchema.optional(),
 };
 
+/** The current spec's fields: minor 10's, with minor 11's agent section (its options and who pays). */
+const taskSpecCurrentShape = {
+  ...taskSpecShapeV8,
+  /** Minor 11: the profile's options and who pays (F-018). */
+  agent: taskSpecAgentSchema,
+};
+
+/** The files' rules, which a spec of minor 10 and later holds to: each file once, within the cap, and every prompt's file one of them. */
+const checkSpecFiles = (
+  spec: {
+    readonly files?: readonly z.infer<typeof taskSpecMessageFileSchema>[] | undefined;
+    readonly promptFiles?: z.infer<typeof promptFilesSchema> | undefined;
+    readonly restore?: z.infer<typeof taskSpecRestoreSchema> | undefined;
+  },
+  context: z.RefinementCtx,
+): void => {
+  const files = spec.files ?? [];
+  const ids = new Set<string>(files.map((file) => file.fileId));
+  if (ids.size !== files.length) {
+    context.addIssue({ code: "custom", path: ["files"], message: "each file once" });
+  }
+  if (new Set(files.map((file) => file.path)).size !== files.length) {
+    context.addIssue({ code: "custom", path: ["files"], message: "each place once" });
+  }
+  const bytes = files.reduce((sum, file) => sum + file.size + (file.text?.size ?? 0), 0);
+  if (bytes > runnerLimits.taskFilesTotalBytes) {
+    context.addIssue({ code: "custom", path: ["files"], message: `at most ${String(runnerLimits.taskFilesTotalBytes)} bytes in all` });
+  }
+  if (promptedFileIds(spec).some((id) => !ids.has(id))) {
+    context.addIssue({ code: "custom", path: ["promptFiles"], message: "a prompt's file is one of the spec's files" });
+  }
+  const images = new Set<string>(files.filter((file) => file.kind === "image").map((file) => file.fileId));
+  const promptImages = [...(spec.promptFiles?.images ?? []), ...(spec.restore?.pendingMessages ?? []).flatMap((message) => message.files?.images ?? [])];
+  if (promptImages.some((id) => !images.has(id))) {
+    context.addIssue({ code: "custom", path: ["promptFiles"], message: "an image is one of the spec's image files" });
+  }
+};
+
 /**
- * Minor 9's task spec, kept for the spec endpoint's answer to a minor-9 runner: the current one
- * without minor 10's environment network rules. A minor-9 runner never receives them.
+ * Minor 9's task spec, kept for the spec endpoint's answer to a minor-9 runner: minor 10's without
+ * the environment's network rules. A minor-9 runner never receives them.
  */
 export const taskSpecSchemaV9 = z
-  .strictObject({ ...taskSpecCurrentShape, environment: taskSpecEnvironmentSchemaV9 })
+  .strictObject({ ...taskSpecShapeV8, environment: taskSpecEnvironmentSchemaV9 })
   .describe("The task spec a dispatch hands a minor-9 runner. It holds no secret.");
 
 /**
- * The task spec at the current minor (10). Every field added since minor 0 is optional, so a spec
- * of any earlier minor parses. A minor-9 runner is sent minor 9's shape, a minor-7 runner minor
- * 7's, a minor-6 runner minor 6's, a minor-5 runner minor 5's and a minor-4 runner minor 3's
- * (`encodeTaskSpecForMinor`), and core never offers a runner a task that needs a later minor than
- * its own (`isTaskOfferable`).
+ * Minor 10's task spec, kept for the spec endpoint's answer to a minor-10 runner: the current one
+ * with minor 8's agent section, so without minor 11's options and who pays. A minor-10 runner is
+ * offered OpenCode tasks paid by a key only (`isTaskOfferable`).
+ */
+export const taskSpecSchemaV10 = z
+  .strictObject(taskSpecShapeV8)
+  .superRefine(checkSpecFiles)
+  .describe("The task spec a dispatch hands a minor-10 runner. It holds no secret.");
+export type TaskSpecV10 = z.infer<typeof taskSpecSchemaV10>;
+
+/**
+ * The task spec at the current minor (11). Every field added since minor 0 is optional, so a spec
+ * of any earlier minor parses. A minor-10 runner is sent minor 10's shape, a minor-9 runner minor
+ * 9's, a minor-7 runner minor 7's, a minor-6 runner minor 6's, a minor-5 runner minor 5's and a
+ * minor-4 runner minor 3's (`encodeTaskSpecForMinor`), and core never offers a runner a task that
+ * needs a later minor than its own (`isTaskOfferable`).
  *
  * Minor 8 (ADR 0070): every sent file of the task (`files`), written under the workspace root's
  * `.ostra/` before a session starts and again on every fresh box; the first prompt's files
@@ -867,32 +954,14 @@ export const taskSpecSchemaV9 = z
  *
  * Minor 10 (F-052, ADR 0073): the environment's network allowlist
  * (`environment.networkRules`).
+ *
+ * Minor 11 (F-018, ADR 0062): the agent section's `options` and `paidBy`; with
+ * `member-subscription`, no provider and no ostra model.
  */
 export const taskSpecSchema = z
   .strictObject(taskSpecCurrentShape)
-  .superRefine((spec, context) => {
-    const files = spec.files ?? [];
-    const ids = new Set<string>(files.map((file) => file.fileId));
-    if (ids.size !== files.length) {
-      context.addIssue({ code: "custom", path: ["files"], message: "each file once" });
-    }
-    if (new Set(files.map((file) => file.path)).size !== files.length) {
-      context.addIssue({ code: "custom", path: ["files"], message: "each place once" });
-    }
-    const bytes = files.reduce((sum, file) => sum + file.size + (file.text?.size ?? 0), 0);
-    if (bytes > runnerLimits.taskFilesTotalBytes) {
-      context.addIssue({ code: "custom", path: ["files"], message: `at most ${String(runnerLimits.taskFilesTotalBytes)} bytes in all` });
-    }
-    if (promptedFileIds(spec).some((id) => !ids.has(id))) {
-      context.addIssue({ code: "custom", path: ["promptFiles"], message: "a prompt's file is one of the spec's files" });
-    }
-    const images = new Set<string>(files.filter((file) => file.kind === "image").map((file) => file.fileId));
-    const promptImages = [...(spec.promptFiles?.images ?? []), ...(spec.restore?.pendingMessages ?? []).flatMap((message) => message.files?.images ?? [])];
-    if (promptImages.some((id) => !images.has(id))) {
-      context.addIssue({ code: "custom", path: ["promptFiles"], message: "an image is one of the spec's image files" });
-    }
-  })
-  .describe("The task spec a dispatch hands the runner. It holds no secret.");
+  .superRefine(checkSpecFiles)
+  .describe("The task spec a dispatch hands the runner. It holds no secret: never a token, an install's path or an agent's environment.");
 export type TaskSpec = z.infer<typeof taskSpecSchema>;
 
 /** The tool sets a spec asks the sidecar to serve. */
@@ -909,7 +978,7 @@ const taskSpecStripV2 = z.object({
 const taskSpecStripV1 = z.object({ ...taskSpecShapeV1, agent: z.object(taskSpecAgentSchemaV1.shape) });
 
 /** The agent section without minor 2's fields. */
-const agentForMinor1 = (agent: TaskSpecAgent): TaskSpecAgent => ({
+const agentForMinor1 = (agent: z.infer<typeof taskSpecAgentSchemaV1>): z.infer<typeof taskSpecAgentSchemaV1> => ({
   profileId: agent.profileId,
   adapter: agent.adapter,
   providerId: agent.providerId,
@@ -920,7 +989,9 @@ const agentForMinor1 = (agent: TaskSpecAgent): TaskSpecAgent => ({
 });
 
 /**
- * The spec in the shape a runner at `minor` reads: below minor 10, the environment's network rules
+ * The spec in the shape a runner at `minor` reads: below minor 11, the agent section's options and
+ * who pays are dropped (a spec paid by a member's subscription is refused: it's never offered
+ * there); below minor 10, the environment's network rules
  * are dropped; below minor 8, minor 8's fields are dropped (the
  * files, the prompt's and each pending message's files, and the model's inputs); below minor 7,
  * minor 7's fields are dropped
@@ -936,7 +1007,11 @@ const agentForMinor1 = (agent: TaskSpecAgent): TaskSpecAgent => ({
  * (`taskSpecNeedsMinor2`, `taskSpecNeedsMinor3`, `isTaskOfferable`), so nothing it needs is lost.
  */
 export const encodeTaskSpecForMinor = (current: TaskSpec, minor: number): TaskSpec => {
-  const at9 = minor >= 10 ? current : specForMinor9(current);
+  if (minor >= 11) {
+    return current;
+  }
+  const at10 = specForMinor10(current);
+  const at9 = minor >= 10 ? at10 : specForMinor9(at10);
   if (minor >= 8) {
     return at9;
   }
@@ -956,7 +1031,7 @@ export const encodeTaskSpecForMinor = (current: TaskSpec, minor: number): TaskSp
   if (minor >= 3) {
     return v3;
   }
-  const spec: TaskSpec = taskSpecStripV2.parse(v3);
+  const spec = taskSpecStripV2.parse(v3);
   if (minor >= 2) {
     return spec;
   }
@@ -981,6 +1056,25 @@ export const encodeTaskSpecForMinor = (current: TaskSpec, minor: number): TaskSp
     coAuthors: spec.coAuthors,
     limits: { turnMaxMinutes: spec.limits.turnMaxMinutes },
   };
+};
+
+/**
+ * The spec without minor 11's fields: the agent section without its options and who pays. A spec a
+ * member's subscription pays has no provider, which a minor-10 runner can't run: it's refused here,
+ * since core never offers it to one (`isTaskOfferable`), and dropping `paidBy` would send it on a
+ * key it doesn't have.
+ */
+const specForMinor10 = (current: TaskSpec): TaskSpec => {
+  if (current.agent.paidBy === "member-subscription") {
+    throw new Error("a spec paid by a member's subscription can't be sent below protocol minor 11: check isTaskOfferable first");
+  }
+  if (!("options" in current.agent) && !("paidBy" in current.agent)) {
+    return current;
+  }
+  const agent: Record<string, unknown> = { ...current.agent };
+  Reflect.deleteProperty(agent, "options");
+  Reflect.deleteProperty(agent, "paidBy");
+  return taskSpecSchemaV10.parse({ ...current, agent });
 };
 
 /** The spec without minor 10's field: the environment without its network rules. */
@@ -1097,6 +1191,12 @@ export const taskSpecNeedsMinor6 = (spec: TaskSpec): boolean => spec.agent.repoS
  * in the dispatch note's words (`taskNotOfferableWords`).
  */
 export const taskNotOfferableReasonSchema = z.enum([
+  /** An agent other than OpenCode (minor 11, F-018): a minor-10 runner has OpenCode only (Q264). */
+  "other-agent",
+  /** A profile that names who pays (minor 11, F-018): a minor-10 runner would never read it. */
+  "paid-by",
+  /** A profile's options for its agent (minor 11, F-018): a minor-10 runner would drop them. */
+  "agent-options",
   /** The environment's network rules (minor 10, F-052): a minor-9 runner would never enforce them. */
   "network-rules",
   /** A message's or a ticket's files (minor 8, F-148): a minor-7 runner would never write them. */
@@ -1192,8 +1292,29 @@ export const taskSpecNeedsMinor8 = (spec: TaskSpec): boolean =>
  */
 export const taskSpecNeedsMinor10 = (spec: TaskSpec): boolean => (spec.environment.networkRules?.length ?? 0) > 0;
 
+/**
+ * The first reason a spec needs minor 11 (F-018, ADR 0062, Q264), or `null`: an agent other than
+ * OpenCode, which a minor-10 runner can't install or launch; who pays, which it would never read;
+ * or options for the agent, which it would drop.
+ */
+const taskNeedsMinor11Reason = (spec: TaskSpec): TaskNotOfferableReason | null => {
+  if (spec.agent.adapter !== BUNDLED_AGENT_NAME) {
+    return "other-agent";
+  }
+  if (spec.agent.paidBy !== undefined) {
+    return "paid-by";
+  }
+  return Object.keys(spec.agent.options ?? {}).length > 0 ? "agent-options" : null;
+};
+
+/** Whether a spec needs a minor-11 runner: any agent but OpenCode, a `paidBy`, or options (F-018). */
+export const taskSpecNeedsMinor11 = (spec: TaskSpec): boolean => taskNeedsMinor11Reason(spec) !== null;
+
 /** The lowest runner minor a spec needs (ADR 0034). */
 export const taskSpecMinMinor = (spec: TaskSpec): number => {
+  if (taskSpecNeedsMinor11(spec)) {
+    return 11;
+  }
   if (taskSpecNeedsMinor10(spec)) {
     return 10;
   }
@@ -1231,6 +1352,9 @@ export const isTaskOfferable = (spec: TaskSpec, peerMinor: number): TaskOffer =>
   if (peerMinor >= minMinor) {
     return { offerable: true };
   }
+  if (minMinor === 11) {
+    return { offerable: false, reason: taskNeedsMinor11Reason(spec) ?? "other-agent", minMinor };
+  }
   if (minMinor === 10) {
     return { offerable: false, reason: "network-rules", minMinor };
   }
@@ -1253,6 +1377,12 @@ export const isTaskOfferable = (spec: TaskSpec, peerMinor: number): TaskOffer =>
 export const taskNotOfferableWords = (reason: TaskNotOfferableReason, minMinor: number): string => {
   const needs = `a runner at protocol 1.${String(minMinor)} or later: update the runner`;
   switch (reason) {
+    case "other-agent":
+      return `This task's agent needs ${needs}.`;
+    case "paid-by":
+      return `A profile that names who pays needs ${needs}.`;
+    case "agent-options":
+      return `The agent profile's options need ${needs}.`;
     case "network-rules":
       return "This environment limits which hosts its agent may reach, and this runner needs upgrading.";
     case "message-files":
@@ -1286,6 +1416,7 @@ export const taskSpecResponseSchemaFor = (
   minor: number,
 ):
   | typeof taskSpecSchema
+  | typeof taskSpecSchemaV10
   | typeof taskSpecSchemaV9
   | typeof taskSpecSchemaV7
   | typeof taskSpecSchemaV6
@@ -1294,8 +1425,11 @@ export const taskSpecResponseSchemaFor = (
   | typeof taskSpecSchemaV2
   | typeof taskSpecSchemaV1
   | typeof taskSpecSchemaV0 => {
-  if (minor >= 10) {
+  if (minor >= 11) {
     return taskSpecSchema;
+  }
+  if (minor >= 10) {
+    return taskSpecSchemaV10;
   }
   if (minor >= 8) {
     return taskSpecSchemaV9;

@@ -35,6 +35,7 @@ import {
   taskSpecSchemaV6,
   taskSpecSchemaV7,
   taskSpecSchemaV9,
+  taskSpecSchemaV10,
 } from "../task/spec.ts";
 import {
   eventFixtures,
@@ -296,7 +297,8 @@ describe("the task spec at minor 3", () => {
     expect(taskSpecResponseSchemaFor(6)).toBe(taskSpecSchemaV6);
     expect(taskSpecResponseSchemaFor(7)).toBe(taskSpecSchemaV7);
     expect(taskSpecResponseSchemaFor(8)).toBe(taskSpecSchemaV9);
-    expect(taskSpecResponseSchemaFor(10)).toBe(taskSpecSchema);
+    expect(taskSpecResponseSchemaFor(10)).toBe(taskSpecSchemaV10);
+    expect(taskSpecResponseSchemaFor(11)).toBe(taskSpecSchema);
   });
 });
 

@@ -16,7 +16,8 @@ import type { TestDatabase } from "./testing/test-database.ts";
 import "./testing/provided-context.ts";
 
 // Milestone 12 (F-018, ADR 0062, ticket 01): Claude Code and members' own Claude subscriptions.
-// Additive: seven enums, one enum value, columns that are null or have a default, and five tables.
+// Additive: seven enums, three enum values (a needs-you reason and protocol minor 11's two
+// commands), columns that are null or have a default, and five tables.
 // It applies over a milestone 11 install, whose every row reads the same after it, with every
 // profile paid by a key, every switch on and every subscription reference null. The turns held at a
 // usage limit have their own table, since the budget gate reads `held_turn.budgetId` as always set.
@@ -148,13 +149,16 @@ const snapshot = async (client: pg.Client): Promise<Record<(typeof tables)[numbe
 };
 
 describe("the milestone 12 migration (F-018)", () => {
-  it("F-018: the milestone 12 migration adds only: enums, an enum value, columns and tables, with no DROP, no backfill and nothing renamed", async () => {
+  it("F-018: the milestone 12 migration adds only: enums, enum values, columns and tables, with no DROP, no backfill and nothing renamed", async () => {
     const names = await migrationNames();
     expect(names).toContain(m12Migration);
     expect(names.indexOf(m12Migration)).toBeGreaterThan(names.indexOf("20261205100000_slack_installation"));
     const sql = (await migrationSql(m12Migration)).replace(/--.*$/gm, "");
     expect(sql).not.toMatch(/\bRENAME\b|ALTER COLUMN|DROP COLUMN|DROP TABLE|DROP TYPE|DROP INDEX|DROP CONSTRAINT|\bDELETE FROM\b|\bINSERT INTO\b|UPDATE\s+"/i);
     expect(sql).toContain(`ALTER TYPE "NeedsYouReason" ADD VALUE 'subscription_unavailable'`);
+    // Protocol minor 11's two commands, in the outbox's kinds.
+    expect(sql).toContain(`ALTER TYPE "CommandKind" ADD VALUE 'agent_prepare'`);
+    expect(sql).toContain(`ALTER TYPE "CommandKind" ADD VALUE 'credentials_changed'`);
     for (const table of ["claude_subscription", "claude_subscription_project", "claude_sign_in", "agent_image", "usage_limit_held_turn"]) {
       expect(sql).toContain(`CREATE TABLE "${table}"`);
     }
@@ -211,6 +215,7 @@ describe("the milestone 12 migration (F-018)", () => {
       expect(await enumValues(client, "AgentPaidBy")).toEqual(["key", "member_subscription"]);
       expect(await enumValues(client, "AgentImageState")).toEqual(["building", "ready", "failed"]);
       expect((await enumValues(client, "NeedsYouReason")).at(-1)).toBe("subscription_unavailable");
+      expect((await enumValues(client, "CommandKind")).slice(-2)).toEqual(["agent_prepare", "credentials_changed"]);
     });
     // `prisma migrate diff` from the migrated database to the schema holds nothing of this migration.
     // Its only statements are older partial indexes whose `IN` lists Postgres keeps as

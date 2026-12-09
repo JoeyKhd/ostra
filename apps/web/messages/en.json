@@ -3166,6 +3166,7 @@
     "stopped": "Stopped",
     "turnEnded": "The turn ended",
     "turnFailed": "The turn failed",
+    "usageLimit": "Waiting · usage limit",
     "crashed": "The session crashed",
     "runnerLost": "The runner is offline",
     "endedWithChanges": "Ended with changes",

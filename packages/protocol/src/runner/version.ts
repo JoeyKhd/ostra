@@ -89,8 +89,18 @@ export const PROTOCOL_MAJOR = 1;
  * works inside the window: it's never sent the rules (`encodeTaskSpecForMinor`), and it's never
  * offered a task whose environment has any (`isTaskOfferable`'s `network-rules`); it sends no
  * `egress.blocked`, and its codec refuses one. A minor-8 peer is outside the window.
+ * Milestone 12 ships minor 11 (F-018, ADR 0062): Claude Code, and members' own subscriptions. A
+ * runner's agents in `hello` and `status`; its `agent.preparing`, `agent.ready` and `agent.failed`
+ * runner events; the `agent.prepare` and `credentials.changed` commands; the spec's agent `options`
+ * and `paidBy`, whose `member-subscription` has no provider and no ostra model; the credentials'
+ * `model.subscriptionId`; the task events `subscription.usage`, `turn.limited` and
+ * `subscription.refused`; a `usage.recorded` with no provider; and the credentials' answer
+ * `subscription-unavailable`. A minor-10 peer still works inside the window: it reports no agents,
+ * it's offered OpenCode tasks only and never a spec with `paidBy` or options (`isTaskOfferable`), it's
+ * never sent the new commands or the credentials' `subscriptionId`, and its codecs refuse the new
+ * events. A minor-9 peer is outside the window.
  */
-export const PROTOCOL_MINOR = 10;
+export const PROTOCOL_MINOR = 11;
 
 /** The URL prefix of every runner endpoint. */
 export const RUNNER_PATH_PREFIX = `/runner/v${String(PROTOCOL_MAJOR)}`;

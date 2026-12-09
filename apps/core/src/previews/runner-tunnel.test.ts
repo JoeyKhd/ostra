@@ -401,7 +401,7 @@ describe("the runner on the HTTP carrier", () => {
     const handlers: CommandHandlers = {
       dispatch: refused, steer: refused, interrupt: refused, stop: refused, "approval-answer": refused, drain: refused, "update-hint": refused, release: refused,
       "question-answer": refused, "plan-answer": refused, "snapshot-build": refused, "set-effort": refused, resume: refused, "app.start": refused, "app.stop": refused,
-      "screenshot.take": refused, "preview.close": refused, "preview.input": refused,
+      "screenshot.take": refused, "preview.close": refused, "preview.input": refused, "agent.prepare": refused, "credentials.changed": refused,
       "preview.open": (command) => {
         handed.push(command);
         return Promise.resolve({ result: "accepted" });

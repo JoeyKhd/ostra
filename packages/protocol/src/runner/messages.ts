@@ -1,10 +1,12 @@
 import { z } from "zod";
 
 import { boxIdSchema, commandIdSchema, poolIdSchema, replicaIdSchema, sessionIdSchema, taskIdSchema } from "../ids.ts";
+import { agentNameSchema, agentVersionSchema } from "../agent/agents.ts";
 import {
   commandSeqSchema,
   epochMsSchema,
   executorKindSchema,
+  imageDigestSchema,
   leaseEpochSchema,
   legacyRunnerLabelPattern,
   runnerLabelSchema,
@@ -24,6 +26,7 @@ import {
   runnerEventSchemaV6,
   runnerEventSchemaV7,
   runnerEventSchemaV9,
+  runnerEventSchemaV10,
   runnerScopedEventKinds,
   taskEventSchema,
 } from "../events/agent-events.ts";
@@ -41,6 +44,8 @@ import {
   commandSchemaV7,
   commandSchemaV7WebSocket,
   commandSchemaV8WebSocket,
+  commandSchemaV10,
+  commandSchemaV11WebSocket,
   encodeCommandForMinor,
 } from "./commands.ts";
 import { boxBrowserSchema } from "../task/app.ts";
@@ -54,6 +59,12 @@ import type { FrameParse } from "./version.ts";
 // discriminated on `type`. ostra owns the format, so every frame is a strict object except
 // `hello`, the negotiation, which tolerates unknown fields. Ported from
 // spikes/runner-transport/src/protocol/messages.ts.
+//
+// Minor 11 (milestone 12, F-018, ADR 0062) adds a runner's agents to `hello` and `status`, which
+// minor 10's status refuses and its encode drops; three runner events, `agent.preparing`,
+// `agent.ready` and `agent.failed`, which minor 10's codec refuses; the `agent.prepare` and
+// `credentials.changed` commands, which minor 10's down codec refuses; and three task events, which
+// minor 10's events frame refuses.
 //
 // Minor 10 (post-v1, F-052) adds no frame and no field to one: one task event, `egress.blocked`,
 // which minor 9's codec refuses. Its dispatch carries the environment's network rules in the spec.
@@ -152,7 +163,57 @@ const runnerReportFieldsV7 = {
   browser: boxBrowserSchema.nullable().optional(),
 };
 
-const runnerReportFields = { ...runnerReportFieldsV6, ...runnerReportFieldsV7 };
+/**
+ * An agent's state on a runner (F-018): `ready` to launch; `preparing` (installing it, or building
+ * its agent image); `failed` (its last preparation failed: `agent.failed` said why); `available`
+ * (not prepared yet, and the runner can prepare it when a task needs it).
+ */
+export const runnerAgentStateSchema = z.enum(["ready", "preparing", "failed", "available"]);
+export type RunnerAgentState = z.infer<typeof runnerAgentStateSchema>;
+
+/** A preparing agent's progress: step `step` of `of`, and its label ("Installing the packages"). */
+export const runnerAgentProgressSchema = z
+  .strictObject({
+    step: z.number().int().positive().max(100),
+    of: z.number().int().positive().max(100),
+    label: z.string().min(1).max(200),
+  })
+  .refine((progress) => progress.step <= progress.of, { message: "a step of its steps", path: ["step"] });
+export type RunnerAgentProgress = z.infer<typeof runnerAgentProgressSchema>;
+
+/** The most agents a runner reports. */
+export const RUNNER_AGENTS_MAX = 16;
+
+/**
+ * One agent a runner has, or can prepare (F-018, ADR 0062): its adapter's name, the version it
+ * pins, its state, its agent image's digest on `docker` and `kubernetes` (`null` on `host`, and
+ * before an image is built), and a preparing agent's progress. Never an install's path outside the
+ * runner's data folder, a registry's credential, an agent's environment or a token.
+ */
+export const runnerAgentSchema = z
+  .strictObject({
+    name: agentNameSchema,
+    version: agentVersionSchema,
+    state: runnerAgentStateSchema,
+    image: z.strictObject({ digest: imageDigestSchema }).nullable(),
+    progress: runnerAgentProgressSchema.optional(),
+  })
+  .describe("An agent on a runner: its name, version, state, image digest and progress. Never a path, a credential, an environment or a token.");
+export type RunnerAgent = z.infer<typeof runnerAgentSchema>;
+
+/**
+ * Minor 11's field of `hello` and `status` (F-018): the agents the runner has or can prepare, each
+ * once by name. A minor-10 peer sends none and is sent none: it runs OpenCode only.
+ */
+const runnerReportFieldsV11 = {
+  agents: z
+    .array(runnerAgentSchema)
+    .max(RUNNER_AGENTS_MAX)
+    .refine((agents) => new Set(agents.map((agent) => agent.name)).size === agents.length, "each agent once")
+    .optional(),
+};
+
+const runnerReportFields = { ...runnerReportFieldsV6, ...runnerReportFieldsV7, ...runnerReportFieldsV11 };
 
 /**
  * The first frame a peer sends. Its versions are negotiated (`negotiate`, then
@@ -230,6 +291,11 @@ export const eventsFrameSchema = z.strictObject({
 });
 export type EventsFrame = z.infer<typeof eventsFrameSchema>;
 
+/** Minor 10's `events` frame: its events refuse minor 11's (F-018). */
+const eventsFrameSchemaV10 = eventsFrameSchema.extend({
+  events: z.array(runnerEventSchemaV10).min(1).max(runnerLimits.eventsPerFrameMax),
+});
+
 /** Minor 9's `events` frame: its events refuse minor 10's `egress.blocked` (F-052). */
 const eventsFrameSchemaV9 = eventsFrameSchema.extend({
   events: z.array(runnerEventSchemaV9).min(1).max(runnerLimits.eventsPerFrameMax),
@@ -297,15 +363,89 @@ export const boxUnscheduledSchema = z.strictObject({
 });
 export type BoxUnscheduled = z.infer<typeof boxUnscheduledSchema>;
 
-/** What a `runner-event` frame carries: a runner-scoped task event, or (minor 9) a box never placed. */
-export type RunnerScopedEvent = TaskEvent | BoxUnscheduled;
+// ---------- an agent's preparation on a runner (minor 11, F-018, ADR 0062) ----------
+//
+// The runner's word to core about its own agents, outside any task: like `box.unscheduled`, they
+// ride the `runner-event` frame only, never a task's `events`, and no task's timeline holds them.
+// Their kinds share `agent.` with the task events' (`agent.message`, ...), so no union parses both.
+
+/** What every agent event leaves out. */
+const NO_PATH_NO_SECRET =
+  "Never a token, a registry's credential, an install's path outside the runner's data folder, or an agent's environment.";
+
+/** The runner began to prepare an agent: an install at its pin on `host`, or its agent image. */
+export const agentPreparingSchema = z
+  .strictObject({ kind: z.literal("agent.preparing"), agent: agentNameSchema, version: agentVersionSchema })
+  .describe(`The runner began to prepare an agent. ${NO_PATH_NO_SECRET}`);
+export type AgentPreparing = z.infer<typeof agentPreparingSchema>;
+
+/** The agent is ready on this runner: its binary checked, and on `docker` and `kubernetes` its image's digest. */
+export const agentReadySchema = z
+  .strictObject({
+    kind: z.literal("agent.ready"),
+    agent: agentNameSchema,
+    version: agentVersionSchema,
+    /** The agent image's digest; `null` on `host`, which installs it into its data folder. */
+    digest: imageDigestSchema.nullable(),
+  })
+  .describe(`An agent is ready on the runner. ${NO_PATH_NO_SECRET}`);
+export type AgentReady = z.infer<typeof agentReadySchema>;
+
+/**
+ * Why an agent's preparation failed: its binary's SHA-256 isn't the pinned one (`checksum`), the
+ * install failed (`install`), the agent image's build failed (`build`), the registry refused its
+ * push or pull (`registry`), or this runner can't run it (`unsupported`: preparing is off, or a
+ * `host` machine has a managed policy for the agent, Q267).
+ */
+export const agentFailedReasonSchema = z.enum(["checksum", "install", "build", "registry", "unsupported"]);
+export type AgentFailedReason = z.infer<typeof agentFailedReasonSchema>;
+
+/** The agent's preparation failed, with its reason and a short line for the runner's page. */
+export const agentFailedSchema = z
+  .strictObject({
+    kind: z.literal("agent.failed"),
+    agent: agentNameSchema,
+    version: agentVersionSchema,
+    reason: agentFailedReasonSchema,
+    /** A short line for a person, such as npm's exit code or the step that failed. Never holds content. */
+    detail: z.string().max(2000),
+  })
+  .describe(`An agent's preparation failed. ${NO_PATH_NO_SECRET}`);
+export type AgentFailed = z.infer<typeof agentFailedSchema>;
+
+/** A runner's word on one of its agents (minor 11). */
+export type RunnerAgentEvent = AgentPreparing | AgentReady | AgentFailed;
+
+/** The kinds of the runner events that are no task event: what the `runner-event` frame alone carries. */
+export const runnerOnlyEventKinds: ReadonlySet<string> = new Set<string>([
+  boxUnscheduledSchema.shape.kind.value,
+  agentPreparingSchema.shape.kind.value,
+  agentReadySchema.shape.kind.value,
+  agentFailedSchema.shape.kind.value,
+]);
+
+/**
+ * What a `runner-event` frame carries: a runner-scoped task event, (minor 9) a box never placed, or
+ * (minor 11) an agent's preparation.
+ */
+export type RunnerScopedEvent = TaskEvent | BoxUnscheduled | RunnerAgentEvent;
 
 /** The minor that carries `box.unscheduled`. */
 export const BOX_UNSCHEDULED_MINOR = 9;
 
+/** The minor that carries the agent events (`agent.preparing`, `agent.ready`, `agent.failed`). */
+export const AGENT_EVENTS_MINOR = 11;
+
 /** The lowest minor that carries a runner event. */
-export const runnerScopedEventMinMinor = (event: RunnerScopedEvent): number =>
-  event.kind === "box.unscheduled" ? BOX_UNSCHEDULED_MINOR : eventKindMinMinor(event.kind);
+export const runnerScopedEventMinMinor = (event: RunnerScopedEvent): number => {
+  if (event.kind === "box.unscheduled") {
+    return BOX_UNSCHEDULED_MINOR;
+  }
+  if (event.kind === "agent.preparing" || event.kind === "agent.ready" || event.kind === "agent.failed") {
+    return AGENT_EVENTS_MINOR;
+  }
+  return eventKindMinMinor(event.kind);
+};
 
 /** Whether a peer at `minor` can read a runner event: a sender checks it before it sends one. */
 export const runnerScopedEventSupportedAt = (event: RunnerScopedEvent, minor: number): boolean => runnerScopedEventMinMinor(event) <= minor;
@@ -315,8 +455,9 @@ export const runnerScopedEventSupportedAt = (event: RunnerScopedEvent, minor: nu
  * triggered it (F-051). Core applies it idempotently by `snapshotId`. The runner acks the
  * `snapshot-build` command `done` only after it sent this frame, so a connection lost in between
  * resends the command and the runner reports the result again. Minor 4 adds a box's wait, minor 8
- * a lost box (`box.lost`, F-047), and minor 9 a box never placed (`box.unscheduled`), which core
- * applies by the box's ID.
+ * a lost box (`box.lost`, F-047), minor 9 a box never placed (`box.unscheduled`), which core
+ * applies by the box's ID, and minor 11 an agent's preparation (F-018), which core applies by the
+ * runner, the agent and its version.
  */
 export const runnerEventFrameSchema = z.strictObject({
   type: z.literal("runner-event"),
@@ -324,12 +465,20 @@ export const runnerEventFrameSchema = z.strictObject({
   at: epochMsSchema,
   event: z.union([
     taskEventSchema.refine((event) => runnerScopedEventKinds.has(event.kind), {
-      error: "only a snapshot's result, a box's wait, a lost box or a box never placed is a runner event",
+      error: "only a snapshot's result, a box's wait, a lost box, a box never placed or an agent's preparation is a runner event",
     }),
     boxUnscheduledSchema,
+    agentPreparingSchema,
+    agentReadySchema,
+    agentFailedSchema,
   ]),
 });
 export type RunnerEventFrame = z.infer<typeof runnerEventFrameSchema>;
+
+/** `runner-event` at minors 9 and 10: an agent's preparation is new in minor 11. */
+const runnerEventFrameSchemaV10 = runnerEventFrameSchema.refine((frame) => runnerScopedEventMinMinor(frame.event) < 11, {
+  message: "an agent's preparation is a runner event from minor 11",
+});
 
 /** `runner-event` at minor 8: a box never placed is new in minor 9. */
 const runnerEventFrameSchemaV8 = runnerEventFrameSchema.refine((frame) => runnerScopedEventMinMinor(frame.event) < 9, {
@@ -403,10 +552,13 @@ const statusSchemaV3 = statusSchemaV0.extend({
 const statusSchemaV6 = statusSchemaV3.extend(runnerReportFieldsV6);
 
 /**
- * The status at the current minor (9), which minor 7 shaped: minor 4's, with what the runner can
- * preview and a `host` runner's browser.
+ * The status at minors 7 to 10, which minor 7 shaped: minor 4's, with what the runner can preview
+ * and a `host` runner's browser.
  */
-export const statusSchema = statusSchemaV6.extend(runnerReportFieldsV7);
+const statusSchemaV10 = statusSchemaV6.extend(runnerReportFieldsV7);
+
+/** The status at the current minor (11): minor 7's, with the runner's agents (F-018). */
+export const statusSchema = statusSchemaV10.extend(runnerReportFieldsV11);
 export type Status = z.infer<typeof statusSchema>;
 
 /** Partial text: unsequenced, never spooled, never acked (ADR 0035). */
@@ -416,27 +568,36 @@ export const liveTextSchema = z.strictObject({
 });
 export type LiveText = z.infer<typeof liveTextSchema>;
 
-const upFrameV10 = z.discriminatedUnion("type", [
+const upFrameV11 = z.discriminatedUnion("type", [
   helloSchema,
   eventsFrameSchema,
   commandAckSchema,
   statusSchema,
   liveTextSchema,
   runnerEventFrameSchema,
+]);
+const upFrameV10 = z.discriminatedUnion("type", [
+  helloSchema,
+  eventsFrameSchemaV10,
+  commandAckSchema,
+  statusSchemaV10,
+  liveTextSchema,
+  runnerEventFrameSchemaV10,
 ]);
 const upFrameV9 = z.discriminatedUnion("type", [
   helloSchema,
   eventsFrameSchemaV9,
   commandAckSchema,
-  statusSchema,
+  statusSchemaV10,
   liveTextSchema,
-  runnerEventFrameSchema,
+  runnerEventFrameSchemaV10,
 ]);
+// Minor 9 added no task event kind, so minor 8's events are minor 9's.
 const upFrameV8 = z.discriminatedUnion("type", [
   helloSchema,
-  eventsFrameSchema,
+  eventsFrameSchemaV9,
   commandAckSchema,
-  statusSchema,
+  statusSchemaV10,
   liveTextSchema,
   runnerEventFrameSchemaV8,
 ]);
@@ -444,7 +605,7 @@ const upFrameV7 = z.discriminatedUnion("type", [
   helloSchema,
   eventsFrameSchemaV7,
   commandAckSchema,
-  statusSchema,
+  statusSchemaV10,
   liveTextSchema,
   runnerEventFrameSchemaV7,
 ]);
@@ -502,7 +663,7 @@ const upFrameV0 = z.discriminatedUnion("type", [
   statusSchemaV0,
   liveTextSchema,
 ]);
-export type UpFrame = z.infer<typeof upFrameV10>;
+export type UpFrame = z.infer<typeof upFrameV11>;
 export type UpFrameType = UpFrame["type"];
 
 // ---------- down: server to peer ----------
@@ -615,8 +776,8 @@ export const evictSchema = z.strictObject({
 });
 export type Evict = z.infer<typeof evictSchema>;
 
-/** Minor 8's down frames on the HTTP carrier: every command, `preview.input` included. */
-const downFrameV8Http = z.discriminatedUnion("type", [
+/** Minor 11's down frames on the HTTP carrier: every command, `preview.input` and minor 11's included. */
+const downFrameV11Http = z.discriminatedUnion("type", [
   welcomeSchema,
   ackSchema,
   creditSchema,
@@ -625,7 +786,27 @@ const downFrameV8Http = z.discriminatedUnion("type", [
   errorFrameSchema,
   evictSchema,
 ]);
-/** Minor 8's down frames on the WebSocket: no `preview.input`, which rides the preview connection there. */
+/** Minor 11's down frames on the WebSocket: no `preview.input`, which rides the preview connection there. */
+const downFrameV11 = z.discriminatedUnion("type", [
+  welcomeSchema,
+  ackSchema,
+  creditSchema,
+  commandSchemaV11WebSocket,
+  goawaySchema,
+  errorFrameSchema,
+  evictSchema,
+]);
+/** Minors 8 to 10's down frames on the HTTP carrier: every command, `preview.input` included, but minor 11's. */
+const downFrameV8Http = z.discriminatedUnion("type", [
+  welcomeSchema,
+  ackSchema,
+  creditSchema,
+  commandSchemaV10,
+  goawaySchema,
+  errorFrameSchema,
+  evictSchema,
+]);
+/** Minors 8 to 10's down frames on the WebSocket: no `preview.input`, which rides the preview connection there. */
 const downFrameV8 = z.discriminatedUnion("type", [
   welcomeSchema,
   ackSchema,
@@ -709,7 +890,7 @@ const downFrameV0 = z.discriminatedUnion("type", [
   errorFrameSchema,
   evictSchema,
 ]);
-export type DownFrame = z.infer<typeof downFrameV8Http>;
+export type DownFrame = z.infer<typeof downFrameV11Http>;
 export type DownFrameType = DownFrame["type"];
 
 // ---------- codecs and parsing ----------
@@ -720,17 +901,26 @@ const minor4ReportKeys = ["resources", "capabilities", "install"] as const;
 /** The fields minor 7 added to `hello` and `status`. */
 const minor7ReportKeys = ["preview", "browser"] as const;
 
-/** A `hello` or a status in minor 6's shape: without what the runner can preview or its browser. */
-const reportForMinor6 = <Frame extends Hello | Status>(frame: Frame): Frame => {
-  if (!minor7ReportKeys.some((key) => key in frame)) {
+/** The field minor 11 added to `hello` and `status`. */
+const minor11ReportKeys = ["agents"] as const;
+
+/** A `hello` or a status without `keys`. */
+const reportWithout = <Frame extends Hello | Status>(frame: Frame, keys: readonly string[]): Frame => {
+  if (!keys.some((key) => key in frame)) {
     return frame;
   }
-  const minor6 = { ...frame };
-  for (const key of minor7ReportKeys) {
-    Reflect.deleteProperty(minor6, key);
+  const lower = { ...frame };
+  for (const key of keys) {
+    Reflect.deleteProperty(lower, key);
   }
-  return minor6;
+  return lower;
 };
+
+/** A `hello` or a status in minor 10's shape: without the runner's agents. */
+const reportForMinor10 = <Frame extends Hello | Status>(frame: Frame): Frame => reportWithout(frame, minor11ReportKeys);
+
+/** A `hello` or a status in minor 6's shape: without the runner's agents, what it can preview or its browser. */
+const reportForMinor6 = <Frame extends Hello | Status>(frame: Frame): Frame => reportWithout(frame, [...minor7ReportKeys, ...minor11ReportKeys]);
 
 /**
  * A `hello` or a status in minor 3's shape: without what minor 4 added, and with only the labels
@@ -739,7 +929,7 @@ const reportForMinor6 = <Frame extends Hello | Status>(frame: Frame): Frame => {
  */
 const reportForMinor3 = (frame: Hello | Status): Record<string, unknown> => {
   const minor3: Record<string, unknown> = { ...frame };
-  for (const key of [...minor4ReportKeys, ...minor7ReportKeys]) {
+  for (const key of [...minor4ReportKeys, ...minor7ReportKeys, ...minor11ReportKeys]) {
     Reflect.deleteProperty(minor3, key);
   }
   if (frame.type === "status") {
@@ -750,14 +940,17 @@ const reportForMinor3 = (frame: Hello | Status): Record<string, unknown> => {
 
 /**
  * An up frame in the shape of a lower minor: an `events` frame's events lose the newer fields,
- * below minor 4 a `hello` and a status lose what the runner reports, and below minor 1 a status
- * loses its containment.
+ * below minor 11 a `hello` and a status lose the runner's agents, below minor 7 what it can
+ * preview, below minor 4 what the runner reports, and below minor 1 a status loses its containment.
  */
 const encodeUpFrameFor =
   (minor: number) =>
   (frame: UpFrame): unknown => {
     if (frame.type === "events") {
       return { ...frame, events: frame.events.map((item) => ({ ...item, event: encodeEventForMinor(item.event, minor) })) };
+    }
+    if ((frame.type === "hello" || frame.type === "status") && minor >= 7 && minor < 11) {
+      return reportForMinor10(frame);
     }
     if ((frame.type === "hello" || frame.type === "status") && minor >= 4 && minor < 7) {
       return reportForMinor6(frame);
@@ -793,7 +986,9 @@ const encodeDownFrameFor =
 /**
  * Up frames, one codec per kept minor. Minor 9 (milestone 10) adds no frame, and one runner event:
  * a box never placed (`box.unscheduled`), which minor 8's codec refuses. Minor 10 (F-052) adds no
- * frame; its one event, `egress.blocked`, is refused by minor 9's codec.
+ * frame; its one event, `egress.blocked`, is refused by minor 9's codec. Minor 11 (F-018) adds the
+ * runner's agents to `hello` and `status`, which minor 10's encode drops and its status refuses, and
+ * the agent events and the subscription's task events, which minor 10's codec refuses.
  */
 export const upFrameCodec = createVersionedCodec<UpFrame>([
   { minor: 0, decode: upFrameV0, encode: encodeUpFrameFor(0) },
@@ -804,9 +999,10 @@ export const upFrameCodec = createVersionedCodec<UpFrame>([
   { minor: 5, decode: upFrameV5, encode: encodeUpFrameFor(5) },
   { minor: 6, decode: upFrameV6, encode: encodeUpFrameFor(6) },
   { minor: 7, decode: upFrameV7, encode: encodeUpFrameFor(7) },
-  { minor: 8, decode: upFrameV8, encode: (frame) => frame },
-  { minor: 9, decode: upFrameV9, encode: (frame) => frame },
-  { minor: 10, decode: upFrameV10, encode: (frame) => frame },
+  { minor: 8, decode: upFrameV8, encode: encodeUpFrameFor(8) },
+  { minor: 9, decode: upFrameV9, encode: encodeUpFrameFor(9) },
+  { minor: 10, decode: upFrameV10, encode: encodeUpFrameFor(10) },
+  { minor: 11, decode: upFrameV11, encode: (frame) => frame },
 ]);
 
 /**
@@ -820,8 +1016,9 @@ export const upFrameCodec = createVersionedCodec<UpFrame>([
  * which minor 6's encode drops, and the app's and the views' commands, which its decode refuses.
  * Minor 8 adds the steer's files and `ticket-update`, which minor 7's encode drops (and refuses
  * for a steer that carries files) and its decode refuses. Minor 9 (milestone 10) adds no frame:
- * its down frames are minor 8's. This is the WebSocket's codec: it refuses `preview.input`, the
- * HTTP carrier's only command.
+ * its down frames are minor 8's, and so are minor 10's. Minor 11 (F-018) adds `agent.prepare` and
+ * `credentials.changed`, which minor 10's decode refuses and the outbox never sends it. This is the
+ * WebSocket's codec: it refuses `preview.input`, the HTTP carrier's only command.
  */
 export const downFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 0, decode: downFrameV0, encode: encodeDownFrameFor(0) },
@@ -835,6 +1032,7 @@ export const downFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 8, decode: downFrameV8, encode: (frame) => frame },
   { minor: 9, decode: downFrameV8, encode: (frame) => frame },
   { minor: 10, decode: downFrameV8, encode: (frame) => frame },
+  { minor: 11, decode: downFrameV11, encode: (frame) => frame },
 ]);
 
 /**
@@ -853,6 +1051,7 @@ export const httpDownFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 8, decode: downFrameV8Http, encode: (frame) => frame },
   { minor: 9, decode: downFrameV8Http, encode: (frame) => frame },
   { minor: 10, decode: downFrameV8Http, encode: (frame) => frame },
+  { minor: 11, decode: downFrameV11Http, encode: (frame) => frame },
 ]);
 
 /** Parse a frame a peer sent at `minor`. Never throws; the error names paths, never values. */

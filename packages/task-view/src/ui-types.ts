@@ -28,6 +28,7 @@ import type {
   MessageDelivery,
   MessageDeliveryState,
   MessageIntent,
+  SubscriptionWindow,
   NoBrowserReason,
   PlanEntry,
   PreviewTarget,
@@ -493,6 +494,11 @@ export type TaskMessageMeta = {
   context?: { used: number; size: number };
   /** When the turn ended, in ms since the epoch: its time in the subagents' window (F-138). */
   endedAt?: number;
+  /**
+   * Milestone 12 (F-018): the turn ended at a member's subscription's usage limit, never failed:
+   * the window that binds, and its reset (`null` when the reply named none). Core moves on or waits.
+   */
+  limit?: { window: SubscriptionWindow; resetAt: number | null };
   /** F-138: the subagents the turn started, as a tree. Missing when it started none. */
   subagents?: SubagentTree;
   /**

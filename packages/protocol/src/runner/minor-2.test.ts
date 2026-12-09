@@ -20,6 +20,7 @@ import {
   taskCredentialsResponseSchemaFor,
   taskCredentialsSchema,
   taskCredentialsSchemaV1,
+  taskCredentialsSchemaV10,
 } from "../task/credentials.ts";
 import {
   encodeTaskSpecForMinor,
@@ -396,7 +397,8 @@ describe("the credentials at minor 2", () => {
     expect(taskCredentialsSchemaV1.parse(roundTrip(down))).toEqual(down);
     expect(taskCredentialsSchemaV1.parse(roundTrip(taskCredentialsFixture))).toEqual(taskCredentialsFixture);
     expect(taskCredentialsResponseSchemaFor(1)).toBe(taskCredentialsSchemaV1);
-    expect(taskCredentialsResponseSchemaFor(2)).toBe(taskCredentialsSchema);
+    expect(taskCredentialsResponseSchemaFor(2)).toBe(taskCredentialsSchemaV10);
+    expect(taskCredentialsResponseSchemaFor(11)).toBe(taskCredentialsSchema);
     expect(taskCredentialsSchema.description).toContain("never logged");
   });
 

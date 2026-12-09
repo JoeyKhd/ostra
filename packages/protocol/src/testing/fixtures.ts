@@ -8,6 +8,7 @@ import {
   boxIdSchema,
   budgetIdSchema,
   checkIdSchema,
+  claudeSubscriptionIdSchema,
   clientMessageIdSchema,
   commandIdSchema,
   diffCommentIdSchema,
@@ -47,7 +48,7 @@ import type { ApprovalRule, TaskRule } from "../agent/rules.ts";
 import type { MemoryIndexEntry, MemoryNote, MemoryProposalInput } from "../memory/notes.ts";
 import type { TaskEvent, TaskEventKind, TaskEventOf } from "../events/agent-events.ts";
 import type { Command, CommandKind } from "../runner/commands.ts";
-import type { Hello, RunnerCapabilities, Status } from "../runner/messages.ts";
+import type { Hello, RunnerAgent, RunnerAgentEvent, RunnerCapabilities, Status } from "../runner/messages.ts";
 import type {
   HttpSuperseded,
   InfoResponse,
@@ -175,6 +176,9 @@ export const fixtureIds = {
   documentTextBlob: blobIdSchema.parse("0196f1a0-0000-7000-8000-000000000032"),
   ticketFileBlob2: blobIdSchema.parse("0196f1a0-0000-7000-8000-000000000033"),
   filesMessage: clientMessageIdSchema.parse("client-msg-3"),
+  // Minor 11 (milestone 12, F-018, ADR 0062).
+  claudeSubscription: claudeSubscriptionIdSchema.parse("0196f1a0-0000-7000-8000-000000000034"),
+  otherClaudeSubscription: claudeSubscriptionIdSchema.parse("0196f1a0-0000-7000-8000-000000000035"),
 } as const;
 
 const ids = fixtureIds;
@@ -585,6 +589,23 @@ export const eventFixtures: { readonly [K in TaskEventKind]: TaskEventOf<K> } = 
   },
   // Minor 10 (post-v1, F-052, ADR 0073).
   "egress.blocked": { kind: "egress.blocked", host: "example.com", port: 443, reason: "not-listed" },
+  // Minor 11 (milestone 12, F-018, ADR 0062).
+  "subscription.usage": {
+    kind: "subscription.usage",
+    subscriptionId: ids.claudeSubscription,
+    fiveHour: { used: 0.42, resetAt: 1_900_000_000_000 },
+    sevenDay: { used: 0.18, resetAt: 1_900_400_000_000 },
+    status: "allowed",
+    overageInUse: false,
+  },
+  "turn.limited": {
+    kind: "turn.limited",
+    turnId: ids.turn,
+    subscriptionId: ids.claudeSubscription,
+    window: "five_hour",
+    resetAt: 1_900_000_000_000,
+  },
+  "subscription.refused": { kind: "subscription.refused", subscriptionId: ids.claudeSubscription, status: 401 },
 };
 
 /**
@@ -827,6 +848,9 @@ export const commandFixtures: { readonly [K in CommandKind]: Extract<Command, { 
       ],
     },
   },
+  // Minor 11 (milestone 12, F-018, ADR 0062).
+  "agent.prepare": { ...commandEnvelope, seq: 42, kind: "agent.prepare", body: { agent: "claude-code", version: "0.116.0" } },
+  "credentials.changed": { ...commandEnvelope, seq: 43, kind: "credentials.changed", body: { taskId: ids.task } },
 };
 
 /** Minor 2's optional command fields, present. */
@@ -1903,3 +1927,103 @@ export const minor9EventFixtures = {
 export const minor9HttpFixtures = {
   reviewAlready: { reviewRunId: ids.reviewRun, already: true } satisfies ReviewResponse,
 } as const;
+
+// ---- minor 11 (milestone 12, F-018, ADR 0062): Claude Code and members' own subscriptions ----
+
+/** A Claude Code task's spec on a provider's key: the agent's options, `paidBy` left at its default. */
+export const taskSpecClaudeCodeKeyFixture: TaskSpec = {
+  ...taskSpecFixture,
+  agent: { ...taskSpecFixture.agent, adapter: "claude-code", options: { stripExperimentalBetas: true } },
+};
+
+/**
+ * A Claude Code task paid by the starting member's own subscription: no provider and no ostra
+ * model, and Claude's own model ID for the endpoint.
+ */
+export const taskSpecSubscriptionFixture: TaskSpec = {
+  ...taskSpecFixture,
+  agent: {
+    profileId: ids.profile,
+    adapter: "claude-code",
+    paidBy: "member-subscription",
+    providerId: null,
+    modelId: null,
+    endpointModelId: "claude-sonnet-5-5",
+    apiFormat: "anthropic-messages",
+    instructions: null,
+  },
+};
+
+/** An OpenCode task's spec whose profile names `paidBy: "key"` outright: still minor 11's field. */
+export const taskSpecPaidByKeyFixture: TaskSpec = {
+  ...taskSpecFixture,
+  agent: {
+    profileId: ids.profile,
+    adapter: "opencode",
+    paidBy: "key",
+    providerId: ids.provider,
+    modelId: ids.model,
+    endpointModelId: "test-model",
+    apiFormat: "anthropic-messages",
+    instructions: null,
+  },
+};
+
+/** A subscription task's credentials: Anthropic's API on the `bearer` scheme, one token and its subscription. Every value is fake. */
+export const taskCredentialsSubscriptionFixture: TaskCredentials = taskCredentialsSchema.parse({
+  ...taskCredentialsFixture,
+  model: {
+    baseUrl: "https://api.anthropic.com",
+    apiFormat: "anthropic-messages",
+    authScheme: "bearer",
+    token: "fixture-subscription-token",
+    subscriptionId: ids.claudeSubscription,
+  },
+});
+
+/** A runner's agents at minor 11: OpenCode bundled, Claude Code preparing its image. */
+export const runnerAgentsFixture = [
+  { name: "opencode", version: "1.14.29", state: "ready", image: null },
+  { name: "claude-code", version: "0.116.0", state: "preparing", image: null, progress: { step: 2, of: 4, label: "Building the agent image" } },
+] as const satisfies readonly RunnerAgent[];
+
+/** A `kubernetes` runner's status at minor 11, with its agents. */
+export const minor11StatusFixture: Status = {
+  ...minor4StatusFixture,
+  version: "0.12.0",
+  agents: [...runnerAgentsFixture],
+};
+
+/** A `host` runner's `hello` at minor 11, with its agents: Claude Code installed at its pin. */
+export const minor11HelloFixture: Hello = {
+  ...minor7HelloFixture,
+  protocolMinor: 11,
+  runnerVersion: "0.12.0",
+  agents: [
+    { name: "opencode", version: "1.14.29", state: "ready", image: null },
+    { name: "claude-code", version: "0.116.0", state: "ready", image: null },
+  ],
+};
+
+/** The runner's events about its agents (minor 11), one of each, and a ready image. */
+export const runnerAgentEventFixtures = {
+  preparing: { kind: "agent.preparing", agent: "claude-code", version: "0.116.0" },
+  readyOnHost: { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: null },
+  readyImage: { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: fixtureDigests.imageDigest },
+  failed: { kind: "agent.failed", agent: "claude-code", version: "0.116.0", reason: "checksum", detail: "The binary's SHA-256 isn't the pinned one." },
+} as const satisfies Readonly<Record<string, RunnerAgentEvent>>;
+
+/** Minor 11's task events: a model call a member's subscription paid (no provider, no model), and figures near a limit. */
+export const minor11EventFixtures = {
+  usageOnSubscription: { ...eventFixtures["usage.recorded"], providerId: null, modelId: null },
+  usageNearLimit: {
+    kind: "subscription.usage",
+    subscriptionId: ids.claudeSubscription,
+    fiveHour: { used: 0.93, resetAt: 1_900_000_000_000 },
+    sevenDay: null,
+    status: "allowed_warning",
+    overageInUse: false,
+  },
+  limitedWithoutReset: { ...eventFixtures["turn.limited"], window: "seven_day", resetAt: null },
+  refusedForbidden: { ...eventFixtures["subscription.refused"], subscriptionId: ids.otherClaudeSubscription, status: 403 },
+} as const satisfies Readonly<Record<string, TaskEvent>>;

@@ -629,6 +629,28 @@ const kindCases: Readonly<Record<TaskEventKind, KindCase>> = {
       expect(typesOf(m)).not.toContain("data-system");
     },
   },
+  // Protocol minor 11 (milestone 12, F-018): a member's subscription.
+  "subscription.usage": {
+    prefix: [],
+    check: (m) => {
+      expect(m).toEqual([]);
+    },
+  },
+  "turn.limited": {
+    prefix: turnPrefix,
+    check: (m) => {
+      expect(lastTurnMeta(m)?.turnState).toBe("ended");
+      expect(lastTurnMeta(m)?.limit).toEqual({ window: "five_hour", resetAt: 1_900_000_000_000 });
+      expect(lastTurnMeta(m)?.error).toBeUndefined();
+      expect(typesOf(m)).not.toContain("data-problem");
+    },
+  },
+  "subscription.refused": {
+    prefix: [],
+    check: (m) => {
+      expect(m).toEqual([]);
+    },
+  },
   "pr.opened": {
     prefix: [f["pr.text_set"]],
     check: (m) => {

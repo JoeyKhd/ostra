@@ -178,6 +178,8 @@ const handlersRecording = (steers: CommandOf<"steer">[]): CommandHandlers => ({
   "preview.open": done,
   "preview.close": done,
   "preview.input": done,
+  "agent.prepare": done,
+  "credentials.changed": done,
 });
 
 const connect = async (ref: RunnerRef, peer: Peer, token: () => string): Promise<Connected> => {
