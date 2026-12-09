@@ -9,7 +9,7 @@ v1 is public when every gate below holds and the maintainer says go. Each gate l
 The maintainer, on the lead's list of what the launch gate needed: "i think some in number 2 are overengineering", then, on the lead's leaner list: "yes go ahead, but no full load test". From that day the gate is five steps, each run once, on the release candidate:
 
 1. **One Proof run** (`gh workflow run Proof`): the panel's e2e suite, the docs' commands, and the live jobs on Linux with Docker and on kind. It has no macOS job, since there's no Mac: the `host` executor's macOS case is stated as untested (F-014's row, and the security review's "what wasn't tested"). It has no adversarial job.
-2. **One live end-to-end demo** (milestone 7's ticket 32): a prompt and a Linear ticket each become a PR, on the `docker` executor, with a real model. It stands for the nine separate milestone demos, which are `wontfix`.
+2. **One live end-to-end demo** (milestone 7's ticket 32): a prompt and a Linear ticket each become a PR, on the `docker` executor, with a real model. It stands for the nine separate milestone demos, which are `wontfix`. *Amended 2026-12-09 by ADR 0076: and a GitHub issue in the test organization becomes a PR that closes it, once milestone 13 lands; it needs no new credential.*
 3. **One security review, by agents** (ticket 27): the threat model, the ten areas below with their evidence, every finding with its severity, critical and high findings fixed, and `SECURITY.md`. There's no signature: the maintainer reads its summary.
 4. **The names:** the npm package name for the CLI, and the images on GitHub's registry under the maintainer's account (`ghcr.io/joeykhd`), which needs no registration.
 5. **The maintainer's go** (ticket 33).

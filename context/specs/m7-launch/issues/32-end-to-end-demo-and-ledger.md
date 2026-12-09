@@ -9,6 +9,7 @@ Packages: `e2e/m7-launch/` (new), `package.json` (`pnpm e2e:m7`), `context/featu
 Spec: `../spec.md`, section 3
 Note: changed 2026-11-19. Claude Code (F-018) moved after v1, so the demo runs on OpenCode alone: section 3's steps 1, 2 and 10 are withdrawn, and F-018 and F-033 leave this ticket's ledger work.
 Note: changed 2026-12-09, on the maintainer's word ("i think some in number 2 are overengineering", then "yes go ahead, but no full load test"; ADR 0064, "The gate, shrunk"). This ticket is the gate's **one live end-to-end demo**: a prompt and a Linear ticket each become a PR, on the `docker` executor, with a real model, on a machine with Docker. It stands for the nine separate milestone demos (milestone 2's ticket 39, 3's 50, 4's 41, 5's 37, 6's 39, 8's 33, 9's 18, 10's 19 and 11's 18), which are `wontfix`, and it sets the ledger rows they would have set. It also owns the gate's one Proof run, without the macOS job and without an adversarial job. The scripted part A, its two runs in a row and part B as written are no longer required.
+Note: changed 2026-12-09, the maintainer: "add support for github issues as well". Once milestone 13 lands (F-154, ADR 0076, `specs/m13-trackers-github-issues/`), the live run also takes one issue in the test GitHub organization `ostra-test`, on a repo attached as a GitHub Issues board, to a PR that closes it when it merges, with ostra's comment on the issue naming the PR (F-154/c13). It needs no new credential, only the test App granted Issues write (milestone 13's ticket 16).
 
 ## What to build
 
@@ -25,6 +26,7 @@ Note: changed 2026-12-09, on the maintainer's word ("i think some in number 2 ar
 - *Withdrawn 2026-12-09 (the gate shrunk):* `pnpm e2e:m7` passes on this machine twice in a row from an empty data folder.
 - *Withdrawn 2026-12-09 (the gate shrunk):* every step of section 3 happened, recorded in `demo.md`, or is recorded as not run with the reason (no Linux machine yet). Steps 1, 2 and 10 are withdrawn and not run.
 - [ ] On the `docker` executor with a real model, a prompt and a Linear ticket each became a PR, the ticket's PR linked on the ticket, recorded in `demo.md`. *Added 2026-12-09.*
+- [ ] Once milestone 13 lands: an issue in `ostra-test` became a PR on the `docker` executor, and merging it closed the issue as completed, recorded in `demo.md`; F-154 is set by it. *Added 2026-12-09.*
 - [ ] Every check after the run passes.
 - [ ] Every `done` row of section 2 has a passing test for each condition. *Changed 2026-11-21: it was `pnpm check:proof`, gone with the proof files (the maintainer: "keep tests, drop extras").*
 - [ ] All the checks for the whole repo pass.

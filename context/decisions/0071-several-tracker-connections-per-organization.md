@@ -68,3 +68,4 @@ Capabilities stay the adapter's (ADR 0025, ADR 0013): the panel shows a capabili
 ## Amendments
 
 - *2026-11-23:* written with milestone 11's spec.
+- *2026-12-09, by ADR 0076:* a GitHub Issues connection holds no credential and no webhook of its own: it reads through one of the organization's linked GitHub App installations, its events arrive on the App's webhook, and one connection per GitHub account is allowed.

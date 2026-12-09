@@ -47,11 +47,11 @@ One thing the agent or ostra did in a session: a message, a tool call, a file ch
 _Avoid_: log entry, activity, message (a message is one kind of event)
 
 **Board**:
-The part of a tracker that is attached to a project: a Linear team or Linear project, or a Jira project or board. Each board belongs to one project. It comes through one tracker connection, and a project may hold boards of several connections and kinds.
+The part of a tracker that is attached to a project: a Linear team or Linear project, a Jira project or board, or a GitHub repository's issues, with an optional label filter. Each board belongs to one project. It comes through one tracker connection, and a project may hold boards of several connections and kinds.
 _Avoid_: source, workspace
 
 **Tracker connection**:
-An organization's link to one tracker account: one Linear workspace through its own Linear app, or one Jira Cloud site through its own service account, with its own name, credentials and webhook or polling. An organization holds several, of any kind, one for each workspace or site, usually one for each client (ADR 0071).
+An organization's link to one tracker account: one Linear workspace through its own Linear app, one Jira Cloud site through its own service account, or one GitHub account's issues through a linked installation of the organization's GitHub App, with its own name, credentials and webhook or polling (a GitHub Issues connection borrows the App's, ADR 0076). An organization holds several, of any kind, one for each workspace or site, usually one for each client (ADR 0071).
 _Avoid_: integration, tracker (alone, that's the tool), workspace (that's the tracker's own word)
 
 **Paused board**:
@@ -165,7 +165,7 @@ _Avoid_: restart, retry, rerun (each suggests starting over)
 **Outside task**:
 A task started by someone in the tracker whom ostra can't match to a member who can open the project. It waits in "Needs approval" until a member of the project approves it, and runs on the project's default profile, on a pool.
 _Avoid_: external task, guest task
-_Not_: a task an automation started, which a project admin's rule stands behind
+_Not_: a task an automation started, which a project admin's rule stands behind, except on a GitHub Issues board, where an automation's task from an outside author's issue is one (ADR 0076)
 
 ### Review
 
@@ -611,7 +611,7 @@ _Avoid_: CLI token, API key, runner key (a runner's credential is a different on
 ### Integrations
 
 **Tracker**:
-The tool where an organization keeps its tickets: Linear or Jira Cloud, and Trello after v1. *Changed 2026-11-23: Jira is built in milestone 11 (ADR 0071).*
+The tool where an organization keeps its tickets: Linear or Jira Cloud, and Trello after v1. *Changed 2026-11-23: Jira is built in milestone 11 (ADR 0071).* *Changed 2026-12-09: and GitHub Issues, in milestone 13 (ADR 0076).*
 _Avoid_: PM tool, project management tool, issue tracker
 
 **Trello bot member**:
@@ -626,6 +626,27 @@ _Avoid_: status (alone, when the list is meant), column
 **Trello board prefix**:
 The short uppercase prefix an admin gives an attached Trello board (`TR`), stored in the board's key, so a card's key is `TR-12` beside its stable card ID. A Trello board has no prefix of its own.
 _Avoid_: project key (that's Linear's or Jira's), board key (the field, not the concept)
+
+**GitHub Issues connection**:
+A tracker connection to one GitHub account's issues (an organization or a person), made from one of the organization's linked GitHub App installations. It holds no credential and no webhook of its own: it reads and writes with the App's installation tokens and hears the App's webhook, and it needs the installation to grant Issues write. One per GitHub account (ADR 0076).
+_Avoid_: GitHub tracker (GitHub is also the code host), GitHub connection (that's the code host's record of the App)
+
+**Step label**:
+A label on a GitHub repository that a project admin maps to ostra's started or in-review step, which ostra adds to an issue when its task reaches the step and removes when it leaves it. With the issue's open and closed states, the step labels are a GitHub board's statuses.
+_Avoid_: status label, column
+
+**Label filter**:
+The labels a GitHub board takes issues by: with one set, only issues carrying all of them show in the Inbox and reach automations; with none, every issue of the repository does.
+_Avoid_: query, view
+
+**Outside author**:
+On a public GitHub repository, the author of an issue or comment who isn't a member's linked GitHub account and whose association with the repository isn't owner, member or collaborator. Their issues are marked in the Inbox, automations leave them out unless a project admin widens them, and their comments stay out of the agent's context. A private or internal repository has none.
+_Avoid_: external user, stranger, guest
+_Not_: an outside task's starter, who is someone in the tracker starting a task (an outside author's issue becomes an outside task only when an automation starts it)
+
+**Key's branch form**:
+A ticket key rewritten so it can name a git branch: lowercase, with every run of characters outside letters, digits and hyphens turned into one hyphen and none at either end (`acme/calculator#42` becomes `acme-calculator-42`; `ABC-12` stays `abc-12`).
+_Avoid_: slug (that's the title's part of the branch name), branch key
 
 **Code host**:
 The service where an organization's repos live and pull requests are reviewed: GitHub, later others.
