@@ -1017,7 +1017,8 @@ export const upFrameCodec = createVersionedCodec<UpFrame>([
  * Minor 8 adds the steer's files and `ticket-update`, which minor 7's encode drops (and refuses
  * for a steer that carries files) and its decode refuses. Minor 9 (milestone 10) adds no frame:
  * its down frames are minor 8's, and so are minor 10's. Minor 11 (F-018) adds `agent.prepare` and
- * `credentials.changed`, which minor 10's decode refuses and the outbox never sends it. This is the
+ * `credentials.changed`, which minor 10's decode refuses and the outbox never sends it, and the
+ * dispatch's agent, which minor 10's encode drops. This is the
  * WebSocket's codec: it refuses `preview.input`, the HTTP carrier's only command.
  */
 export const downFrameCodec = createVersionedCodec<DownFrame>([
@@ -1029,9 +1030,9 @@ export const downFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 5, decode: downFrameV5, encode: encodeDownFrameFor(5) },
   { minor: 6, decode: downFrameV5, encode: encodeDownFrameFor(6) },
   { minor: 7, decode: downFrameV7, encode: encodeDownFrameFor(7) },
-  { minor: 8, decode: downFrameV8, encode: (frame) => frame },
-  { minor: 9, decode: downFrameV8, encode: (frame) => frame },
-  { minor: 10, decode: downFrameV8, encode: (frame) => frame },
+  { minor: 8, decode: downFrameV8, encode: encodeDownFrameFor(8) },
+  { minor: 9, decode: downFrameV8, encode: encodeDownFrameFor(9) },
+  { minor: 10, decode: downFrameV8, encode: encodeDownFrameFor(10) },
   { minor: 11, decode: downFrameV11, encode: (frame) => frame },
 ]);
 
@@ -1048,9 +1049,9 @@ export const httpDownFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 5, decode: downFrameV5, encode: encodeDownFrameFor(5) },
   { minor: 6, decode: downFrameV5, encode: encodeDownFrameFor(6) },
   { minor: 7, decode: downFrameV7Http, encode: encodeDownFrameFor(7) },
-  { minor: 8, decode: downFrameV8Http, encode: (frame) => frame },
-  { minor: 9, decode: downFrameV8Http, encode: (frame) => frame },
-  { minor: 10, decode: downFrameV8Http, encode: (frame) => frame },
+  { minor: 8, decode: downFrameV8Http, encode: encodeDownFrameFor(8) },
+  { minor: 9, decode: downFrameV8Http, encode: encodeDownFrameFor(9) },
+  { minor: 10, decode: downFrameV8Http, encode: encodeDownFrameFor(10) },
   { minor: 11, decode: downFrameV11Http, encode: (frame) => frame },
 ]);
 

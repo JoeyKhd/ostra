@@ -50,3 +50,4 @@ Spec: `../spec.md`, section 5.2; milestone 7's ticket 01 (`wontfix`, its text th
   - The fold ends a `turn.limited` turn (`turnState: ended`, `meta.limit`) and derives `turn-limited`, which the panel shows as "Waiting · usage limit".
   - Ingest closes the turn with `stopReason: "limited"` and stores the subscription's two events; moving on is ticket 11's.
   - The runner refuses `agent.prepare` and `credentials.changed` as `not-supported` until tickets 06 and 07, and the box dispatchers leave `credentials.changed` to the box's sidecar.
+- **2026-12-10, with ticket 06:** `dispatch` gains `agent` at minor 11: the spec's agent, missing for `opencode`, dropped by the encoding below minor 11. An offer carries no spec, so without it a runner can't decline `agent-missing` before it takes the offer. Minors 8 to 10's down codecs now encode through `encodeCommandForMinor`, which drops it. Core sets it on every dispatch (ticket 10).

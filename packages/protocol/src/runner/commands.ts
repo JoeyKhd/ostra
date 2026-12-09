@@ -126,12 +126,22 @@ export const dispatchPurposeSchema = z.enum(["turn", "app"]);
 export type DispatchPurpose = z.infer<typeof dispatchPurposeSchema>;
 
 /**
- * `dispatch` at the current minor (7): minor 5's, with its purpose. Missing means `turn`. A
- * minor-6 peer never sees it, and is never sent a dispatch whose purpose is `app`: core checks
- * `isPreviewable` before it starts the app.
+ * `dispatch` at minors 7 to 10: minor 5's, with its purpose. Missing means `turn`. A minor-6 peer
+ * never sees it, and is never sent a dispatch whose purpose is `app`: core checks `isPreviewable`
+ * before it starts the app.
  */
-export const dispatchBodySchema = dispatchBodySchemaV5.extend({
+export const dispatchBodySchemaV7 = dispatchBodySchemaV5.extend({
   purpose: dispatchPurposeSchema.optional(),
+});
+
+/**
+ * `dispatch` at the current minor (11): minor 7's, with the spec's agent (F-018), so a runner
+ * declines a task whose agent isn't ready there (`agent-missing`) before it takes the offer: the
+ * offer carries no spec. Missing means `opencode`. A minor-10 peer never sees it, and is offered
+ * OpenCode tasks only (`isTaskOfferable`).
+ */
+export const dispatchBodySchema = dispatchBodySchemaV7.extend({
+  agent: agentNameSchema.optional(),
 });
 
 // ---------- minor 7's commands (milestone 8, ADR 0068) ----------
@@ -628,10 +638,9 @@ const minor7CommandOptions = [
 ] as const;
 const previewInput = z.strictObject({ ...envelope, kind: z.literal("preview.input"), body: previewInputBodySchema });
 
-/** Minor 8's commands on every carrier: minor 7's, with the steer's files (ADR 0070). No `preview.input`. */
-const minor8CommandOptions = [
+/** Minor 8's commands on every carrier but the dispatch: minor 7's, with the steer's files (ADR 0070). No `preview.input`. */
+const minor8OtherOptions = [
   ...sharedCommandOptions,
-  z.strictObject({ ...envelope, kind: z.literal("dispatch"), body: dispatchBodySchema }),
   steer,
   approvalAnswer,
   release,
@@ -643,6 +652,12 @@ const minor8CommandOptions = [
   ...minor7CommandOptions,
 ] as const;
 
+const dispatchV7 = z.strictObject({ ...envelope, kind: z.literal("dispatch"), body: dispatchBodySchemaV7 });
+const dispatch = z.strictObject({ ...envelope, kind: z.literal("dispatch"), body: dispatchBodySchema });
+
+/** Minors 8 to 10's commands on every carrier: minor 7's dispatch, and no `preview.input`. */
+const minor8CommandOptions = [dispatchV7, ...minor8OtherOptions] as const;
+
 /** Minor 11's new commands (F-018), on every carrier: preparing an agent, and a task's credentials changed. */
 const minor11CommandOptions = [
   z.strictObject({ ...envelope, kind: z.literal("agent.prepare"), body: agentPrepareBodySchema }),
@@ -651,15 +666,15 @@ const minor11CommandOptions = [
 
 /**
  * Commands at the current minor (11): minor 8's, with `agent.prepare` and `credentials.changed`
- * (F-018). `preview.input` is in the type, and only the HTTP carrier's codec reads it
- * (`httpDownFrameCodec`).
+ * and the dispatch's agent (F-018). `preview.input` is in the type, and only the HTTP carrier's
+ * codec reads it (`httpDownFrameCodec`).
  */
-export const commandSchema = z.discriminatedUnion("kind", [...minor8CommandOptions, previewInput, ...minor11CommandOptions]);
+export const commandSchema = z.discriminatedUnion("kind", [dispatch, ...minor8OtherOptions, previewInput, ...minor11CommandOptions]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandOf<K extends CommandKind> = Extract<Command, { kind: K }>;
 
 /** Minor 11's commands on the WebSocket: every kind but `preview.input`, which rides the preview connection there. */
-export const commandSchemaV11WebSocket = z.discriminatedUnion("kind", [...minor8CommandOptions, ...minor11CommandOptions]);
+export const commandSchemaV11WebSocket = z.discriminatedUnion("kind", [dispatch, ...minor8OtherOptions, ...minor11CommandOptions]);
 
 /** Minors 8 to 10's commands on the HTTP carrier: `preview.input` included, no minor-11 kind. */
 export const commandSchemaV10 = z.discriminatedUnion("kind", [...minor8CommandOptions, previewInput]);
@@ -674,7 +689,7 @@ export const commandSchemaV8WebSocket = z.discriminatedUnion("kind", [...minor8C
  */
 export const commandSchemaV7 = z.discriminatedUnion("kind", [
   ...sharedCommandOptions,
-  z.strictObject({ ...envelope, kind: z.literal("dispatch"), body: dispatchBodySchema }),
+  dispatchV7,
   steerV7,
   approvalAnswer,
   release,
@@ -690,7 +705,7 @@ export const commandSchemaV7 = z.discriminatedUnion("kind", [
 /** Minor 7's commands on the WebSocket: every kind but `preview.input`, which rides the preview connection there. */
 export const commandSchemaV7WebSocket = z.discriminatedUnion("kind", [
   ...sharedCommandOptions,
-  z.strictObject({ ...envelope, kind: z.literal("dispatch"), body: dispatchBodySchema }),
+  dispatchV7,
   steerV7,
   approvalAnswer,
   release,
@@ -776,11 +791,16 @@ const steerForMinor7 = (body: CommandOf<"steer">["body"]): CommandOf<"steer">["b
  * `automatic`, and a steer's intent of milestone 6's is dropped (it reads as `message`); below
  * minor 4, `dispatch` loses `box` and
  * `snapshot-build` loses `push` and `builder`; below minor 2, `steer` loses `intent` and
- * `approval-answer` loses `reason` and `taskRule`. Minor 3 added a kind only (`set-effort`), no
- * field, and so did minor 11 (`agent.prepare`, `credentials.changed`). A kind the minor lacks is returned as it is,
+ * `approval-answer` loses `reason` and `taskRule`. Below minor 11, `dispatch` loses its agent
+ * (minor 11's kinds, `agent.prepare` and `credentials.changed`, are new). Minor 3 added a kind
+ * only (`set-effort`), no field. A kind the minor lacks is returned as it is,
  * and that peer refuses it: the outbox checks `commandKindSupportedAt` first.
  */
-export const encodeCommandForMinor = (current: Command, minor: number): Command => {
+export const encodeCommandForMinor = (latest: Command, minor: number): Command => {
+  if (minor >= 11) {
+    return latest;
+  }
+  const current: Command = latest.kind === "dispatch" ? { ...latest, body: dispatchBodyStripV7.parse(latest.body) } : latest;
   if (minor >= 8) {
     return current;
   }
@@ -823,6 +843,9 @@ export const encodeCommandForMinor = (current: Command, minor: number): Command 
   }
   return command;
 };
+
+// Minor 7's dispatch as a stripping object: parsing a current body drops its agent (minor 11).
+const dispatchBodyStripV7 = z.object(dispatchBodySchemaV7.shape);
 
 // Minor 5's dispatch as a stripping object: parsing a current body keeps minor 5's fields only.
 const dispatchBodyStripV5 = z.object(dispatchBodySchemaV5.shape);

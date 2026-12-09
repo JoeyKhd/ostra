@@ -386,4 +386,21 @@ describe("the commands at minor 11 (F-018)", () => {
     // The offer's decline names a missing agent.
     expect(dispatchDeclineReasonSchema.options).toContain("agent-missing");
   });
+
+  it("F-018/c4: a dispatch names its spec's agent from minor 11, so a runner declines one it can't run before it takes it; below 11 the agent is dropped", () => {
+    const base = commandFixtures.dispatch;
+    const named: Command = { ...base, body: { ...base.body, agent: "claude-code" } };
+    expect(commandSchema.parse(roundTrip(named))).toEqual(named);
+    for (const codec of [downFrameCodec, httpDownFrameCodec]) {
+      expect(codec.parse(codec.encode(named, 11), 11)).toEqual({ ok: true, frame: named });
+      // A minor-10 peer's codec refuses the field, and the encoding for it drops it.
+      expect(codec.parse(JSON.stringify(named), 10).ok).toBe(false);
+      expect(codec.parse(codec.encode(named, 10), 10)).toEqual({ ok: true, frame: base });
+    }
+    expect(encodeCommandForMinor(named, 10)).toEqual(base);
+    expect(encodeCommandForMinor(named, 6)).toEqual(encodeCommandForMinor(base, 6));
+    // Missing reads as OpenCode; a name that isn't one is refused.
+    expect(commandSchema.parse(roundTrip(base))).toEqual(base);
+    expect(commandSchema.safeParse({ ...base, body: { ...base.body, agent: "../claude-code" } }).success).toBe(false);
+  });
 });
