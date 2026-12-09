@@ -89,8 +89,12 @@ export const ElsewhereRow = ({ child, openIn = t("ticketParent.openIn", { tracke
   </li>
 );
 
-const nowText = (child: Child, anyStarted: boolean): string => {
-  if (!child.open) return t("ticketParent.now.closed");
+/** The page's key line: `CALC-180 · from Jira · parent ticket`, naming the parent's own tracker (F-152/c4). */
+export const parentKeyLine = (key: string, tracker: string): string => t("ticketParent.keyLine", { key, tracker });
+
+/** A sub-issue's `Now` cell: closed on its tracker, a parent itself, or where its task stands. */
+export const nowText = (child: Child, anyStarted: boolean, tracker: string): string => {
+  if (!child.open) return t("ticketParent.now.closed", { tracker });
   if (!child.leaf) return t("ticketParent.now.parent");
   if (child.task === null) return anyStarted ? t("ticketParent.now.addedAfter") : t("ticketParent.now.notStarted");
   switch (child.task.state) {
@@ -133,8 +137,8 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
 
   const data = parent.data;
   // The ticket's tracker, from the Inbox's own read of it: `Jira` for a Jira sub-task page (ticket-chips.md).
-  const tracker = cached.data === undefined || cached.data.board.connection === null ? null : trackerName[cached.data.board.connection.kind];
-  const openIn = t("ticketParent.openIn", { tracker: tracker ?? t("inbox.panel.theTracker") });
+  const tracker = cached.data === undefined || cached.data.board.connection === null ? t("inbox.panel.theTracker") : trackerName[cached.data.board.connection.kind];
+  const openIn = t("ticketParent.openIn", { tracker });
   const projectName = project.data?.name ?? "";
   const children = data?.children ?? [];
   const onBoards = children.filter((child) => child.place === "board");
@@ -189,7 +193,7 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
               <PropRow label={t("ticketParent.panel.elsewhere")}><span className="font-mono">{elsewhere.length}</span></PropRow>
               <PropRow label={t("ticketParent.panel.depth")}>{plural(Math.max(1, ...children.map((child) => child.depth)), "ticketParent.panel.levels.one", "ticketParent.panel.levels.other")}</PropRow>
             </PropGroup>
-            <p className="text-xs text-faint">{data.source === "cache" ? t("ticketParent.fromCache") : t("ticketParent.fromTracker", { tracker: tracker ?? t("inbox.panel.theTracker") })}</p>
+            <p className="text-xs text-faint">{data.source === "cache" ? t("ticketParent.fromCache") : t("ticketParent.fromTracker", { tracker })}</p>
           </div>
         )
       }
@@ -208,7 +212,7 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
         </div>
       ) : (
         <div className="max-w-[1120px]">
-          <div className={pageKeyLine}>{t("ticketParent.keyLine", { key: data.ticket.key })}</div>
+          <div className={pageKeyLine}>{parentKeyLine(data.ticket.key, tracker)}</div>
           <h1 className={cn("page-title break-words", pageTitleGap(true))}>{data.ticket.title}</h1>
           <p className="text-ui text-muted" data-testid="parent-status-line">
             {plural(onBoards.length, "ticketParent.statusLine.one", "ticketParent.statusLine.other", { project: projectName })}
@@ -277,7 +281,7 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
                       )}
                       <span className="truncate text-ui text-text" title={child.title}>{child.title}</span>
                       <span data-testid="sub-issue-task"><TaskCell child={child} /></span>
-                      <span className="hidden truncate text-[12.5px] text-muted md:block">{nowText(child, anyStarted)}</span>
+                      <span className="hidden truncate text-[12.5px] text-muted md:block">{nowText(child, anyStarted, tracker)}</span>
                       <span className="hidden truncate font-mono text-ui md:block">
                         {child.task === null || child.task.prs.length === 0 ? (
                           <span className="text-faint">–</span>

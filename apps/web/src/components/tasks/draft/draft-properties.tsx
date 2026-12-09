@@ -10,19 +10,21 @@ import { formatClock, formatElapsed } from "@/lib/format";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
-import { onLinearRows, versionWho } from "./draft-words";
+import { onTrackerRows, versionWho } from "./draft-words";
 import type { WriteState } from "./draft-words";
 
-// The task panel's Draft and On Linear groups for a refine task (refine-draft.md, "Properties
+// The task panel's Draft and On <tracker> groups for a refine task (refine-draft.md, "Properties
 // panel"): how many versions, whose is the latest, and once applied, what was written to the
-// ticket and where each write stands.
+// ticket and where each write stands. The group names the ticket's own tracker (F-152/c4).
 
 const tone: Record<WriteState, string> = { done: "text-green", pending: "text-muted", failed: "text-red" };
 const stateKey = { done: "draft.done", pending: "draft.pending", failed: "draft.failed" } as const;
 
-export const DraftProperties = ({ taskId, meId, readyStatusName, moveState, now }: {
+export const DraftProperties = ({ taskId, meId, tracker, readyStatusName, moveState, now }: {
   readonly taskId: TaskId;
   readonly meId: string | null;
+  /** The tracker the draft is written to, by name (`draftTracker`): `Jira`, or `the tracker`. */
+  readonly tracker: string;
   readonly readyStatusName: string | null;
   /** The ticket outbox's write that moves the ticket to ready, once "Mark ready" sent it. */
   readonly moveState: WriteState | null;
@@ -38,7 +40,7 @@ export const DraftProperties = ({ taskId, meId, readyStatusName, moveState, now 
   const applied = versions.findLast((version) => version.appliedAt !== null);
   const readyAt = versions.findLast((version) => version.readyAt !== null)?.readyAt ?? null;
   const latestWho = latest === undefined ? null : versionWho(latest, meId);
-  const rows = onLinearRows({
+  const rows = onTrackerRows({
     appliedAt: applied?.appliedAt ?? null,
     written: data.written,
     images: data.draft.images,
@@ -77,9 +79,9 @@ export const DraftProperties = ({ taskId, meId, readyStatusName, moveState, now 
           </>
         )}
       </PropGroup>
-      <PropGroup title={t("draft.onLinear")}>
+      <PropGroup title={t("taskPage.onTracker", { tracker })}>
         {rows.length === 0 ? (
-          <p className="text-sm text-faint">{t("draft.nothingYet")}</p>
+          <p className="text-sm text-faint">{t("draft.nothingYet", { tracker })}</p>
         ) : (
           <ul data-testid="draft-sync">
             {rows.map((row) => (

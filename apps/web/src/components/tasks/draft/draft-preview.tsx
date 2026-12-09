@@ -39,7 +39,13 @@ const Checklist = ({ body }: { readonly body: string }): ReactNode => {
   );
 };
 
-export const DraftPreview = ({ preview, criteriaInDescription, criteriaCount }: { readonly preview: Preview; readonly criteriaInDescription: boolean; readonly criteriaCount: number }) => (
+export const DraftPreview = ({ preview, criteriaInDescription, criteriaCount, tracker }: {
+  readonly preview: Preview;
+  readonly criteriaInDescription: boolean;
+  readonly criteriaCount: number;
+  /** The tracker the draft is written to, by name (`draftTracker`): `Jira`, or `the tracker`. */
+  readonly tracker: string;
+}) => (
   <div data-testid="draft-preview">
     <div className="rounded-lg border border-line bg-surface p-4 text-body text-text">
       {blocksOf(preview.description).map((block, index) => (
@@ -56,7 +62,7 @@ export const DraftPreview = ({ preview, criteriaInDescription, criteriaCount }: 
         </ul>
       )}
     </div>
-    {criteriaInDescription && criteriaCount > 0 ? <p className="mt-2 text-sm text-faint">{t("draft.previewNote")}</p> : null}
+    {criteriaInDescription && criteriaCount > 0 ? <p className="mt-2 text-sm text-faint">{t("draft.previewNote", { tracker })}</p> : null}
     {preview.subTickets.length === 0 ? null : (
       <div className="mt-4">
         <h3 className="mb-2 text-sm text-faint">{t("draft.subIssues")}</h3>

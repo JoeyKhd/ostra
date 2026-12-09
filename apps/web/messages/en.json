@@ -413,7 +413,7 @@
     "discardBody": "The draft goes back to the agent's version {n}.",
     "discardConfirm": "Discard",
     "cancel": "Cancel",
-    "footUpdate": "Update ticket writes version {n} to {key} on Linear",
+    "footUpdate": "Update ticket writes version {n} to {key} on {tracker}",
     "footSubIssues": {
       "one": "{head} and creates {n} sub-issue.",
       "other": "{head} and creates {n} sub-issues."
@@ -430,16 +430,16 @@
     },
     "appliedLine": "Version {n} applied to {key} by {name}",
     "movedLower": "moved to {status}",
-    "updated": "{key} is updated on Linear.",
+    "updated": "{key} is updated on {tracker}.",
     "subIssuesCreated": {
       "one": "{n} sub-issue created.",
       "other": "{n} sub-issues created."
     },
-    "afterApplyBefore": "Edits now happen in Linear. To refine again,",
+    "afterApplyBefore": "Edits now happen in {tracker}. To refine again,",
     "afterApplyLink": "start a new refine task",
     "afterApplyAfter": "from the ticket.",
     "neverApplied": "This draft was never applied.",
-    "previewNote": "Linear has no field for acceptance criteria, so they go in the description.",
+    "previewNote": "The criteria go in the description: {tracker} has no field for them.",
     "attachmentLine": "![{name}](attachment)",
     "subIssues": "Sub-issues",
     "group": "Draft",
@@ -453,8 +453,7 @@
     "appliedValue": "v{n}, {time} by {name}",
     "readyRow": "Ready",
     "readyStatus": "its ready status",
-    "onLinear": "On Linear",
-    "nothingYet": "Nothing written yet. A draft reaches Linear only when someone presses Update ticket.",
+    "nothingYet": "Nothing written yet. A draft reaches {tracker} only when someone presses Update ticket.",
     "partly": {
       "images": "Version {n} is partly on {key}: the image wasn't attached.",
       "description": "Version {n} is partly on {key}: the description wasn't written.",
@@ -8332,7 +8331,7 @@
   },
   "ticketParent": {
     "title": "Parent ticket",
-    "keyLine": "{key} · from Linear · parent ticket",
+    "keyLine": "{key} · from {tracker} · parent ticket",
     "statusLine": {
       "one": "{n} sub-issue on {project}'s boards",
       "other": "{n} sub-issues on {project}'s boards"
@@ -8367,7 +8366,7 @@
     },
     "noTask": "No task",
     "now": {
-      "closed": "Closed on Linear",
+      "closed": "Closed on {tracker}",
       "parent": "Has sub-issues of its own",
       "addedAfter": "Added after the start",
       "notStarted": "Not started yet",

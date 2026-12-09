@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { taskIdSchema } from "@ostra/protocol";
 
 import type { Child } from "./parent-progress";
-import { ElsewhereRow, refinedLine } from "./ticket-parent-view";
+import { ElsewhereRow, nowText, parentKeyLine, refinedLine } from "./ticket-parent-view";
 
 // Milestone 6's review follow-ups (ticket 41, F-077): the parent ticket's page against
 // `ticket-parent.md`: where a child on no board of the project is, and the Refined row's line.
@@ -44,5 +44,13 @@ describe("a parent ticket's page (ticket-parent.md)", () => {
     expect(refinedLine({ ...refineTask, state: "needs_you", draft: { kind: "ready", version: 2 } })).toBe("Draft ready, not applied yet");
     expect(refinedLine({ ...refineTask, state: "stopped", draft: null })).toBe("Stopped");
     expect(refinedLine({ ...refineTask, state: "running", draft: null })).toBeNull();
+  });
+
+  it("F-152/c4: the key line and a closed sub-issue name the parent's own tracker, Jira's as Linear's", () => {
+    expect(parentKeyLine("OJ-4", "Jira")).toBe("OJ-4 · from Jira · parent ticket");
+    expect(parentKeyLine("CALC-180", "Linear")).toBe("CALC-180 · from Linear · parent ticket");
+    const closed = child({ key: "OJ-5", url: "https://acme.atlassian.net/browse/OJ-5", open: false, place: "board", elsewhere: null });
+    expect(nowText(closed, false, "Jira")).toBe("Closed on Jira");
+    expect(nowText(closed, false, "the tracker")).toBe("Closed on the tracker");
   });
 });

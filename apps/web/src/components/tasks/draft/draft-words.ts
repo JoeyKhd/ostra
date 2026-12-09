@@ -1,10 +1,12 @@
 import type { RefineDraft } from "@ostra/protocol";
 
+import { trackerName } from "@/components/trackers/tracker-mark";
+import type { TrackerMarkKind } from "@/components/trackers/tracker-mark";
 import { plural, t } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 
 // The refine draft's words and its pure parts (app-targets/m6/refine-draft.md; F-099, ticket 34):
-// whose words each item is, the version chips, the footnote under the buttons and the On Linear rows.
+// whose words each item is, the version chips, the footnote under the buttons and the On <tracker> rows.
 
 export type DraftView = RouterOutputs["drafts"]["get"];
 export type DraftVersion = DraftView["versions"][number];
@@ -80,7 +82,17 @@ export const shownChips = <T,>(versions: readonly T[]): { readonly shown: readon
 /** How many lines a sub-ticket's text has, for its row. */
 export const lineCount = (text: string): number => (text.trim() === "" ? 0 : text.trim().split("\n").length);
 
-/** The footnote under the buttons, naming what each button writes. */
+/**
+ * The tracker a draft is written to, by name (F-152/c4): the ticket's own (`Jira`), else, on a
+ * prompt refine task, the one every board of the project is on, else `the tracker`.
+ */
+export const draftTracker = (ticketKind: TrackerMarkKind | null, boardKinds: readonly TrackerMarkKind[]): string => {
+  const [first, ...rest] = boardKinds;
+  const kind = ticketKind ?? (first !== undefined && rest.every((other) => other === first) ? first : null);
+  return kind === null ? t("inbox.panel.theTracker") : trackerName[kind];
+};
+
+/** The footnote under the buttons, naming what each button writes, and where (`tracker`: `Jira`). */
 export const footnote = (input: {
   readonly version: number;
   readonly ticketKey: string | null;
@@ -88,6 +100,7 @@ export const footnote = (input: {
   readonly subTickets: number;
   readonly subIssues: boolean;
   readonly readyStatus: string | null;
+  readonly tracker: string;
 }): string => {
   const parts: string[] = [];
   if (input.ticketKey === null) {
@@ -97,7 +110,7 @@ export const footnote = (input: {
         : plural(input.subTickets, "draft.footCreateWith.one", "draft.footCreateWith.other", { board: input.boardName ?? "", version: input.version }),
     );
   } else {
-    const head = t("draft.footUpdate", { n: input.version, key: input.ticketKey });
+    const head = t("draft.footUpdate", { n: input.version, key: input.ticketKey, tracker: input.tracker });
     parts.push(
       input.subTickets === 0
         ? `${head}.`
@@ -115,8 +128,8 @@ export type WriteState = "done" | "pending" | "failed";
 /** The part a failed "Update ticket" write stopped at (ticket 41), as `drafts.get` gives it. */
 export type FailedPart = NonNullable<DraftView["applyFailed"]>["part"];
 
-/** The On Linear group's rows once a version was applied: what was written, and where each write stands. */
-export const onLinearRows = (input: {
+/** The On <tracker> group's rows once a version was applied: what was written, and where each write stands. */
+export const onTrackerRows = (input: {
   readonly appliedAt: number | null;
   readonly written: DraftView["written"];
   readonly images: readonly { readonly attachedAt: number | null }[];
@@ -160,10 +173,15 @@ export const partlyAppliedText = (version: number, key: string, part: FailedPart
   }
 };
 
-/** A sub-issue's address beside its parent's: Linear's `/issue/<key>` path, else none. */
+/** The paths a ticket's address keeps its key under: Linear's `/issue/<key>`, Jira's `/browse/<key>`. */
+const ticketPaths = ["/issue/", "/browse/"] as const;
+
+/** A sub-issue's address beside its parent's, on the parent's own tracker; none when its address has no known path. */
 export const siblingUrl = (parent: { readonly key: string; readonly url: string } | null, key: string): string | null => {
   if (parent === null) return null;
-  const marker = `/issue/${parent.key}`;
-  const at = parent.url.indexOf(marker);
-  return at < 0 ? null : `${parent.url.slice(0, at)}/issue/${key}`;
+  for (const path of ticketPaths) {
+    const at = parent.url.indexOf(`${path}${parent.key}`);
+    if (at >= 0) return `${parent.url.slice(0, at)}${path}${key}`;
+  }
+  return null;
 };

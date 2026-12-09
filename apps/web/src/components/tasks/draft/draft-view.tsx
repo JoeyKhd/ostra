@@ -60,7 +60,7 @@ const isImageType = (type: string): type is (typeof imageTypes)[number] => image
 
 export type DraftBoard = { readonly boardId: BoardId; readonly name: string };
 
-export const DraftView = ({ taskId, meId, needsYou, running, ticket, boards, readyStatusName, newRefineHref, now }: {
+export const DraftView = ({ taskId, meId, needsYou, running, ticket, tracker, boards, readyStatusName, newRefineHref, now }: {
   readonly taskId: TaskId;
   readonly meId: string | null;
   /** The task waits on its draft: the amber rule and "Update ticket". */
@@ -68,6 +68,8 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, boards, rea
   /** A turn is running: the agent is drafting its next version. */
   readonly running: boolean;
   readonly ticket: { readonly key: string; readonly url: string } | null;
+  /** The tracker the draft is written to, by name (`draftTracker`, F-152/c4): `Jira`, or `the tracker`. */
+  readonly tracker: string;
   /** The project's boards, for "Create ticket" on a prompt refine task. */
   readonly boards: readonly DraftBoard[];
   /** The name of the board's ready status, once the board's statuses are read. */
@@ -285,6 +287,7 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, boards, rea
     subTickets: fields.subTickets.length,
     subIssues: data.subIssues,
     readyStatus: !prompt && data.readyStatus ? readyStatusName : null,
+    tracker,
   });
   const canMarkReady = data.ticket !== null && data.readyStatus && readyAt === null;
 
@@ -352,7 +355,7 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, boards, rea
           <p className="mb-3 text-[12.5px] text-muted" data-testid="draft-older">{t("draft.older")}</p>
         ) : null}
         {mode === "preview" && data.preview !== null && isLatest ? (
-          <DraftPreview preview={data.preview} criteriaInDescription={data.preview.acceptanceCriteria === null} criteriaCount={fields.acceptanceCriteria.length} />
+          <DraftPreview preview={data.preview} criteriaInDescription={data.preview.acceptanceCriteria === null} criteriaCount={fields.acceptanceCriteria.length} tracker={tracker} />
         ) : (
           <div className="space-y-[18px]">
             <section>
@@ -404,7 +407,7 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, boards, rea
             ) : null}
             {isApplied ? (
               <p className="text-sm text-muted">
-                {t("draft.afterApplyBefore")} <Link href={newRefineHref} className="text-teal hover:underline">{t("draft.afterApplyLink")}</Link> {t("draft.afterApplyAfter")}
+                {t("draft.afterApplyBefore", { tracker })} <Link href={newRefineHref} className="text-teal hover:underline">{t("draft.afterApplyLink")}</Link> {t("draft.afterApplyAfter")}
               </p>
             ) : (
               <p className="text-sm text-muted">{t("draft.neverApplied")}</p>
@@ -481,7 +484,7 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, boards, rea
       </div>
       {isApplied && data.written !== null ? (
         <p role="status" className="mt-3 text-sm text-muted" data-testid="draft-written">
-          {t("draft.updated", { key: data.written.ticketKey })}{" "}
+          {t("draft.updated", { key: data.written.ticketKey, tracker })}{" "}
           {data.written.subTickets.length === 0 ? null : plural(data.written.subTickets.length, "draft.subIssuesCreated.one", "draft.subIssuesCreated.other")}
         </p>
       ) : null}
