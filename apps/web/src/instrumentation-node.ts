@@ -2,6 +2,13 @@
 // instrumentation hook never sees a Node.js API (Next.js warns about `process.stderr` otherwise).
 
 export const registerNode = async (): Promise<void> => {
+  // Before the first request: every request this server parses carries the client address the
+  // rate limits count, the socket's or a listed proxy's word for it (the security review's M-2).
+  // A list the settings refuse stamps by the socket alone, and the runtime then refuses to start.
+  const { installClientAddressStamp } = await import("@ostra/api");
+  const { trustedProxyList } = await import("@ostra/domain");
+  const proxies = trustedProxyList.safeParse(process.env["OSTRA_TRUSTED_PROXIES"]);
+  installClientAddressStamp(proxies.success ? proxies.data : []);
   const { getRuntime } = await import("./server/deps");
   await getRuntime().then(
     () => undefined,

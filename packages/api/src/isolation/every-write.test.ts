@@ -21,6 +21,7 @@ import { TRPCError } from "@trpc/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { appRouter } from "../routers/app-router.ts";
+import { CLIENT_ADDRESS_HEADER, stampOf } from "../services/client-address.ts";
 import {
   createApiHarness,
   seedConnectionAndModel,
@@ -751,7 +752,7 @@ describe("a preview's writes, by each kind of viewer (F-142)", () => {
       throw new Error("no links");
     }
     const token = (url: string): string => url.split("/p/")[1] ?? "";
-    const visitor = harness.callerFor({ deps: harness.deps, headers: new Headers({ "x-forwarded-for": "198.51.100.7" }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
+    const visitor = harness.callerFor({ deps: harness.deps, headers: new Headers({ [CLIENT_ADDRESS_HEADER]: stampOf("198.51.100.7") }), resHeaders: new Headers(), user: null, member: null, revalidate: () => Promise.resolve(null) });
     const page = await visitor.previews.link.open({ token: token(mine.url) });
     if (page.state !== "live") {
       throw new Error(`the link opened ${page.state}`);

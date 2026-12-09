@@ -32,6 +32,7 @@ import {
   transactionStorage,
 } from "./account-hooks.ts";
 import type { AccountPorts } from "./account-hooks.ts";
+import { AUTH_CLIENT_IP_HEADER } from "../services/client-address.ts";
 import { isOrganizationRole, organizationAccessControl, organizationRoles } from "./roles.ts";
 import { usernamePluginOptions } from "./username.ts";
 
@@ -74,6 +75,8 @@ export type CreateAuthInput = {
   readonly deviceInterval?: "1s" | "5s";
   /** better-auth logs refused sign-ins as warnings; a test that provokes dozens asks for errors only. */
   readonly logLevel?: "warn" | "error";
+  /** better-auth's rate limits, sign-in's included. Unset: on in production only, as better-auth's own default. */
+  readonly rateLimit?: boolean;
   /**
    * What the account hooks write through (milestone 4, ticket 22): the job queue for account mails,
    * the audit log, and whether the install's email is set up. Unset: no email, and no queue.
@@ -251,7 +254,13 @@ export const createAuth = (input: CreateAuthInput) => {
       ...(panelCookiesAreHostOnly(input.baseUrl)
         ? { useSecureCookies: false, cookiePrefix: HOST_COOKIE_PREFIX, defaultCookieAttributes: { secure: true, path: "/" } }
         : {}),
+      // The security review's M-2: the client's address is the one the panel's server stamped
+      // (`handleAuthRequest` writes it), never `X-Forwarded-For` as a client sent it.
+      ipAddress: { ipAddressHeaders: [AUTH_CLIENT_IP_HEADER] },
     },
+    // Sign-in's 3 tries in 10 seconds per address, and better-auth's other limits: the panel's
+    // runtime turns them on in production, and a test that proves them turns them on too.
+    rateLimit: input.rateLimit === undefined ? {} : { enabled: input.rateLimit },
     // ADR 0021: no telemetry.
     telemetry: { enabled: false },
     logger: { level: input.logLevel ?? "warn" },

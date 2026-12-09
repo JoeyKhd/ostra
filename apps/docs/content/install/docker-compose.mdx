@@ -58,7 +58,7 @@ The compose file's runner uses the `docker` executor, so each task runs in its o
 
 Once the default password is changed, serve the panel to your team in one of two ways:
 
-- **A TLS proxy on this host** (recommended): point it at `http://127.0.0.1:3000`, and set `OSTRA_PUBLIC_URL` to the address it serves. The panel's port stays on this machine.
+- **A TLS proxy on this host** (recommended): point it at `http://127.0.0.1:3000`, and set `OSTRA_PUBLIC_URL` to the address it serves. The panel's port stays on this machine. Set `OSTRA_TRUSTED_PROXIES=172.16.0.0/12` too: the panel sees the proxy connect from the compose network's gateway, in Docker's default range, and counts sign-in tries by the address the proxy forwards only when it's listed. Unlisted, every person shares the proxy's address, and its 3 sign-in tries in 10 seconds.
 - **On every address:** set `OSTRA_PANEL_BIND_ADDRESS=0.0.0.0` in `.env`, then `docker compose up -d`. The panel is then plain `http` on port 3000: use it only on a network you trust.
 
 ```sh
@@ -76,6 +76,7 @@ None. Every setting has a working default, listed in the [configuration referenc
 |---|---|---|
 | `OSTRA_PUBLIC_URL` | `http://localhost:3000` | People reach the panel at another address, such as `https://ostra.example.com`. |
 | `OSTRA_CORE_PUBLIC_URL` | `http://localhost:8787` | Runners on other machines, or GitHub's and the trackers' webhooks, reach core at another address. |
+| `OSTRA_TRUSTED_PROXIES` | none | A proxy in front of the panel forwards people's addresses: its address or range, such as `172.16.0.0/12` for a TLS proxy on this host. |
 | `OSTRA_PANEL_BIND_ADDRESS` | `127.0.0.1` | The default password is changed and people reach the panel's port 3000 directly, without a proxy on this host: `0.0.0.0`. |
 
 To set any setting, write it in a `.env` file in the folder that holds `compose.yaml`, one `NAME=value` a line, then start or restart:
