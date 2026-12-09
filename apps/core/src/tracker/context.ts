@@ -254,6 +254,7 @@ export const fetchContextHandler =
           ownUserId,
           files,
           now: deps.clock.now(),
+          ...(read.ok && read.commentsLeftOut !== undefined ? { commentsLeftOut: read.commentsLeftOut } : {}),
         },
       );
       await deps.jobs.enqueueInTx(tx, "task.dispatch", {

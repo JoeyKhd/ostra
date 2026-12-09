@@ -53,6 +53,7 @@ const round = (over: Partial<TicketRoundView> = {}): TicketRoundView => ({
     { author: "Marcus Lee", at: at - 86_400_000, body: "Finance confirmed: half up.", edited: false },
     { author: "Priya Shah", at: at - 20 * 3_600_000, body: "Repro on 2.14.", edited: false },
   ],
+  commentsLeftOut: 0,
   links: [{ title: "Sentry · ACME-WEB-4F2", url: "https://sentry.io/acme/web/4f2" }],
   attachments: [ready("wrong-total.png", "image"), ready("rounding-rules.docx", "document"), ready("percent-cases.csv", "text")],
   failure: null,

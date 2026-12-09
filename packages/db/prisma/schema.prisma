@@ -1199,6 +1199,10 @@ model Board {
   /// domain: the request's path and query to its validator. No content and no token. `null` until a
   /// tracker that answers 304 is polled.
   pollValidators        Json?
+  /// A repo board's visibility on GitHub (`public`, `private` or `internal`), as its connection listed
+  /// it when the board was attached and at each attach picker since: the Inbox's and a ticket's
+  /// "who's outside" line. `null` on a tracker that doesn't say (Linear, Jira).
+  visibility            String?
 
   tickets       Ticket[]
   ticketWrites  TicketWrite[]

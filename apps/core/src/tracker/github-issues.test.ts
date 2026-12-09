@@ -24,7 +24,7 @@ import {
 import type { BoardMapping, GitHubIssuesAccessKit, MemberScope } from "@ostra/domain";
 import { createJobs } from "@ostra/jobs";
 import type { Jobs } from "@ostra/jobs";
-import { connectionIdSchema, repoIdSchema, taskSeqSchema, ticketIdSchema, ticketKeySchema, ticketWriteIdSchema, webhookDeliveryIdSchema } from "@ostra/protocol";
+import { connectionIdSchema, repoIdSchema, taskEventSchema, taskSeqSchema, ticketIdSchema, ticketKeySchema, ticketWriteIdSchema, webhookDeliveryIdSchema } from "@ostra/protocol";
 import type { BoardId, ConnectionId, OrganizationId, SessionId, TaskId, TicketKey } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -449,7 +449,7 @@ describe("a task from an issue (F-154/c5, c6, c7)", () => {
 });
 
 describe("outside authors (F-154/c8)", () => {
-  it("F-154/c8: an outside comment is left out of the prompt and counted", async () => {
+  it("F-154/c8: an outside comment is left out of the prompt and counted, and What the agent got says how many", async () => {
     const stranger = fake.issues.addUser({ login: "drive-by" });
     const issue = seedIssue("Add a history tape", {
       comments: [
@@ -462,6 +462,11 @@ describe("outside authors (F-154/c8)", () => {
     expect(prompt).toContain("Members' note: keep 20 lines.");
     expect(prompt).not.toContain("crypto mining");
     expect(prompt).toContain("1 comment by people outside the repository was left out.");
+    // The start's read, which "What the agent got" draws: the member's comment, and the count.
+    const reads = (await test.db.event.findMany({ where: { taskId: task.taskId, kind: "ticket.context_read" } })).map((row) => taskEventSchema.parse(row.payload));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatchObject({ kind: "ticket.context_read", round: 1, commentsLeftOut: 1 });
+    expect(JSON.stringify(reads[0])).not.toContain("crypto mining");
   });
 
   it("F-154/c8: an automation's task from an outside author waits for approval on a pool", async () => {

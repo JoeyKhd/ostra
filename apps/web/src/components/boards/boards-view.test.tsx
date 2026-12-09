@@ -70,6 +70,7 @@ const board: BoardView = {
   missingStatuses: [],
   startFromLinear: false,
   ticketsForPromptTasks: false,
+  visibility: null,
 };
 
 const view: BoardsData = {

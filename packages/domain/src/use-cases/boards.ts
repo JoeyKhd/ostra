@@ -1,4 +1,4 @@
-import type { AdapterError, TrackerStatus } from "@ostra/adapter-sdk";
+import type { AdapterError, TrackerBoardVisibility, TrackerStatus } from "@ostra/adapter-sdk";
 import type { Tx } from "@ostra/db";
 import { boardIdSchema, connectionIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { BoardId } from "@ostra/protocol";
@@ -23,6 +23,12 @@ import type { ConnectionTracker } from "./tracker-connections.ts";
 // Milestone 11 (F-152, ADR 0071): a board is a team or project of one of the organization's
 // active connections, of any kind, named by the connection and its external ID; the same external
 // ID under two connections is two boards. A connection's tracker only ever serves its own boards.
+
+/** Who may see a repo board, as `Board.visibility` keeps it (milestone 13, F-154). */
+export const boardVisibilities = ["public", "private", "internal"] as const satisfies readonly TrackerBoardVisibility[];
+
+/** Reads `Board.visibility` (storage): `null` for a tracker that doesn't say, or a value this build doesn't know. */
+export const boardVisibilityOf = (value: string | null): TrackerBoardVisibility | null => boardVisibilities.find((visibility) => visibility === value) ?? null;
 
 export const attachBoardInputSchema = z.strictObject({
   projectId: projectIdSchema,
@@ -119,7 +125,7 @@ export const attachBoard: AttachBoard = async (deps, input) => {
   // The label filter is a repo board's only (other trackers ignore it); one given now replaces the one kept.
   const mapping: BoardMapping = labelSteps && input.labelFilter !== undefined ? { ...chosen, labelFilter: input.labelFilter } : chosen;
 
-  const data = { name: team.name, key: team.key, statusMap: mapping, integrationDetected: integration.ok ? installed : null, detachedAt: null };
+  const data = { name: team.name, key: team.key, statusMap: mapping, integrationDetected: integration.ok ? installed : null, detachedAt: null, visibility: team.visibility ?? null };
   const board =
     existing === null
       ? await tx.board.create({ data: { organizationId, projectId: project.id, connectionId: connection.id, externalId: team.externalId, ...data }, select: { id: true } })

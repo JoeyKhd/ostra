@@ -179,6 +179,11 @@ export type TicketRoundView = {
   /** The description's file links that are files ostra stored, so a name in it opens the viewer. */
   readonly descriptionFiles: readonly { readonly url: string; readonly fileId: MessageFileId }[];
   readonly comments: readonly TicketContextComment[];
+  /**
+   * Milestone 13 (F-154/c8): the comments by people outside the repo the read left out (a public
+   * GitHub repo whose board doesn't take comments from anyone); `0` for none.
+   */
+  readonly commentsLeftOut: number;
   readonly links: readonly TicketContextLink[];
   readonly attachments: readonly TicketAttachmentView[];
   readonly failure: TicketFailure | null;
@@ -363,6 +368,7 @@ export const ticketContextProcedure = taskProcedure("read", taskInput).query(asy
       description: event.description,
       descriptionFiles,
       comments: event.comments,
+      commentsLeftOut: event.commentsLeftOut ?? 0,
       links: event.links,
       attachments,
       failure,

@@ -385,6 +385,12 @@ export const ticketContextReadSchema = z.strictObject({
    * empty, and a reopen went on without the ticket's changes.
    */
   unreadable: z.literal(true).optional(),
+  /**
+   * Milestone 13 (F-154/c8): the comments by people outside the repo the start's read left out of
+   * the agent's context (a public GitHub repo whose board doesn't take comments from anyone), for
+   * "What the agent got". Missing when none was left out.
+   */
+  commentsLeftOut: z.number().int().positive().max(1_000_000).optional(),
 });
 export type TicketContextRead = z.infer<typeof ticketContextReadSchema>;
 

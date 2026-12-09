@@ -7,6 +7,10 @@ import {
   boardMappingSchema,
   boardPauseReasons,
   boardStateOf,
+  boardVisibilities,
+  boardVisibilityOf,
+  createStepLabels,
+  createStepLabelsInputSchema,
   detachBoard,
   mappingReachability,
   mappingSteps,
@@ -111,6 +115,11 @@ const boardViewSchema = z.object({
    * `projects.get`'s `promptTicketBoardId` is `null`.
    */
   ticketsForPromptTasks: z.boolean(),
+  /**
+   * Milestone 13 (F-154): a repo board's visibility on GitHub, as its connection last listed it:
+   * the public-repo line and Comments from anyone. `null` on a tracker that doesn't say.
+   */
+  visibility: z.enum(boardVisibilities).nullable(),
 });
 
 const boardsViewSchema = z.object({
@@ -150,6 +159,8 @@ const attachableSchema = z.object({
           attachedHere: z.boolean(),
           /** The other projects (that the caller can open) which have it as a board: it can feed several. */
           alsoOn: z.array(z.object({ projectId: projectIdSchema, name: z.string() })),
+          /** Milestone 13 (F-154): a GitHub repo's visibility; `null` for a Linear team or a Jira project. */
+          visibility: z.enum(boardVisibilities).nullable(),
         }),
       ),
     }),
@@ -205,8 +216,9 @@ const trackerOf = async (deps: ApiDeps, organizationId: OrganizationId, connecti
   return found.tracker;
 };
 
-/** The words of a failed listing: Linear lists teams, Jira projects. */
-const boardsWord = (connection: Pick<TrackerConnection, "kind" | "name">): string => `${connection.name} did not list its ${connection.kind === "jira" ? "projects" : "teams"}`;
+/** The words of a failed listing: Linear lists teams, Jira projects, GitHub Issues repos. */
+const boardsWord = (connection: Pick<TrackerConnection, "kind" | "name">): string =>
+  `${connection.name} did not list its ${connection.kind === "jira" ? "projects" : connection.kind === "github_issues" ? "repos" : "teams"}`;
 
 type ListedBoards = { readonly connection: TrackerConnection; readonly boards: readonly TrackerBoard[]; readonly error: string | null };
 
@@ -345,8 +357,17 @@ export const boardsRouter = router({
       const listed = await listedBoardsOf(ctx.deps, organizationId);
       const attached = await ctx.deps.db.board.findMany({
         where: { organizationId, connectionId: { in: listed.map(({ connection }) => connection.id) }, detachedAt: null },
-        select: { externalId: true, projectId: true, connectionId: true, project: { select: { id: true, name: true, access: true } } },
+        select: { id: true, externalId: true, projectId: true, connectionId: true, visibility: true, project: { select: { id: true, name: true, access: true } } },
       });
+      // A repo whose visibility changed on GitHub since its boards were attached: they read the new one.
+      for (const { connection, boards } of listed) {
+        for (const board of boards) {
+          const changed = attached.filter((row) => row.connectionId === connection.id && row.externalId === board.externalId && board.visibility !== undefined && row.visibility !== board.visibility);
+          if (changed.length > 0) {
+            await ctx.deps.db.board.updateMany({ where: { organizationId, id: { in: changed.map((row) => row.id) } }, data: { visibility: board.visibility ?? null } });
+          }
+        }
+      }
       const projects = visibleProjects(
         ctx.scope,
         attached.map((board) => ({ id: projectIdSchema.parse(board.project.id), organizationId, access: board.project.access, name: board.project.name })),
@@ -364,6 +385,7 @@ export const boardsRouter = router({
               alsoOn: ours
                 .filter((row) => row.externalId === board.externalId && row.projectId !== input.projectId)
                 .flatMap((row) => projects.filter((project) => project.id === row.projectId).map((project) => ({ projectId: project.id, name: project.name }))),
+              visibility: board.visibility ?? null,
             })),
           };
         }),
@@ -448,6 +470,7 @@ export const boardsRouter = router({
               missingStatuses: statusList === null || mapping === null ? [] : [...unknownMappedStatuses(mapping, statusList)],
               startFromLinear: row.agentMode,
               ticketsForPromptTasks: row.ticketsForPromptTasks,
+              visibility: boardVisibilityOf(row.visibility),
             },
           ];
         }),
@@ -565,6 +588,30 @@ export const boardsRouter = router({
       }
       const saved = await saveThroughBoard(ctx.deps, ctx.scope, input.boardId, { ...mapping, doneBy: input.by === "tracker" ? "integration" : "ostra" });
       return { mapping: saved.mapping };
+    }),
+
+  /**
+   * "Create step labels" on a GitHub repo board (F-154, boards-github-mapping): asks the board's own
+   * connection to make `ostra: in progress` and `ostra: in review` on the repo (one it has already is
+   * kept) and answers their statuses for the mapping, which isn't changed here: the admin picks them
+   * and saves. Another tracker's board is `PRECONDITION_FAILED`; a paused one's too. Project admins.
+   */
+  createStepLabels: boardProcedure("admin", createStepLabelsInputSchema)
+    .output(z.object({ started: statusViewSchema, inReview: statusViewSchema }))
+    .mutation(async ({ ctx, input }) => {
+      const organizationId = ctx.scope.organizationId;
+      const board = await boardWithConnection(ctx.deps, organizationId, input.boardId);
+      if (board.connection.kind !== "github_issues") {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Only a GitHub repo board has step labels" });
+      }
+      if (boardStateOf(board, board.connection).state !== "attached") {
+        return refusePaused(board.connection);
+      }
+      const tracker = await trackerOf(ctx.deps, organizationId, connectionIdSchema.parse(board.connectionId));
+      const result = await ctx.deps.db.$transaction((tx) => createStepLabels({ tx, scope: ctx.scope, tracker, ...ctx.deps.ports }, input), { timeout: 30_000, maxWait: 10_000 });
+      const made = unwrap(result, { "not-found": "NOT_FOUND", forbidden: "FORBIDDEN", "board-paused": "PRECONDITION_FAILED", unsupported: "PRECONDITION_FAILED", "tracker-failed": "BAD_GATEWAY" });
+      const view = (status: TrackerStatus) => ({ id: status.id, name: status.name, category: status.category, vendorType: status.vendorType, position: status.position });
+      return { started: view(made.started), inReview: view(made.inReview) };
     }),
 
   /**

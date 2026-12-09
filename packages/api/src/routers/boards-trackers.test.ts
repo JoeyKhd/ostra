@@ -119,7 +119,7 @@ describe("boards from every connection (F-152/c4)", () => {
     ]);
     const groupOf = (id: ConnectionId) => need(picker.connections.find((group) => group.id === id), "group");
     expect(groupOf(ids.acme).items.map((item) => item.key)).toContain(linearA.team.key);
-    expect(groupOf(ids.globex).items).toEqual([{ externalId: jiraProject, key: "PROJ", name: site.projects[0]?.name, attachedHere: false, alsoOn: [] }]);
+    expect(groupOf(ids.globex).items).toEqual([{ externalId: jiraProject, key: "PROJ", name: site.projects[0]?.name, attachedHere: false, alsoOn: [], visibility: null }]);
     expect(groupOf(ids.umbrella).items.map((item) => item.externalId)).toEqual([jiraProject]);
     expect(groupOf(ids.pending).items).toEqual([]);
     expect(groupOf(ids.failed).items).toEqual([]);

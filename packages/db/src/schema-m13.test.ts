@@ -163,6 +163,14 @@ describe("the milestone 13 migration", () => {
     }
   });
 
+  it("F-154/c8: a board's visibility comes after the milestone's migration, as one nullable column", async () => {
+    const visibility = "20261210000000_board_visibility";
+    const names = await migrationNames();
+    expect(names.indexOf(visibility)).toBeGreaterThan(names.indexOf(m13Migration));
+    const sql = (await migrationSql(visibility)).replace(/--.*$/gm, "");
+    expect(sql.trim()).toBe(`ALTER TABLE "board" ADD COLUMN     "visibility" TEXT;`);
+  });
+
   it("applies on an empty database, and the schema then has nothing of milestone 13 left to migrate", async () => {
     const url = await emptyDatabase();
     await apply(url, await migrationNames());
@@ -203,11 +211,11 @@ describe("the milestone 13 migration", () => {
         rows.map((row) => Object.fromEntries(Object.entries(row).filter(([column]) => !columns.includes(column))));
       expect(without(connections, ["codeHostInstallationId"])).toEqual(before[0]);
       expect(installations).toEqual(before[1]);
-      expect(without(boards, ["pollValidators"])).toEqual(before[2]);
+      expect(without(boards, ["pollValidators", "visibility"])).toEqual(before[2]);
       expect(without(tickets, ["authorExternalId", "authorName", "authorOutside"])).toEqual(before[3]);
       expect(repos).toEqual(before[4]);
       expect(connections.map((row) => row["codeHostInstallationId"])).toEqual(connections.map(() => null));
-      expect(boards.map((row) => row["pollValidators"])).toEqual(boards.map(() => null));
+      expect(boards.map((row) => [row["pollValidators"], row["visibility"]])).toEqual(boards.map(() => [null, null]));
       expect(tickets.map((row) => [row["authorExternalId"], row["authorName"], row["authorOutside"]])).toEqual(tickets.map(() => [null, null, null]));
       expect(await enumValues(client, "ConnectionKind")).toEqual(["github", "linear", "jira", "github_issues"]);
       expect(await enumValues(client, "ConnectionCredential")).toContain("github_installation");

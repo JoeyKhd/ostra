@@ -14,7 +14,9 @@ import {
   startAppForMember,
   systemClock,
 } from "@ostra/domain";
-import type { FileSettings } from "@ostra/domain";
+import type { FileSettings, GitHubIssuesAccessKit } from "@ostra/domain";
+import { createFakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
+import type { FakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
 import { createTestDatabase, seedIsolationFixture } from "@ostra/db/testing";
 import type { IsolationFixture, SeededMember, TestDatabase } from "@ostra/db/testing";
 import { hashPassword } from "better-auth/crypto";
@@ -120,6 +122,11 @@ export type BareHarness = {
     readonly jiraTrackers: { readonly host: string; readonly cloudId: string; readonly email: string }[];
     /** Milestone 13: the installations the tracker directory built a GitHub Issues adapter for (never the App's key). */
     readonly githubIssuesTrackers: { readonly appId: string; readonly installationId: string; readonly appBotUserId: string | null; readonly subIssues: boolean }[];
+    /**
+     * Milestone 13: what GitHub says of each installation, for connecting GitHub Issues and Check
+     * again (`deps.githubIssues`, unless the options gave a kit of their own).
+     */
+    readonly githubIssues: FakeGitHubIssuesAccessKit;
     /** Milestone 8 (ticket 30): the library's sources, which the library's calls out reach and nothing else. */
     readonly library: FakeLibrary;
     /** Milestone 9 (ticket 14): core's side of a member's upload (`deps.fileUploader`), and every upload it was asked for. */
@@ -162,6 +169,8 @@ export type BareHarnessOptions = {
   readonly linearEndpoints?: LinearEndpoints;
   /** Milestone 11: `OSTRA_JIRA_API_URL`, the fake Jira's gateway the connect steps call. Default: Jira's own. */
   readonly jiraApiUrl?: string;
+  /** Milestone 13: the GitHub Issues access kit the routers use. Default: the fake (`fakes.githubIssues`). */
+  readonly githubIssues?: GitHubIssuesAccessKit;
   /** The adapters that send mail (the test mail). Default: none. */
   readonly email?: EmailDirectory;
   /** F-137: each agent's reasoning levels. Default: the one the runtime uses. */
@@ -210,6 +219,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
   const trackerTokens: string[] = [];
   const jiraTrackers: { readonly host: string; readonly cloudId: string; readonly email: string }[] = [];
   const githubIssuesTrackers: BareHarness["fakes"]["githubIssuesTrackers"] = [];
+  const githubIssues = createFakeGitHubIssuesAccessKit();
   const hub = createStreamHub({ db: test.db, databaseUrl: test.url, logger: silentLogger, pollMs: 50 });
   const catalogEntries: CatalogEntry[] = [];
   const uploads: UploadedBlob[] = [];
@@ -262,6 +272,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
       // Milestone 8's library, as a fresh install has it: search may be turned on, at skills.sh's address.
       library: installDefaults.library,
       memoryProposalsPerTask: installDefaults.memoryProposalsPerTask,
+      githubApiUrl: installDefaults.githubApiUrl,
       files,
     },
     // Milestone 9 (ticket 14): every send binds its files as the runtime's does; core's upload, faked at its port.
@@ -296,6 +307,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
     },
     linear: createLinearAppKit(options.linearEndpoints === undefined ? {} : { endpoints: options.linearEndpoints }),
     jira: createJiraConnectKit({ apiUrl: options.jiraApiUrl ?? null, timeoutMs: 5000 }),
+    githubIssues: options.githubIssues ?? githubIssues.kit,
     trackers: createTrackerDirectory({
       db: test.db,
       secretStore,
@@ -385,7 +397,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
     deps,
     auth,
     hub,
-    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, githubIssuesTrackers, library, core },
+    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, githubIssuesTrackers, githubIssues, library, core },
     emailSwitch,
     logs,
     uploads,

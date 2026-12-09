@@ -296,6 +296,8 @@ export type TicketStartInput = {
   readonly memberId: MemberId | null;
   /** The rendered first prompt, the first message's text. Never logged. */
   readonly prompt: string;
+  /** Milestone 13 (F-154/c8): the comments by outside authors the context left out; absent or `0` for none. */
+  readonly commentsLeftOut?: number;
   /** The ticket as read, or as the ticket cache keeps it when the tracker no longer has it. */
   readonly context: TicketContext;
   /** The connection's own user: ostra's comments are left out by it. */
@@ -336,6 +338,7 @@ export const writeTicketStartInTx = async (
     files: bound.files.map((file) => file.fileId),
     ...roundNotes(input.files.notes),
     ...(input.files.notFetched ? { filesNotFetched: true as const } : {}),
+    ...(input.commentsLeftOut !== undefined && input.commentsLeftOut > 0 ? { commentsLeftOut: input.commentsLeftOut } : {}),
   });
   let messageSeq: TaskSeq | null = null;
   let bound: BoundMessageFiles = noBoundFiles;

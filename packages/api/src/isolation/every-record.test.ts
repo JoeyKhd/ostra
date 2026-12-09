@@ -334,6 +334,8 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "trackers.get": { input: (target) => ({ id: trackerOf(target, "linear") }), about: "organization" },
   "trackers.jira.webhook": { input: (target) => ({ connectionId: trackerOf(target, "jira") }), about: "organization" },
   "trackers.linear.status": { input: (target) => ({ connectionId: trackerOf(target, "linear") }), about: "organization" },
+  // Milestone 13 (F-154, ticket 09): the installations an admin may connect GitHub Issues for.
+  "trackers.githubIssues.installations": { input: none, about: "organization" },
 };
 
 /** Which procedures read each model's rows: what the suite calls for it. */
@@ -344,7 +346,7 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   AuditEntry: ["environments.snapshot.get", "email.settings.get", "audit.list", "registryUse.get"],
   ChangeNotice: ["stream.subscribe"],
   Connection: ["github.connection", "linear.status", "setup.status", "trackers.list", "trackers.get", "trackers.linear.status", "trackers.jira.webhook", "boards.attachable", "boards.teams"],
-  CodeHostInstallation: ["github.installations", "github.repos", "github.connections", "github.reposByAccount"],
+  CodeHostInstallation: ["github.installations", "github.repos", "github.connections", "github.reposByAccount", "trackers.githubIssues.installations"],
   ModelProvider: ["providers.list", "providers.models", "agentProfiles.providerOptions"],
   Model: ["providers.models", "agentProfiles.get", "agentProfiles.effortLevels", "spend.modelPrice"],
   RunnerPool: ["pools.list", "pools.joinTokens", "pools.get", "pools.names", "pools.queue"],
@@ -860,6 +862,8 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "trackers.get": ["ok", "ok", "ok", "ok", "ok"],
   "trackers.jira.webhook": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "trackers.linear.status": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
+  // Milestone 13 (F-154, ticket 09): choosing an installation for GitHub Issues is an organization admin's.
+  "trackers.githubIssues.installations": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
 };
 
 describe("the matrix of procedures and roles (F-003, F-087)", () => {

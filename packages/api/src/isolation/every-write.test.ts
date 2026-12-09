@@ -177,6 +177,8 @@ const ORGANIZATION_ADMIN_WRITES: Readonly<Record<string, readonly string[]>> = {
     "trackers.jira.replaceToken",
     "trackers.jira.rotateSecret",
     "trackers.jira.saveToken",
+    // Milestone 13 (F-154, ticket 09): GitHub Issues' Check again.
+    "trackers.githubIssues.recheck",
     "trackers.linear.authorizeUrl",
     "trackers.linear.complete",
     "trackers.linear.enableAgentMode",

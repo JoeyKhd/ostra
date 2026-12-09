@@ -6,7 +6,7 @@ import type { Db } from "@ostra/db";
 import { randomBytes } from "node:crypto";
 
 import { createPanelPreviewTokens, postgresAuditLog, postgresChangeNotices, previewCheckMark, systemClock, warnIgnoredSettings } from "@ostra/domain";
-import type { CommandOutbox, JobQueue, ServerAdapters, ServerSettings } from "@ostra/domain";
+import type { CommandOutbox, GitHubIssuesAccessKit, JobQueue, ServerAdapters, ServerSettings } from "@ostra/domain";
 import { hashPassword } from "better-auth/crypto";
 
 import { createAuth } from "./auth/create-auth.ts";
@@ -23,6 +23,7 @@ import type { BlobStoreView } from "./services/blob-store-view.ts";
 import { coreAppStarter } from "./services/core-app-start.ts";
 import { accountMailIsOn, noEmailDirectory } from "./services/email.ts";
 import type { EmailDirectory } from "./services/email.ts";
+import { createGitHubIssuesAccessKit } from "./services/github-issues-access.ts";
 import { createJiraConnectKit } from "./services/jira-connect.ts";
 import { createLinearAppKit } from "./services/linear-app.ts";
 import type { LinearEndpoints } from "./services/linear-app.ts";
@@ -62,6 +63,8 @@ export type ApiRuntimeInput = {
    * App's key. Unset, `GitHubIssuesAdapter` on `OSTRA_GITHUB_API_URL`.
    */
   readonly makeGitHubIssuesTracker?: (auth: GitHubIssuesTrackerAuth) => TrackerAdapter;
+  /** Milestone 13 (F-154): what GitHub says of an installation. Unset, read on `OSTRA_GITHUB_API_URL` with the App's key. */
+  readonly githubIssuesAccess?: GitHubIssuesAccessKit;
   /** The fetch Jira's connect steps go through. Unset, the platform's. */
   readonly jiraFetch?: typeof fetch;
   /** Builds the adapter that sends mail for the install's email (Resend, SMTP). Unset, the build has none and "Send a test mail" says so. */
@@ -172,6 +175,7 @@ export const createApiRuntime = async (input: ApiRuntimeInput): Promise<ApiRunti
     blobStore: input.blobStore,
     linear: createLinearAppKit(input.linearEndpoints === undefined ? {} : { endpoints: input.linearEndpoints }),
     jira: createJiraConnectKit({ apiUrl: settings.jiraApiUrl, ...(input.jiraFetch === undefined ? {} : { fetch: input.jiraFetch }) }),
+    githubIssues: input.githubIssuesAccess ?? createGitHubIssuesAccessKit({ db, secretStore: input.adapters.secretStore, apiUrl: settings.githubApiUrl }),
     trackers: createTrackerDirectory({
       db,
       secretStore: input.adapters.secretStore,

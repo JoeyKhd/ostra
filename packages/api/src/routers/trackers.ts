@@ -1,10 +1,15 @@
+import { webUrlOf } from "@ostra/adapter-github";
 import {
   checkJiraToken,
+  connectGitHubIssues,
   disconnectTracker,
   findJiraSite,
   findJiraSiteInputSchema,
   githubIssuesAccessGaps,
   githubIssuesAccessStates,
+  githubIssuesConnectionInputSchema,
+  listConnectableInstallations,
+  recheckGitHubIssuesAccess,
   finishJiraPolling,
   jiraConnectionInputSchema,
   jiraProjectPermissions,
@@ -25,7 +30,7 @@ import {
   trackerKinds,
   visibleProjects,
 } from "@ostra/domain";
-import type { JiraConnectionDeps, JiraTokenReadBack, MemberScope, SaveJiraTokenResult, TrackerConnection } from "@ostra/domain";
+import type { GitHubIssuesConnectionDeps, JiraConnectionDeps, JiraTokenReadBack, MemberScope, SaveJiraTokenResult, TrackerConnection } from "@ostra/domain";
 import { boardIdSchema, connectionIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { OrganizationId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
@@ -157,6 +162,13 @@ const githubIssuesDetailSchema = z.object({
   access: z.enum(githubIssuesAccessStates),
   /** Admins: what the last read found missing (the walk's steps); `null` for a member. */
   missing: z.array(z.enum(githubIssuesAccessGaps)).nullable(),
+  /**
+   * Admins: the walk's two links on GitHub, `null` for a member. `appPermissions` is the App's
+   * Permissions & events page (an organization's App, or a person's), `null` while its owner isn't
+   * known; `installation` the installation's page on its account, where its owner approves the new
+   * permissions, `null` when the installation is gone.
+   */
+  links: z.object({ appPermissions: z.string().nullable(), installation: z.string().nullable() }).nullable(),
 });
 
 const getSchema = z.discriminatedUnion("kind", [
@@ -229,6 +241,43 @@ const connectionOrMissing = async (deps: ApiDeps, organizationId: OrganizationId
 const addressOf = (deps: ApiDeps) => {
   const check = deps.linear.checkPublicUrl(deps.settings.corePublicUrl);
   return check.public ? { corePublicUrl: deps.settings.corePublicUrl, problem: null } : { corePublicUrl: null, problem: check.problem };
+};
+
+/** What connecting GitHub Issues and Check again need (`GitHubIssuesConnectionDeps`). */
+const githubIssuesDepsOf = (ctx: { readonly deps: ApiDeps; readonly scope: MemberScope }): GitHubIssuesConnectionDeps => {
+  const { db, ports, githubIssues } = ctx.deps;
+  return { db, scope: ctx.scope, audit: ports.audit, notices: ports.notices, clock: ports.clock, githubIssues };
+};
+
+/**
+ * The walk's links on GitHub's website (spec section 5.5), on `OSTRA_GITHUB_API_URL`'s website: the
+ * App's Permissions & events page, under its owner (an organization's, or a person's own), and the
+ * installation's page on its account. An owner or account whose kind isn't known gives no link.
+ */
+const githubIssuesLinksOf = async (
+  deps: ApiDeps,
+  organizationId: OrganizationId,
+  view: Extract<TrackerConnection, { readonly kind: "github_issues" }>,
+): Promise<{ readonly appPermissions: string | null; readonly installation: string | null }> => {
+  const web = webUrlOf(deps.settings.githubApiUrl).replace(/\/+$/, "");
+  const app =
+    view.appConnectionId === null
+      ? null
+      : await deps.db.connection.findFirst({
+          where: { id: view.appConnectionId, organizationId, kind: "github" },
+          select: { slug: true, ownerLogin: true, installations: { where: { organizationId }, select: { accountLogin: true, accountKind: true } } },
+        });
+  const ownerLogin = app?.ownerLogin ?? null;
+  const ownerKind = ownerLogin === null ? null : (app?.installations.find((row) => row.accountLogin === ownerLogin)?.accountKind ?? null);
+  const slug = app?.slug ?? null;
+  const under = (kind: "organization" | "user" | null, login: string): string | null =>
+    kind === null ? null : kind === "user" ? `${web}/settings` : `${web}/organizations/${encodeURIComponent(login)}/settings`;
+  const appBase = slug === null || ownerLogin === null ? null : under(ownerKind, ownerLogin);
+  const accountBase = view.installationId === null ? null : under(view.account.kind, view.account.login);
+  return {
+    appPermissions: appBase === null || slug === null ? null : `${appBase}/apps/${encodeURIComponent(slug)}/permissions`,
+    installation: accountBase === null || view.installationId === null ? null : `${accountBase}/installations/${encodeURIComponent(view.installationId)}`,
+  };
 };
 
 /** What Jira's connect steps need (`JiraConnectionDeps`). */
@@ -614,7 +663,78 @@ const createdSchema = z.discriminatedUnion("kind", [
     webhookUrl: z.string().nullable(),
   }),
   z.object({ kind: z.literal("jira"), connectionId: connectionIdSchema, name: z.string(), mode: modeSchema, modeReason: z.enum(linearAddressProblems).nullable() }),
+  /** Milestone 13 (F-154/c1, c2): active with Issues write, else pending with what's missing (the walk's steps). */
+  z.object({
+    kind: z.literal("github_issues"),
+    connectionId: connectionIdSchema,
+    name: z.string(),
+    state: z.enum(["active", "pending"]),
+    access: z.enum(githubIssuesAccessStates),
+    missing: z.array(z.enum(githubIssuesAccessGaps)),
+    mode: modeSchema,
+    /** The boards a disconnected connection of the same account had, resumed by this one. */
+    resumedBoards: z.number().int(),
+  }),
 ]);
+
+/**
+ * `Continue with <kind>`'s input: Linear and Jira start empty and pending; GitHub Issues starts from
+ * one of the organization's linked installations (`trackers.githubIssues.installations`' `id`).
+ */
+const createInputSchema = z.union([
+  z.strictObject({ kind: z.enum(startableTrackerKinds), name: z.string().optional() }),
+  z.strictObject({ kind: z.literal("github_issues"), installationId: z.uuid(), name: z.string().optional() }),
+]);
+
+// ---------- trackers.githubIssues.* ----------
+
+/** A linked installation the picker lists: its account, its App, and the connection that holds its account. */
+const installationSchema = z.object({
+  /** ostra's ID of the linked installation: what `trackers.create` takes. */
+  id: z.string(),
+  /** GitHub's ID of the installation. */
+  installationId: z.string(),
+  account: z.object({ id: z.string().nullable(), login: z.string(), kind: z.enum(["organization", "user"]).nullable() }),
+  app: z.object({ connectionId: connectionIdSchema, slug: z.string().nullable() }),
+  heldBy: connectionHolderSchema.nullable(),
+});
+
+const trackersGitHubIssuesRouter = router({
+  /**
+   * The picker's list (F-154/c1): the linked installations of every GitHub App connection of the
+   * organization, oldest first, each with the GitHub Issues connection that already holds its
+   * account. Another organization's installations are never read. Organization admins only.
+   */
+  installations: adminProcedure.output(z.object({ installations: z.array(installationSchema) })).query(async ({ ctx }) => {
+    const listed = unwrap(await listConnectableInstallations({ db: ctx.deps.db, scope: ctx.scope }), { forbidden: "FORBIDDEN" });
+    return { installations: listed.installations.map((row) => ({ id: row.id, installationId: row.installationId, account: row.account, app: row.app, heldBy: row.heldBy })) };
+  }),
+
+  /**
+   * Check again (F-154/c2): reads the installation's access again and keeps it. A pending or failed
+   * connection that now has Issues write turns active; an active one that lost it fails. Audited by
+   * the domain.
+   */
+  recheck: adminProcedure
+    .input(githubIssuesConnectionInputSchema)
+    .output(
+      z.object({
+        connectionId: connectionIdSchema,
+        state: stateSchema,
+        applied: z.enum(["activated", "failed", "unchanged"]),
+        missing: z.array(z.enum(githubIssuesAccessGaps)),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const checked = unwrap(await recheckGitHubIssuesAccess(githubIssuesDepsOf(ctx), input), {
+        forbidden: "FORBIDDEN",
+        "no-connection": "NOT_FOUND",
+        "github-not-connected": "PRECONDITION_FAILED",
+        unreachable: "BAD_GATEWAY",
+      });
+      return { connectionId: checked.connectionId, state: checked.state, applied: checked.applied, missing: [...checked.missing] };
+    }),
+});
 
 export const trackersRouter = router({
   /**
@@ -645,12 +765,20 @@ export const trackersRouter = router({
         }
         case "jira":
           return { ...item, kind: "jira" as const, jira: await jiraDetailOf(ctx.deps, ctx.scope, view) };
-        case "github_issues":
+        case "github_issues": {
+          const admin = isAdmin(ctx.scope);
           return {
             ...item,
             kind: "github_issues" as const,
-            githubIssues: { account: view.account, appName: view.appName, access: view.access, missing: isAdmin(ctx.scope) ? [...view.missing] : null },
+            githubIssues: {
+              account: view.account,
+              appName: view.appName,
+              access: view.access,
+              missing: admin ? [...view.missing] : null,
+              links: admin ? await githubIssuesLinksOf(ctx.deps, organizationId, view) : null,
+            },
           };
+        }
         default:
           return view satisfies never;
       }
@@ -661,9 +789,34 @@ export const trackersRouter = router({
    * manifest link, Jira's waiting for its three steps). Audited `tracker.connection-created`.
    */
   create: adminProcedure
-    .input(z.strictObject({ kind: z.enum(startableTrackerKinds), name: z.string().optional() }))
+    .input(createInputSchema)
     .output(createdSchema)
     .mutation(async ({ ctx, input }) => {
+      if (input.kind === "github_issues") {
+        // GitHub Issues starts from a linked installation, its access read first (F-154/c1, c2).
+        const connected = unwrap(
+          await connectGitHubIssues(githubIssuesDepsOf(ctx), input.name === undefined ? { installationId: input.installationId } : { installationId: input.installationId, name: input.name }),
+          {
+            forbidden: "FORBIDDEN",
+            "invalid-name": "BAD_REQUEST",
+            "name-taken": "CONFLICT",
+            "site-taken": "CONFLICT",
+            "no-installation": "NOT_FOUND",
+            "installation-removed": "PRECONDITION_FAILED",
+            unreachable: "BAD_GATEWAY",
+          },
+        );
+        return {
+          kind: "github_issues" as const,
+          connectionId: connected.connectionId,
+          name: connected.name,
+          state: connected.state,
+          access: connected.access,
+          missing: [...connected.missing],
+          mode: connected.mode,
+          resumedBoards: connected.resumedBoards,
+        };
+      }
       const result = await startTrackerConnection(trackerChangeDepsOf(ctx), input.name === undefined ? { kind: input.kind } : { kind: input.kind, name: input.name });
       const started = unwrap(result, { forbidden: "FORBIDDEN", "invalid-name": "BAD_REQUEST", "name-taken": "CONFLICT", "not-found": "NOT_FOUND", "not-pending": "CONFLICT" });
       switch (started.kind) {
@@ -717,4 +870,5 @@ export const trackersRouter = router({
 
   jira: trackersJiraRouter,
   linear: trackersLinearRouter,
+  githubIssues: trackersGitHubIssuesRouter,
 });

@@ -1,4 +1,15 @@
-import { boardStateOf, dispatchWaitFromDb, dispatchWaitSchema, parseBoardMapping, startMany, trackerKinds } from "@ostra/domain";
+import {
+  boardStateOf,
+  boardVisibilities,
+  boardVisibilityOf,
+  dispatchWaitFromDb,
+  dispatchWaitSchema,
+  isTicketAuthorOutside,
+  linkedMembersByGitHubIdInTx,
+  parseBoardMapping,
+  startMany,
+  trackerKinds,
+} from "@ostra/domain";
 import type { BoardMapping, DispatchWait } from "@ostra/domain";
 import type { DbEnum, Prisma } from "@ostra/db";
 import { agentProfileIdSchema, boardIdSchema, bulkStartIdSchema, connectionIdSchema, memberIdSchema, projectIdSchema, taskIdSchema, ticketIdSchema } from "@ostra/protocol";
@@ -50,7 +61,15 @@ const ticketRowSchema = z.object({
     connection: ticketConnectionSchema.nullable(),
     /** Milestone 11 (F-152/c5): the board's connection isn't active: the ticket shows, and starts no task. */
     paused: z.boolean(),
+    /** Milestone 13 (F-154): a repo board's visibility on GitHub (on a private repo nobody is outside); `null` elsewhere. */
+    visibility: z.enum(boardVisibilities).nullable(),
   }),
+  /**
+   * Milestone 13 (F-154/c8): who wrote the ticket, as the tracker named them, and whether they're
+   * outside (`isOutsideAuthor`: the tracker says they lack access to the repo, and no member is
+   * linked to them). `null` when the tracker didn't say.
+   */
+  author: z.object({ name: z.string(), outside: z.boolean() }).nullable(),
   status: z.object({ id: z.string().nullable(), name: z.string().nullable(), category: statusCategorySchema.nullable() }),
   /** Linear's scale: 1 urgent to 4 low; `null` for none. */
   priority: z.number().int().nullable(),
@@ -138,6 +157,7 @@ type BoardRow = {
   readonly lastPolledAt: Date | null;
   readonly statusMap: unknown;
   readonly detachedAt: Date | null;
+  readonly visibility: string | null;
   readonly connection: {
     readonly id: string;
     readonly kind: DbEnum.ConnectionKind;
@@ -225,6 +245,7 @@ const attachedBoards = (deps: ApiDeps, organizationId: string, projectId: Projec
       lastPolledAt: true,
       statusMap: true,
       detachedAt: true,
+      visibility: true,
       connection: { select: { ...ticketConnectionSelect, state: true, webhookMode: true, lastEventAt: true } },
     },
   });
@@ -263,8 +284,22 @@ type TicketRecord = {
   readonly labels: unknown;
   readonly assigneeId: string | null;
   readonly assigneeName: string | null;
+  readonly authorExternalId: string | null;
+  readonly authorName: string | null;
+  readonly authorOutside: boolean | null;
   readonly trackerUpdatedAt: Date;
 };
+
+/**
+ * The members linked to the GitHub users who wrote these tickets, for `isTicketAuthorOutside`: only an
+ * author the tracker reported without access is looked up (milestone 13, F-154/c8).
+ */
+const linkedAuthorsOf = (deps: ApiDeps, organizationId: string, records: readonly TicketRecord[]): Promise<ReadonlyMap<string, string>> =>
+  linkedMembersByGitHubIdInTx(
+    deps.db,
+    organizationId,
+    records.filter((record) => record.authorOutside === true).map((record) => record.authorExternalId),
+  );
 
 type SubIssueMark = Pick<TicketRow, "subIssues" | "codeStart">;
 const NO_SUB_ISSUES: SubIssueMark = { subIssues: 0, codeStart: { tasks: 1, overLimit: false } };
@@ -307,6 +342,7 @@ const rowOf = (
   boards: ReadonlyMap<string, BoardRow>,
   tasks: ReadonlyMap<string, z.infer<typeof taskMarkSchema>>,
   marks: ReadonlyMap<string, SubIssueMark> = new Map(),
+  linked: ReadonlyMap<string, string> = new Map(),
 ): TicketRow => {
   const board = boards.get(record.boardId);
   const connection: TicketConnection | null = board === undefined ? null : ticketConnectionOf(board.connection);
@@ -316,7 +352,15 @@ const rowOf = (
     key: record.key,
     title: record.title,
     url: record.url,
-    board: { id: boardIdSchema.parse(record.boardId), name: board?.name ?? "", key: board?.key ?? null, connection, paused: board === undefined ? false : isPaused(board) },
+    board: {
+      id: boardIdSchema.parse(record.boardId),
+      name: board?.name ?? "",
+      key: board?.key ?? null,
+      connection,
+      paused: board === undefined ? false : isPaused(board),
+      visibility: boardVisibilityOf(board?.visibility ?? null),
+    },
+    author: record.authorName === null ? null : { name: record.authorName, outside: isTicketAuthorOutside(record, linked) },
     status: { id: record.statusId, name: record.statusName, category: record.statusCategory },
     priority: record.priority === null || record.priority === 0 ? null : record.priority,
     labels: labels.success ? labels.data : [],
@@ -373,10 +417,14 @@ export const inboxRouter = router({
       ]);
       const page = records.slice(0, input.limit);
       const last = page.at(-1);
-      const [tasks, marks] = await Promise.all([tasksOf(ctx.deps, organizationId, page.map((record) => record.id)), subIssueMarks(ctx.deps, organizationId, input.projectId, page)]);
+      const [tasks, marks, linked] = await Promise.all([
+        tasksOf(ctx.deps, organizationId, page.map((record) => record.id)),
+        subIssueMarks(ctx.deps, organizationId, input.projectId, page),
+        linkedAuthorsOf(ctx.deps, organizationId, page),
+      ]);
       const byBoard = new Map(boards.map((board) => [board.id, board] as const));
       return {
-        tickets: page.map((record) => rowOf(record, byBoard, tasks, marks)),
+        tickets: page.map((record) => rowOf(record, byBoard, tasks, marks, linked)),
         nextCursor: records.length > input.limit && last !== undefined ? encodeCursor(last.trackerUpdatedAt, last.id) : null,
         total,
         source,
@@ -416,7 +464,7 @@ export const inboxRouter = router({
       const driver = driverId === null ? null : await db.member.findFirst({ where: { id: driverId, organizationId }, select: { id: true, user: { select: { name: true } } } });
       const byBoard = new Map(boards.map((candidate) => [candidate.id, candidate] as const));
       return {
-        ...rowOf(record, byBoard, tasks, await subIssueMarks(ctx.deps, organizationId, input.projectId, [record])),
+        ...rowOf(record, byBoard, tasks, await subIssueMarks(ctx.deps, organizationId, input.projectId, [record]), await linkedAuthorsOf(ctx.deps, organizationId, [record])),
         description: record.description,
         parentKey: record.parentExternalId === null ? null : (await db.ticket.findFirst({ where: { organizationId, boardId: record.boardId, externalId: record.parentExternalId }, select: { key: true } }))?.key ?? null,
         imageCount: (record.description?.match(IMAGE_MARKDOWN) ?? []).length,

@@ -1,6 +1,6 @@
 import type { Db } from "@ostra/db";
 import type { Logger } from "@ostra/adapter-sdk";
-import type { JiraConnectKit, LinearAppKit, MemberScope, MessageFilesDeps, PanelPreviewTokens, Ports, PreviewDomainProbe, ServerSettings } from "@ostra/domain";
+import type { GitHubIssuesAccessKit, JiraConnectKit, LinearAppKit, MemberScope, MessageFilesDeps, PanelPreviewTokens, Ports, PreviewDomainProbe, ServerSettings } from "@ostra/domain";
 
 import type { OstraAuth } from "../auth/create-auth.ts";
 import { loadMemberContext, resolveSession } from "../auth/scope.ts";
@@ -65,6 +65,8 @@ export type ApiSettings = Pick<
   // Milestone 9 (F-148, F-149, ticket 14): a message's and a ticket's file limits, for the box,
   // the upload route and every send.
   | "files"
+  // Milestone 13 (F-154, ticket 09): GitHub Issues' links on GitHub's website, for its API's host.
+  | "githubApiUrl"
 >;
 
 /**
@@ -118,6 +120,8 @@ export type ApiDeps = {
   readonly linear: LinearAppKit;
   /** Milestone 11 (F-008, ticket 09): the calls Jira's connect steps make to Jira, on `OSTRA_JIRA_API_URL`. */
   readonly jira: JiraConnectKit;
+  /** Milestone 13 (F-154, ticket 09): what GitHub says of a linked installation, for connecting GitHub Issues and Check again. */
+  readonly githubIssues: GitHubIssuesAccessKit;
   /** The adapters that send mail for the install's email, by provider (ticket 37); the test mail goes through one. */
   readonly email: EmailDirectory;
   /**
