@@ -105,6 +105,9 @@ export const auditActions = {
   "runner.joined": "runner",
   "runner.drained": "runner",
   "runner.resumed": "runner",
+  // Milestone 12 (F-018, F-014, F-015): an agent prepared on a runner at its pin, or not, with the reason.
+  "agent.prepared": "runner",
+  "agent.prepare_failed": "runner",
   "pool.created": "runner-pool",
   "pool.updated": "runner-pool",
   "join-token.created": "join-token",
@@ -245,6 +248,23 @@ export const auditActions = {
   "preview.link_revoked": "task",
   /** A link's first use, once per link. */
   "preview.link_first_used": "task",
+  // ---- members' Claude subscriptions (milestone 12, F-018, ADR 0062): IDs, never a token, a code or a name ----
+  "claude.connected": "claude-subscription",
+  "claude.renewed": "claude-subscription",
+  "claude.disconnected": "claude-subscription",
+  /** A rename, a reorder or Use for, without the name. */
+  "claude.changed": "claude-subscription",
+  /** The token in use handed to a runner for a task: the task, the runner, the member and the subscription's ID. */
+  "claude.token_issued": "task",
+  /** A token expired or refused by Anthropic. */
+  "claude.token_ended": "claude-subscription",
+  /** Once per subscription and reset. */
+  "claude.limit_reached": "claude-subscription",
+  /** A task moved on to the payer's next subscription. */
+  "claude.moved_on": "task",
+  "claude.pin_changed": "task",
+  /** An organization admin's switch for members' subscriptions. */
+  "claude.subscriptions_switched": "organization",
 } as const;
 
 export type AuditAction = keyof typeof auditActions;

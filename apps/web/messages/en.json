@@ -722,7 +722,8 @@
       "profileKeyNotAllowed": "Its profile runs on {provider}, which this project doesn't allow. Allow it in Models and keys.",
       "profileKeyNotListed": "{provider} no longer lists {model}. Pick another model for the profile.",
       "runnerAwaitingApproval": "A runner waits for approval",
-      "awaitingApproval": "Started from outside: waits for a member's approval"
+      "awaitingApproval": "Started from outside: waits for a member's approval",
+      "subscriptionUnavailable": "No Claude subscription of yours can take another turn on this task you started. Connect one in Account › Claude."
     },
     "action": {
       "approve": "Approve",
@@ -3213,7 +3214,8 @@
       "filesOutsideRepos": "Files left outside the repositories",
       "noProviderForModel": "No key for its model in this project",
       "runnerAwaitingApproval": "A runner waits for approval",
-      "awaitingApproval": "Started from outside: waits for a member's approval"
+      "awaitingApproval": "Started from outside: waits for a member's approval",
+      "subscriptionUnavailable": "No Claude subscription can pay for its next turn"
     },
     "stopReason": {
       "requested": "asked to stop",
@@ -6869,6 +6871,7 @@
       "approval": "approval",
       "automation": "automation",
       "budget": "budget",
+      "claudeSubscription": "Claude subscription",
       "cliSession": "CLI session",
       "connection": "connection",
       "environment": "environment",

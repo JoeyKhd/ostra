@@ -118,14 +118,22 @@ describe("the milestone 7 migration", () => {
     await apply(url, names.filter((name) => name >= m7Migration));
     const after = await snapshot(url);
     // The accounts gained their theme, dark, and nothing else of any row changed. A later migration
-    // adds its own column with its default: 2026-11-21's `project.repoSkills` (F-021), on, and
-    // milestone 8's `task.previewId`, unset. 2026-12-09's `20261209120000_ai_review_optional` turns
-    // every project's automatic AI review off, on purpose: v1 hadn't been released (F-100/c5).
+    // adds its own column with its default: 2026-11-21's `project.repoSkills` (F-021), on,
+    // milestone 8's `task.previewId`, unset, and milestone 12's subscription pin and limit, unset.
+    // 2026-12-09's `20261209120000_ai_review_optional` turns every project's automatic AI review
+    // off, on purpose: v1 hadn't been released (F-100/c5).
     expect((after["user"] ?? []).map((row) => row["theme"])).toEqual(["dark", "dark"]);
     expect((after["project"] ?? []).map((row) => [row["repoSkills"], row["aiReview"]])).toEqual([[true, false]]);
-    expect((after["task"] ?? []).map((row) => row["previewId"])).toEqual([null]);
-    const without = (rows: readonly Row[] | undefined, ...columns: readonly string[]): Row[] => (rows ?? []).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !columns.includes(key))));
-    expect({ ...after, user: without(after["user"], "theme"), project: without(after["project"], "repoSkills", "aiReview"), task: without(after["task"], "previewId") }).toEqual({ ...before, project: without(before["project"], "aiReview") });
+    const laterTaskColumns = ["previewId", "claudeSubscriptionPinId", "limitResetAt", "limitWindow"];
+    for (const column of laterTaskColumns) {
+      expect((after["task"] ?? []).map((row) => row[column]), column).toEqual([null]);
+    }
+    const without = (rows: readonly Row[] | undefined, columns: readonly string[]): Row[] =>
+      (rows ?? []).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !columns.includes(key))));
+    expect({ ...after, user: without(after["user"], ["theme"]), project: without(after["project"], ["repoSkills", "aiReview"]), task: without(after["task"], laterTaskColumns) }).toEqual({
+      ...before,
+      project: without(before["project"], ["aiReview"]),
+    });
   });
 
   it("F-082/c1: a new account's theme is dark, and only the three themes are taken", async () => {

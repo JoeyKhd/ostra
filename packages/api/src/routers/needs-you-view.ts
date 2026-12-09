@@ -319,6 +319,8 @@ export const loadNeedsYouViews = async (
         case "files_outside_repos":
         case "runner_awaiting_approval":
         case "awaiting_approval":
+        // Milestone 12 (F-018, Q366): the payer's words come with ticket 13.
+        case "subscription_unavailable":
           return { reason: item.reason };
         default:
           return item.reason satisfies never;

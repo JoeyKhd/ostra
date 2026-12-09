@@ -150,6 +150,7 @@ const kindWords = {
   automation: "audit.kind.automation",
   budget: "audit.kind.budget",
   "bulk-start": "audit.kind.bulkStart",
+  "claude-subscription": "audit.kind.claudeSubscription",
   "cli-session": "audit.kind.cliSession",
   connection: "audit.kind.connection",
   "email-settings": "audit.kind.emailSettings",

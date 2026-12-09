@@ -48,6 +48,8 @@ export const notificationKindOfReason = (reason: DbEnum.NeedsYouReason, taskKind
     // Milestone 5 (F-091): the join sends its own runner notices to the admins (ticket 12), so the
     // item adds no second one.
     case "runner_awaiting_approval":
+    // Milestone 12 (F-018, Q366): the payer's item in needs-you, with no mail of its own yet.
+    case "subscription_unavailable":
       return null;
     default:
       return reason satisfies never;
@@ -109,6 +111,8 @@ const supersedesOpen = {
   no_provider_for_model: true,
   // F-040: a task from outside has one approval to run, so the newer request stands.
   awaiting_approval: true,
+  // Milestone 12 (F-018, Q366): one open item per task while its payer has no subscription left.
+  subscription_unavailable: true,
   question: false,
   approval: false,
   plan: false,
@@ -269,6 +273,8 @@ const answeredByNextTurn = {
   no_provider_for_model: false,
   runner_awaiting_approval: false,
   awaiting_approval: false,
+  // Milestone 12 (F-018): a subscription connected again answers it, not a turn.
+  subscription_unavailable: false,
 } satisfies Record<DbEnum.NeedsYouReason, boolean>;
 
 const isReason = (value: string): value is DbEnum.NeedsYouReason => value in answeredByNextTurn;

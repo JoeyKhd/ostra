@@ -106,6 +106,7 @@ const everyReason = {
   no_provider_for_model: nothing,
   runner_awaiting_approval: nothing,
   awaiting_approval: nothing,
+  subscription_unavailable: nothing,
 } satisfies Record<DbEnum.NeedsYouReason, (task: SeededTask) => Promise<void>>;
 
 const isReason = (value: string): value is DbEnum.NeedsYouReason => value in everyReason;
@@ -155,7 +156,7 @@ describe("the member's needs-you list", () => {
     expect(byReason.get("draft_ready")?.detail).toEqual({ reason: "draft_ready", prNumber: 2213, refine: false });
     const stalled = byReason.get("stalled")?.detail;
     expect(stalled?.reason === "stalled" && stalled.minutes >= 1).toBe(true);
-    for (const plain of ["no_changes", "spend_cap", "crashed", "round_cap", "waiting_for_reviewer", "environment_proposal", "restore_conflict", "unstorable_event", "files_outside_repos", "awaiting_approval"] as const) {
+    for (const plain of ["no_changes", "spend_cap", "crashed", "round_cap", "waiting_for_reviewer", "environment_proposal", "restore_conflict", "unstorable_event", "files_outside_repos", "awaiting_approval", "subscription_unavailable"] as const) {
       expect(byReason.get(plain)?.detail).toEqual({ reason: plain });
     }
     // Each row names its task, its project and its key.
@@ -166,9 +167,9 @@ describe("the member's needs-you list", () => {
 
   it("F-062/c2: Home shows the first five, with the total of all", async () => {
     const home = await (await harness.as(harness.fixture.a.admin)).home.overview();
-    expect(home.needsYou.total).toBe(19);
+    expect(home.needsYou.total).toBe(20);
     expect(home.needsYou.rows).toHaveLength(5);
-    expect(home.needsYou.rows.map((row) => row.reason)).toEqual(["awaiting_approval", "runner_awaiting_approval", "no_provider_for_model", "files_outside_repos", "unstorable_event"]);
+    expect(home.needsYou.rows.map((row) => row.reason)).toEqual(["subscription_unavailable", "awaiting_approval", "runner_awaiting_approval", "no_provider_for_model", "files_outside_repos"]);
   });
 
   it("F-062/c2: a task with two open items shows both", async () => {
