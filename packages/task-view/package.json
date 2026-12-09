@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@ostra/protocol": "workspace:*",
-    "ai": "7.1.1",
+    "ai": "7.1.2",
     "zod": "4.6.7"
   },
   "devDependencies": {

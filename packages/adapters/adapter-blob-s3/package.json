@@ -39,7 +39,7 @@
     "test": "vitest run --maxWorkers=4"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1186.0",
+    "@aws-sdk/client-s3": "3.1187.0",
     "@ostra/adapter-sdk": "workspace:*",
     "@ostra/protocol": "workspace:*",
     "zod": "4.6.7"
