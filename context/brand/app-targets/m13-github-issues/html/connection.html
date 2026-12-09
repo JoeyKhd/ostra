@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- GitHub Issues' connect page and a connection's page (../README.md): /organization/trackers/new/github-issues
+     while connecting, /organization/trackers/<id> once the row exists.
+       ?view=connect    github-issues-connect: the organization's linked installations, acme picked, the name.
+       ?view=ready      connection-github-issues: Acme Issues, connected.
+       ?view=access     connection-github-issues-access: Acme Issues waits as "Needs Issues access",
+                        the two steps on GitHub, the wait, Check again.
+       ?view=nogithub   connection-github-issues-no-github: no GitHub App is connected yet.
+       ?theme=light     the light theme of any of them.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m13 GitHub Issues · a connection</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="gi.css">
+<style>
+  .page .section { margin-top: 24px; }
+  .page .section.first { margin-top: 20px; }
+  .page .lede { max-width: 720px; }
+</style>
+</head>
+<body data-space="org" data-panel="org" data-active="trackers" data-conns="5">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar" id="bar"></div>
+    <div class="content">
+      <div class="page"><div class="inner" id="page"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="gi.js"></script>
+<script>
+(() => {
+  const view = new URLSearchParams(location.search).get("view") ?? "connect";
+  const { ic } = T;
+  const connecting = view === "connect" || view === "nogithub";
+  const crumb = connecting ? "Connect GitHub Issues" : "Acme Issues";
+  document.getElementById("bar").innerHTML = `
+    <span>Acme Corp</span><i data-lucide="chevron-right" class="chev"></i><span>Trackers</span><i data-lucide="chevron-right" class="chev"></i><b>${crumb}</b>
+    <div class="right">${view === "ready" ? `<span class="btn">${ic("external-link")}Open on GitHub</span>` : ""}</div>`;
+  const eyebrow = {
+    connect: "GitHub Issues · connecting",
+    nogithub: "GitHub Issues · connecting",
+    ready: "GitHub Issues · acme",
+    access: "GitHub Issues · acme · needs Issues access",
+  }[view];
+  const lede = {
+    connect: "No new credential. ostra reads and writes issues through the organization's GitHub App, with a token minted for one repo at a time that never reaches an agent.",
+    nogithub: "GitHub Issues has no sign-in of its own: ostra reads and writes issues through the organization's GitHub App, the one that opens its pull requests. So GitHub comes first.",
+    ready: "Reads and writes acme's issues through the organization's GitHub App, ostra-acme. It holds no token of its own: each call gets one minted for one repo, which never reaches an agent.",
+    access: "ostra-acme's installation on acme can read issues but not write them, so this connection waits. ostra never asks for a token: the access is granted on GitHub, in two steps, and this page sees it arrive.",
+  }[view];
+  const title = connecting ? "Connect GitHub Issues" : `Acme Issues<span class="ren" title="Rename">${ic("pencil")}</span>`;
+  const head = `
+    <div class="cpage-head">${G.gh(36)}<div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1></div></div>
+    <p class="lede" style="margin-top:10px">${lede}</p>`;
+  let body = "";
+  let panel = "";
+  if (view === "connect") {
+    body = `
+      <div class="section first">
+        <div class="shead"><h3>The account</h3><span class="sec-note" style="color:var(--faint)">the GitHub App's linked installations</span></div>
+        ${G.instList({ selected: "acme" })}
+      </div>
+      <div class="section">
+        <div class="shead"><h3>Name</h3></div>
+        <div class="form" style="margin-top:4px">
+          <div class="fl"><span class="lb">Name<span class="f">what boards and tickets call it</span></span><span class="inp focus" style="font-family:var(--sans);font-size:14px">Acme Issues</span></div>
+          <div class="acts-row" style="margin-top:6px"><span class="btn primary">Connect</span><span class="help" style="max-width:430px;line-height:1.45">ostra reads what acme's installation was granted. With Issues read and write it's connected at once; without, the next page walks you through granting it.</span></div>
+        </div>
+      </div>`;
+    panel = G.connectPanel();
+  } else if (view === "ready") {
+    body = G.readySettings();
+    panel = G.readyPanel();
+  } else if (view === "access") {
+    body = G.accessBody({ step1: "cur" });
+    panel = G.accessPanel();
+  } else {
+    body = G.noGithubBody();
+    panel = G.noGithubPanel();
+  }
+  document.getElementById("page").innerHTML = head + body;
+  document.getElementById("props").innerHTML = panel;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>T.orgNav();</script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<!-- The GitHub Issues targets on a phone (390×844), where the layout changes (../README.md, "Phone").
+       ?scene=ready    connection-github-issues-phone: Acme Issues, the settings stacked.
+       ?scene=access   connection-github-issues-access-phone: Needs Issues access, the two steps stacked.
+       ?scene=inbox    inbox-github-phone: the Inbox's two-line rows, #57 open in a bottom sheet.
+       ?theme=light    the light theme of any of them.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m13 GitHub Issues · phone</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="gi.css">
+<style>
+  .ph .pbody .eyebrow { font-size: 12.5px; }
+  .ph .section { margin-top: 16px; }
+  .ph .section.first { margin-top: 12px; }
+  .ph .section .shead h3 { font-size: 14px; }
+  .ph .stp { padding: 11px 0; }
+  .ph .stp .st1 { font-size: 15px; }
+  .ph .stp .st1 .r { display: none; }
+  .ph .sb { font-size: 14px; }
+  .ph .steps { margin-top: 4px; }
+  .ph .readback .rb { font-size: 13.5px; }
+  .ph .kv .r .v .okc { display: inline-flex; }
+  .ph .kv .r .v .ev .chip { height: 22px; font-size: 12px; }
+  .ph .ibx .ir .tt .tx { font-size: 15px; }
+  .ph .ibx .ir .tkey { font-size: 12.5px; }
+  .ph .ibx .ir.on { border-radius: 8px; }
+  .ph .fbar2 { display: flex; gap: 8px; margin: 12px 0 8px; }
+  .ph .fbar2 .fsearch { flex: 1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); font-size: 15px; color: var(--faint); }
+  .ph .fbar2 .fsearch svg.lucide { width: 16px; height: 16px; color: var(--muted); }
+  .ph .fbar2 .btn { height: 40px; width: 44px; justify-content: center; padding: 0; }
+  .pfoot2 { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px 18px; background: var(--bg); border-top: 1px solid var(--line); }
+  .pfoot2 .wl { display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: var(--text-2); }
+  .pfoot2 .wl .f { color: var(--muted); }
+  .pfoot2 .pacts { margin-top: 10px; }
+  .psheet2 .tp-head .tkey { font-size: 13px; }
+  .psheet2 .tp-title { font-size: 17px; margin: 6px 0 8px; }
+  .psheet2 .sline { font-size: 13.5px; }
+  .psheet2 .sline.out { font-size: 14px; }
+  .psheet2 .startrow { height: 44px; font-size: 15px; }
+  .psheet2 .startrow .k { width: 96px; }
+</style>
+</head>
+<body class="phone">
+<div class="ph" id="ph" style="position:relative"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="gi.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const scene = q.get("scene") ?? "ready";
+  const { ic, m } = T;
+  const { gh, tkey, outside } = G;
+  const bar = (left, title, right = "") => `<div class="pbar"><span class="ib">${ic(left)}</span><span class="tt">${title}</span><span class="r">${right}</span></div>`;
+  const head = (eyebrow) => `<div style="display:flex;align-items:center;gap:12px">${gh(30)}<div><div class="eyebrow">${eyebrow}</div><h1 style="margin:0;font-size:22px">Acme Issues</h1></div></div>`;
+  let html = "";
+
+  if (scene === "ready") {
+    html = `${bar("arrow-left", "Acme Issues", `<span class="ib">${ic("external-link")}</span>`)}
+      <div class="pbody" style="padding-top:12px">
+        ${head("GitHub Issues · acme")}
+        <p class="lede" style="margin-top:8px">Reads and writes acme's issues through the organization's GitHub App, ostra-acme. No token of its own.</p>
+        <div class="section first"><div class="shead"><h3>Connection</h3></div>
+          <div class="conn-row" style="border-top:0"><span class="dot green"></span><span class="green" style="font-weight:500">Connected</span><span class="mono">acme</span><span class="muted">organization</span></div></div>
+        <div class="section"><div class="shead"><h3>Access</h3></div><div class="kv">
+          <div class="r"><span class="k">GitHub App</span><span class="v"><span class="mono">ostra-acme</span></span></div>
+          <div class="r"><span class="k">Issues</span><span class="v"><span class="okc">${ic("check")}</span>Read and write</span></div>
+          <div class="r"><span class="k">Events</span><span class="v"><span class="okc">${ic("check")}</span>issues, sub_issues, comments</span></div>
+          <div class="r"><span class="k">Checked</span><span class="v">2h ago<span class="teal" style="margin-left:auto">Check again</span></span></div>
+        </div></div>
+        <div class="section"><div class="shead"><h3>Events</h3></div><div class="kv">
+          <div class="r"><span class="k">Mode</span><span class="v">${ic("radio-tower")}Webhooks: the App's</span></div>
+          <div class="r"><span class="k">Last event</span><span class="v"><span class="mono">issues.labeled</span><span class="muted">#42</span></span></div>
+          <div class="r"><span class="k">Rate limit</span><span class="v"><span class="mono">4,712</span><span class="muted">of 5,000 · shared with PRs</span></span></div>
+        </div></div>
+        <div class="section"><div class="shead"><h3>Disconnect</h3></div><div class="danger-row"><span>Stops reading acme's issues and pauses its 2 boards. Nothing changes on GitHub.</span><span class="btn">Disconnect</span></div></div>
+      </div>`;
+  }
+
+  if (scene === "access") {
+    html = `${bar("arrow-left", "Acme Issues")}
+      <div class="pbody" style="padding-top:12px">
+        ${head("GitHub Issues · acme")}
+        <div class="conn-row" style="margin-top:10px"><span class="ring"></span><span class="pend">Needs Issues access</span><span class="muted">the App reads issues, can't write them</span></div>
+        <div class="section" style="margin-top:14px"><div class="shead"><h3>Grant Issues access</h3><span class="n">0 of 2</span><span class="sec-note" style="color:var(--faint)">on GitHub</span></div>
+          <div class="steps">${G.stepApp("cur")}${G.stepOwner("later")}</div>
+        </div>
+      </div>
+      <div class="pfoot2">
+        <div class="wl"><span class="spin"></span><span>Waiting for GitHub… <span class="f">It turns on by itself when acme's owner accepts.</span></span></div>
+        <div class="pacts" style="margin-top:10px"><span class="btn">Check again</span><span class="btn primary">Permissions &amp; events ${ic("arrow-up-right")}</span></div>
+      </div>`;
+  }
+
+  if (scene === "inbox") {
+    const rows = G.inboxRows.slice(0, 7);
+    html = `${bar("menu", "Inbox")}
+      <div class="pbody" style="padding-top:12px">
+        <h1>Inbox</h1>
+        <p class="lede">2 boards on your trackers <span class="faint">· updated 8s ago</span></p>
+        <div class="fbar2"><span class="fsearch">${ic("search")}Filter by title or key</span><span class="btn">${ic("sliders-horizontal")}</span></div>
+        ${G.inboxList(rows)}
+      </div>
+      <div class="sheet-scrim2"></div>
+      <div class="psheet2">
+        <div class="grab"></div>
+        <div class="tp-head">${tkey("github", "acme/calculator#57")}<span class="link">Open on GitHub ${ic("arrow-up-right")}</span></div>
+        <div class="tp-title">Add a keyboard shortcut to clear the history</div>
+        <div class="meta3">${ic("circle-dot")}Open<span class="faint">·</span><span class="mono">octo-reader</span>${outside()}<span class="faint">·</span>4 comments</div>
+        <div class="startrow" style="margin-top:14px"><span class="k">Kind</span>Code${ic("chevron-down", "chev")}</div>
+        <div class="startrow"><span class="k">Run on</span>${ic("server")}The project's pools${ic("chevron-down", "chev")}</div>
+        <p class="sline">${ic("info")}<span>The agent gets the title, the description, the labels and 2 comments. 2 from outside the repo are left out.</span></p>
+        <p class="sline out">${ic("globe")}<span><b>Its text came from outside the repo.</b> The agent reads it as data, as it reads every ticket.</span></p>
+        <span class="btn primary full">${ic("arrow-up")}Start task</span>
+      </div>`;
+  }
+
+  document.getElementById("ph").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

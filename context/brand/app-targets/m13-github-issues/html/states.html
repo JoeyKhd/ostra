@@ -1,0 +1,245 @@
+<!doctype html>
+<!-- Boards of states for milestone 13's GitHub Issues targets (../README.md, "States").
+       ?sheet=connection  connection-github-issues-states: connecting a personal account or with
+                          nothing linked, the access walk's other states, accepted, the failures,
+                          Disconnect, every status a Trackers row shows.
+       ?sheet=boards      boards-github-states: before step labels exist, the label picker, Done by
+                          GitHub's keyword, a label deleted on GitHub, a private repo, a paused board,
+                          the Project's other states.
+       ?sheet=inbox       inbox-github-states: What the agent got, a private repo's start, bulk start,
+                          comments and authors, an automation's author filter, the approval block.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m13 GitHub Issues · states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="gi.css">
+<style>
+  body { width: 1440px; }
+  .colw { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .gframe.p { padding: 4px 16px 0; }
+  .gframe.p .steps { margin-top: 0; border-top: 0; }
+  .gframe.p .stp:last-child { border-bottom: 0; }
+  .gframe.pp { padding: 14px 16px; }
+  .gframe .dlg.static { width: auto; border: 0; border-radius: 0; background: var(--raise); }
+  .gframe .dlg.static p { margin-top: 8px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+  .gframe .insts { border-top: 0; }
+  .gframe .insts-note { display: none; }
+  .gframe .conn-row { border-top: 0; }
+  .mini td { height: 42px !important; }
+  .mini tr.on td { background: transparent; }
+  .gframe .wait { max-width: none; }
+  .gframe .mrows .mrow:last-child { border-bottom: 0; }
+  .lmenu { position: static; width: 330px; margin: 0 0 12px 216px; }
+  .lmenu .mi .lkind { margin-left: auto; }
+  .gframe .readback { max-width: none; }
+  .thread { padding: 14px 16px; font-size: 14px; }
+  .thread .gotb { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .thread .gotb .sec { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: 10px; padding: 5px 0; font-size: 13.5px; line-height: 1.5; }
+  .thread .gotb .sec .k { color: var(--faint); font-size: 12.5px; }
+  .thread .gotb .sec .v { color: var(--text-2); }
+  .cmt2 { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .cmt2:first-child { border-top: 0; }
+  .cmt2 .h { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .cmt2 .h .mono { font-size: 12.5px; color: var(--text); }
+  .cmt2 .h .t { font: 400 12px var(--mono); color: var(--faint); }
+  .cmt2 .b { margin-top: 3px; color: var(--text-2); line-height: 1.5; }
+  .cmt2 .n { margin-top: 4px; font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 5px; }
+  .cmt2 .n svg.lucide { width: 12px; height: 12px; }
+  .blk { padding: 14px 16px; }
+  .blk .bh { display: flex; align-items: center; gap: 8px; font: 600 14.5px var(--sans); }
+  .blk p { margin-top: 6px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+  .blk .acts2 { display: flex; gap: 8px; margin-top: 12px; }
+  .frow { display: grid; grid-template-columns: 110px minmax(0, 1fr); column-gap: 14px; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .frow:last-child { border-bottom: 0; }
+  .frow .k { color: var(--muted); }
+  .bulkh { display: flex; align-items: center; gap: 8px; font: 600 14.5px var(--sans); }
+  .bulkl { margin-top: 10px; }
+  .bulkl .r { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13.5px; }
+  .bulkl .r .tkey { font-size: 12px; }
+  .bulkl .r .tx { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .aprops .prop { min-height: 34px; }
+</style>
+</head>
+<body>
+<div class="gsheet" id="sheet"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="gi.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const sheet = q.get("sheet") ?? "connection";
+  const { ic, m } = T;
+  const { gh, tkey, ldot, label, outside, vis } = G;
+  const cell = (title, note, body, cls = "") => `<div class="gcell"><h4>${title} <span class="w">${note}</span></h4><div class="gframe ${cls}">${body}</div></div>`;
+  const conn = (look, word, extra = "") => `<div class="conn-row" style="padding:0 16px">${look}<span style="font-weight:500" class="${look.includes("red") ? "red" : look.includes("green") ? "green" : "pend"}">${word}</span><span class="mono">acme</span><span class="muted">Acme Corp · organization</span><span class="e">${extra}</span></div>`;
+  let html = "";
+
+  if (sheet === "connection") {
+    const list = [
+      { id: "a", kind: "github", name: "Acme Issues", kd: "GitHub Issues", site: "acme", mode: "webhooks", last: "40s ago", status: "ok" },
+      { id: "b", kind: "github", name: "Northwind Issues", kd: "GitHub Issues", site: "northwind", mode: "polling", last: "1m ago", status: "ok" },
+      { id: "c", kind: "github", name: "Globex Issues", kd: "GitHub Issues", site: "globex", mode: "webhooks", last: "–", status: "access" },
+      { id: "d", kind: "github", name: "Initech Issues", kd: "GitHub Issues", site: "initech", mode: "webhooks", last: "3h ago", status: "lost" },
+      { id: "e", kind: "github", name: "Hooli Issues", kd: "GitHub Issues", site: "hooli", mode: "webhooks", last: "1d ago", status: "removed" },
+      { id: "f", kind: "github", name: "Akim Issues", kd: "GitHub Issues", site: "akim", mode: "webhooks", last: "2d ago", status: "nogithub" },
+    ];
+    html = `
+      <div class="ghead"><h2>GitHub Issues connection: states</h2><span>Red marks a failure. No amber here, and none while a connection waits for GitHub: the admin has nothing left to do in ostra, and the needs-you item for a failure carries the colour.</span></div>
+      <div class="ggrid two">
+      <div class="colw">
+        ${cell("Connect: a personal account", "picked like an organization; only a GitHub Project is out of reach", `${G.instList({ selected: "akim" })}<div style="padding:10px 16px 14px;border-top:1px solid var(--line)"><div class="infol">${ic("info")}<span><span class="mono">akim</span> is Alex Kim's personal account. Its issues connect, read and move the same way. Boards on its repos can't move a GitHub Project: GitHub doesn't let an App reach a personal account's projects.</span></div></div>`)}
+        ${cell("Connect: nothing linked yet", "the App is connected, but no installation is linked", `<div style="padding:16px">
+          <div class="firstl" style="border-top:0;padding-top:0">${gh(20)}<span class="t">ostra-acme isn't installed on an account this organization has linked yet.</span></div>
+          <p class="help" style="margin-top:8px;line-height:1.55;max-width:560px">Install it on the accounts whose repos ostra works on. A client's own install waits in Organization › GitHub until an admin links it, then shows here.</p>
+          <div class="acts-row" style="margin-top:12px"><span class="btn primary">Install ostra-acme ${ic("arrow-up-right")}</span><span class="btn">Organization › GitHub ${ic("arrow-right")}</span></div>
+        </div>`)}
+        ${cell("Needs Issues access: the App is set, the owner hasn't accepted", "step 1 read back from GitHub; still no amber", `<div class="steps" style="margin-top:0;border-top:0;padding:0 16px">${G.stepApp("done")}${G.stepOwner("cur")}</div><div style="padding:0 16px 14px">${G.waitLine()}</div>`)}
+        ${cell("Needs Issues access: only the events are missing", "the App already writes issues. Whether GitHub asks the owner to accept events alone is unverified (research, §2): the page reads it either way", `<div style="padding:14px 16px 0">${G.missingReadback({ eventsOnly: true })}</div><div class="steps" style="margin-top:4px;border-top:0;padding:0 16px">${G.stepApp("cur", { eventsOnly: true })}${G.stepOwner("later", { maybe: true })}</div><div style="padding:0 16px 14px"><div class="wait"><span class="spin"></span><span>Waiting for GitHub… <span class="f">Acme Issues turns on once ostra reads the events: on GitHub's installation event, or on Check again.</span></span><span class="r">Check again</span></div></div>`)}
+        ${cell("Accepted", "on installation.new_permissions_accepted, or Check again: the page turns by itself", `${conn('<span class="dot green"></span>', "Connected", "since 14:19")}<div style="padding:10px 16px 14px"><div class="okline" style="margin-top:0">${ic("check")}<span>acme's owner accepted at 14:19. Acme Issues is connected: attach its repos on a project's Boards.</span></div></div>`)}
+      </div>
+      <div class="colw">
+        ${cell("Every status a GitHub Issues row shows", "Trackers: connected by webhooks and by polling, pending, and the three failures", G.connTable({ selected: "", list }).replace('class="t conns"', 'class="t conns mini"'))}
+        ${cell("Failed: Issues access lost", "an owner lowered Issues to read, or removed it, on GitHub", `${conn('<span class="dot red"></span>', "Failed", "16:40")}<div style="padding:10px 16px 14px">
+          <div class="alertl">${ic("circle-x")}<span>acme's installation no longer grants Issues read and write: GitHub reported the change at 16:40. Its 2 boards are paused, and no issue moves. Grant it again with the same two steps.</span></div>
+          <div class="acts-row" style="margin-top:10px"><span class="btn">Show the steps</span><span class="help">Running tasks keep working; their issues catch up once it's back.</span></div></div>`)}
+        ${cell("Failed: the installation was removed or suspended", "installation.deleted or installation.suspend", `${conn('<span class="dot red"></span>', "Failed", "16:40")}<div style="padding:10px 16px 14px">
+          <div class="alertl">${ic("circle-x")}<span>ostra-acme was uninstalled from acme at 16:40. Its 2 boards are paused. Install it on acme again and link it in Organization › GitHub: Acme Issues reconnects by itself, and its boards resume.</span></div>
+          <div class="alertl" style="margin-top:6px">${ic("circle-x")}<span style="color:var(--muted)">Suspended instead: <i>an owner of acme suspended ostra-acme at 16:40. Unsuspend it on GitHub; nothing to do here.</i></span></div>
+          <div class="acts-row" style="margin-top:10px"><span class="btn">Organization › GitHub ${ic("arrow-right")}</span></div></div>`)}
+        ${cell("Failed: GitHub disconnected", "Organization › GitHub was disconnected, so there's nothing to read through", `${conn('<span class="dot red"></span>', "Failed", "Tue 11:02")}<div style="padding:10px 16px 14px">
+          <div class="alertl">${ic("circle-x")}<span>The organization's GitHub App was disconnected, so Acme Issues has nothing to read through. Connect GitHub again with the same App, and it reconnects.</span></div>
+          <div class="acts-row" style="margin-top:10px"><span class="btn">Connect GitHub ${ic("arrow-right")}</span></div></div>`)}
+        ${cell("Disconnect", "from the connection's page; its boards stay attached, paused", `<div class="dlg static" role="alertdialog">
+          <h4>Disconnect Acme Issues?</h4>
+          <p>ostra stops reading <b style="font-weight:500;color:var(--text)">acme</b>'s issues. Its 2 boards, on calculator and billing, stay attached but paused: their tickets and tasks stay, read-only, and no issue moves. Connecting acme again resumes them.</p>
+          <p>Nothing changes on GitHub. ostra-acme keeps its Issues access, which its pull requests share; to lower it, set Issues to Read-only in its Permissions &amp; events.</p>
+          <div class="acts"><span class="btn">Cancel</span><span class="btn danger">Disconnect</span></div>
+        </div>`)}
+      </div>
+      </div>`;
+  }
+
+  if (sheet === "boards") {
+    const paused = [{ kind: "github", name: "acme/calculator", via: `Acme Issues · <span class="vis">${vis("public")}</span> · label <span class="mono">ostra</span>`, key: "", open: 9, paused: true, act: `<span class="dot red"></span><span class="red">Paused</span>` }];
+    const priv = [{ kind: "github", name: "acme/billing-platform", via: `Acme Issues · <span class="vis">${vis("private")}</span>`, key: "", open: 14, act: `<span class="dot green"></span>Last event ${m("3m ago")}` }];
+    const labelMenu = `<div class="menu lmenu">
+      <div class="gh">Step labels<span class="s">this board</span></div>
+      <div class="mi on">${label("ostra: in progress", { kind: false })}<span class="ck">${ic("check", "i14")}</span></div>
+      <div class="mi">${label("ostra: in review", { kind: false })}</div>
+      <div class="menu-sep" style="margin:4px -4px"></div>
+      <div class="gh">acme/calculator's labels<span class="s">11</span></div>
+      <div class="mi">${label("in progress", { kind: false })}</div>
+      <div class="mi">${label("needs review", { kind: false })}</div>
+      <div class="mi">${label("bug", { kind: false })}</div>
+      <div class="mi dim" style="height:26px;font-size:12.5px">and 6 more · type to search, or a new name</div>
+      <div class="menu-sep" style="margin:4px -4px"></div>
+      <div class="mi">${ic("circle-dot")}Open<span class="lkind">no step label</span></div>
+    </div>`;
+    html = `
+      <div class="ghead"><h2>Boards with a GitHub repo: states</h2><span>Label colours are GitHub's, the repo's own: only ever an 8 px dot, never a fill or a text colour. ostra's own two step labels are teal.</span></div>
+      <div class="ggrid two">
+      <div class="colw">
+        ${cell("Before step labels exist", "ostra creates nothing until asked; meanwhile the steps leave the issue open", `<div style="padding:4px 16px 14px">
+          <div class="mrows">
+            <div class="mrow tr"><div><div class="n">Started</div><div class="h">When the task starts</div></div><div>${G.sel(`${ic("circle-dot")}Open<span class="lkind">no step label</span>`)}${G.effect("the issue stays as it is: open, no label")}</div></div>
+            <div class="mrow tr"><div><div class="n">In review</div><div class="h">At the task's first PR</div></div><div>${G.sel(`${ic("circle-dot")}Open<span class="lkind">no step label</span>`)}${G.effect("the issue stays as it is: open, no label")}</div></div>
+          </div>
+          <div class="offer" style="margin-top:12px">${ldot("ostra: in progress")}<span class="ot">acme/calculator has no step labels yet. ostra can create <b>ostra: in progress</b> and <b>ostra: in review</b> on the repo, and pick them here. Or pick any of its own labels.</span><span class="btn sm">Create step labels</span></div>
+        </div>`)}
+        ${cell("A step label, picked", "any of the repo's labels, or a new name; its colour as a dot", `<div style="padding:10px 16px 0">
+          <div class="mrows"><div class="mrow tr" style="border-bottom:0"><div><div class="n">Started</div><div class="h">When the task starts</div></div><div>${G.sel(label("ostra: in progress"))}</div></div></div>
+          ${labelMenu}</div>`)}
+        ${cell("Done is moved by GitHub's keyword", "ostra leaves Done to the PR's Closes line, and says where that falls short", `<div style="padding:4px 16px 12px"><div class="mrows">
+          <div class="mrow tr"><div><div class="n">Done</div><div class="h">When the last PR merges</div></div><div>${G.sel(`${ic("circle-check")}Closed as completed`)}${G.effect("GitHub closes it from the PR's <b>Closes</b> line; ostra takes off the step labels")}</div></div>
+          <div class="mrow"><div><div class="n">Done is moved by</div></div><div style="display:flex;align-items:center;gap:14px"><span class="seg"><span class="on">GitHub's keyword</span><span>ostra</span></span></div></div>
+          </div>
+          <div class="infol" style="margin-top:10px">${ic("info")}<span>A PR merged into another branch than <span class="mono">main</span> doesn't close the issue. ostra then leaves it open and says so on the task, rather than closing it itself.</span></div></div>`)}
+        ${cell("GitHub didn't keep the label", "someone deleted or renamed a step label on the repo", `<div style="padding:4px 16px 12px"><div class="mrows">
+          <div class="mrow tr"><div><div class="n">In review</div><div class="h">At the task's first PR</div></div><div>${G.sel(`${ldot("ostra: in review")}<span style="text-decoration:line-through;color:var(--muted)">ostra: in review</span><span class="lkind">deleted</span>`)}
+            <div class="warnl">${ic("circle-x")}<span>This label was deleted on acme/calculator at 10:12. Moves to In review stop until you pick another label or create it again. <span class="teal">Create it again</span></span></div></div></div>
+          </div></div>`)}
+      </div>
+      <div class="colw">
+        ${cell("A private repo", "nobody is outside, so no Comments from anyone and no Outside mark", `<div style="padding:0 0 4px">${G.boardRows({ selected: "", list: priv })}</div><div style="padding:6px 16px 14px">
+          <div class="mrows"><div class="mrow"><div><div class="n">Magic word</div><div class="h">In each PR's body</div></div><div style="display:flex;align-items:center;gap:16px"><span class="seg"><span class="on pad">Closes</span><span class="pad">Refs</span></span><span class="mono faint" style="font-size:13.5px">Closes acme/billing-platform#88</span></div></div></div>
+          <div class="infol" style="margin-top:10px">${ic("lock")}<span>Only people with access to acme/billing-platform can open issues or comment there, so every comment reaches the agent's context.</span></div></div>`)}
+        ${cell("A paused board", "its connection waits or failed; tickets stay, read-only", `${G.boardRows({ selected: "", list: paused })}<div style="padding:10px 16px 14px"><div class="infol">${ic("info")}<span>Acme Issues needs Issues access, so nothing moves on acme/calculator until it's connected again. <span class="teal">Open Acme Issues →</span></span></div></div>`)}
+        ${cell("GitHub Project: a personal account", "no picker; the line says why", `<div style="padding:14px 16px">${G.projectSection({ state: "personal" })}</div>`)}
+        ${cell("GitHub Project: the permission is missing", "organization_projects: write, granted like Issues", `<div style="padding:14px 16px">${G.projectSection({ state: "missing" })}</div>`)}
+        ${cell("GitHub Project: off", "the default: no project moves", `<div style="padding:14px 16px 6px">${G.projectSection({ state: "off" })}</div>`)}
+      </div>
+      </div>`;
+  }
+
+  if (sheet === "inbox") {
+    const authorRow = (login, who, look) => `<div class="prop"><span class="k">Author</span><span class="v"><span class="mono">${login}</span>${look}</span></div>`;
+    html = `
+      <div class="ghead"><h2>GitHub issues in the Inbox: states</h2><span>An outside author is someone on a public repo who isn't a linked member and isn't the repo's owner, member or collaborator. The mark is grey and dashed: it informs, it doesn't warn.</span></div>
+      <div class="ggrid two">
+      <div class="colw">
+        ${cell("What the agent got", "on the task's thread: comments from outside left out, and counted", `<div class="thread">
+          <div class="msgh" style="display:flex;align-items:center;gap:8px;font-size:14.5px"><span class="ava" style="width:26px;height:26px;margin:0">${ic("ticket")}</span><b>What the agent got</b><span class="meta" style="display:inline-flex;align-items:center;gap:6px">14:02 · ${gh(13, true)}acme/calculator#57 from GitHub</span></div>
+          <div class="gotb">
+            <div class="sec"><span class="k">Title</span><span class="v">Add a keyboard shortcut to clear the history</span></div>
+            <div class="sec"><span class="k">Description</span><span class="v">Pressing Esc twice could clear the history list, the way most desktop calculators do… <span class="teal">Show all</span></span></div>
+            <div class="sec"><span class="k">Labels</span><span class="v">enhancement, ostra</span></div>
+            <div class="sec"><span class="k">Comments</span><span class="v">2 of 4 <span class="faint">· by mlee and akim</span></span></div>
+          </div>
+          <div class="leftout" style="max-width:none">${ic("eye-off")}<span>2 comments by people outside acme/calculator were left out. <span class="teal">Comments from anyone</span> is off on this board.</span></div>
+        </div>`)}
+        ${cell("Comments, in the Inbox panel", "an outsider's comment is marked; the agent never gets it unless the board says so", `<div style="padding:4px 16px">
+          <div class="cmt2"><span class="acct s20 user">m</span><div><div class="h"><span class="mono">mlee</span><span class="faint" style="font-size:12.5px">Marcus Lee</span><span class="t">1h</span></div><div class="b">Esc is taken by the dialog. Double Esc only when no dialog is open?</div></div></div>
+          <div class="cmt2"><span class="acct s20 user">o</span><div><div class="h"><span class="mono">octo-reader</span>${outside()}<span class="t">2h</span></div><div class="b">+1, also on macOS.</div><div class="n">${ic("eye-off")}Left out of the agent's context</div></div></div>
+        </div>`)}
+        ${cell("Who's outside: the Author row", "a linked member, a collaborator, someone outside; on a private repo, never", `<div class="pp aprops" style="padding:8px 16px">
+          ${authorRow("mlee", "", '<span class="faint">· Marcus Lee, a member</span>')}
+          ${authorRow("jdoe", "", '<span class="faint">· collaborator on acme/calculator</span>')}
+          ${authorRow("octo-reader", "", outside())}
+          ${authorRow("contractor-7", "", '<span class="faint">· acme/billing-platform is private: not marked</span>')}
+        </div>`)}
+        ${cell("Start a task: a private repo's issue", "no outside line; the context line only", `<div class="props" style="border-left:0;padding:14px 16px">
+          <div class="startrow"><span class="k">Kind</span>Code${ic("chevron-down", "chev")}</div>
+          <div class="startrow"><span class="k">Run on</span>${ic("server")}The project's pools${ic("chevron-down", "chev")}</div>
+          <p class="sline">${ic("info")}<span>The agent gets the title, the description, the labels and 3 comments.</span></p>
+          <span class="btn primary full">${ic("arrow-up")}Start task</span>
+        </div>`)}
+      </div>
+      <div class="colw">
+        ${cell("Bulk start with an outsider's issue", "each task is the member's; one line says which text came from outside", `<div class="props" style="border-left:0;padding:14px 16px">
+          <div class="bulkh">3 tickets selected<span class="faint" style="font:400 13px var(--sans)">· 3 tasks</span></div>
+          <div class="bulkl">
+            <div class="r">${tkey("github", "acme/calculator#57")}<span class="tx">Add a keyboard shortcut to clear the history</span>${outside()}</div>
+            <div class="r">${tkey("github", "acme/calculator#39")}<span class="tx">Crash when pasting a 40-digit number</span></div>
+            <div class="r">${tkey("linear", "CALC-174")}<span class="tx">Support keyboard input for operators</span></div>
+          </div>
+          <p class="sline out">${ic("globe")}<span><b>1 issue's text came from outside the repo.</b> The agent reads it as data, as it reads every ticket.</span></p>
+          <span class="btn primary full">${ic("arrow-up")}Start 3 tasks</span>
+        </div>`)}
+        ${cell("An automation's filter on a GitHub board", "Authors: people with access by default; shown only for GitHub boards", `<div style="padding:4px 16px 12px">
+          <div class="frow"><span class="k">Board</span><span style="display:inline-flex;align-items:center;gap:7px">${gh(15)}<span class="mono">acme/calculator</span></span></div>
+          <div class="frow"><span class="k">Labels</span><span><span class="chip">bug</span></span></div>
+          <div class="frow" style="align-items:start;padding:10px 0"><span class="k" style="padding-top:5px">Authors</span><div><span class="seg"><span class="on">People with access to the repo</span><span>Anyone</span></span>
+            <p class="help" style="margin-top:8px;line-height:1.5;max-width:460px">Members linked to GitHub, and the repo's owners, members and collaborators. <b style="font-weight:500;color:var(--text-2)">Anyone</b> also takes outsiders' issues: each of those tasks is an outside task, and waits in Needs approval while the project's switch is on.</p></div></div>
+        </div>`)}
+        ${cell("Needs you: approve an outside task", "the task's block; amber because it needs a member", `<div class="blk">
+          <div class="bh"><span class="dot amber"></span>Needs you · approve an outside task</div>
+          <p><span class="mono" style="color:var(--text-2)">octo-reader</span> opened acme/calculator#64 on GitHub, and the automation <b style="font-weight:500;color:var(--text)">Fix design bugs</b> started this task from it. octo-reader has no access to acme/calculator and isn't linked to a member, so it counts as outside.</p>
+          <p style="font-size:13px;color:var(--faint)">Any member of calculator can answer; the first answer counts. Rejecting posts nothing on the issue.</p>
+          <div class="acts2"><span class="btn">Reject</span><span class="btn primary">Approve</span></div>
+        </div>`)}
+      </div>
+      </div>`;
+  }
+
+  document.getElementById("sheet").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

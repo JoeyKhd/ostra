@@ -1,0 +1,251 @@
+/*
+ * Milestone 13's GitHub Issues targets (../README.md): the parts GitHub Issues adds to milestone
+ * 11's tracker targets. Loaded after ../../m8/html/m8.css (the panel's tokens, fonts and shell),
+ * ../../m10-gaps/html/gaps.css (select, menu, dialog, board rows, mapping rows) and
+ * ../../m11-trackers/html/tr.css (the connection list, steps, read-back and settings rows).
+ * Tokens only. GitHub's mark has no colour of its own: it is the text colour, or the key's.
+ * The only new colours are GitHub labels' own, on an 8px dot beside the label's name, where a
+ * label is a status (the mapping and its panel). All data is demo data.
+ */
+
+/* ── GitHub's mark: black or white only, so the text colour where it names GitHub once ───────── */
+.ghm { color: var(--text); }
+.ghm.mono { color: inherit; }
+.tkey .ghm { color: var(--faint); }
+
+/* ── The picker: three tiles in a row, then the two Coming-soon tiles ────────────────────────── */
+.dlg.gi-picker { width: 900px; padding: 22px 22px 18px; }
+.kinds.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kinds.three .kind { padding: 15px 14px 13px; gap: 9px; }
+.kinds.three .kind .top { gap: 11px; padding-right: 18px; }
+.kinds.three .kind .nm { font-size: 15.5px; }
+.kinds.three .kind .d { font-size: 13px; line-height: 1.5; }
+.kinds.three .kind .caps { margin-top: auto; }
+
+/* ── An account's avatar: GitHub draws a picture; the targets draw the login's first letter ───── */
+.acct { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--line-2); color: var(--text-2); font: 500 12px var(--mono); text-transform: lowercase; }
+.acct.user { border-radius: 50%; }
+.acct.s20 { width: 20px; height: 20px; font-size: 11px; border-radius: 5px; }
+.acct.s20.user { border-radius: 50%; }
+.acct.s32 { width: 32px; height: 32px; font-size: 14px; border-radius: 8px; }
+
+/* ── Connecting: the linked installations, one radio row each ────────────────────────────────── */
+.insts { border-top: 1px solid var(--line); }
+.inst { display: grid; grid-template-columns: 16px 24px minmax(0, 1fr) 156px 136px; align-items: center; column-gap: 12px; min-height: 52px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.inst.on { background: var(--sel); border-radius: 6px; border-bottom-color: transparent; }
+.inst .irad { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--control-line); }
+.inst.on .irad { border: 5px solid var(--text); }
+.inst .who { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.inst .who .lg { font: 500 14px var(--mono); color: var(--text); }
+.inst .who .kd { font-size: 12.5px; color: var(--faint); white-space: nowrap; }
+.inst .ap { display: flex; align-items: center; gap: 7px; font: 400 13px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inst .ap svg.lucide { width: 14px; height: 14px; color: var(--faint); flex: none; }
+.inst .rp { font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+.inst.held { row-gap: 2px; padding-bottom: 9px; }
+.inst.held .irad { border-color: var(--line-2); background: transparent; }
+.inst.held .who .lg, .inst.held .ap, .inst.held .rp { color: var(--faint); }
+.inst.held .acct { opacity: 0.6; }
+.inst .heldl { grid-column: 3 / -1; font-size: 12.5px; color: var(--faint); margin-top: -2px; }
+.inst .heldl .teal { margin-left: 4px; }
+.insts-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 13px; line-height: 1.5; color: var(--faint); max-width: 640px; }
+.insts-note svg.lucide { width: 14px; height: 14px; margin-top: 2px; flex: none; }
+.insts-note .teal { white-space: nowrap; }
+
+/* ── The access walk: what to set on GitHub, as GitHub's own words ───────────────────────────── */
+.gset { margin-top: 10px; border: 1px solid var(--line-2); border-radius: 8px; max-width: 600px; }
+.gset .gr { display: grid; grid-template-columns: 196px minmax(0, 1fr); align-items: center; column-gap: 12px; min-height: 40px; padding: 5px 12px; font-size: 13.5px; }
+.gset .gr + .gr { border-top: 1px solid var(--line); }
+.gset .gr .gk { color: var(--muted); display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.gset .gr .gk svg.lucide { width: 12px; height: 12px; color: var(--faint); }
+.gset .gr .gv { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.gpill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 5px; background: var(--surface); font: 500 12.5px var(--sans); color: var(--text); white-space: nowrap; }
+.gpill svg.lucide { width: 12px; height: 12px; color: var(--green); }
+.gpill.box svg.lucide { color: var(--text); }
+.gset .gr .gnote { flex: 1 1 0; min-width: 0; font-size: 13px; color: var(--text-2); line-height: 1.45; padding: 4px 0; }
+.gset .gr .gv:has(.gnote) { flex-wrap: nowrap; gap: 12px; }
+.gset .gr .cpy { margin-left: auto; flex: none; color: var(--faint); display: inline-flex; }
+.gset .gr .cpy svg.lucide { width: 14px; height: 14px; }
+.stp .later-body { color: var(--muted); }
+.wait .spin { flex: none; }
+.wait.ok { border-color: var(--line-2); }
+.wait.ok svg.lucide { width: 15px; height: 15px; color: var(--green); flex: none; }
+
+/* What GitHub granted, in the panel: a permission and its level, a missing one in red words. */
+.perm { display: flex; align-items: center; height: 24px; font: 400 13px var(--mono); color: var(--muted); }
+.perm .lv { margin-left: auto; font: 400 12.5px var(--mono); color: var(--text); }
+.perm.miss .lv { color: var(--red); font-family: var(--sans); }
+.perm.miss { color: var(--text-2); }
+.perm .redi { margin-left: 6px; }
+
+/* ── The connection's page: the status line's "needs access" ring ───────────────────────────── */
+.conn-row .ring { flex: none; }
+.conn-row .pend { color: var(--muted); font-weight: 500; }
+.kv .r .v .okc { display: inline-flex; color: var(--green); }
+.kv .r .v .okc svg.lucide { width: 14px; height: 14px; color: var(--green); }
+.kv .r .v .ev { display: inline-flex; gap: 6px; }
+.kv .r .v .ev .chip { height: 22px; font: 400 12px var(--mono); color: var(--text-2); }
+.firstl { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.firstl .t { font-size: 14px; color: var(--text-2); line-height: 1.5; }
+.firstl .btn { margin-left: auto; }
+.howto.gi .hs { padding: 6px 0; }
+
+/* ── Boards: a repo's row, the attach form's label filter and public line ────────────────────── */
+.brow.gh .nm2 .nm { font-family: var(--mono); font-size: 14px; font-weight: 500; }
+.brow.gh .nm2 { grid-column: span 2; }
+.brow.gh .ky { display: none; }
+.brow .via .vis svg.lucide { width: 12px; height: 12px; }
+.brow .via .vis { display: inline-flex; align-items: center; gap: 4px; }
+.brow .via svg.lucide { width: 12px; height: 12px; vertical-align: -1px; }
+.attachl .select .mono.repo { font-size: 13.5px; color: var(--text); }
+.lfline { display: grid; grid-template-columns: 82px 220px minmax(0, 1fr); align-items: center; column-gap: 12px; margin-top: 12px; }
+.lfline .pl { font: 500 12.5px var(--sans); color: var(--muted); }
+.lfline .pl .f { display: block; font-weight: 400; color: var(--faint); font-size: 12px; }
+.lfline .phelp { font-size: 12.5px; color: var(--faint); line-height: 1.45; }
+.lfline .phelp b { font-weight: 500; color: var(--text-2); }
+.combo { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px 0 10px; border: 1px solid var(--control-line); border-radius: 6px; background: var(--surface); font: 400 13.5px var(--sans); color: var(--text); }
+.combo.focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+.combo .chev { margin-left: auto; width: 14px; height: 14px; color: var(--faint); }
+.combo .ph { color: var(--faint); }
+.publine { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; font-size: 13.5px; line-height: 1.5; color: var(--muted); max-width: 680px; }
+.publine svg.lucide { width: 15px; height: 15px; color: var(--muted); margin-top: 2px; flex: none; }
+.publine b { font-weight: 500; color: var(--text); }
+.publine .mono { font-size: 12.5px; color: var(--text-2); }
+.vtag { font: 400 12px var(--sans); color: var(--faint); margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+.vtag svg.lucide { width: 12px !important; height: 12px !important; }
+.menu.attach.wide { width: 360px; }
+.menu.attach.wide .mi.on { background: var(--sel); }
+.menu .mi .repo { font: 400 13.5px var(--mono); color: var(--text); }
+
+/* GitHub's labels: an 8px dot in the label's own colour, always beside its name. */
+.ldot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.lname { font-family: var(--sans); }
+.ctl .lkind, .wf .lkind { font-size: 12px; color: var(--faint); margin-left: 2px; }
+
+/* The mapping's rows on a repo board: fixed GitHub statuses, the effect line under each. */
+.mrow .fixed { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; font-size: 14px; color: var(--text); }
+.mrow .fixed svg.lucide { width: 15px; height: 15px; color: var(--muted); }
+.mrow .fixed .f { color: var(--faint); font-size: 12.5px; }
+.mrow .swl { display: flex; align-items: flex-start; gap: 12px; }
+.mrow .swl .sw { margin-top: 2px; }
+.mrow .swl .ex { font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 470px; }
+.mrow .swl .ex b { font-weight: 500; color: var(--text); }
+.mrow .seg .on.pad, .mrow .seg span.pad { padding: 0 16px; }
+.nextl { margin-top: 16px; }
+.nextl .t { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.nextl ol { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.nextl li { display: grid; grid-template-columns: 28px minmax(0, 1fr); font-size: 14px; color: var(--muted); line-height: 1.5; }
+.nextl li .i { font-family: var(--mono); color: var(--faint); }
+.nextl li b { font-weight: 500; color: var(--text); }
+.okline2 { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--muted); }
+.okline2 svg.lucide { width: 14px; height: 14px; color: var(--green); }
+.offer { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 8px; max-width: 700px; }
+.offer .ot { font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.offer .ot b { font-weight: 500; color: var(--text); }
+.offer .btn { margin-left: auto; }
+
+/* ── The Inbox: a wider key, labels after the title, the outside mark ───────────────────────── */
+.ibx { border-top: 1px solid var(--line); }
+.ibx .ir { display: grid; grid-template-columns: 16px 14px 158px minmax(0, 1fr) 104px 136px 26px; align-items: center; column-gap: 8px; height: 40px; padding: 0 8px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.ibx .ir.on { background: var(--sel); border-radius: 6px; border-bottom-color: transparent; }
+.ibx .ir .cb { width: 16px; height: 16px; border: 1px solid var(--control-line); border-radius: 4px; }
+.ibx .ir .pr { display: flex; color: var(--muted); }
+.ibx .ir .pr svg { width: 14px; height: 14px; }
+.ibx .ir .tkey { font-size: 12px; white-space: nowrap; overflow: hidden; }
+.ibx .ir .tt { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ibx .ir .tt .tx { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.ibx .ir .tt .chip { height: 20px; font-size: 11.5px; }
+.ibx .ir .ss { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13.5px; white-space: nowrap; overflow: hidden; }
+.ibx .ir .ss svg.lucide { width: 14px; height: 14px; flex: none; }
+.ibx .ir .lb { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+.ibx .ir .lb .chip { height: 20px; font-size: 11.5px; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 18px; }
+.ibx .ir .lb .more { font-size: 11.5px; color: var(--faint); }
+.ibx .ir .tsk { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.ibx .ir .tsk .mono { font-size: 11.5px; color: var(--faint); }
+.dot.teal { background: var(--teal); }
+.ibx .ir .ag { text-align: right; font: 400 12px var(--mono); color: var(--faint); }
+.outside { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border: 1px dashed var(--line-3); border-radius: 5px; font: 500 11.5px var(--sans); color: var(--muted); white-space: nowrap; flex: none; }
+.outside svg.lucide { width: 12px; height: 12px; color: var(--muted); }
+.outside.lg { height: 22px; font-size: 12px; }
+.fbar { display: flex; align-items: center; gap: 8px; margin: 16px 0 10px; }
+.fbar .fsearch { display: flex; align-items: center; gap: 8px; width: 214px; height: 30px; padding: 0 10px; border: 1px solid var(--control-line); border-radius: 6px; background: var(--surface); font-size: 13.5px; color: var(--faint); }
+.fbar .fsearch svg.lucide { width: 14px; height: 14px; color: var(--muted); }
+.fbar .btn.sm { height: 30px; background: transparent; font-size: 13.5px; color: var(--text-2); }
+.fbar .btn.sm svg.lucide { width: 13px; height: 13px; color: var(--faint); }
+.fbar .tot { margin-left: auto; font-size: 13px; color: var(--faint); }
+.inbox-lede { font-size: 15px; color: var(--muted); }
+.inbox-lede b { font-weight: 500; color: var(--text); }
+
+/* The Inbox's panel: the ticket, then Start a task. */
+.tp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tp-head .tkey { font-size: 12.5px; white-space: nowrap; }
+.tp-head .link { font-size: 13.5px; color: var(--teal); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; flex: none; }
+.tp-head .link svg.lucide { width: 12px; height: 12px; }
+.tp-title { margin: 4px 0 10px; font: 600 16px/1.4 var(--sans); color: var(--text); }
+.props .hr2 { height: 1px; background: var(--line); margin: 12px 0; }
+.desc2 { font-size: 13.5px; line-height: 1.55; color: var(--text-2); }
+.desc2 .more { color: var(--teal); }
+.startrow { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 4px 0 12px; margin-bottom: 8px; border: 1px solid var(--control-line); border-radius: 6px; background: var(--surface); font-size: 13.5px; white-space: nowrap; overflow: hidden; }
+.startrow .faint { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.startrow .k { width: 92px; color: var(--muted); flex: none; }
+.startrow svg.lucide { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.startrow .chev { margin-left: auto; margin-right: 6px; color: var(--faint); }
+.sline { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--faint); }
+.sline svg.lucide { width: 13px; height: 13px; margin-top: 2px; flex: none; }
+.sline.out { color: var(--text-2); font-size: 13px; }
+.sline.out svg.lucide { color: var(--muted); }
+.sline b { font-weight: 500; color: var(--text); }
+.props .btn.full { width: 100%; height: 32px; margin-top: 12px; }
+
+/* "What the agent got": the line that stands for the comments left out. */
+.leftout { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; padding: 8px 10px; border: 1px dashed var(--line-3); border-radius: 6px; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 640px; }
+.leftout svg.lucide { width: 14px; height: 14px; color: var(--muted); margin-top: 2px; flex: none; }
+.leftout .teal { white-space: nowrap; }
+
+/* ── Boards of cells (states, words): labelled cells, as milestone 11's ─────────────────────── */
+.gsheet { padding: 24px 32px 30px; }
+.gsheet .ghead { display: flex; align-items: baseline; gap: 14px; }
+.gsheet .ghead h2 { font: 700 22px var(--title); letter-spacing: -0.01em; }
+.gsheet .ghead span { font-size: 13px; color: var(--faint); max-width: 900px; }
+.ggrid { display: grid; gap: 22px 28px; margin-top: 18px; align-items: start; }
+.ggrid.two { grid-template-columns: 1fr 1fr; }
+.ggrid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gcell { min-width: 0; }
+.gcell.span2 { grid-column: span 2; }
+.gcell.span3 { grid-column: 1 / -1; }
+.gcell h4 { font: 600 13px var(--sans); color: var(--text); margin-bottom: 3px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.gcell h4 .w { font-weight: 400; color: var(--faint); font-size: 12.5px; }
+.gcell .cap { font-size: 12.5px; color: var(--faint); margin-bottom: 9px; line-height: 1.45; }
+.gframe { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.gframe.pad { padding: 14px 16px; }
+.gframe .props { border-left: 0; padding: 14px 16px; }
+.gframe .section.first, .gframe .section:first-child { margin-top: 0; }
+
+/* ── The phone (390×844) ─────────────────────────────────────────────────────────────────────── */
+.ph .ibx .ir { grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: auto auto; row-gap: 3px; height: auto; min-height: 58px; padding: 9px 4px; column-gap: 8px; }
+.ph .ibx .ir .pr { grid-row: 1; grid-column: 1; }
+.ph .ibx .ir .tkey { grid-row: 1; grid-column: 2; }
+.ph .ibx .ir .ag { grid-row: 1; grid-column: 3; }
+.ph .ibx .ir .tt { grid-row: 2; grid-column: 2 / -1; }
+.ph .ibx .ir .ss, .ph .ibx .ir .lb { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+.ibx .ir .lb .chip { height: 20px; font-size: 11.5px; max-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; line-height: 18px; }
+.ibx .ir .lb .more { font-size: 11.5px; color: var(--faint); }
+.ibx .ir .tsk { display: none; }
+.ph .ibx .ir .cb { display: none; }
+.psheet2 { position: absolute; left: 0; right: 0; bottom: 0; background: var(--raise); border-top: 1px solid var(--line-2); border-radius: 14px 14px 0 0; padding: 10px 16px 20px; }
+.psheet2 .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--line-3); margin: 0 auto 12px; }
+.psheet2 .meta3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; color: var(--muted); }
+.psheet2 .meta3 svg.lucide { width: 13px; height: 13px; }
+.psheet2 .btn.full { width: 100%; height: 44px; font-size: 15px; margin-top: 12px; }
+.sheet-scrim2 { position: absolute; inset: 0; background: var(--scrim); }
+.ph .gset { max-width: none; }
+.ph .gset .gr { grid-template-columns: 1fr; row-gap: 5px; padding: 8px 10px; }
+.ph .wait { max-width: none; flex-wrap: wrap; }
+.ph .kv .r { grid-template-columns: 104px minmax(0, 1fr); min-height: 40px; font-size: 13.5px; }
+.ph .kv .r .e { display: none; }
+.ph .kv .r .v { white-space: normal; line-height: 1.4; }
+.ph .readback { max-width: none; }
+.ph .conn-row { flex-wrap: wrap; row-gap: 2px; padding: 8px 0; font-size: 13.5px; }
+.ph .danger-row { flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 0; }
+.ph .danger-row .btn { margin-left: 0; height: 40px; }
+.ph .pacts { display: flex; gap: 8px; margin-top: 14px; }
+.ph .pacts .btn { flex: 1; height: 44px; font-size: 15px; }

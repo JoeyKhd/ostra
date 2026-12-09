@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- A project's Boards with a GitHub repo (../README.md, "Boards"), on milestone 11's page.
+       ?view=attach   boards-attach-repo: attaching acme/calculator from Acme Issues, the label filter
+                      under it, the public-repo line.
+       ?view=menu     boards-attach-repo-menu: the picker open, grouped by connection, repos with
+                      their visibility.
+       ?view=mapping  boards-github-mapping: Calculator (Linear) and acme/calculator (GitHub)
+                      attached, the repo selected; Open, step labels, Closed as completed, Done is
+                      moved by, the magic word, comments from anyone.
+       ?view=project  boards-github-project: the same page scrolled down to the optional GitHub
+                      Project section, set to Calculator roadmap.
+       ?theme=light   the light theme of any of them.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m13 GitHub Issues · Boards</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="gi.css">
+<style>
+  .page .section { margin-top: 18px; }
+  .page .section.first { margin-top: 16px; }
+  .shead { margin-bottom: 4px; }
+  .mrows .mrow.tr { padding: 8px 0; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="boards">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><b>Boards</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content">
+      <div class="page"><div class="inner" id="page" style="position:relative"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="gi.js"></script>
+<script>
+(() => {
+  const view = new URLSearchParams(location.search).get("view") ?? "mapping";
+  const attaching = view === "attach" || view === "menu";
+  const project = view === "project";
+  const attached = attaching ? G.boards.slice(0, 1) : G.boards;
+  document.getElementById("bar-right").innerHTML = attaching ? "" : `<span class="btn primary" style="opacity:.45">Save mapping</span>`;
+  document.getElementById("page").innerHTML = `
+    <h1>Boards</h1>
+    <p class="lede">Teams, projects and repos from the organization's trackers whose tickets reach this project's Inbox. Each board maps ostra's steps to its own statuses.</p>
+    <div class="section first">
+      <div class="shead"><h3>Attached</h3><span class="n">${attached.length}</span></div>
+      ${G.boardRows({ selected: attaching ? "" : "acme/calculator", list: attached })}
+      ${attaching ? (view === "menu" ? G.attachForm({ open: true, repo: null }) : G.attachForm()) : ""}
+    </div>
+    ${attaching ? `
+    <div class="section">
+      <div class="shead"><h3>Prompt tasks</h3></div>
+      ${T.promptOff()}
+    </div>` : `
+    <div class="section">
+      <div class="shead"><h3>Status mapping</h3><span class="sec-note" style="color:var(--faint)"><span class="mono">acme/calculator</span> · label <span class="mono">ostra</span></span></div>
+      <p class="sec-note" style="margin-bottom:10px;max-width:700px">GitHub has two states, Open and Closed. The steps between are step labels on an open issue.</p>
+      ${G.ghMapping()}
+      ${project ? "" : G.nextTask()}
+    </div>
+    ${project ? `<div class="section" id="proj">${G.projectSection({ state: "set" })}${G.nextTask({ project: true })}</div>` : ""}`}`;
+  if (view === "menu") {
+    const inner = document.getElementById("page");
+    const s = inner.querySelector(".attachl .select").getBoundingClientRect();
+    const o = inner.getBoundingClientRect();
+    inner.insertAdjacentHTML("beforeend", G.attachMenu(`left:${s.left - o.left}px;top:${s.bottom - o.top + 4}px`));
+  }
+  if (project) {
+    // Drawn as the page scrolled: the mapping's last rows above the Project section.
+    const inner = document.getElementById("page");
+    const row = inner.querySelectorAll(".mrows .mrow")[3];
+    const top = row.getBoundingClientRect().top - inner.getBoundingClientRect().top;
+    inner.style.marginTop = `-${Math.round(top - 18)}px`;
+  }
+  document.getElementById("props").innerHTML = attaching ? G.attachPanel() : G.ghBoardPanel({ project });
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>
