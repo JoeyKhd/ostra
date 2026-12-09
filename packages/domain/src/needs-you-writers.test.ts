@@ -132,6 +132,8 @@ describe("every write of a needs-you item enqueues its fan-out", () => {
       "packages/domain/src/use-cases/hand-in-rests.ts",
       // The review loop's fixes (2026-12-09, bug 5): a new round's review closes its review task's earlier round's items.
       "packages/domain/src/review-loop/review.ts",
+      // 2026-12-09 (F-100/c7): a member's ask for an AI review, past the round limit, answers its "round cap reached" item.
+      "packages/domain/src/review-loop/request-review.ts",
     ];
     const unknown = callers.filter((caller) => !known.includes(caller));
     expect(unknown).toEqual([]);

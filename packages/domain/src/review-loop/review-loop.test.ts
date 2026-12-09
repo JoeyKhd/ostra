@@ -8,6 +8,8 @@ import { describe, expect, it } from "vitest";
 import { ciVerdict, failingChecks } from "./ci-verdict.ts";
 import { ownersFor, ownersOf, parseCodeOwners, patternMatcher } from "./codeowners.ts";
 import { findingCommentBody, placeFindings, REVIEW_BODY_MAX_CHARS, reviewBody } from "./place-findings.ts";
+import { aiReviewAskRefusal } from "./request-review.ts";
+import type { AiReviewAskFacts } from "./request-review.ts";
 import { countRound, NO_ROUNDS, resetOnPersonAction, roundAllowed } from "./rounds.ts";
 import type { RoundCounters } from "./rounds.ts";
 
@@ -205,5 +207,27 @@ describe("CODEOWNERS", () => {
     expect(patternMatcher("*.js").test("deep/down/x.js")).toBe(true);
     expect(patternMatcher("/x?.ts").test("xa.ts")).toBe(true);
     expect(patternMatcher("/x?.ts").test("xab.ts")).toBe(false);
+  });
+});
+
+describe("asking for an AI review (2026-12-09, app-targets/ai-review-optional rule 2)", () => {
+  const ready: AiReviewAskFacts = { reviewComments: true, state: "in_review", subState: "waiting_for_reviewer", needsYouReason: null, openPrs: 1, ciDone: true, reviewActive: false };
+
+  it.each([
+    ["waiting for a reviewer, CI done, nothing running", ready, null],
+    ["past a round cap", { ...ready, state: "needs_you", subState: null, needsYouReason: "round_cap" }, null],
+    ["a code host without comment-type reviews", { ...ready, reviewComments: false }, "unsupported"],
+    ["CI running on the head", { ...ready, subState: "ci_running" }, "ci-running"],
+    ["CI not read yet on a pushed head", { ...ready, ciDone: false }, "ci-running"],
+    ["in its AI review", { ...ready, subState: "ai_review" }, "already-reviewing"],
+    ["a run still posting", { ...ready, reviewActive: true }, "already-reviewing"],
+    ["the agent fixing CI", { ...ready, subState: "fixing_ci" }, "agent-working"],
+    ["the agent taking a turn", { ...ready, state: "running", subState: null }, "agent-working"],
+    ["a question waits", { ...ready, state: "needs_you", subState: null, needsYouReason: "question" }, "needs-you"],
+    ["merged", { ...ready, state: "merged", subState: null }, "no-open-pr"],
+    ["no PR open", { ...ready, openPrs: 0 }, "no-open-pr"],
+    ["stopped", { ...ready, state: "stopped", subState: null }, "not-in-review"],
+  ] satisfies readonly (readonly [string, AiReviewAskFacts, ReturnType<typeof aiReviewAskRefusal>])[])("F-100/c7: %s", (_name, facts, refusal) => {
+    expect(aiReviewAskRefusal(facts)).toBe(refusal);
   });
 });

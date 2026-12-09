@@ -133,6 +133,12 @@ export type TaskInput =
    */
   | { readonly type: "head_moved"; readonly rounds: ReviewRounds }
   | { readonly type: "ai_review_done"; readonly blocking: boolean; readonly capReached: boolean }
+  /**
+   * 2026-12-09 (F-100, the maintainer: "make it optional"): a member who can drive the task asked
+   * for an AI review of its open PRs, with Review with AI or Review again. From "waiting for a
+   * reviewer", or from a round cap, the task is in its AI review again, as an automatic one is.
+   */
+  | { readonly type: "review_requested" }
   /** A "changes requested" review, `@ostra`, Update branch or a diff comment (F-105). */
   | { readonly type: "changes_requested" }
   | { readonly type: "last_pr_merged" }
@@ -233,6 +239,7 @@ const commonTransition = (status: Common, input: TaskInput): Transition<Common> 
     case "pushed":
     case "head_moved":
     case "ai_review_done":
+    case "review_requested":
     case "changes_requested":
     case "last_pr_merged":
     case "all_prs_closed":
@@ -302,6 +309,10 @@ const transitionCode = (status: CodeTaskState, input: TaskInput): Transition<Cod
       return moveTo(
         input.capReached ? { state: "needs_you", reason: "round_cap" } : { state: "in_review", subState: "fixing_findings" },
       );
+    case "review_requested":
+      return (status.state === "in_review" && status.subState === "waiting_for_reviewer") || (status.state === "needs_you" && status.reason === "round_cap")
+        ? moveTo({ state: "in_review", subState: "ai_review" })
+        : refuse(input, from);
     case "changes_requested":
       return status.state === "in_review" ? moveTo({ state: "queued" }) : refuse(input, from);
     case "last_pr_merged":
@@ -402,6 +413,7 @@ const transitionRefine = (status: RefineTaskState, input: TaskInput): Transition
     case "findings_posted":
     case "reopen_after_merge":
     case "round_over":
+    case "review_requested":
       return refuse(input, from);
     case "approve":
     case "reject":
@@ -451,6 +463,7 @@ const transitionReview = (status: ReviewTaskState, input: TaskInput): Transition
     case "draft_handed_in":
     case "draft_accepted":
     case "reopen_after_merge":
+    case "review_requested":
       return refuse(input, from);
     case "approve":
     case "reject":

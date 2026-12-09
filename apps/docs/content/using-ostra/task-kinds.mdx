@@ -20,6 +20,6 @@ Refine and review tasks are read-only: their [git proxy](/docs/security/proxies)
 
 - Start with **refine** when the ticket isn't ready to build: the agent asks the questions and splits the work.
 - Start with **code** when it is.
-- A **review** task starts by itself when a code task's pull request is ready, with the project's default review profile, which may use another model. A project admin can switch AI review off.
+- A **review** task starts when a member asks for an AI review of a code task's pull request, or by itself once CI finished when a project admin has turned on **Automatic AI review** (off by default). It runs on the project's default review profile, which may use another model.
 
 Each project picks a default agent profile for each kind.

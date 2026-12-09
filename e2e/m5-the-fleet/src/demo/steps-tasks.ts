@@ -73,7 +73,7 @@ export const step6 = async (d: Demo): Promise<void> => {
   const order = (await rows.allInnerTexts()).map((text) => text.replaceAll(/\s+/g, " "));
   const titles = order.map((text) => (text.includes("Urgent fix") ? "Urgent" : text.includes("Low tidy-up") ? "Low" : (/Queue prompt (\d)/.exec(text)?.[1] ?? "?")));
   // The step's own tasks, in their order. Other tasks can share the queue: since milestone 6 a code
-  // task's PR starts an AI review task in its project (step 2's did), queued by the same rule.
+  // task's PR can start an AI review task in its project (automatic review on, or a member asked), queued by the same rule.
   const own = titles.filter((title) => title !== "?");
   const others = titles.length - own.length;
   d.check(

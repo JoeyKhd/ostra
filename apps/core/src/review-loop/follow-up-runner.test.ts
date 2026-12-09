@@ -25,8 +25,9 @@ let poolId: ReturnType<typeof poolIdSchema.parse>;
 
 beforeAll(async () => {
   h = await startLoopHarness();
-  // The project's review profile: the world's, on its one provider.
-  await h.db.project.update({ where: { id: h.world.projectId }, data: { defaultReviewProfileId: h.world.profileId } });
+  // The project's review profile: the world's, on its one provider, with automatic AI review on
+  // (off by default since 2026-12-09, F-100/c5).
+  await h.db.project.update({ where: { id: h.world.projectId }, data: { defaultReviewProfileId: h.world.profileId, aiReview: true } });
   const pool =await h.db.runner.findUniqueOrThrow({ where: { id: h.runner.runnerId }, select: { poolId: true } });
   poolId = poolIdSchema.parse(pool.poolId);
 });

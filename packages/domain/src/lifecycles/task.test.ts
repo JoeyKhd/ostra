@@ -154,6 +154,9 @@ describe("code: in review", () => {
     ["merged reopens", code({ state: "merged" }), { type: "reopen" }, code({ state: "queued" })],
     ["a merged task's PR reopened on the host (Q107)", code({ state: "merged" }), { type: "pr_reopened" }, inReview("waiting_for_reviewer")],
     ["a task stopped as prs_closed, its PR reopened", code({ state: "stopped", reason: "prs_closed" }), { type: "pr_reopened" }, inReview("waiting_for_reviewer")],
+    // 2026-12-09 (F-100/c7): a member asks for an AI review, from waiting for a reviewer or past a round cap.
+    ["waiting: a member asks for an AI review", inReview("waiting_for_reviewer"), { type: "review_requested" }, inReview("ai_review")],
+    ["a round cap: a member asks for an AI review past it", code({ state: "needs_you", reason: "round_cap" }), { type: "review_requested" }, inReview("ai_review")],
   ] satisfies readonly (readonly [string, TaskLifecycle, TaskInput, TaskLifecycle])[])("%s", (_name, from, input, to) => {
     expect(go(from, input)).toEqual({ ok: true, task: to });
   });
@@ -226,6 +229,12 @@ describe("refused inputs: at least one per state", () => {
     ["review needs you: its driver acts first", review({ state: "needs_you", reason: "crashed" }), { type: "nothing_to_hand_in" }],
     ["code: no review to hand in", code({ state: "running" }), { type: "nothing_to_hand_in" }],
     ["refine done: nothing more to rest", refine({ state: "done" }), { type: "nothing_to_hand_in" }],
+    ["in_review/ci_running: no review asked while CI runs", code({ state: "in_review", subState: "ci_running" }), { type: "review_requested" }],
+    ["in_review/ai_review: a review is already on", code({ state: "in_review", subState: "ai_review" }), { type: "review_requested" }],
+    ["in_review/fixing_findings: the agent is working", code({ state: "in_review", subState: "fixing_findings" }), { type: "review_requested" }],
+    ["needs_you for a question: answer it first", code({ state: "needs_you", reason: "question" }), { type: "review_requested" }],
+    ["merged: no PR open", code({ state: "merged" }), { type: "review_requested" }],
+    ["review: it is the review", review({ state: "done" }), { type: "review_requested" }],
     ["refine: its draft waits for a member, who acts first", refine({ state: "needs_you", reason: "draft_ready" }), { type: "nothing_to_hand_in" }],
   ] satisfies readonly (readonly [string, TaskLifecycle, TaskInput])[])("%s", (_name, from, input) => {
     const next = transitionTask(from, input);

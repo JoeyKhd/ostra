@@ -84,21 +84,22 @@
     "title": "Review",
     "lede": "What happens after a task's pull request opens: CI, an AI review, and how often ostra sends problems back to the agent by itself.",
     "retry": "Retry",
-    "aiTitle": "AI review",
-    "aiBody": "After CI passes, a read-only agent reviews each pull request and posts its findings on GitHub as comments. It never approves.",
-    "aiOffNote": "Off. Open pull requests go straight to their reviewers after CI. A review already running finishes.",
+    "aiTitle": "Automatic AI review",
+    "aiBody": "When it's on, a read-only agent reviews every task's pull request after CI passes, posts its findings on GitHub as comments, and sends the blocking ones back to the agent. It never approves.",
+    "aiOffBody": "Off by default. While it's off, a review runs only when a member who can drive the task asks for one on the task's page, with {button}.",
+    "aiOffNote": "Off. Open pull requests go straight to their reviewers after CI, and a review runs only when a member asks for one. A review already running finishes.",
     "aiOnNote": "On. The next push on an open pull request gets a review.",
     "adminOnly": "A project admin of {project} can change this.",
     "profilesTitle": "Profiles",
     "reviewProfile": "Review",
     "refineProfile": "Refine",
-    "profilesNote": "Both are read-only: they fetch the code and never push.",
+    "profilesNote": "Both are read-only: they fetch the code and never push. A review a member asks for runs on the review profile too.",
     "roundsTitle": "Rounds",
     "setByInstall": "set by the install",
     "ciRounds": "CI rounds",
     "reviewRounds": "Review rounds",
     "automaticTurns": "Automatic turns",
-    "unused": "not used while AI review is off",
+    "unused": "used only by automatic review",
     "roundsNote": "Counted since a person last acted on the task. At a limit, the driver decides.",
     "outsideTitle": "Outside tasks need approval",
     "outsideOnBody": "A task someone starts in Linear who isn't a member of {project} waits until a member approves it.",
@@ -125,7 +126,7 @@
     "howTitle": "How a pull request goes",
     "how1": "CI runs. A failure goes back to the agent with its logs.",
     "how2": "The AI review posts findings. Blocking ones go back to the agent.",
-    "how2Off": "The AI review is off here, so this step is skipped.",
+    "how2Off": "An AI review runs when a member asks for one on the task's page.",
     "how3": "At a limit, the task needs its driver.",
     "how4": "The reviewers approve on GitHub.",
     "thisProject": "This project",
@@ -243,7 +244,7 @@
       "ciFailed": "Failed · {jobs}",
       "ciRunning": "Running · {jobs}",
       "aiReview": "AI review",
-      "aiOff": "Off for this project",
+      "aiOff": "None yet",
       "nothingFound": "Nothing found",
       "nothingOpen": "Nothing open",
       "blockingOpen": {
@@ -326,7 +327,17 @@
       "lineWaitingSetup": "AI review: waiting for the project's setup",
       "lineRunning": "AI review: running",
       "lineNeedsYou": "AI review: needs you",
-      "lineStopped": "AI review: stopped"
+      "lineStopped": "AI review: stopped",
+      "noReviewOne": "No AI review of PR #{n} yet.",
+      "noReviewMany": "No AI review of {n} PRs yet.",
+      "reviewWithAi": "Review with AI",
+      "reviewAgain": "Review again",
+      "askedBy": ", asked by {name}",
+      "pushesSince": { "one": "1 push since", "other": "{n} pushes since" },
+      "prOne": "PR #{n}",
+      "prMany": "{n} PRs",
+      "tip": "Starts a read-only review of {prs} on the {profile} profile, {model}. It posts its findings on GitHub, and the blocking ones go to {agent}.",
+      "tipPlain": "Starts a read-only review of {prs}. It posts its findings on GitHub, and the blocking ones go to {agent}."
     }
   },
   "draft": {
@@ -3023,6 +3034,7 @@
     },
     "bubble": {
       "automatic": "automatic",
+      "askedBy": "asked by {name}",
       "onGitHub": "{login} on GitHub",
       "github": "GitHub",
       "prComment": "PR comment",
@@ -3038,6 +3050,7 @@
         "one": "AI review of PR #{n}",
         "many": "AI review of {n} PRs",
         "round": ", round {n} of {of}",
+        "roundAsked": ", round {n}",
         "files": {
           "one": "{files} file, {lines}",
           "other": "{files} files, {lines}"
@@ -3108,7 +3121,9 @@
         "released": "box released"
       },
       "round": "round {n} of {limit}",
-      "roundVerdict": "round {n} of {limit}: {verdict}"
+      "roundVerdict": "round {n} of {limit}: {verdict}",
+      "roundAsked": "round {n}",
+      "roundVerdictAsked": "round {n}: {verdict}"
     }
   },
   "taskState": {

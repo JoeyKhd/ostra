@@ -66,7 +66,8 @@ const model = await db.model.create({ data: { organizationId, providerId: provid
 // S3's review calls GitHub's MCP server (`github_get_pull_request`): the profile names it, so the thread reads the tool by its name, its server before it.
 const mcpServers = [{ name: "github", transport: "http", url: "https://github-mcp.example.test/mcp", readOnly: true, headerSecretRefs: {} }];
 const profile = await db.agentProfile.create({ data: { organizationId, name: `Default ${args.tag}`, adapter: "opencode", modelId: model.id, modelCatalogId: "anthropic/claude-sonnet-5-5", providerId: provider.id, mcpServers } });
-const project = await db.project.create({ data: { organizationId, name: "calculator", slug: `calculator-${args.tag}`, access: "open", defaultCodeProfileId: profile.id } });
+// Milestone 10's thread has automatic AI review on (the PR card's `· then the AI review`), off by default since 2026-12-09.
+const project = await db.project.create({ data: { organizationId, name: "calculator", slug: `calculator-${args.tag}`, access: "open", defaultCodeProfileId: profile.id, aiReview: true } });
 await db.providerListEntry.create({ data: { organizationId, projectId: project.id, providerId: provider.id } });
 const place = { organizationId, projectId: project.id };
 

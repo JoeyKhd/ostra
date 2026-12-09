@@ -200,6 +200,7 @@ export * from "./review-loop/start-round.ts";
 export * from "./review-loop/review.ts";
 export * from "./review-loop/review-rests.ts";
 export * from "./review-loop/review-over.ts";
+export * from "./review-loop/request-review.ts";
 export * from "./review-loop/review-settings.ts";
 export * from "./review-loop/reviewers.ts";
 export * from "./review-loop/changes-requested.ts";

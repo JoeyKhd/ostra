@@ -9,7 +9,7 @@ import { TaskMemory } from "@/components/memory/task-memory";
 import { PropDensity, PropGroup, PropRow } from "@/components/shell/page-frame";
 import { initials } from "@/components/shell/user-menu";
 import { Button } from "@/components/ui/button";
-import { Chip, Status } from "@/components/ui/status";
+import { Chip, Dot } from "@/components/ui/status";
 import { cn } from "@/lib/cn";
 import { formatDuration, formatElapsed, formatTokens } from "@/lib/format";
 import { t } from "@/lib/messages";
@@ -59,6 +59,18 @@ const Words = ({ words, testId, monoTail = false }: { readonly words: RowWords; 
     {words.detail === null ? null : <Tail mono={monoTail}>{words.detail}</Tail>}
   </span>
 );
+
+/** The status words, their sub-state kept whole so a long one breaks after its ` · `. */
+const statusParts = (text: string): ReactNode => {
+  const at = text.indexOf(" · ");
+  if (at === -1) return text;
+  return (
+    <>
+      {text.slice(0, at + 3)}
+      <span className="inline-block">{text.slice(at + 3)}</span>
+    </>
+  );
+};
 
 /** The 18px avatar beside the driver's name: the only marker a value may carry besides the status dot. */
 const Avatar = ({ name }: { readonly name: string }) => (
@@ -226,11 +238,14 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
     <PropDensity value="compact">
       <div data-testid="task-properties">
         <PropGroup title={t("taskPage.properties")}>
-          <PropRow label={t("taskPage.status")}>
-            <Status tone={stateTone(task.state)} className="min-w-0">
-              {/* A sub-state makes it long (`In review · waiting for a reviewer`): it wraps rather than cut a word. */}
-              <span className="min-w-0 break-words" data-testid="task-status">{noKey ? t("noKey.queued") : statusWithSubState(task)}</span>
-            </Status>
+          {/* A sub-state makes it long (`In review · waiting for a reviewer`): it wraps to a second line,
+              after its ` · ` when it can, and is never cut off; the dot stays on its first line
+              (app-targets/ai-review-optional, rule 12). */}
+          <PropRow label={t("taskPage.status")} className="items-start py-1" labelClassName="leading-5">
+            <span className="flex min-w-0 items-start gap-[7px] leading-5">
+              <Dot tone={stateTone(task.state)} className="mt-[6.5px]" />
+              <span className="min-w-0 break-words" data-testid="task-status">{statusParts(noKey ? t("noKey.queued") : statusWithSubState(task))}</span>
+            </span>
           </PropRow>
           {/* A review task nobody drives says nothing of a driver (`s3.md`). */}
           {task.kind === "review" && task.driver === null ? null : (
@@ -259,7 +274,7 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
               <PropRow label={t("taskPage.panel.round")}>
                 <span className="flex items-center gap-[7px]" data-testid="task-round">
                   <Mono>{review.round}</Mono>
-                  <span className="text-muted">{t("taskPage.panel.roundOf", { limit: review.limit })}</span>
+                  {review.limit === null ? null : <span className="text-muted">{t("taskPage.panel.roundOf", { limit: review.limit })}</span>}
                 </span>
               </PropRow>
             </>

@@ -49,7 +49,7 @@ const Tag = ({ children, tone = "faint", testid, tag }: { readonly children: Rea
 
 /** The words after the time for why the message was written (parts.md part 2's tags), or `null`. */
 const useIntentTag = (message: TaskUIMessage, agentMessage: AgentMessage | null, intent: MessageIntent | undefined): string | null => {
-  const { ticketKey } = useTaskContext();
+  const { ticketKey, memberName } = useTaskContext();
   const meta = message.metadata;
   const diffComments = useDiffCommentsTag(intent === "diff-comments" ? (meta?.author?.replayOf ?? meta?.firstSeq) : undefined);
   switch (intent) {
@@ -74,6 +74,10 @@ const useIntentTag = (message: TaskUIMessage, agentMessage: AgentMessage | null,
       return agentMessage === null ? t(`taskAnswers.intent.${intent}`) : agentMessageTag(agentMessage);
     case "message":
     case undefined:
+      // 2026-12-09 (F-100/c7): a review a member asked for names who asked, where an automatic one says `automatic`.
+      if (agentMessage?.kind === "ai-review" && agentMessage.round.of === null && meta?.author !== undefined) {
+        return t("task.bubble.askedBy", { name: memberName(meta.author.memberId) });
+      }
       return agentMessage === null ? null : agentMessageTag(agentMessage);
     default:
       return intent satisfies never;

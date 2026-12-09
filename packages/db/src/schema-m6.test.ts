@@ -116,7 +116,7 @@ describe("the milestone 6 migration", () => {
       lastPersonActionAt: null,
       onboarding: false,
     });
-    expect(await test.db.project.findUniqueOrThrow({ where: { id: world.projectId } })).toMatchObject({ aiReview: true, outsideApproval: true, outsideApprovalChangedByMemberId: null });
+    expect(await test.db.project.findUniqueOrThrow({ where: { id: world.projectId } })).toMatchObject({ aiReview: false, outsideApproval: true, outsideApprovalChangedByMemberId: null });
     expect(world.board).toMatchObject({ agentMode: false });
     expect(world.linear).toMatchObject({ scopes: [], agentModeAt: null });
     expect(world.schedule).toMatchObject({

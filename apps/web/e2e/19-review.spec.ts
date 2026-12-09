@@ -170,7 +170,7 @@ test("F-101/c4: at the CI round limit the driver sees the cap and Keep working s
   await expect(page.getByTestId("rounds-group")).toContainText("0 of 2");
 });
 
-test("F-100/c5: a project admin turns the AI review off and on; the limits and each repo's CI show", async ({ page }) => {
+test("F-100/c5: automatic AI review starts off, and a project admin turns it on and off; the limits and each repo's CI show", async ({ page }) => {
   await signIn(page);
   const world = await seedWorld(page);
   await page.goto(`/projects/${world.projectId}/settings/review`);
@@ -178,16 +178,39 @@ test("F-100/c5: a project admin turns the AI review off and on; the limits and e
   await expect(settings.locator('[data-limit="OSTRA_CI_ROUNDS"]')).toContainText("2");
   await expect(settings.locator('[data-limit="OSTRA_AUTOMATIC_TURNS"]')).toContainText("4");
   await expect(settings.getByTestId("ci-seen").locator("li").first()).toHaveAttribute("data-ci", /failed|passed/);
+  // Off by default (2026-12-09, the maintainer: "make it optional"): a review runs when a member asks.
   const toggle = page.getByTestId("ai-review-switch");
-  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(settings).toContainText("Automatic AI review");
+  await expect(settings.locator('[data-limit="OSTRA_REVIEW_ROUNDS"]')).toContainText("used only by automatic review");
   await shoot(page, "review-settings");
   await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "false");
-  await expect(settings.getByRole("status")).toContainText("Off. Open pull requests go straight to their reviewers after CI.");
-  await expect(settings.locator('[data-limit="OSTRA_REVIEW_ROUNDS"]')).toContainText("not used while AI review is off");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(settings.getByRole("status")).toContainText("On. The next push on an open pull request gets a review.");
+  await expect(settings.locator('[data-limit="OSTRA_REVIEW_ROUNDS"]')).not.toContainText("used only by automatic review");
   await page.reload();
-  await expect(page.getByTestId("ai-review-switch")).toHaveAttribute("aria-checked", "false");
-  await page.getByTestId("ai-review-switch").click();
   await expect(page.getByTestId("ai-review-switch")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("ai-review-switch").click();
+  await expect(page.getByTestId("ai-review-switch")).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("review-settings").getByRole("status")).toContainText("Off. Open pull requests go straight to their reviewers after CI, and a review runs only when a member asks for one.");
+  await expectNoHorizontalScroll(page);
+});
+
+test("F-100/c7: a member asks for the next AI review from the end of the thread, and the task goes to its AI review", async ({ page }) => {
+  await signIn(page);
+  const world = await seedWorld(page);
+  // 2026-12-09 (app-targets/ai-review-optional): the seeded task rests after its second round, CI
+  // passed on its head, so its thread ends with the round's result and Review again.
+  await page.goto(`/tasks/${world.taskId}`);
+  const line = page.getByTestId("ai-review-line");
+  await expect(line).toHaveAttribute("data-state", "result");
+  await expect(line).toContainText("AI review round 2: nothing blocking");
+  const again = line.locator('[data-action="review-again"]');
+  await expect(again).toHaveText("Review again");
+  await again.click();
+  // The review is asked for: the task is in its AI review, and the line offers no second one.
+  await expect(again).toHaveCount(0);
+  await expect(page.getByTestId("ai-review-refused")).toHaveCount(0);
+  await expect(page.getByTestId("task-doing")).toContainText("In review · AI review");
   await expectNoHorizontalScroll(page);
 });

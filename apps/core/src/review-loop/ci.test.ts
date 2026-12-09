@@ -23,6 +23,8 @@ const OWN_SLUG = "ostra-test";
 
 beforeAll(async () => {
   h = await startLoopHarness();
+  // The loop with automatic AI review on, which is off by default since 2026-12-09 (F-100/c5).
+  await h.db.project.update({ where: { id: h.world.projectId }, data: { aiReview: true } });
 });
 
 afterAll(async () => {

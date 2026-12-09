@@ -101,7 +101,7 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
     reopenWithoutText: false,
     retrySync: false,
     answerQuestions: false,
-    answerPlan: false,
+    answerPlan: false, requestReview: false,
   },
   ...over,
 });

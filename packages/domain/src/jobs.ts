@@ -293,7 +293,8 @@ export const jobPayloadSchemas = {
    */
   "round.start": z.strictObject({ ...taskScope, kind: roundKindSchema, causeRef: z.string().min(1).max(200).regex(/^[A-Za-z0-9._:-]+$/) }),
   /** A code task's review round: its review task made or reopened (F-100). */
-  "review.start": z.strictObject({ organizationId: organizationIdSchema, codeTaskId: taskIdSchema, round: z.number().int().positive() }),
+  /** 2026-12-09 (F-100): `askedBy`, the member who asked for the review on the task's page; absent for an automatic one. */
+  "review.start": z.strictObject({ organizationId: organizationIdSchema, codeTaskId: taskIdSchema, round: z.number().int().positive(), askedBy: memberIdSchema.optional() }),
   /** One comment-type review for one PR of a review run. */
   "review.post": z.strictObject({ organizationId: organizationIdSchema, reviewRunId: reviewRunIdSchema, repoId: repoIdSchema }),
   /** A PR's requested reviewers and code owners, matched through the GitHub link (F-102). */

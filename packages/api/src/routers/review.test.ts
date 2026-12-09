@@ -384,25 +384,26 @@ describe("Review settings (F-100, ticket 28)", () => {
   });
 
 
-  it("F-100/c5: the AI review switch is a project admin's only, audited; the round limits are shown and the install's", async () => {
+  it("F-100/c5: automatic AI review starts off, and its switch is a project admin's only, audited; the round limits are shown and the install's", async () => {
     const member = await harness.as(harness.fixture.a.member);
     const settings = await member.projects.reviewSettings({ projectId });
-    expect(settings).toMatchObject({ aiReview: true, canChange: false, limits: { ciRounds: 2, reviewRounds: 2, automaticTurns: 4 }, codeHost: { ciResults: harness.fakes.codeHost.capabilities.ciResults, reviewComments: harness.fakes.codeHost.capabilities.reviewComments } });
-    expect(await codeOf(member.projects.setAiReview({ projectId, on: false }))).toBe("FORBIDDEN");
-    expect(await harness.test.db.project.findUniqueOrThrow({ where: { id: projectId } })).toMatchObject({ aiReview: true });
+    // Off by default (2026-12-09, the maintainer: "make it optional").
+    expect(settings).toMatchObject({ aiReview: false, canChange: false, limits: { ciRounds: 2, reviewRounds: 2, automaticTurns: 4 }, codeHost: { ciResults: harness.fakes.codeHost.capabilities.ciResults, reviewComments: harness.fakes.codeHost.capabilities.reviewComments } });
+    expect(await codeOf(member.projects.setAiReview({ projectId, on: true }))).toBe("FORBIDDEN");
+    expect(await harness.test.db.project.findUniqueOrThrow({ where: { id: projectId } })).toMatchObject({ aiReview: false });
 
     // A project admin who isn't an organization admin.
     await harness.test.db.projectMember.create({ data: { organizationId: orgA, projectId, memberId: harness.fixture.a.insider.id, role: "admin" } });
     const projectAdmin = await harness.as(harness.fixture.a.insider);
     expect((await projectAdmin.projects.reviewSettings({ projectId })).canChange).toBe(true);
-    expect(await projectAdmin.projects.setAiReview({ projectId, on: false })).toEqual({ aiReview: false });
-    expect(await harness.test.db.project.findUniqueOrThrow({ where: { id: projectId } })).toMatchObject({ aiReview: false });
-    expect(await harness.test.db.auditEntry.findMany({ where: { entityId: projectId, action: "project.ai-review-set" }, select: { actorId: true, data: true } })).toEqual([{ actorId: harness.fixture.a.insider.id, data: { on: false } }]);
+    expect(await projectAdmin.projects.setAiReview({ projectId, on: true })).toEqual({ aiReview: true });
+    expect(await harness.test.db.project.findUniqueOrThrow({ where: { id: projectId } })).toMatchObject({ aiReview: true });
+    expect(await harness.test.db.auditEntry.findMany({ where: { entityId: projectId, action: "project.ai-review-set" }, select: { actorId: true, data: true } })).toEqual([{ actorId: harness.fixture.a.insider.id, data: { on: true } }]);
     // The same value again writes nothing.
-    await projectAdmin.projects.setAiReview({ projectId, on: false });
+    await projectAdmin.projects.setAiReview({ projectId, on: true });
     expect(await harness.test.db.auditEntry.count({ where: { entityId: projectId, action: "project.ai-review-set" } })).toBe(1);
     const admin = await harness.as(harness.fixture.a.admin);
-    expect(await admin.projects.setAiReview({ projectId, on: true })).toEqual({ aiReview: true });
-    expect(await codeOf((await harness.as(harness.fixture.b.admin)).projects.setAiReview({ projectId, on: false }))).toBe("NOT_FOUND");
+    expect(await admin.projects.setAiReview({ projectId, on: false })).toEqual({ aiReview: false });
+    expect(await codeOf((await harness.as(harness.fixture.b.admin)).projects.setAiReview({ projectId, on: true }))).toBe("NOT_FOUND");
   });
 });

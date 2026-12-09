@@ -191,7 +191,7 @@ A turn of the coding agent that no person asked for: a CI round's or a findings 
 _Avoid_: auto-fix, background turn
 
 **Follow-up**:
-A task ostra starts by itself from a member's code task, for that member: today its AI review (a review task). It runs on the project's pools, or on the personal runner its code task ran on, whichever is free first, and the panel's live lists show it under its code task.
+A task ostra starts from a member's code task, for that member, by itself or when a member asks: today its AI review (a review task), automatic when the project turns it on and asked for otherwise. It runs on the project's pools, or on the personal runner its code task ran on, whichever is free first, and the panel's live lists show it under its code task.
 _Avoid_: child task, subtask, side task
 _Not_: a round, which reopens the code task itself
 

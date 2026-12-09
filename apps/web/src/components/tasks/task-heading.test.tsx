@@ -46,7 +46,7 @@ const capabilities: Task["capabilities"] = {
   reopenWithoutText: false,
   retrySync: false,
   answerQuestions: false,
-  answerPlan: false,
+  answerPlan: false, requestReview: false,
 };
 
 /** A task as `tasks.get` answers for it: S2's `CALC-192` by default. */

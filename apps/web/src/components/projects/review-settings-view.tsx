@@ -152,6 +152,7 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
   const refineProfile = project.data?.defaultProfiles.refine ?? null;
   const canEdit = data?.canChange ?? false;
   const crumbs = [{ label: name, href: `/projects/${projectId}` }, { label: t("projectSettings.title"), href: `/projects/${projectId}/settings` }, { label: t("reviewSettings.title") }];
+  const aiOffParts = t("reviewSettings.aiOffBody").split("{button}");
 
   const aiSwitch = (
     <Switch
@@ -171,20 +172,21 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
           <div data-testid="review-settings-panel">
             <PropGroup title={t("reviewSettings.howTitle")}>
               <ol className="space-y-2">
+                {/* 2026-12-09 (app-targets/ai-review-optional): with automatic review off, step 2 still happens when a member asks, so it isn't faint. */}
                 {[t("reviewSettings.how1"), data.aiReview ? t("reviewSettings.how2") : t("reviewSettings.how2Off"), t("reviewSettings.how3"), t("reviewSettings.how4")].map((step, index) => (
                   <li key={step} className="grid grid-cols-[24px_minmax(0,1fr)] text-ui">
                     <span className="font-mono text-xs leading-5 text-faint">{index + 1}</span>
-                    <span className={index === 1 && !data.aiReview ? "text-faint" : "text-muted"}>{step}</span>
+                    <span className="text-muted">{step}</span>
                   </li>
                 ))}
               </ol>
             </PropGroup>
             <PropGroup title={t("reviewSettings.thisProject")}>
-              <PropRow label={t("reviewSettings.aiTitle")} labelWidth={120}><span>{data.aiReview ? t("reviewSettings.on1") : t("reviewSettings.off1")}</span></PropRow>
-              <PropRow label={t("reviewSettings.reviewProfile")} labelWidth={120}><span className="truncate">{reviewProfile?.name ?? "–"}</span></PropRow>
-              <PropRow label={t("reviewSettings.model")} labelWidth={120}><span className="truncate">{reviewProfile?.model?.name ?? "–"}</span></PropRow>
-              {outside === null ? null : <PropRow label={t("reviewSettings.outsideRow")} labelWidth={120}><span>{outside.on ? t("reviewSettings.needApproval") : t("reviewSettings.startAtOnce")}</span></PropRow>}
-              {outside?.changedByName === null || outside === null ? null : <PropRow label={t("reviewSettings.changedBy")} labelWidth={120}><span className="truncate">{outside.changedByName}</span></PropRow>}
+              <PropRow label={t("reviewSettings.aiTitle")} labelWidth={140}><span>{data.aiReview ? t("reviewSettings.on1") : t("reviewSettings.off1")}</span></PropRow>
+              <PropRow label={t("reviewSettings.reviewProfile")} labelWidth={140}><span className="truncate">{reviewProfile?.name ?? "–"}</span></PropRow>
+              <PropRow label={t("reviewSettings.model")} labelWidth={140}><span className="truncate">{reviewProfile?.model?.name ?? "–"}</span></PropRow>
+              {outside === null ? null : <PropRow label={t("reviewSettings.outsideRow")} labelWidth={140}><span>{outside.on ? t("reviewSettings.needApproval") : t("reviewSettings.startAtOnce")}</span></PropRow>}
+              {outside?.changedByName === null || outside === null ? null : <PropRow label={t("reviewSettings.changedBy")} labelWidth={140}><span className="truncate">{outside.changedByName}</span></PropRow>}
             </PropGroup>
           </div>
         )
@@ -204,6 +206,12 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
             description={
               <>
                 <p>{t("reviewSettings.aiBody")}</p>
+                {/* Off by default (2026-12-09): it names the way a member still gets a review, the button's name in 500. */}
+                <p className="mt-1.5">
+                  {aiOffParts[0]}
+                  <span className="font-medium text-text-2">{t("review.followUp.reviewWithAi")}</span>
+                  {aiOffParts[1]}
+                </p>
                 {aiNote === null ? null : <p className="mt-1 text-xs text-faint" role="status">{aiNote}</p>}
                 {setAi.error === null ? null : <p className="mt-1 text-xs text-red" role="alert">{errorText(setAi.error)}</p>}
               </>
@@ -230,7 +238,8 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
                   <li key={row.setting} className="grid min-h-10 grid-cols-[minmax(0,1fr)_48px_minmax(0,1fr)] items-center gap-3 border-b border-line last:border-b-0 sm:grid-cols-[360px_120px_minmax(0,1fr)]" data-limit={row.setting}>
                     <span className="text-ui text-muted">{row.label}</span>
                     <span className={cn("font-mono text-ui", row.unused ? "text-faint" : "text-text")}>{row.value}</span>
-                    <span className="truncate font-mono text-xs text-faint">{row.unused ? t("reviewSettings.unused") : row.setting}</span>
+                    {/* The unused limit's note is words, not a setting's name: the sans, at 12.5px. */}
+                    <span className={cn("truncate text-faint", row.unused ? "text-[12.5px]" : "font-mono text-xs")}>{row.unused ? t("reviewSettings.unused") : row.setting}</span>
                   </li>
                 ))}
               </ul>

@@ -1,6 +1,6 @@
 # The review loop: CI, AI review, rounds and reviewers
 
-**Status:** accepted (2026-11-19, on the maintainer's delegation for milestone 6's spec). Settles Q222 to Q227. Covers F-035, F-100, F-101, F-102 and F-105, and puts ADR 0028 (the review kind) and ADR 0041 (the loops and their caps) into practice, with ADR 0040 (the App, the independent-review check) and ADR 0055 (the budget gate). **Amended 2026-11-21, the maintainer's decision** ("all yes" to milestone 6's review follow-ups): a review run again on a new head counts toward the review rounds' cap (the section "A review run again on a new head").
+**Status:** accepted (2026-11-19, on the maintainer's delegation for milestone 6's spec). Settles Q222 to Q227. Covers F-035, F-100, F-101, F-102 and F-105, and puts ADR 0028 (the review kind) and ADR 0041 (the loops and their caps) into practice, with ADR 0040 (the App, the independent-review check) and ADR 0055 (the budget gate). **Amended 2026-11-21, the maintainer's decision** ("all yes" to milestone 6's review follow-ups): a review run again on a new head counts toward the review rounds' cap (the section "A review run again on a new head"). **Amended 2026-12-09, the maintainer's decision** ("i also feel the review agent is buggy, review it, and make it optional"): automatic AI review is off by default, and a member can ask for one on a task (the section "Automatic or asked for").
 
 ADR 0041 says what sends a task back to its agent and how often. This ADR says what ostra reads to know CI's result, how one review covers several PRs, what counts as an automatic turn, how logs reach the agent, and who the reviewers are.
 
@@ -37,6 +37,29 @@ Added 2026-11-21, the maintainer's decision. Milestone 6's review found that a h
 - **Past the cap, a new head gets no automatic review.** The task goes to "needs you" with the same "round cap reached" item as every capped loop, for its driver, and "Keep working" or a message starts the count again.
 - The first review of a loop, and the review of a round's fix (the last run posted), are no reruns.
 - *Considered:* a cap of review runs of their own (one more setting, for the same question the review rounds answer); and counting the rerun when the head moves (CI on the new head may fail, and then a CI round, not a review, comes next).
+
+## Automatic or asked for
+
+Added 2026-12-09, the maintainer's decision. The design targets in `context/brand/app-targets/ai-review-optional/` were approved the same day.
+
+- **Automatic AI review is a project's setting, off by default.** With it on, the loop is as above. With it off, a PR whose CI finished goes to its reviewers.
+  - Existing projects were turned off too (migration `20261209120000_ai_review_optional`), since v1 hadn't been released.
+- **A member who can drive a code task can ask for an AI review** (`tasks.requestReview`), whatever the setting. They don't take the task over.
+  - It starts while the task has an open PR, CI on its head has finished, its agent isn't taking a turn, and no review is queued or running.
+  - Otherwise it's refused with the reason. It's also refused when the budget holds the review profile's model.
+- **Asking is a person acting.** The counts start again, as after "Keep working", and the asked-for review isn't one of the capped review rounds.
+- **It runs as an automatic review does, on the same path:**
+  - the code task's one review task, on the project's review profile as it is at each round;
+  - ADR 0059's runner rules;
+  - one comment-type review per PR.
+
+  Its first message, and the code task's line while it waits or runs, name who asked.
+- **Its blocking findings go back to the agent once, as one findings round,** which counts as any findings round. With automatic review off, ostra doesn't review the fix by itself: the line counts the pushes since, and **Review again** asks for the next review.
+- **A review ends when its code task leaves AI review:** a member's message, a stop, a merge or close, changes requested, or a moved head. Its run and its queued work end with it, and what's left of it doesn't count as a rerun.
+- *Considered:*
+  - Review with AI in the top bar or a menu: the line at the end of the thread is where the review's state already is.
+  - Holding an asked-for review at the budget, as an automatic round is held. Refused instead, so the member sees why at once.
+  - Reviewing the fix of an asked-for round again by itself. That's what the setting is for.
 
 ## Reviewers
 

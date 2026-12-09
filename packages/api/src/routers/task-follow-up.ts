@@ -1,9 +1,9 @@
 import type { Db, DbEnum } from "@ostra/db";
-import { dispatchWaitFromDb, followUpOf, reviewHeadsSchema } from "@ostra/domain";
-import type { DispatchWaitCode } from "@ostra/domain";
+import { dispatchWaitFromDb, followUpOf, openTaskPrsInTx, reviewHeadsSchema, reviewProfileInTx } from "@ostra/domain";
+import type { DispatchWaitCode, ReviewHead } from "@ostra/domain";
 import { readAgentMessage } from "@ostra/domain/agent-message";
-import { taskEventSchema, taskIdSchema } from "@ostra/protocol";
-import type { OrganizationId, TaskId } from "@ostra/protocol";
+import { memberIdSchema, taskEventSchema, taskIdSchema } from "@ostra/protocol";
+import type { MemberId, OrganizationId, TaskId } from "@ostra/protocol";
 
 // A follow-up and its code task on the task page (2026-11-21; F-100, F-147, ADR 0059 amended): a
 // review task says which task and PRs it reviews, and how its newest round went; a code task says
@@ -31,8 +31,28 @@ export type ReviewOfView = {
  * A code task's AI review: its review task's state, and the newest round's. While it's queued,
  * why it waits (`Task.dispatchWait`'s code), so a review the budget holds never reads as waiting
  * for a runner (the review loop's 2026-12-09 bug 9); `null` with no recorded reason.
+ *
+ * 2026-12-09 (F-100, app-targets/ai-review-optional): AI review is optional, and a member asks for
+ * one on the task's page, so a code task with an open PR has this view before its first review
+ * (`taskId`, `state` and `run` `null`: `No AI review of PR #483 yet.`). With it: the open PRs'
+ * numbers, who asked for the newest round (`null`: automatic), the pushes since it, and what a
+ * press starts (the review profile and its model, by name, for the button's tooltip).
  */
-export type AiReviewView = { readonly taskId: TaskId; readonly state: DbEnum.TaskState; readonly run: ReviewRunView | null; readonly waits: DispatchWaitCode | null };
+export type AiReviewView = {
+  /** The review task, `null` before the task's first review. */
+  readonly taskId: TaskId | null;
+  readonly state: DbEnum.TaskState | null;
+  readonly run: ReviewRunView | null;
+  readonly waits: DispatchWaitCode | null;
+  /** The task's open PRs, oldest first, by number. */
+  readonly prs: readonly number[];
+  /** The member who asked for the newest round on the task's page; `null` for an automatic one. */
+  readonly askedBy: { readonly memberId: MemberId; readonly name: string } | null;
+  /** How many times a PR's head moved since the newest round read it (`1 push since`); `0` without a round. */
+  readonly pushesSince: number;
+  /** The profile a review runs on, and its model, by name; `null` with no profile to run on. */
+  readonly profile: { readonly name: string; readonly model: string | null } | null;
+};
 
 /**
  * Milestone 10 (F-151/c7, ticket 08; the targets' choice 10, `s3.md`): a review task's figures, for
@@ -41,9 +61,12 @@ export type AiReviewView = { readonly taskId: TaskId; readonly state: DbEnum.Tas
  * limit and the code task it reviews. Counts and links only, never the review's text.
  */
 export type ReviewFiguresView = {
-  /** Which review this is, of how many, as the round's first message names them (`round 2 of 3`). */
+  /**
+   * Which review this is, of how many, as the round's first message names them (`round 2 of 3`).
+   * `limit` is `null` for a review a member asked for (2026-12-09): `round 2` alone.
+   */
   readonly round: number;
-  readonly limit: number;
+  readonly limit: number | null;
   /** The newest run's state: `running` until it's handed in, then `submitted` and `posted`, or `failed`. */
   readonly state: DbEnum.ReviewRunState;
   /** The findings it handed in, blocking and nits; both `0` before the hand-in. */
@@ -56,7 +79,31 @@ export type ReviewFiguresView = {
   readonly prNumber: number | null;
 };
 
-const runSelect = { id: true, round: true, state: true, blocking: true, nits: true, heads: true } as const;
+const runSelect = { id: true, round: true, state: true, blocking: true, nits: true, heads: true, createdAt: true, askedByMemberId: true } as const;
+
+/**
+ * The pushes since a round read the PRs: each head a branch of theirs was pushed to after it (the
+ * agent's `git.pushed`), once; at least one when a PR's head isn't the round's (a person pushed on
+ * the code host, which ostra records only as the head).
+ */
+const pushesSinceOf = async (
+  db: Db,
+  codeTaskId: string,
+  run: { readonly heads: unknown; readonly createdAt: Date },
+  open: readonly { readonly repoId: string; readonly headSha: string }[],
+): Promise<number> => {
+  const heads: readonly ReviewHead[] = reviewHeadsSchema.safeParse(run.heads).data ?? [];
+  const read = new Set(heads.map((head) => head.headSha));
+  const pushed = (
+    await db.event.findMany({ where: { taskId: codeTaskId, kind: "git.pushed", createdAt: { gt: run.createdAt } }, select: { payload: true } })
+  ).flatMap((row) => {
+    const event = taskEventSchema.safeParse(row.payload);
+    return event.success && event.data.kind === "git.pushed" && event.data.ref === `refs/heads/${event.data.branch}` && !read.has(event.data.headSha) ? [event.data.headSha] : [];
+  });
+  const count = new Set(pushed).size;
+  const moved = open.some((pr) => heads.some((head) => head.repoId === pr.repoId && head.headSha !== pr.headSha));
+  return moved ? Math.max(count, 1) : count;
+};
 
 /** A run as the follow-up views show it, without the columns only the figures read. */
 const runViewOf = (run: ReviewRunView | null): ReviewRunView | null => (run === null ? null : { round: run.round, state: run.state, blocking: run.blocking, nits: run.nits });
@@ -67,7 +114,7 @@ const runViewOf = (run: ReviewRunView | null): ReviewRunView | null => (run === 
  * outlined bubble says. A prompt that doesn't read as a review's falls back to the run's round, of
  * the first review and one per review round the cap allows (`OSTRA_REVIEW_ROUNDS`), never below it.
  */
-const roundOf = (prompt: string | null, run: { readonly round: number }, reviewRounds: number): { readonly round: number; readonly limit: number } => {
+const roundOf = (prompt: string | null, run: { readonly round: number }, reviewRounds: number): { readonly round: number; readonly limit: number | null } => {
   const message = prompt === null ? null : readAgentMessage({ text: prompt, intent: undefined });
   return message?.kind === "ai-review" ? { round: message.round.number, limit: message.round.of } : { round: run.round, limit: Math.max(reviewRounds + 1, run.round) };
 };
@@ -129,11 +176,43 @@ export const loadFollowUp = async (
   if (task.kind !== "code") {
     return { reviewOf: null, aiReview: null, review: null };
   }
-  const review = await db.task.findFirst({ where: { organizationId, reviewOfTaskId: task.id, kind: "review" }, orderBy: { createdAt: "asc" }, select: { id: true, state: true, dispatchWait: true } });
-  if (review === null) {
+  const [review, open] = await Promise.all([
+    db.task.findFirst({ where: { organizationId, reviewOfTaskId: task.id, kind: "review" }, orderBy: { createdAt: "asc" }, select: { id: true, state: true, dispatchWait: true } }),
+    openTaskPrsInTx(db, task.id),
+  ]);
+  if (review === null && open.length === 0) {
     return { reviewOf: null, aiReview: null, review: null };
   }
   const run = await db.reviewRun.findFirst({ where: { organizationId, codeTaskId: task.id }, orderBy: { round: "desc" }, select: runSelect });
-  const waits = review.state === "queued" ? (dispatchWaitFromDb(review.dispatchWait)?.code ?? null) : null;
-  return { reviewOf: null, aiReview: { taskId: taskIdSchema.parse(review.id), state: review.state, run: runViewOf(run), waits }, review: null };
+  const waits = review?.state === "queued" ? (dispatchWaitFromDb(review.dispatchWait)?.code ?? null) : null;
+  const askedBy = run?.askedByMemberId ?? null;
+  const [asker, pushesSince, profile] = await Promise.all([
+    askedBy === null ? null : db.member.findFirst({ where: { id: askedBy, organizationId }, select: { id: true, user: { select: { name: true } } } }),
+    run === null ? 0 : pushesSinceOf(db, task.id, run, open),
+    profileOf(db, organizationId, task),
+  ]);
+  return {
+    reviewOf: null,
+    aiReview: {
+      taskId: review === null ? null : taskIdSchema.parse(review.id),
+      state: review?.state ?? null,
+      run: runViewOf(run),
+      waits,
+      prs: open.map((pr) => pr.prNumber),
+      askedBy: asker === null ? null : { memberId: memberIdSchema.parse(asker.id), name: asker.user.name },
+      pushesSince,
+      profile,
+    },
+    review: null,
+  };
+};
+
+/** The profile a review of the code task runs on now (`review.start`'s), and its model, by name. */
+const profileOf = async (db: Db, organizationId: OrganizationId, task: { readonly id: string }): Promise<AiReviewView["profile"]> => {
+  const code = await db.task.findFirst({ where: { id: task.id, organizationId }, select: { agentProfileId: true, project: { select: { organizationId: true, defaultReviewProfileId: true } } } });
+  if (code === null) return null;
+  const profileId = await reviewProfileInTx(db, code.project, code.agentProfileId);
+  if (profileId === null) return null;
+  const profile = await db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { name: true, model: { select: { displayName: true, endpointModelId: true } } } });
+  return profile === null ? null : { name: profile.name, model: profile.model === null ? null : (profile.model.displayName ?? profile.model.endpointModelId) };
 };

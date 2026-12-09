@@ -9,6 +9,7 @@ import {
   gitShaSchema,
   httpUrlSchema,
   leaseEpochSchema,
+  memberIdSchema,
   organizationIdSchema,
   projectIdSchema,
   repoIdSchema,
@@ -17,7 +18,7 @@ import {
   sessionIdSchema,
   taskIdSchema,
 } from "@ostra/protocol";
-import type { Finding, FindingId, MemoryKind, OrganizationId, RepoId, ReviewRequestBody, ReviewRunId, TaskId } from "@ostra/protocol";
+import type { Finding, FindingId, MemberId, MemoryKind, OrganizationId, RepoId, ReviewRequestBody, ReviewRunId, TaskId } from "@ostra/protocol";
 import { z } from "zod";
 
 import type { MemberScope } from "../access.ts";
@@ -138,7 +139,7 @@ const onWithoutReviewInTx = async (deps: ReviewDeps, tx: Tx, codeTaskId: string,
 };
 
 /** The profile a review runs on: the project's default for reviews, the built-in Review profile, else the code task's. */
-const reviewProfileInTx = async (tx: Tx, project: { readonly organizationId: string; readonly defaultReviewProfileId: string | null }, codeProfileId: string | null): Promise<string | null> => {
+export const reviewProfileInTx = async (tx: Pick<Tx, "agentProfile">, project: { readonly organizationId: string; readonly defaultReviewProfileId: string | null }, codeProfileId: string | null): Promise<string | null> => {
   if (project.defaultReviewProfileId !== null) {
     const chosen = await tx.agentProfile.findFirst({ where: { id: project.defaultReviewProfileId, organizationId: project.organizationId, archivedAt: null }, select: { id: true } });
     if (chosen !== null) {
@@ -160,16 +161,20 @@ const acceptedCriteriaInTx = async (tx: Tx, ticketId: string | null): Promise<st
 };
 
 /**
+ * What `review.start` starts: the code task's round, and for a review a member asked for on the
+ * task's page (2026-12-09, F-100) who asked. An asked-for review runs whatever the project's
+ * automatic review switch says, isn't a rerun of the last one, names no round limit and is
+ * credited to the member who asked; everything else is an automatic round's (one path).
+ */
+export type StartReviewInput = { readonly organizationId: OrganizationId; readonly codeTaskId: TaskId; readonly round: number; readonly askedBy?: MemberId | undefined };
+
+/**
  * `review.start`: the code task's review round on its open PRs' heads. The bases are read from the
  * code host first (a compare's merge base), then one transaction makes or reopens the review task,
  * its session and the review run, and sends its dispatch through the budget gate as an automatic
  * round: a closed gate holds it, and the release dispatches it.
  */
-export const startReview = async (
-  deps: ReviewDeps,
-  input: { readonly organizationId: OrganizationId; readonly codeTaskId: TaskId; readonly round: number },
-  options: ReviewJobTry = {},
-): Promise<StartReviewResult> => {
+export const startReview = async (deps: ReviewDeps, input: StartReviewInput, options: ReviewJobTry = {}): Promise<StartReviewResult> => {
   const { db } = deps;
   const code = await db.task.findFirst({ where: { id: input.codeTaskId, organizationId: input.organizationId }, select: { id: true, kind: true, projectId: true } });
   if (code?.kind !== "code") {
@@ -260,7 +265,7 @@ const sameHeads = (read: readonly ReviewHead[], now: readonly { readonly repoId:
 const startReviewInTx = async (
   deps: ReviewDeps,
   tx: Tx,
-  input: { readonly organizationId: OrganizationId; readonly codeTaskId: TaskId; readonly round: number },
+  input: StartReviewInput,
   heads: readonly ReviewHead[],
   pullRequests: readonly PullRequestForReview[],
 ): Promise<StartReviewResult> => {
@@ -273,7 +278,10 @@ const startReviewInTx = async (
   const projectId = projectIdSchema.parse(code.projectId);
   const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
   const rounds = await reviewRoundsInTx(tx, projectId, deps.adapters.codeHost.capabilities);
-  if (!rounds.aiReview) {
+  // A member's ask runs with the project's automatic review off; a code host that can't take a
+  // review stops both.
+  const asked = input.askedBy !== undefined;
+  if (!(asked ? deps.adapters.codeHost.capabilities.reviewComments : rounds.aiReview)) {
     // Switched off since: the task goes on to its reviewer.
     await moveTaskInTx(moveDeps, code, { type: "ai_review_done", blocking: false, capReached: false });
     return { ok: false, error: "ai-review-off", message: "the project's AI review is off" };
@@ -291,7 +299,7 @@ const startReviewInTx = async (
   // run never posted (a head moved under it) is one of the task's review rounds. Past their cap, the
   // new head gets no automatic review, and the task needs its driver, as at any round cap.
   const limits = deps.limits ?? DEFAULT_ROUND_LIMITS;
-  const previous = await tx.reviewRun.findFirst({ where: { codeTaskId: code.id }, orderBy: { round: "desc" }, select: { state: true, endReason: true } });
+  const previous = asked ? null : await tx.reviewRun.findFirst({ where: { codeTaskId: code.id }, orderBy: { round: "desc" }, select: { state: true, endReason: true } });
   if (previous !== null && isRerunOf(previous)) {
     const counters = await roundCountersInTx(tx, code.id);
     if (reviewRerunAllowed(counters, limits).kind === "capped") {
@@ -305,13 +313,14 @@ const startReviewInTx = async (
   const project = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { organizationId: true, defaultReviewProfileId: true } });
   const ticket = code.ticketId === null ? null : await tx.ticket.findUnique({ where: { id: code.ticketId }, select: { key: true, title: true, description: true } });
   // Which review this is since a person last acted: the first, then one per findings round or
-  // rerun (each counted above, or by its round), of the most the review rounds' cap lets run.
+  // rerun (each counted above, or by its round), of the most the review rounds' cap lets run. An
+  // asked-for review is the code task's round, with no limit: the cap is automatic review's.
   const reviewRounds = (await roundCountersInTx(tx, code.id)).reviewRounds;
   const prompt = reviewPrompt({
     ticket: ticket === null ? { key: "", title: code.title, description: code.prompt } : { key: ticket.key, title: ticket.title, description: ticket.description },
     acceptanceCriteria: await acceptedCriteriaInTx(tx, code.ticketId),
     pullRequests,
-    round: { number: reviewRounds + 1, of: Math.max(limits.reviewRounds, reviewRounds) + 1 },
+    round: asked ? { number: input.round, of: null } : { number: reviewRounds + 1, of: Math.max(limits.reviewRounds, reviewRounds) + 1 },
   });
 
   // The one review task: made the first time, reopened every round after, each round on the
@@ -377,7 +386,9 @@ const startReviewInTx = async (
   const sessionId = sessionIdSchema.parse(session.id);
   // The round's first message, credited as every automatic message is: a code task nobody drives
   // (one Linear or an automation started) still gets it, so a resumed box reads the round's prompt.
-  const memberId = await automaticMessageMemberInTx(tx, code);
+  // An asked-for review's is the asking member's, while they're still active.
+  const asker = input.askedBy === undefined ? null : await tx.member.findFirst({ where: { id: input.askedBy, organizationId, state: "active" }, select: { id: true } });
+  const memberId = asker === null ? await automaticMessageMemberInTx(tx, code) : memberIdSchema.parse(asker.id);
   if (memberId !== null) {
     await appendServerEvent(tx, {
       organizationId,
@@ -389,7 +400,7 @@ const startReviewInTx = async (
     });
   }
   const run = await tx.reviewRun.create({
-    data: { organizationId, projectId, codeTaskId: code.id, reviewTaskId, round: input.round, heads: heads.map((head) => ({ ...head })), state: "running" },
+    data: { organizationId, projectId, codeTaskId: code.id, reviewTaskId, round: input.round, heads: heads.map((head) => ({ ...head })), state: "running", askedByMemberId: input.askedBy ?? null },
     select: { id: true },
   });
   const reviewRunId = reviewRunIdSchema.parse(run.id);
@@ -411,7 +422,7 @@ const startReviewInTx = async (
   }
   await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: reviewTaskId });
   await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: code.id });
-  deps.logger?.info("review.started", { codeTaskId: code.id, reviewTaskId, reviewRunId, round: input.round, repos: heads.length, created, held: gate.kind === "held" });
+  deps.logger?.info("review.started", { codeTaskId: code.id, reviewTaskId, reviewRunId, round: input.round, repos: heads.length, created, held: gate.kind === "held", asked });
   return { ok: true, reviewRunId, reviewTaskId, created, held: gate.kind === "held" };
 };
 

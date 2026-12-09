@@ -85,6 +85,8 @@ export type AgentMessage =
   /**
    * A review task's first prompt for a round (F-100): the PRs it reads, which review this is, and
    * the ticket and acceptance criteria it reads them against (`null` for a task with no ticket).
+   * A review a member asked for (2026-12-09) has no round limit (`round.of` `null`), and its
+   * message is credited to the member who asked.
    */
   | {
       readonly kind: "ai-review";
@@ -278,8 +280,8 @@ const leadingLines = (segments: readonly Segment[]): readonly string[] => {
   return first?.kind === "words" ? first.text.split("\n") : [];
 };
 
-/** The review prompt's opening (`reviewPrompt`): which review this is, of how many. */
-const REVIEW_OPENING = /^Your task is to review a coding agent's pull requests?, round (\d+) of (\d+): /;
+/** The review prompt's opening (`reviewPrompt`): which review this is, of how many (none for an asked-for review). */
+const REVIEW_OPENING = /^Your task is to review a coding agent's pull requests?, round (\d+)(?: of (\d+))?: /;
 
 /** A PR's line in the review prompt (`reviewPullRequestLine`). */
 const REVIEW_PR_LINE = /^- (\S+)#(\d+) \((\S*)\) on (\S+): base ([0-9a-f]+), head ([0-9a-f]+); (\d+) files? changed, \+(\d+) -(\d+)$/;
@@ -294,7 +296,7 @@ const aiReview = (text: string, segments: readonly Segment[], blocks: readonly Q
     return [{ repo, number: Number(number), url: url === "" ? null : url, branch, base, head, files: Number(files), additions: Number(additions), deletions: Number(deletions) }];
   });
   if (pullRequests.length === 0) return null;
-  const round = { number: Number(opening[1]), of: Number(opening[2]) };
+  const round = { number: Number(opening[1]), of: opening[2] === undefined ? null : Number(opening[2]) };
   const ticket = quotedTicketOf(segments, blocks);
   const acceptanceCriteria = blockText(blocks, "acceptance-criteria");
   const rebuilt = reviewPrompt({

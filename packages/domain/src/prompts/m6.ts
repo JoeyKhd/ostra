@@ -80,7 +80,12 @@ export type PullRequestForReview = {
  * Which review this is since a person last acted, of the most the review rounds' cap lets run
  * (ADR 0058): the first review and one per findings round or rerun, so `round 2 of 3`.
  */
-export type ReviewRound = { readonly number: number; readonly of: number };
+/**
+ * Which review this is: its number, of the most the loop's review rounds let run. `of` is `null`
+ * for a review a member asked for (2026-12-09, F-100): the round limit applies only to automatic
+ * review, so its prompt says `round 2` alone.
+ */
+export type ReviewRound = { readonly number: number; readonly of: number | null };
 
 /** A PR's line in the review's prompt: ostra's own facts, which the thread reads back (`readAgentMessage`). */
 const reviewPullRequestLine = (pr: PullRequestForReview): string =>
@@ -95,7 +100,7 @@ export const reviewPrompt = (input: {
   readonly round: ReviewRound;
 }): string =>
   [
-    `Your task is to review a coding agent's pull request${input.pullRequests.length === 1 ? "" : "s"}, round ${String(input.round.number)} of ${String(input.round.of)}: find what's wrong before a person reviews it.`,
+    `Your task is to review a coding agent's pull request${input.pullRequests.length === 1 ? "" : "s"}, round ${String(input.round.number)}${input.round.of === null ? "" : ` of ${String(input.round.of)}`}: find what's wrong before a person reviews it.`,
     "Each repository is checked out at its pull request's head, read-only. Read the change against its base, run read-only commands, and don't change any file.",
     ["The pull requests:", ...input.pullRequests.map(reviewPullRequestLine)].join("\n"),
     DATA_LINE,

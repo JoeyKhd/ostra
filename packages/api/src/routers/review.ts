@@ -181,7 +181,11 @@ export const reviewRouter = router({
       title: task.title,
       state: task.state,
       subState: task.subState,
-      aiReview: task.project.aiReview,
+      /**
+       * Whether the screen shows the AI review's part: the project's automatic review is on, or a
+       * review ran on the task (one a member asked for, 2026-12-09, shows as any round's does).
+       */
+      aiReview: task.project.aiReview || runs.length > 0,
       ticket:
         ticket === null
           ? null

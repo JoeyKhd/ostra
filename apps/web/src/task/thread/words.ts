@@ -974,12 +974,15 @@ export const prSizeWords = (size: { readonly added: number; readonly removed: nu
 /** `{login} on GitHub`: a PR comment's or a review's author; `GitHub` when its login isn't in view. */
 export const githubAuthorWords = (login: string | null, tr: Translate): string => (login === null ? tr("task.bubble.github") : tr("task.bubble.onGitHub", { login }));
 
-/** An AI review's head: `AI review of PR #483` (its 600 part) and `, round 2 of 3`. */
-export const aiReviewHeadWords = (prs: readonly number[], round: { readonly number: number; readonly of: number }, tr: Translate): { readonly title: string; readonly round: string } => {
+/**
+ * An AI review's head: `AI review of PR #483` (its 600 part) and `, round 2 of 3`; `, round 2` for
+ * one a member asked for (2026-12-09), which has no round limit.
+ */
+export const aiReviewHeadWords = (prs: readonly number[], round: { readonly number: number; readonly of: number | null }, tr: Translate): { readonly title: string; readonly round: string } => {
   const [only] = prs;
   return {
     title: prs.length === 1 && only !== undefined ? tr("task.bubble.aiReview.one", { n: only }) : tr("task.bubble.aiReview.many", { n: prs.length }),
-    round: tr("task.bubble.aiReview.round", { n: round.number, of: round.of }),
+    round: round.of === null ? tr("task.bubble.aiReview.roundAsked", { n: round.number }) : tr("task.bubble.aiReview.round", { n: round.number, of: round.of }),
   };
 };
 
@@ -1382,10 +1385,12 @@ export const reviewStatusWords = (review: ReviewStatus, tr: Translate): string =
   switch (review.state) {
     case "submitted":
     case "posted":
-      return tr("task.status.roundVerdict", { n: review.round, limit: review.limit, verdict: verdictWords(review.blocking, review.nits, tr) });
+      return review.limit === null
+        ? tr("task.status.roundVerdictAsked", { n: review.round, verdict: verdictWords(review.blocking, review.nits, tr) })
+        : tr("task.status.roundVerdict", { n: review.round, limit: review.limit, verdict: verdictWords(review.blocking, review.nits, tr) });
     case "running":
     case "failed":
-      return tr("task.status.round", { n: review.round, limit: review.limit });
+      return review.limit === null ? tr("task.status.roundAsked", { n: review.round }) : tr("task.status.round", { n: review.round, limit: review.limit });
     default:
       return review.state satisfies never;
   }

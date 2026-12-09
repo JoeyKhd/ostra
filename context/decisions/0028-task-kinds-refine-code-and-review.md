@@ -1,6 +1,6 @@
 # Task kinds: refine, code and review
 
-**Status:** accepted (2026-11-18, from the delegated answers in `context/history/answers-2026-11-18.md`). Settles Q64, Q65, Q66, Q67 and Q71. Supersedes Q13. **Amended 2026-11-19 for milestone 6's spec,** on the maintainer's delegation: refine and review push nothing, the built-in profiles, a draft on the tracker, and one review task per code task (Q221, Q223; the section "Milestone 6: refine and review in practice").
+**Status:** accepted (2026-11-18, from the delegated answers in `context/history/answers-2026-11-18.md`). Settles Q64, Q65, Q66, Q67 and Q71. Supersedes Q13. **Amended 2026-11-19 for milestone 6's spec,** on the maintainer's delegation: refine and review push nothing, the built-in profiles, a draft on the tracker, and one review task per code task (Q221, Q223; the section "Milestone 6: refine and review in practice"). **Amended 2026-12-09, the maintainer's decision** ("make it optional"): AI review is off by default per project, and a member can ask for one on a task (ADR 0058, amended).
 
 A task has a **kind**, which fixes how it ends. The kind is in the schema from milestone 1.
 

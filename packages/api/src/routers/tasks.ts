@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import {
   agentSteersMidTurn,
+  aiReviewAskFactsInTx,
+  aiReviewAskRefusal,
+  requestAiReview,
   answerNextTurnItemsInTx,
   answerApproval,
   askAgentToFixChecks,
@@ -423,9 +426,10 @@ export const tasksRouter = router({
     ]);
     const pinnedRunner = lease === null && task.runnerId !== null ? await db.runner.findFirst({ where: { id: task.runnerId, organizationId }, select: { id: true, name: true, kind: true, executor: true } }) : null;
     const runner = lease === null ? pinnedRunner : lease.runner;
-    const [extras, followUp] = await Promise.all([
+    const [extras, followUp, reviewAsk] = await Promise.all([
       loadTaskExtras(ctx.deps, task, agent?.model?.id ?? null, runner?.name ?? null),
       loadFollowUp(db, organizationId, task, ctx.deps.settings.team.roundLimits),
+      task.kind === "code" ? aiReviewAskFactsInTx(db, ctx.deps.ports.adapters.codeHost.capabilities, task).then(aiReviewAskRefusal) : Promise.resolve("not-in-review" as const),
     ]);
     // F-137: the levels of the model the newest session runs, or the profile's before there's one.
     const effortLevels = await taskEffortLevels(ctx.deps, organizationId, session?.modelId ?? agent?.model?.id ?? null, agent?.adapter ?? null);
@@ -623,6 +627,14 @@ export const tasksRouter = router({
         /** Milestone 3 (ticket 35): the driver answers the agent's questions and the plan; anyone else is told to take over. */
         answerQuestions: isDriver && answerable.questions.length > 0,
         answerPlan: isDriver && answerable.plan !== null && answerable.plan.itemId !== null,
+        /**
+         * 2026-12-09 (F-100, app-targets/ai-review-optional rules 2 and 5): Review with AI, or Review
+         * again. A member who can drive the code task (its driver, or anyone who could take over: no
+         * take-over needed) asks for an AI review once its PR is open, CI on its heads has finished,
+         * the agent isn't taking a turn and no review is queued or running, whatever the project's
+         * automatic review says. The budget is checked on the press (`tasks.requestReview`).
+         */
+        requestReview: reviewAsk === null,
       },
     };
   }),
@@ -823,6 +835,29 @@ export const tasksRouter = router({
       "runner-needs-upgrade": "PRECONDITION_FAILED",
     });
     return { delivery: kept.delivery };
+  }),
+
+  /**
+   * Review with AI and Review again (2026-12-09, F-100; app-targets/ai-review-optional): a member who
+   * can drive the code task asks for an AI review of its open PRs, whatever the project's automatic
+   * review says. It's a person acting (the round counts start again), and `review.start` runs it as
+   * an automatic round, naming who asked. Refused, with why, when the task can't be reviewed now.
+   */
+  requestReview: taskProcedure("read", taskInput).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await requestAiReview({ db, jobs: ports.jobs, notices: ports.notices, clock: ports.clock, adapters: ports.adapters }, ctx.scope, { taskId: input.taskId });
+    const asked = unwrap(result, {
+      "not-found": "NOT_FOUND",
+      unsupported: "PRECONDITION_FAILED",
+      "no-open-pr": "CONFLICT",
+      "not-in-review": "CONFLICT",
+      "needs-you": "CONFLICT",
+      "ci-running": "CONFLICT",
+      "agent-working": "CONFLICT",
+      "already-reviewing": "CONFLICT",
+      "budget-reached": "PRECONDITION_FAILED",
+    });
+    return { round: asked.round };
   }),
 
   /**

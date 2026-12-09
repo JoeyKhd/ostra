@@ -986,8 +986,10 @@ model Project {
   providerListEntries ProviderListEntry[]
   modelChoices        ModelChoice[]
   // ---- milestone 6 (F-100, F-040, ADR 0057, ADR 0058) ----
-  /// Whether a code task's PRs get an AI review (F-100). On by default.
-  aiReview                         Boolean @default(true)
+  /// Whether every code task's PRs get an automatic AI review after CI (F-100). Off by default
+  /// (2026-12-09, the maintainer: "make it optional"); a member who can drive a task asks for one
+  /// on its page either way.
+  aiReview                         Boolean @default(false)
   /// Whether a task from a tracker user ostra can't match waits for a member's approval (F-040).
   outsideApproval                  Boolean @default(true)
   /// The organization admin who last switched `outsideApproval`.
@@ -1788,6 +1790,9 @@ model ReviewRun {
   /// 2026-12-09 (the review loop's fixes): why a `failed` run ended without posting. `null` while it
   /// runs, once it posts, and on a row from before.
   endReason      ReviewRunEndReason?
+  /// 2026-12-09 (F-100): the member who asked for this review on the task's page (Review with AI,
+  /// Review again); `null` for an automatic one.
+  askedByMemberId String?
   /// The agent's summary. Untrusted: never logged.
   summary        String?
   blocking       Int            @default(0)

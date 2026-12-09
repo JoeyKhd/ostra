@@ -232,6 +232,9 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const settle = { onSettled: () => queryClient.invalidateQueries({ queryKey: getKey }) };
   const reopen = useMutation(trpc.tasks.reopen.mutationOptions(settle));
   const keepWorking = useMutation(trpc.tasks.keepWorking.mutationOptions({ onSettled: async () => { await Promise.all([queryClient.invalidateQueries({ queryKey: getKey }), queryClient.invalidateQueries({ queryKey: trpc.tasks.rounds.queryKey({ taskId }) })]); } }));
+  // 2026-12-09 (F-100/c7): Review with AI and Review again. A press counts as a person acting, so the
+  // Rounds group counts again; a refusal says why under the line, which then shows the state now.
+  const requestReview = useMutation(trpc.tasks.requestReview.mutationOptions({ onSettled: async () => { await Promise.all([queryClient.invalidateQueries({ queryKey: getKey }), queryClient.invalidateQueries({ queryKey: trpc.tasks.rounds.queryKey({ taskId }) })]); } }));
   const retrySync = useMutation(trpc.tasks.retrySync.mutationOptions(settle));
   const dismiss = useMutation(trpc.tasks.dismissNeedsYou.mutationOptions(settle));
   // F-066: the ticket-closed card's own calls, so their refusals show in the card.
@@ -451,7 +454,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       }
     />
   );
-  const aiReview = reviewSettings.data?.aiReview ?? true;
+  // The Rounds group's Findings row: automatic review on, or a review has run on the task (rule 8).
+  const aiReview = (reviewSettings.data?.aiReview ?? false) || (data.aiReview !== null && data.aiReview.run !== null);
   const roundList = rounds.data?.rounds ?? [];
   const heldNow = roundList.some((round) => round.state === "held");
   const inLoop = data.kind === "code" && data.subState !== null && (data.state === "in_review" || data.state === "needs_you");
@@ -461,7 +465,16 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const lastFindings = roundList.findLast((round) => round.cause.kind === "findings");
   const blockingSent = lastFindings?.cause.kind === "findings" ? lastFindings.cause.findings.filter((finding) => finding.severity === "blocking").length : 0;
   // 2026-11-21 (F-100/c6): the code task's thread ends with its AI review's state, linking to it.
-  const aiReviewTail = inLoop && data.aiReview !== null ? <AiReviewLine review={data.aiReview} /> : null;
+  // 2026-12-09 (F-100/c7): before any review it offers one, and after a round it asks again.
+  const aiReviewTail =
+    data.kind === "code" && data.aiReview !== null ? (
+      <AiReviewLine
+        review={data.aiReview}
+        task={{ state: data.state, subState: data.subState }}
+        agent={agentName}
+        ask={{ can: data.capabilities.requestReview, run: () => { requestReview.mutate({ taskId }); }, pending: requestReview.isPending, error: errorText(requestReview.error) }}
+      />
+    ) : null;
   const roundsTail =
     rounds.data === undefined ? aiReviewTail : (
       <>
