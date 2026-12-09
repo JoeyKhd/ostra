@@ -13,7 +13,8 @@ What we decided about the ostra brand, and why. The identity itself (palette, lo
 ## Audience
 
 - **Engineers and engineering leads** at software teams that use a tracker (Linear, later Jira), GitHub and CLI coding agents. They choose ostra, deploy it and live in its panel.
-- **Everyone else in the tracker** (product, design, support). They meet ostra as an agent on their tickets in Linear, and through its PRs on GitHub.
+- **Product people** (product managers, designers, support). They use the panel too (the maintainer, 2026-12-10): they start tasks, follow them and look at the results, and many have never opened a terminal. Every screen is designed for them first and for engineers second, so it must feel clean: plain words, few lines, one clear next step, and internals (tokens, boxes, rounds, branches, runner kinds) behind a collapsed Details.
+- **Everyone else in the tracker.** They meet ostra as an agent on their tickets, and through its PRs on GitHub.
 - **Self-hosters and contributors.** They meet ostra on GitHub, in its docs and in its Docker images.
 
 ## Positioning
@@ -27,7 +28,7 @@ From `context/project.md`:
 
 ## Voice
 
-Plain, precise and calm, like engineers talking to engineers:
+Plain, precise and calm, in words a product manager understands without a glossary:
 - short sentences and exact words
 - no hype, no "AI-powered magic", no exclamation marks
 - the same voice in the panel, the docs, the CLI and on tickets
