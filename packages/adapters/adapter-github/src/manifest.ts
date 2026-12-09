@@ -8,12 +8,17 @@ import type { AppManifest, AppManifestInput } from "@ostra/adapter-sdk";
 // ("Default permission records resource is not included in the list"), and linking a member's
 // account needs only their login and ID. `workflows` is left out too: it is optional by policy,
 // so a push that touches `.github/workflows/` fails by default.
+//
+// Milestone 13 (F-154, ADR 0076): `issues: write` and the `issues` and `sub_issues` events, for
+// GitHub Issues as a tracker. A new App asks for them here. An App made before milestone 13 gains
+// them only in its settings, and each installation keeps `issues: read` until its account's owner
+// approves the change (research/github-issues.md §2); `missingIssuesAccess` says what's still missing.
 export const appPermissions = {
   contents: "write",
   pull_requests: "write",
   checks: "write",
   actions: "read",
-  issues: "read",
+  issues: "write",
   statuses: "read",
   metadata: "read",
 } as const satisfies Record<string, "read" | "write">;
@@ -29,6 +34,8 @@ export const appEvents = [
   "status",
   "push",
   "workflow_run",
+  "issues",
+  "sub_issues",
 ] as const;
 
 /**
@@ -40,6 +47,36 @@ export const reviewLoopEvents = ["check_run", "check_suite", "status", "pull_req
 
 /** The review loop's events an App doesn't subscribe to, as `GET /app` lists its events. */
 export const missingAppEvents = (events: readonly string[]): readonly string[] => reviewLoopEvents.filter((event) => !events.includes(event));
+
+/** What GitHub Issues needs of an installation and its App, and may be missing (F-154/c2). */
+export type IssuesAccessGap = "issues-write" | "issues-event" | "sub-issues-event";
+
+/**
+ * An installation's access as `GET /app/installations/{id}` reads it: what its account's owner
+ * approved, the events it receives, and whether it's suspended. No secret in it.
+ */
+export type GitHubInstallationAccess = {
+  readonly installationId: string;
+  /** Permission name to level, as GitHub reports them (`issues: write`). */
+  readonly permissions: Readonly<Record<string, string>>;
+  readonly events: readonly string[];
+  readonly account: { readonly id: string; readonly login: string; readonly kind: "organization" | "user" };
+  readonly suspended: boolean;
+};
+
+/**
+ * What GitHub Issues still lacks: Issues write on the installation (which its account's owner
+ * approves), and the `issues` and `sub_issues` events on the App (which its settings add). None
+ * when all are there.
+ */
+export const missingIssuesAccess = (
+  installation: { readonly permissions: Readonly<Record<string, string>> },
+  app: { readonly events: readonly string[] },
+): readonly IssuesAccessGap[] => [
+  ...(installation.permissions["issues"] === "write" ? [] : (["issues-write"] as const)),
+  ...(app.events.includes("issues") ? [] : (["issues-event"] as const)),
+  ...(app.events.includes("sub_issues") ? [] : (["sub-issues-event"] as const)),
+];
 
 /**
  * A public App's homepage (F-136, ADR 0065): ostra's own project page. Anyone can open a public

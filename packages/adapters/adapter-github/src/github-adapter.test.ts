@@ -630,7 +630,8 @@ describe("the GitHub adapter", () => {
         pull_requests: "write",
         checks: "write",
         actions: "read",
-        issues: "read",
+        // Milestone 13 (F-154/c2): GitHub Issues as a tracker writes to issues.
+        issues: "write",
         statuses: "read",
         metadata: "read",
       });
