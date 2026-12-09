@@ -398,7 +398,7 @@ const syncTicketWrites = async (taskId: TaskId): Promise<void> => {
     secretStore,
     clock: systemClock,
     logger,
-    build: (input) => new LinearAdapter({ auth: { kind: "oauth", token: input.token }, apiUrl: fake.apiUrl }, input.context),
+    build: (input) => input.kind === "github_issues" ? null : new LinearAdapter({ auth: { kind: "oauth", token: input.token }, apiUrl: fake.apiUrl }, input.context),
   });
   const handler = ticketSyncHandler({ db: test.db, trackers, clock: systemClock, publicUrl: PUBLIC_URL, logger, attemptDeadlineMs: 1500 });
   for (let round = 0; round < 4; round += 1) {

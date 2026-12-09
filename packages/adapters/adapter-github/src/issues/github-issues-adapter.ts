@@ -42,7 +42,7 @@ import type { ExternalTicketId, RepoFullName, TicketKey } from "@ostra/protocol"
 import { isMissingPermission, statusOf } from "../errors.ts";
 import { createGitHubAppClient, installationBudgetKey, splitRepo } from "../github-client.ts";
 import type { GitHubAppClient } from "../github-client.ts";
-import { linkableUrl, linksMarker, newLinksComment, withLink } from "./links-comment.ts";
+import { isLinksOnly, linkableUrl, linksMarker, newLinksComment, progressWithLinks, withLink } from "./links-comment.ts";
 import type { IssueLink } from "./links-comment.ts";
 import {
   gitHubPersonSchema,
@@ -654,8 +654,10 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   /**
    * A page of the repo's issues changed since `updatedSince` (asked from a second early, as GitHub's
    * `since` is strictly after), oldest change first, with the board's label filter, pull requests
-   * skipped; paged by the `link` header's page. The request carries its last `ETag`, and a `304`
-   * is a page with nothing in it.
+   * skipped; paged by the `link` header's page. The first page of a poll from a cursor also reads
+   * the repo's comments from the same time and lists each commented issue the page doesn't hold
+   * (whether a comment moves its issue's `updated_at` is unverified, research §4). Each request
+   * carries its last `ETag`, and a `304` is a list with nothing in it.
    */
   async listTickets(query: TicketQuery): Promise<AdapterResult<TicketPage>> {
     const { board } = query;
@@ -664,7 +666,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       return adapterError("invalid-input", "the cursor isn't a page of GitHub's list");
     }
     const perPage = Math.min(Math.max(Math.trunc(query.pageSize ?? 100), 1), 100);
-    return this.#onRepo(board, "listing a repo's issues", "read", async (on) => {
+    return this.#onRepo(board, "listing a repo's issues", "read", async (on): Promise<AdapterResult<TicketPage>> => {
       const params = new URLSearchParams({ state: "all", sort: "updated", direction: "asc", per_page: String(perPage), page: String(page) });
       const since = sinceParam(query.updatedSince);
       if (since !== null) {
@@ -675,20 +677,36 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       }
       const path = `/repos/${on.owner}/${on.name}/issues?${params.toString()}`;
       const validator = query.validators?.[path];
-      let response;
+      const validators: Record<string, string> = {};
+      const issues: GitHubIssue[] = [];
+      let next: number | null = null;
       try {
-        response = await on.octokit.request(`GET ${path}`, { headers: validator === undefined ? {} : { "if-none-match": validator } });
-      } catch (error) {
-        if (statusOf(error) === 304 && validator !== undefined) {
-          return ok({ tickets: [], nextCursor: null, validators: { [path]: validator } });
+        const response = await on.octokit.request(`GET ${path}`, { headers: validator === undefined ? {} : { "if-none-match": validator } });
+        const parsed = parseVendor(issueListSchema, response.data, "GitHub's issues");
+        if (!parsed.ok) {
+          return parsed;
         }
-        throw error;
+        issues.push(...parsed.value.filter((issue) => !isPullRequest(issue) && this.#onBoard(issue, board)));
+        const etag: unknown = response.headers.etag;
+        if (typeof etag === "string") {
+          validators[path] = etag;
+        }
+        next = nextPageOf(response.headers.link);
+      } catch (error) {
+        if (statusOf(error) !== 304 || validator === undefined) {
+          throw error;
+        }
+        // Unchanged: nothing listed, and the same URL keeps its ETag.
+        validators[path] = validator;
       }
-      const parsed = parseVendor(issueListSchema, response.data, "GitHub's issues");
-      if (!parsed.ok) {
-        return parsed;
+      if (page === 1 && since !== null) {
+        const commented = await this.#commentedIssues(on, since, query.validators, issues);
+        if (!commented.ok) {
+          return commented;
+        }
+        Object.assign(validators, commented.value.validators);
+        issues.push(...commented.value.issues.filter((issue) => this.#onBoard(issue, board)));
       }
-      const issues = parsed.value.filter((issue) => !isPullRequest(issue) && this.#onBoard(issue, board));
       for (const issue of issues) {
         this.#remember(issue, on.repo);
       }
@@ -699,10 +717,70 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
           tickets.push(ticket);
         }
       }
-      const etag: unknown = response.headers.etag;
-      const next = nextPageOf(response.headers.link);
-      return ok({ tickets, nextCursor: next === null ? null : String(next), ...(typeof etag === "string" ? { validators: { [path]: etag } } : {}) });
+      return ok({ tickets, nextCursor: next === null ? null : String(next), ...(Object.keys(validators).length === 0 ? {} : { validators }) });
     });
+  }
+
+  /**
+   * The issues the repo's comments changed since `since` were made on, other than those `held`, each
+   * read by its number (pull requests and transferred issues left out), with each comments page's
+   * ETag; a `304` ends the list.
+   */
+  async #commentedIssues(
+    on: RepoCall,
+    since: string,
+    validators: Readonly<Record<string, string>> | undefined,
+    held: readonly GitHubIssue[],
+  ): Promise<AdapterResult<{ readonly issues: readonly GitHubIssue[]; readonly validators: Readonly<Record<string, string>> }>> {
+    const kept: Record<string, string> = {};
+    const numbers = new Set<number>();
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const params = new URLSearchParams({ sort: "updated", direction: "asc", since, per_page: "100", page: String(page) });
+      const path = `/repos/${on.owner}/${on.name}/issues/comments?${params.toString()}`;
+      const validator = validators?.[path];
+      let response;
+      try {
+        response = await on.octokit.request(`GET ${path}`, { headers: validator === undefined ? {} : { "if-none-match": validator } });
+      } catch (error) {
+        if (statusOf(error) !== 304 || validator === undefined) {
+          throw error;
+        }
+        kept[path] = validator;
+        break;
+      }
+      const parsed = parseVendor(issueCommentListSchema, response.data, "GitHub's comments");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      for (const comment of parsed.value) {
+        const parts = issueUrlParts(comment.issue_url ?? "");
+        if (parts !== null && parts.fullName.toLowerCase() === on.repo.fullName.toLowerCase()) {
+          numbers.add(parts.number);
+        }
+      }
+      const etag: unknown = response.headers.etag;
+      if (typeof etag === "string") {
+        kept[path] = etag;
+      }
+      if (nextPageOf(response.headers.link) === null) {
+        break;
+      }
+    }
+    const issues: GitHubIssue[] = [];
+    for (const number of numbers) {
+      if (held.some((issue) => issue.number === number)) {
+        continue;
+      }
+      // A comment on a pull request reads as `none`: the code host's.
+      const read = await this.#readIssue(on, number);
+      if (!read.ok) {
+        return read;
+      }
+      if (read.value.kind === "issue") {
+        issues.push(read.value.issue);
+      }
+    }
+    return ok({ issues, validators: kept });
   }
 
   async updateStatus(board: BoardRef, key: TicketKey, statusId: string): Promise<AdapterResult<void>> {
@@ -747,19 +825,46 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     });
   }
 
+  /**
+   * ostra's progress comment as its one comment on the issue (ADR 0076: progress coalesced into one
+   * comment edited in place): the first is posted with the marker, or takes over the links comment
+   * `linkTask` made before it, keeping its links. A later one (a parent's progress on an issue that
+   * has its own) is a comment of its own.
+   */
   async comment(board: BoardRef, key: TicketKey, markdown: string): Promise<AdapterResult<{ readonly commentId: string }>> {
     return this.#onRepo(board, "commenting on an issue", "write", async (on) => {
       const found = await this.#find(on, board, { key });
       if (!found.ok) {
         return found;
       }
-      const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner: on.owner, repo: on.name, issue_number: found.value.number, body: markdown });
+      const issue = found.value;
+      const marker = linksMarker(String(issue.id));
+      const held = await this.#markerComment(on, issue, marker);
+      if (!held.ok) {
+        return held;
+      }
+      const heldBody = held.value?.body ?? "";
+      if (held.value !== null && isLinksOnly(heldBody, marker)) {
+        await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: held.value.id, body: progressWithLinks(markdown, heldBody, marker) });
+        return ok({ commentId: String(held.value.id) });
+      }
+      const body = held.value === null ? progressWithLinks(markdown, "", marker) : markdown;
+      const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner: on.owner, repo: on.name, issue_number: issue.number, body });
       const parsed = parseVendor(issueCommentSchema, response.data, "GitHub's comment");
-      return parsed.ok ? ok({ commentId: String(parsed.value.id) }) : parsed;
+      if (!parsed.ok) {
+        return parsed;
+      }
+      if (held.value === null) {
+        this.#linkComments.set(String(issue.id), parsed.value.id);
+      }
+      return ok({ commentId: String(parsed.value.id) });
     });
   }
 
-  /** Edits ostra's own comment on the issue; anyone else's, or one on another issue, is `not-found`. */
+  /**
+   * Edits ostra's own comment on the issue, keeping ostra's one comment's links and marker; anyone
+   * else's, or one on another issue, is `not-found`.
+   */
   async updateComment(board: BoardRef, ref: TicketRef, commentId: string, markdown: string): Promise<AdapterResult<void>> {
     if (!GITHUB_ID.test(commentId)) {
       return adapterError("not-found", "the issue has no such comment of ostra's");
@@ -773,9 +878,32 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       if (!own.ok) {
         return own;
       }
-      await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: Number(commentId), body: markdown });
+      const marker = linksMarker(String(found.value.id));
+      const held = own.value.body ?? "";
+      const body = held.includes(marker) ? progressWithLinks(markdown, held, marker) : markdown;
+      await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: Number(commentId), body });
       return ok(undefined);
     });
+  }
+
+  /** ostra's one comment on the issue: the App's comment with the issue's marker, or `null` for none yet. */
+  async #markerComment(on: RepoCall, issue: GitHubIssue, marker: string): Promise<AdapterResult<GitHubIssueComment | null>> {
+    const cached = this.#linkComments.get(String(issue.id));
+    if (cached !== undefined) {
+      const own = await this.#ownComment(on, issue, cached);
+      if (own.ok && (own.value.body ?? "").includes(marker)) {
+        return ok(own.value);
+      }
+    }
+    const comments = await this.#comments(on, issue.number);
+    if (!comments.ok) {
+      return comments;
+    }
+    const held = comments.value.find((comment) => this.#isOstras(comment) && (comment.body ?? "").includes(marker)) ?? null;
+    if (held !== null) {
+      this.#linkComments.set(String(issue.id), held.id);
+    }
+    return ok(held);
   }
 
   /** A comment of ostra's on this issue, by its ID. */
@@ -806,19 +934,11 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       }
       const issue = found.value;
       const marker = linksMarker(String(issue.id));
-      let held: GitHubIssueComment | null = null;
-      const cached = this.#linkComments.get(String(issue.id));
-      if (cached !== undefined) {
-        const own = await this.#ownComment(on, issue, cached);
-        held = own.ok && (own.value.body ?? "").includes(marker) ? own.value : null;
+      const markerComment = await this.#markerComment(on, issue, marker);
+      if (!markerComment.ok) {
+        return markerComment;
       }
-      if (held === null) {
-        const comments = await this.#comments(on, issue.number);
-        if (!comments.ok) {
-          return comments;
-        }
-        held = comments.value.find((comment) => this.#isOstras(comment) && (comment.body ?? "").includes(marker)) ?? null;
-      }
+      const held = markerComment.value;
       if (held === null) {
         const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
           owner: on.owner,
@@ -901,12 +1021,18 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       if (!comments.ok) {
         return comments;
       }
+      // ostra's one comment reads as the text it wrote: the marker that finds it again isn't the text.
+      const marker = linksMarker(String(issue.id));
+      const textOf = (comment: GitHubIssueComment): string => {
+        const body = comment.body ?? "";
+        return this.#isOstras(comment) && body.endsWith(marker) ? body.slice(0, -marker.length).trimEnd() : body;
+      };
       return ok({
         ticket: this.#ticketOf(issue, on.repo, board, parentRef),
         comments: comments.value.map(
           (comment): TicketComment => ({
             id: String(comment.id),
-            body: comment.body ?? "",
+            body: textOf(comment),
             author: this.#authorOf(comment.user, comment.author_association, on.repo),
             parentId: null,
             createdAt: Date.parse(comment.created_at),

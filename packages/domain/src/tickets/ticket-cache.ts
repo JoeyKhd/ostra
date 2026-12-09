@@ -8,6 +8,7 @@ import { attachedBoardWhere } from "../lifecycles/m11-trackers.ts";
 import { updateTicketSearchEntries } from "../search/entries.ts";
 import { enqueueIntakeMatchesInTx } from "../automations/intake-enqueue.ts";
 import { isOpenCategory } from "./contracts.ts";
+import { boardRefKey, boardRefOf } from "./board-ref.ts";
 
 // The ticket cache (F-010, F-042, F-044, ticket 14): ostra's copy of each ticket per board, keyed by
 // the board and the tracker's stable ID, never by the key, which changes when a ticket moves team.
@@ -16,8 +17,20 @@ import { isOpenCategory } from "./contracts.ts";
 // A ticket that left the board's team, or is gone, keeps its row (its tasks keep their links) and
 // gets `removedAt`. Ticket text is untrusted: stored as data, never logged.
 
-/** A board of the connection, as the cache writes it. */
-export type CacheBoard = { readonly id: string; readonly organizationId: string; readonly projectId: string; readonly connectionId: string; readonly externalId: string };
+/**
+ * A board of the connection, as the cache writes it. Milestone 13: with its mapping, whose label
+ * filter and step labels make its ref (`boardRefOf`); boards of one ref share each read.
+ */
+export type CacheBoard = {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly projectId: string;
+  readonly connectionId: string;
+  readonly externalId: string;
+  readonly statusMap: unknown;
+};
+
+const cacheBoardSelect = { id: true, organizationId: true, projectId: true, connectionId: true, externalId: true, statusMap: true } as const;
 
 const columnsOf = (ticket: TrackerTicket) => ({
   key: ticket.key,
@@ -40,6 +53,11 @@ const columnsOf = (ticket: TrackerTicket) => ({
   open: isOpenCategory(ticket.status.category),
   trackerUpdatedAt: new Date(ticket.updatedAt),
   removedAt: null,
+  // Milestone 13 (F-154): who wrote it and what the tracker says of their access. An adapter that
+  // doesn't say (`undefined`: Linear, Jira) leaves the columns as they are.
+  ...(ticket.author === undefined
+    ? {}
+    : { authorExternalId: ticket.author?.id ?? null, authorName: ticket.author?.name ?? null, authorOutside: ticket.author?.outside ?? null }),
 });
 
 /**
@@ -50,7 +68,7 @@ const columnsOf = (ticket: TrackerTicket) => ({
  */
 export const upsertTicketCacheInTx = async (
   tx: Tx,
-  boards: readonly CacheBoard[],
+  boards: readonly Omit<CacheBoard, "statusMap">[],
   ticket: TrackerTicket,
 ): Promise<{
   readonly ticketIds: readonly TicketId[];
@@ -146,26 +164,49 @@ const projectsOf = (boards: readonly CacheBoard[]): readonly string[] => [...new
 const boardsOf = async (db: Db, connectionId: string): Promise<readonly CacheBoard[]> =>
   db.board.findMany({
     where: { connectionId, ...attachedBoardWhere },
-    select: { id: true, organizationId: true, projectId: true, connectionId: true, externalId: true },
+    select: cacheBoardSelect,
   });
 
-/** `ingestTicketHint`'s body (ticket 14). */
+/** The boards grouped by their ref (`boardRefKey`), each group with its ref, in the boards' order. */
+const refGroupsOf = (boards: readonly CacheBoard[]): readonly { readonly key: string; readonly ref: BoardRef; readonly boards: readonly CacheBoard[] }[] => {
+  const groups = new Map<string, { readonly key: string; readonly ref: BoardRef; readonly boards: CacheBoard[] }>();
+  for (const board of boards) {
+    const ref = boardRefOf(board);
+    const key = boardRefKey(ref);
+    const group = groups.get(key);
+    if (group === undefined) {
+      groups.set(key, { key, ref, boards: [board] });
+    } else {
+      group.boards.push(board);
+    }
+  }
+  return [...groups.values()];
+};
+
+/** `ingestTicketHintBody`'s body (ticket 14). */
 export const ingestTicketHintBody: IngestTicketHint = async (deps, change) => {
   const { db, tracker } = deps;
   const boards = await boardsOf(db, tracker.connectionId);
+  const groups = refGroupsOf(boards);
   const now = new Date(deps.clock.now());
 
-  // The ticket and the board the change names.
+  // The reads that place the ticket: each with the boards of one ref (milestone 13: a GitHub repo's
+  // boards with different label filters or step labels each read it themselves). `others` are the
+  // boards that may hold a copy the reads didn't place: their copies are marked.
   let externalId: ExternalTicketId | null;
   let ownEcho = false;
-  let found: { readonly team: string; readonly ticket: TrackerTicket } | null = null;
+  const reads: { readonly boards: readonly CacheBoard[]; readonly ticket: TrackerTicket }[] = [];
+  let others: readonly CacheBoard[];
   if (change.source === "poll") {
     const board = boards.find((candidate) => candidate.id === change.boardId);
     if (board === undefined) {
       return { ok: true, outcome: "not-on-a-board", ticketIds: [], externalId: change.ticket.externalId };
     }
     externalId = change.ticket.externalId;
-    found = { team: board.externalId, ticket: change.ticket };
+    const key = boardRefKey(boardRefOf(board));
+    reads.push({ boards: groups.find((group) => group.key === key)?.boards ?? [board], ticket: change.ticket });
+    // A poll reads one board: only another team's copies are known to be stale.
+    others = boards.filter((candidate) => candidate.externalId !== board.externalId);
   } else {
     const { hint } = change;
     // No echo filter without an app user (the development API key): the cache is upserted either way.
@@ -179,32 +220,60 @@ export const ingestTicketHintBody: IngestTicketHint = async (deps, change) => {
         ? []
         : await db.ticket.findMany({ where: { connectionId: tracker.connectionId, externalId }, select: { board: { select: { externalId: true } } } });
     // The hint's board first, then the boards that hold a copy: a ticket that moved team is read
-    // where it is now, and its old copies are marked.
+    // where it is now, and its old copies are marked. A held team no attached board reads is asked bare.
     const teams = [
       ...new Set([...(hint.boardExternalId === null ? [] : [hint.boardExternalId]), ...held.map((row) => row.board.externalId), ...boards.map((board) => board.externalId)]),
     ];
+    const candidates = teams.flatMap((team) => {
+      const onTeam = groups.filter((group) => group.ref.externalId === team);
+      return onTeam.length > 0 ? onTeam : [{ key: boardRefKey({ externalId: team }), ref: { externalId: team }, boards: [] }];
+    });
     const ref: TicketRef | null = externalId !== null ? { externalId } : hint.ticketKey !== null ? { key: hint.ticketKey } : null;
     if (ref === null) {
       return { ok: true, outcome: "not-on-a-board", ticketIds: [], externalId: null };
     }
-    for (const team of teams) {
-      const board: BoardRef = { externalId: team };
-      const read = await tracker.tracker.getTicket(board, ref);
+    const readOne = async (board: BoardRef, by: TicketRef) => {
+      const read = await tracker.tracker.getTicket(board, by);
       if (read.ok) {
-        found = { team, ticket: read.value };
+        return { kind: "found", ticket: read.value } as const;
+      }
+      switch (read.error.code) {
+        case "not-found":
+          return { kind: "absent" } as const;
+        case "rate-limited":
+          return { kind: "failed", error: "rate-limited", message: "the tracker's rate limit: try again later" } as const;
+        case "unauthorized":
+          return { kind: "failed", error: "token-refused", message: "the tracker refused the connection's token" } as const;
+        case "forbidden":
+          // Milestone 13: a permission the connection lost (GitHub Issues' 403 naming Issues): core re-reads it.
+          return { kind: "failed", error: "access-lost", message: "the tracker refused a permission the connection needs" } as const;
+        case "aborted":
+        case "conflict":
+        case "invalid-input":
+        case "invalid-response":
+        case "unavailable":
+        case "unsupported":
+          return { kind: "failed", error: "tracker-failed", message: `the tracker could not be read (${read.error.code})` } as const;
+        default:
+          return read.error.code satisfies never;
+      }
+    };
+    let foundTeam: string | null = null;
+    let foundKey: string | null = null;
+    for (const candidate of candidates) {
+      const read = await readOne(candidate.ref, ref);
+      if (read.kind === "failed") {
+        return { ok: false, error: read.error, message: read.message };
+      }
+      if (read.kind === "found") {
+        reads.push({ boards: candidate.boards, ticket: read.ticket });
+        foundTeam = candidate.ref.externalId;
+        foundKey = candidate.key;
         break;
       }
-      if (read.error.code === "rate-limited") {
-        return { ok: false, error: "rate-limited", message: "the tracker's rate limit: try again later" };
-      }
-      if (read.error.code === "unauthorized") {
-        return { ok: false, error: "token-refused", message: "the tracker refused the connection's token" };
-      }
-      if (read.error.code !== "not-found") {
-        return { ok: false, error: "tracker-failed", message: `the tracker could not be read (${read.error.code})` };
-      }
     }
-    if (found === null) {
+    const first = reads[0];
+    if (first === undefined || foundTeam === null) {
       // Gone, or on no board ostra can see: its copies stay, marked removed.
       if (externalId === null) {
         return { ok: true, outcome: "not-on-a-board", ticketIds: [], externalId: null };
@@ -219,37 +288,59 @@ export const ingestTicketHintBody: IngestTicketHint = async (deps, change) => {
       });
       return { ok: true, outcome: removed.length > 0 ? "removed" : "not-on-a-board", ticketIds: removed, externalId: gone };
     }
-    externalId = found.ticket.externalId;
+    // The team's other refs read it themselves: it may carry one's label filter and not another's.
+    for (const group of groups.filter((candidate) => candidate.ref.externalId === foundTeam && candidate.key !== foundKey)) {
+      const read = await readOne(group.ref, { externalId: first.ticket.externalId });
+      if (read.kind === "failed") {
+        return { ok: false, error: read.error, message: read.message };
+      }
+      if (read.kind === "found") {
+        reads.push({ boards: group.boards, ticket: read.ticket });
+      }
+    }
+    const placed = new Set(reads.flatMap((read) => read.boards.map((board) => board.id)));
+    others = boards.filter((board) => !placed.has(board.id));
+    externalId = first.ticket.externalId;
   }
 
-  const ticket = found.ticket;
-  const onTeam = boards.filter((board) => board.externalId === found.team);
-  const elsewhere = boards.filter((board) => board.externalId !== found.team);
+  const ticket = reads[0]?.ticket;
+  if (ticket === undefined) {
+    return { ok: true, outcome: "not-on-a-board", ticketIds: [], externalId };
+  }
+  const onBoards = reads.flatMap((read) => read.boards);
   const result = await db.$transaction(async (tx) => {
-    const upserted = await upsertTicketCacheInTx(tx, onTeam, ticket);
-    // Milestone 6 (F-011): intake rules see the change in the same transaction; ostra's own echo isn't acted on.
-    if (deps.jobs !== undefined && !ownEcho) {
-      await enqueueIntakeMatchesInTx({ jobs: deps.jobs }, tx, upserted.changedTicketIds);
+    const ticketIds: TicketId[] = [];
+    const closed: TicketId[] = [];
+    let changed = 0;
+    for (const read of reads) {
+      const upserted = await upsertTicketCacheInTx(tx, read.boards, read.ticket);
+      ticketIds.push(...upserted.ticketIds);
+      closed.push(...upserted.closed);
+      changed += upserted.changed;
+      // Milestone 6 (F-011): intake rules see the change in the same transaction; ostra's own echo isn't acted on.
+      if (deps.jobs !== undefined && !ownEcho) {
+        await enqueueIntakeMatchesInTx({ jobs: deps.jobs }, tx, upserted.changedTicketIds);
+      }
     }
-    // A ticket that moved to a team no board of this connection holds: its old copies are marked.
-    const removed = await markTicketRemovedInTx(tx, elsewhere.map((board) => board.id), ticket.externalId, now, { key: ticket.key });
-    if (upserted.changed > 0 || removed.length > 0) {
-      for (const projectId of projectsOf([...onTeam, ...elsewhere])) {
+    // A ticket that moved to a team no board of this connection holds, or left a board's filter: its old copies are marked.
+    const removed = await markTicketRemovedInTx(tx, others.map((board) => board.id), ticket.externalId, now, { key: ticket.key });
+    if (changed > 0 || removed.length > 0) {
+      for (const projectId of projectsOf([...onBoards, ...others])) {
         await notifyInTx(deps, tx, boards, projectId);
       }
     }
-    return { upserted, removed };
+    return { ticketIds, closed, removed };
   });
-  if (onTeam.length === 0) {
+  if (onBoards.length === 0) {
     const outcome: IngestTicketHintResult = { ok: true, outcome: result.removed.length > 0 ? "removed" : "not-on-a-board", ticketIds: result.removed, externalId };
     return outcome;
   }
   return {
     ok: true,
     outcome: ownEcho ? "own-echo" : "upserted",
-    ticketIds: result.upserted.ticketIds,
+    ticketIds: result.ticketIds,
     externalId: externalTicketIdSchema.parse(ticket.externalId),
-    ...(result.upserted.closed.length === 0 ? {} : { closedTicketIds: result.upserted.closed }),
+    ...(result.closed.length === 0 ? {} : { closedTicketIds: result.closed }),
   };
 };
 
@@ -261,12 +352,17 @@ const notifyInTx = async (deps: Parameters<IngestTicketHint>[0], tx: Tx, boards:
   await deps.notices.emitInTx(tx, { organizationId: organizationIdSchema.parse(board.organizationId), projectId: project, entity: "project", entityId: project });
 };
 
-/** The boards a poll of `boardId` upserts on: every attached board of the connection on the same team. */
+/**
+ * The boards a poll of `boardId` upserts on: every attached board of the connection on the same team
+ * that reads it alike (milestone 13: the same label filter and step labels, `boardRefKey`).
+ */
 export const boardsOnSameTeam = async (db: Db, boardId: BoardId): Promise<readonly CacheBoard[]> => {
-  const board = await db.board.findUnique({ where: { id: boardId }, select: { connectionId: true, externalId: true } });
+  const board = await db.board.findUnique({ where: { id: boardId }, select: { connectionId: true, externalId: true, statusMap: true } });
   if (board === null) return [];
-  return db.board.findMany({
+  const key = boardRefKey(boardRefOf(board));
+  const team = await db.board.findMany({
     where: { connectionId: board.connectionId, externalId: board.externalId, ...attachedBoardWhere },
-    select: { id: true, organizationId: true, projectId: true, connectionId: true, externalId: true },
+    select: cacheBoardSelect,
   });
+  return team.filter((candidate) => boardRefKey(boardRefOf(candidate)) === key);
 };

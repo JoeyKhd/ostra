@@ -450,6 +450,44 @@ export const recheckGitHubIssuesAccess = async (deps: GitHubIssuesConnectionDeps
   };
 };
 
+/**
+ * Core's answer to GitHub refusing a GitHub Issues call with a 403 (F-154/c2): the installation's
+ * access is read again and applied as the system. A connection that lost Issues write fails
+ * (`issues-access-lost`, or `installation-suspended`), its boards pausing; a removed or unlinked
+ * installation fails it (`installation-removed`), and the App's connection gone (`github-disconnected`).
+ * One that still has write is unchanged: the refusal was about something else, and the job retries.
+ */
+export const reReadGitHubIssuesAccess = async (
+  deps: Pick<GitHubIssuesConnectionDeps, "db" | "githubIssues" | "audit" | "notices" | "clock">,
+  input: { readonly organizationId: OrganizationId; readonly connectionId: ConnectionId },
+): Promise<AccessApplied> => {
+  const row = await issuesRowOf(deps.db, input.organizationId, input.connectionId);
+  if (row === null) {
+    return "unchanged";
+  }
+  const system: AuditInput["actor"] = { kind: "system", id: null };
+  const failWith = (reason: GitHubIssuesFailureReason): Promise<AccessApplied> =>
+    deps.db.$transaction(async (tx) =>
+      (await failGitHubIssuesConnection({ tx, audit: deps.audit, notices: deps.notices }, { organizationId: input.organizationId, connectionId: input.connectionId, reason, actor: system }))
+        ? "failed"
+        : "unchanged",
+    );
+  const installation = row.codeHostInstallation;
+  if (installation?.state !== "linked") {
+    return failWith("installation-removed");
+  }
+  const app = await deps.db.connection.findFirst({ where: { id: installation.connectionId, organizationId: input.organizationId, kind: "github" }, select: { state: true } });
+  if (app?.state !== "active") {
+    return failWith("github-disconnected");
+  }
+  const read = await deps.githubIssues.readAccess({ organizationId: input.organizationId, appConnectionId: connectionIdSchema.parse(installation.connectionId), installationId: installation.installationId });
+  if (read.kind === "unreachable") {
+    // GitHub refused the call and doesn't answer the read: the 403 stands.
+    return failWith("issues-access-lost");
+  }
+  return deps.db.$transaction((tx) => applyReadInTx({ tx, audit: deps.audit, notices: deps.notices, clock: deps.clock }, row, read, system));
+};
+
 // ---------- the App's installation events (core) ----------
 
 /** The `installation` actions that change a GitHub Issues connection (ADR 0076 section 1). */

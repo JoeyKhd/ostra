@@ -2,6 +2,7 @@ import type { Logger, Ticket } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import {
   attachedBoardWhere,
+  boardRefOf,
   boardStateOf,
   boardsOnSameTeam,
   enqueueIntakeMatchesInTx,
@@ -15,6 +16,7 @@ import type { ChangeNotices, Clock, JobQueue, TicketClosedDeps } from "@ostra/do
 import type { JobHandler, Jobs } from "@ostra/jobs";
 import { boardIdSchema, connectionIdSchema, organizationIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { BoardId, ConnectionId, OrganizationId } from "@ostra/protocol";
+import { z } from "zod";
 
 import type { WebhookHandler } from "../webhooks/process.ts";
 import type { ConnectionTrackers } from "./connections.ts";
@@ -65,7 +67,19 @@ export type TrackerIngestDeps = {
    * (Linear's app) isn't failed, and the job retries as without it.
    */
   readonly tokenRefused?: (input: { readonly organizationId: OrganizationId; readonly connectionId: ConnectionId }) => Promise<boolean>;
+  /**
+   * Milestone 13 (F-154/c2): the tracker refused a permission the connection needs (a 403: GitHub
+   * Issues' without the Issues permission). Core reads the access again and fails the connection
+   * when it's lost (`reReadGitHubIssuesAccess`), `true` when it did; else the job retries.
+   */
+  readonly accessLost?: (input: { readonly organizationId: OrganizationId; readonly connectionId: ConnectionId }) => Promise<boolean>;
 };
+
+/** The App's events a GitHub Issues connection reads (milestone 13): `github-issues-events.ts` routes them. */
+export const GITHUB_ISSUES_EVENTS = ["issues", "sub_issues", "issue_comment"] as const;
+
+/** `Board.pollValidators`: the ETag of each list URL the board's last poll asked (milestone 13). */
+const pollValidatorsSchema = z.record(z.string(), z.string());
 
 /** The tickets a read moved to done or cancelled: each running task on one hears it. */
 const tellRunningTasks = async (deps: TrackerIngestDeps, organizationId: OrganizationId, ticketIds: readonly string[]): Promise<void> => {
@@ -106,9 +120,13 @@ export const trackerWebhookHandler =
       { source: "webhook", hint: hint.value },
     );
     if (!ingested.ok) {
-      if (ingested.error === "token-refused" && deps.tokenRefused !== undefined && (await deps.tokenRefused({ organizationId: context.organizationId, connectionId: context.connectionId }))) {
+      if (ingested.error === "token-refused" && deps.tokenRefused !== undefined && (await deps.tokenRefused({ organizationId: context.organizationId, connectionId: tracker.connectionId }))) {
         // The saved token is refused (F-008/c8): the connection failed, and retrying won't help.
         return { outcome: "failed", reason: "the tracker refused the connection's token" };
+      }
+      if (ingested.error === "access-lost" && deps.accessLost !== undefined && (await deps.accessLost({ organizationId: context.organizationId, connectionId: tracker.connectionId }))) {
+        // Milestone 13 (F-154/c2): the connection lost a permission it needs, and failed.
+        return { outcome: "failed", reason: "the tracker refused a permission the connection needs" };
       }
       // A rate limit or a tracker that didn't answer: the job retries, with its backoff.
       throw new Error(ingested.message);
@@ -159,7 +177,16 @@ export const pollBoard = async (
   const { db } = deps;
   const board = await db.board.findFirst({
     where: { id: input.boardId, organizationId: input.organizationId },
-    select: { id: true, externalId: true, pollCursor: true, detachedAt: true, connectionId: true, connection: { select: { webhookMode: true, lastEventAt: true, state: true } } },
+    select: {
+      id: true,
+      externalId: true,
+      statusMap: true,
+      pollCursor: true,
+      pollValidators: true,
+      detachedAt: true,
+      connectionId: true,
+      connection: { select: { webhookMode: true, lastEventAt: true, state: true, kind: true, codeHostInstallation: { select: { connectionId: true } } } },
+    },
   });
   if (board === null) {
     return { outcome: "skipped", reason: "no such board" };
@@ -177,6 +204,12 @@ export const pollBoard = async (
   const teamBoards = await boardsOnSameTeam(db, boardIdSchema.parse(board.id));
   let cursor = board.pollCursor?.getTime() ?? null;
   const since = cursor === null ? undefined : cursor - POLL_OVERLAP_MS;
+  // Milestone 13: a GitHub repo board's label filter and step labels, and the ETags of its last
+  // poll's URLs; the validators this poll's pages answer replace them.
+  const ref = boardRefOf(board);
+  const held = pollValidatorsSchema.safeParse(board.pollValidators);
+  const validators = held.success ? held.data : undefined;
+  const answered: Record<string, string> = {};
   let pageCursor: string | undefined;
   let pages = 0;
   let tickets = 0;
@@ -184,11 +217,12 @@ export const pollBoard = async (
   let newestChange = 0;
   for (; pages < (options.maxPages ?? MAX_PAGES_PER_POLL); ) {
     const page = await tracker.listTickets({
-      board: { externalId: board.externalId },
+      board: ref,
       order: "updatedAt",
       pageSize: options.pageSize ?? PAGE_SIZE,
       ...(since === undefined ? {} : { updatedSince: since }),
       ...(pageCursor === undefined ? {} : { cursor: pageCursor }),
+      ...(validators === undefined ? {} : { validators }),
     });
     if (!page.ok) {
       if (
@@ -199,12 +233,21 @@ export const pollBoard = async (
         // The saved token is refused (F-008/c8): the connection failed at once, and its boards pause.
         return { outcome: "skipped", reason: "the tracker refused the connection's token" };
       }
+      if (
+        page.error.code === "forbidden" &&
+        deps.accessLost !== undefined &&
+        (await deps.accessLost({ organizationId: input.organizationId, connectionId: connectionIdSchema.parse(board.connectionId) }))
+      ) {
+        // Milestone 13 (F-154/c2): a permission the connection needs is gone: it failed, its boards pause.
+        return { outcome: "skipped", reason: "the tracker refused a permission the connection needs" };
+      }
       if (pages === 0) {
         throw new Error(`the tracker could not be listed (${page.error.code})`);
       }
       break;
     }
     pages += 1;
+    Object.assign(answered, page.value.validators ?? {});
     const listed: readonly Ticket[] = page.value.tickets;
     // One transaction per page: the copies, then the cursor, which moves only as far as this page.
     const closedHere: string[] = [];
@@ -250,7 +293,10 @@ export const pollBoard = async (
     if (page.value.nextCursor === null) break;
     pageCursor = page.value.nextCursor;
   }
-  await db.board.update({ where: { id: board.id }, data: { lastPollChanged: changed } });
+  await db.board.update({
+    where: { id: board.id },
+    data: { lastPollChanged: changed, ...(Object.keys(answered).length === 0 && validators === undefined ? {} : { pollValidators: answered }) },
+  });
   if (changed > 0) {
     // The panel's "last event received" covers what polling brought too.
     await db.connection.updateMany({
@@ -260,7 +306,13 @@ export const pollBoard = async (
   }
   // The drift check found changes the webhooks never brought: flag it, never switch modes on its own.
   if (board.connection.webhookMode === "webhooks" && changed > 0 && since !== undefined) {
-    const lastWebhook = await db.webhookDelivery.findFirst({ where: { connectionId: board.connectionId }, orderBy: { receivedAt: "desc" }, select: { receivedAt: true } });
+    // Milestone 13: GitHub Issues' deliveries are recorded on its App's connection, by their events.
+    const app = board.connection.kind === "github_issues" ? board.connection.codeHostInstallation : null;
+    const lastWebhook = await db.webhookDelivery.findFirst({
+      where: app === null ? { connectionId: board.connectionId } : { organizationId: input.organizationId, connectionId: app.connectionId, event: { in: [...GITHUB_ISSUES_EVENTS] } },
+      orderBy: { receivedAt: "desc" },
+      select: { receivedAt: true },
+    });
     const lastWebhookAt = lastWebhook?.receivedAt.getTime() ?? 0;
     if (newestChange - lastWebhookAt > WEBHOOKS_SILENT_AFTER_MS) {
       await db.connection.updateMany({

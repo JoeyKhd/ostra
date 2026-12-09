@@ -2,6 +2,7 @@ import { isPreviewNotice, isRunnerNotice } from "@ostra/adapter-sdk";
 import type { AdapterError, BoardRef, Logger, MomentNotification, NotificationAdapter, PreviewNotificationKind, RunnerNotificationKind, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db, Prisma } from "@ostra/db";
 import {
+  boardRefOf,
   budgetNoticeIdOfKey,
   budgetNoticePanelWords,
   deliveryChangeOf,
@@ -80,7 +81,7 @@ export const DELIVERY_SELECT = {
           automation: { select: { id: true } },
           project: { select: { id: true, name: true, organization: { select: { name: true } } } },
           ticket: { select: { externalId: true, key: true, statusName: true } },
-          board: { select: { externalId: true, connectionId: true } },
+          board: { select: { externalId: true, connectionId: true, statusMap: true } },
         },
       },
     },
@@ -379,7 +380,7 @@ const trackerOutcome = async (deps: NotifyDeps, row: DeliveryRow, change: "creat
   if (!found.ok) {
     return none({ outcome: "failed", error: `the board's tracker isn't usable: ${found.reason}`, retryable: false });
   }
-  const board: BoardRef = { externalId: task.board.externalId };
+  const board: BoardRef = boardRefOf(task.board);
   const siblings = await trackerSiblings(deps, row, item.id, change);
   const people = [
     { memberId: memberIdSchema.parse(row.notification.memberId), email: row.notification.member.user.email },

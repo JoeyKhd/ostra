@@ -20,6 +20,7 @@ import {
   postgresRateBudgetStore,
   syncEmailSettingsRow,
   systemClock,
+  reReadGitHubIssuesAccess,
   warnIgnoredSettings,
 } from "@ostra/domain";
 import type { Clock, LibraryDeps, ServerAdapters, ServerSettings } from "@ostra/domain";
@@ -85,6 +86,8 @@ import { githubCommentHandler, prCommentHook, reconciledCommentHook } from "./co
 import { diffFetchHandler } from "./diff/diff-fetch.ts";
 import { createConnectionTrackers, verifyOnlyTrackers } from "./tracker/connections.ts";
 import { createPollSchedules, pollBoardHandler, trackerWebhookHandler } from "./tracker/ingest.ts";
+import { githubIssuesAccessKit } from "./tracker/github-issues-access.ts";
+import { githubAppWebhookHandler } from "./tracker/github-issues-events.ts";
 import { ensureTokenRefreshes, refreshTokenHandler } from "./tracker/refresh-token.ts";
 import { ensureTokenExpirySchedule, failRefusedToken, tokenExpiryHandler } from "./tracker/token-expiry.ts";
 import { fetchContextHandler } from "./tracker/context.ts";
@@ -495,11 +498,19 @@ export const startCore = async (
   const linearApiUrl = options.linearApiUrl ?? settings.linearApiUrl;
   // A connection's tracker, with its token and the organization's Postgres stores (tickets 14, 15).
   // Milestone 11 (ticket 07): Jira's through Atlassian's gateway, or OSTRA_JIRA_API_URL's fake in tests.
-  const trackers = createConnectionTrackers({ db, secretStore: adapters.secretStore, clock: systemClock, logger, linearApiUrl, jiraApiUrl: settings.jiraApiUrl });
+  const trackers = createConnectionTrackers({ db, secretStore: adapters.secretStore, clock: systemClock, logger, linearApiUrl, jiraApiUrl: settings.jiraApiUrl, githubApiUrl: settings.githubApiUrl });
   // A token's date and a refused token (F-008/c8): the connection fails, its boards pause.
   const tokenDeps = { db, audit: postgresAuditLog, notices, clock: systemClock, logger, trackers };
   // Milestone 11 (ticket 08): ticket sync and a ticket's reads fail a refused token's connection at once too.
   const tokenRefused = (input: Parameters<typeof failRefusedToken>[1]) => failRefusedToken(tokenDeps, input);
+  // Milestone 13 (F-154/c2): GitHub Issues' access, read with its App's key; a 403 re-reads it and
+  // fails the connection when the Issues permission is gone.
+  const githubIssuesAccess = githubIssuesAccessKit({ db, secretStore: adapters.secretStore, clock: systemClock, logger, githubApiUrl: settings.githubApiUrl });
+  const accessLost = async (input: Parameters<typeof reReadGitHubIssuesAccess>[1]): Promise<boolean> => {
+    const applied = await reReadGitHubIssuesAccess({ db, githubIssues: githubIssuesAccess, audit: postgresAuditLog, notices, clock: systemClock }, input);
+    trackers.forget(input.connectionId);
+    return applied === "failed";
+  };
   const ingestDeps = {
     db,
     trackers,
@@ -509,6 +520,7 @@ export const startCore = async (
     jobs,
     closed: { jobs, outbox: postgresCommandOutbox, audit: postgresAuditLog },
     tokenRefused,
+    accessLost,
   };
   // Milestone 3 (ticket 25): what an `@ostra` comment does, from its webhook's job or (F-044) the reconcile.
   const commentDeps = {
@@ -568,7 +580,8 @@ export const startCore = async (
     linear: trackerWebhookHandler(ingestDeps),
     // Milestone 11 (ticket 07): Jira's the same shape as Linear's, through the connection's own adapter.
     jira: trackerWebhookHandler(ingestDeps),
-    github: githubWebhookHandler(prDeps),
+    // Milestone 13 (F-154/c3): GitHub Issues' events come through the App's webhook, routed to the tracker.
+    github: githubAppWebhookHandler({ ingest: ingestDeps, githubIssues: githubIssuesAccess, audit: postgresAuditLog }, githubWebhookHandler(prDeps)),
   };
   await jobs.work("webhook.process", webhookProcessHandler({ db, clock: systemClock, handlers: webhookHandlers }));
   // Polling (ticket 14): a schedule per attached board, made here from the board rows.
@@ -674,7 +687,7 @@ export const startCore = async (
   trackerTimer.unref();
   // The tracker writer (ticket 15): `ticket.sync` applies each outbox row; the drain sends the rows
   // written where no queue was at hand (a task's move), every 2 s.
-  await jobs.work("ticket.sync", ticketSyncHandler({ db, trackers, clock: systemClock, publicUrl: settings.publicUrl, logger, jobs, tokenRefused }), { localConcurrency: 4 });
+  await jobs.work("ticket.sync", ticketSyncHandler({ db, trackers, clock: systemClock, publicUrl: settings.publicUrl, logger, jobs, tokenRefused, accessLost }), { localConcurrency: 4 });
   // Notifications (ticket 20): a needs-you moment fans out to its audience, and each channel delivers on its own.
   // Mail goes through the install's own settings when they set it (they lock the panel's choice), else the saved row.
   await syncEmailSettingsRow(db, settings.email);

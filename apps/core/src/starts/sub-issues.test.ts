@@ -64,8 +64,8 @@ const logger = createLogger((record) => records.push(record));
 const PUBLIC_URL = "https://ostra.example";
 
 /** Each connection's adapter: Linear's on the fake server, or the Jira fake. */
-const build = (input: TrackerBuildInput): TrackerAdapter =>
-  input.token.startsWith("jira:") ? new JiraFakeAdapter({ site }, input.context) : new LinearAdapter({ auth: { kind: "oauth", token: input.token }, apiUrl: fake.apiUrl }, input.context);
+const build = (input: TrackerBuildInput): TrackerAdapter | null =>
+  input.kind === "github_issues" ? null : input.token.startsWith("jira:") ? new JiraFakeAdapter({ site }, input.context) : new LinearAdapter({ auth: { kind: "oauth", token: input.token }, apiUrl: fake.apiUrl }, input.context);
 const trackers = () => createConnectionTrackers({ db: test.db, secretStore, clock: systemClock, logger, build });
 const deps = () => ({ db: test.db, jobs, notices: postgresChangeNotices, audit: postgresAuditLog, clock: systemClock, publicUrl: PUBLIC_URL, trackerFor: trackerForConnections(trackers()) });
 

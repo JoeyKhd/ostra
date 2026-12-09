@@ -52,7 +52,11 @@ export type IngestTicketHintResult = UseCaseResult<
     readonly closedTicketIds?: readonly TicketId[];
   },
   /** Milestone 11 (ticket 07): the tracker refused the connection's token (401), which core fails it for. */
-  "tracker-failed" | "rate-limited" | "token-refused"
+  | "tracker-failed"
+  | "rate-limited"
+  | "token-refused"
+  /** Milestone 13 (F-154/c2): the tracker refused a permission the connection needs (403), which core re-reads and fails it for. */
+  | "access-lost"
 >;
 
 export type IngestTicketHintDeps = Pick<Ports, "notices" | "clock"> & {

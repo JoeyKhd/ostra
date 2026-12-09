@@ -2,6 +2,7 @@ import { mappedStatusId } from "@ostra/adapter-sdk";
 import type { AdapterError, AdapterResult, IdempotencyStore, Logger, MoveResult, Ticket, TicketRef, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db, DbEnum } from "@ostra/db";
 import {
+  boardRefOf,
   isParentCommentWrite,
   movedNot,
   parentChildrenOf,
@@ -68,6 +69,12 @@ export type TicketWriterDeps = {
    * once the token is replaced.
    */
   readonly tokenRefused?: (input: { readonly organizationId: OrganizationId; readonly connectionId: ConnectionId }) => Promise<boolean>;
+  /**
+   * Milestone 13 (F-154/c2): the tracker refused a permission the connection needs (403): core reads
+   * the access again and fails the connection when it's lost. `true` when it failed it; the write is
+   * then marked failed, for "Retry sync" once the access is back.
+   */
+  readonly accessLost?: (input: { readonly organizationId: OrganizationId; readonly connectionId: ConnectionId }) => Promise<boolean>;
 };
 
 export type ApplyOutcome =
@@ -173,7 +180,8 @@ export const applyTicketWrite = async (
       : { outcome: "retry", reason: lookup.message };
   }
   const { tracker, ownUserId, connectionId } = lookup.value;
-  const board = { externalId: row.board.externalId };
+  // Milestone 13: a GitHub repo board's label filter and step labels go with it (`boardRefOf`).
+  const board = boardRefOf(row.board);
   const ref: TicketRef | null = row.ticket === null ? null : { externalId: externalTicketIdSchema.parse(row.ticket.externalId) };
   const key = row.ticket === null ? null : ticketKeySchema.parse(row.ticket.key);
 
@@ -237,6 +245,9 @@ export const applyTicketWrite = async (
     // Milestone 11 (F-008/c8): a refused token fails its connection at once, and the write with it.
     if (error.code === "unauthorized" && deps.tokenRefused !== undefined && (await deps.tokenRefused({ organizationId: input.organizationId, connectionId }))) {
       return { outcome: "failed", reason: "the tracker refused the connection's token: replace it, then retry" };
+    }
+    if (error.code === "forbidden" && deps.accessLost !== undefined && (await deps.accessLost({ organizationId: input.organizationId, connectionId }))) {
+      return { outcome: "failed", reason: "the tracker refused a permission the connection needs: grant it, then retry" };
     }
     return retryable(error) ? { outcome: "retry", reason: words(error) } : { outcome: "failed", reason: words(error) };
   };

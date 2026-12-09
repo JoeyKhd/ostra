@@ -371,6 +371,7 @@ describe("the GitHub Issues adapter", () => {
   });
 
   it("F-154/c3: listTickets pages oldest first from a second before updatedSince, skips pull requests, sends If-None-Match, and a 304 reads as no change", async () => {
+    const older = seed("Before the window");
     fake.issues.advance(60_000);
     const since = fake.issues.now();
     const first = seed("First of the window");
@@ -395,21 +396,29 @@ describe("the GitHub Issues adapter", () => {
     expect(Object.fromEntries(params)).toEqual({ state: "all", sort: "updated", direction: "asc", per_page: "1", page: "1", since: new Date(since - 1000).toISOString().replace(/\.\d{3}Z$/, "Z") });
     expect(asked.map((request) => request.ifNoneMatch)).toEqual([undefined, undefined, undefined]);
 
-    // Asked again with its validator: GitHub answers 304, which costs nothing, and the page is empty.
+    // Asked again with its validators, the issues list's and the comments list's: GitHub answers 304
+    // to each, which costs nothing, and the page is empty.
     const page = must(await adapter.listTickets({ board: BOARD, updatedSince: since, order: "updatedAt", pageSize: 50 }), "listTickets");
     expect(page.tickets.map((ticket) => ticket.title)).toEqual(["First of the window", "Second of the window"]);
     const validators = page.validators ?? {};
-    expect(Object.keys(validators)).toHaveLength(1);
+    expect(Object.keys(validators).map((path) => path.split("?")[0])).toEqual(["/repos/fake-org/issues/issues", "/repos/fake-org/issues/issues/comments"]);
     const remaining = fake.issues.remaining();
+    const before = fake.requests.length;
     const again = must(await adapter.listTickets({ board: BOARD, updatedSince: since, order: "updatedAt", pageSize: 50, validators }), "listTickets with the validator");
     expect(again).toEqual({ tickets: [], nextCursor: null, validators });
-    expect(fake.requests.at(-1)?.ifNoneMatch).toBe(Object.values(validators)[0]);
+    expect(requestsFrom(before).map((request) => request.ifNoneMatch)).toEqual(Object.values(validators));
     expect(fake.issues.remaining()).toBe(remaining);
     // A change answers in full, with a new validator, oldest change first.
     fake.issues.edit(first.id, { title: "First, edited" });
     const changed = must(await adapter.listTickets({ board: BOARD, updatedSince: since, order: "updatedAt", pageSize: 50, validators }), "listTickets after a change");
     expect(changed.tickets.map((ticket) => ticket.title)).toEqual(["Second of the window", "First, edited"]);
     expect(changed.validators).not.toEqual(validators);
+    // A comment on an issue from before the window brings the issue in, read from the comments list.
+    fake.issues.advance(60_000);
+    const later = fake.issues.now();
+    fake.issues.comment(older.id, { body: "Still happening on 2.1" });
+    const commented = must(await adapter.listTickets({ board: BOARD, updatedSince: later, order: "updatedAt", pageSize: 50 }), "listTickets after a comment");
+    expect(commented.tickets.map((ticket) => ticket.title)).toEqual(["Before the window"]);
   });
 
   it("F-154/c3: a rate limit is answered with GitHub's wait (retry-after, else the reset, else a minute), never slept through, and a write is never tried twice", async () => {
@@ -627,11 +636,24 @@ describe("the GitHub Issues adapter", () => {
     // The person's comment is untouched, and never ostra's to edit.
     expect(fake.issues.comments(issue.id).find((comment) => comment.id === copied.id)?.body).toBe(copiedBody);
     expect(await adapter.updateComment(BOARD, refOf(issue), String(copied.id), "taken over")).toMatchObject({ ok: false, error: { code: "not-found" } });
-    // The progress comment: posted once, then edited in place.
+    // The progress comment takes over the links comment: ostra's one comment, edited in place, its links kept.
     const { commentId } = must(await adapter.comment(BOARD, keyOf(issue), "ostra is working on this"), "comment");
+    expect(commentId).toBe(first.attachmentId);
     must(await adapter.updateComment(BOARD, refOf(issue), commentId, "ostra opened a PR"), "updateComment");
-    expect(fake.issues.comments(issue.id).filter((comment) => comment.author.id === fake.botId).map((comment) => String(comment.id))).toEqual([first.attachmentId, commentId]);
-    expect(fake.issues.comments(issue.id).find((comment) => String(comment.id) === commentId)?.body).toBe("ostra opened a PR");
+    expect(fake.issues.comments(issue.id).filter((comment) => comment.author.id === fake.botId).map((comment) => String(comment.id))).toEqual([first.attachmentId]);
+    const edited = fake.issues.comments(issue.id).find((comment) => String(comment.id) === commentId)?.body ?? "";
+    expect(edited.startsWith("ostra opened a PR\n")).toBe(true);
+    expect(edited).toContain(link.url);
+    expect(edited).toContain(`${pr}0`);
+    expect(edited.endsWith(`<!-- ostra:ticket ${String(issue.id)} -->`)).toBe(true);
+    // Progress first: it names the task, so linking it writes nothing more; a later comment (a
+    // parent's progress) is a comment of its own.
+    const fresh = seed("Progress first");
+    const progress = must(await adapter.comment(BOARD, keyOf(fresh), `ostra is working on this: ${link.url}`), "comment first");
+    const before = fake.requests.length;
+    expect(must(await adapter.linkTask(BOARD, refOf(fresh), link), "linkTask after").attachmentId).toBe(progress.commentId);
+    expect(requestsFrom(before).filter((request) => request.method !== "GET")).toEqual([]);
+    expect(must(await adapter.comment(BOARD, keyOf(fresh), "2 of 3 sub-issues are done"), "a second comment").commentId).not.toBe(progress.commentId);
     // Another issue's comment isn't this one's.
     const other = seed("Another");
     expect(await adapter.updateComment(BOARD, refOf(other), commentId, "moved")).toMatchObject({ ok: false, error: { code: "not-found" } });

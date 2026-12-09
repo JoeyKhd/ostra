@@ -1,10 +1,10 @@
 import { secretRefSchema } from "@ostra/adapter-sdk";
-import type { AdapterContext, Logger, SecretStoreAdapter, TrackerAdapter } from "@ostra/adapter-sdk";
-import { GITHUB_ISSUES_CAPABILITIES } from "@ostra/adapter-github";
+import type { AdapterContext, CodeHostAppCredentials, Logger, SecretStoreAdapter, TrackerAdapter } from "@ostra/adapter-sdk";
+import { GITHUB_ISSUES_CAPABILITIES, GitHubIssuesAdapter } from "@ostra/adapter-github";
 import { JIRA_CAPABILITIES, JiraAdapter } from "@ostra/adapter-jira";
 import { LINEAR_CAPABILITIES, LinearAdapter } from "@ostra/adapter-linear";
 import type { Db, DbEnum } from "@ostra/db";
-import { defaultConnectionName, isTrackerKind, postgresIdempotencyStore, postgresRateBudgetStore } from "@ostra/domain";
+import { defaultConnectionName, isTrackerKind, parseGitHubIssuesAccessCheck, postgresIdempotencyStore, postgresRateBudgetStore } from "@ostra/domain";
 import type { Clock, ConnectionTracker, TrackerKindCapabilities } from "@ostra/domain";
 import { connectionIdSchema } from "@ostra/protocol";
 import type { ConnectionId, OrganizationId } from "@ostra/protocol";
@@ -47,11 +47,25 @@ export type JiraBuildSite = {
   readonly email: string;
 };
 
+/**
+ * A GitHub Issues connection's installation (milestone 13, ADR 0076): the App's credentials from the
+ * secret store, GitHub's ID of the installation, the App's bot user and the sub-issues probe. It
+ * holds no token of its own: each call mints one for its repo.
+ */
+export type GitHubIssuesBuildInstall = {
+  readonly app: CodeHostAppCredentials;
+  readonly installationId: string;
+  readonly appBotUserId: string | null;
+  readonly subIssues: boolean;
+};
+
 /** What a tracker is built from: the connection's row and its token. */
 export type TrackerBuildInput =
-  | (TrackerBuildBase & { readonly kind: Exclude<DbEnum.ConnectionKind, "jira"> })
+  | (TrackerBuildBase & { readonly kind: Exclude<DbEnum.ConnectionKind, "jira" | "github_issues"> })
   /** Jira's (ticket 07): its site, `null` when the row hasn't one yet (a connection that never found its site). */
-  | (TrackerBuildBase & { readonly kind: "jira"; readonly site: JiraBuildSite | null });
+  | (TrackerBuildBase & { readonly kind: "jira"; readonly site: JiraBuildSite | null })
+  /** Milestone 13: GitHub Issues', from its installation's App instead of a token. */
+  | { readonly kind: "github_issues"; readonly install: GitHubIssuesBuildInstall; readonly context: AdapterContext };
 
 /** Where core reaches each tracker: its vendor's own API unless a setting points it at a fake. */
 export type TrackerEndpoints = {
@@ -59,6 +73,8 @@ export type TrackerEndpoints = {
   readonly linearApiUrl?: string;
   /** OSTRA_JIRA_API_URL: Atlassian's gateway (`https://api.atlassian.com`) unless set to a fake Jira. */
   readonly jiraApiUrl?: string | null;
+  /** OSTRA_GITHUB_API_URL: github.com's API, a GHES host's, or the fake GitHub (milestone 13). */
+  readonly githubApiUrl?: string;
 };
 
 /** What each kind's shipped adapter declares, for the domain's choices that build no adapter (a PR's magic word). */
@@ -98,9 +114,20 @@ export const buildTracker =
               },
               input.context,
             );
-      case "github":
-      // Milestone 13 (F-154): built from its installation's App once core reads it (ticket 08).
       case "github_issues":
+        // Milestone 13 (F-154, ADR 0076): through its installation, with tokens minted from the App's key.
+        return new GitHubIssuesAdapter(
+          {
+            app: input.install.app,
+            installationId: input.install.installationId,
+            appBotUserId: input.install.appBotUserId,
+            subIssues: input.install.subIssues,
+            userAgent: "ostra-core",
+            ...(endpoints.githubApiUrl === undefined ? {} : { apiUrl: endpoints.githubApiUrl }),
+          },
+          input.context,
+        );
+      case "github":
         return null;
       default:
         return input satisfies never;
@@ -130,7 +157,13 @@ const CACHE_MS = 60_000;
 
 export const createConnectionTrackers = (deps: ConnectionTrackersDeps): ConnectionTrackers => {
   const cache = new Map<ConnectionId, { readonly value: TrackerLookup & { readonly ok: true }; readonly secretRef: string; readonly until: number }>();
-  const build = deps.build ?? buildTracker({ ...(deps.linearApiUrl === undefined ? {} : { linearApiUrl: deps.linearApiUrl }), jiraApiUrl: deps.jiraApiUrl ?? null });
+  const build =
+    deps.build ??
+    buildTracker({
+      ...(deps.linearApiUrl === undefined ? {} : { linearApiUrl: deps.linearApiUrl }),
+      jiraApiUrl: deps.jiraApiUrl ?? null,
+      ...(deps.githubApiUrl === undefined ? {} : { githubApiUrl: deps.githubApiUrl }),
+    });
 
   return {
     forget: (connectionId) => {
@@ -151,6 +184,9 @@ export const createConnectionTrackers = (deps: ConnectionTrackersDeps): Connecti
           credentialKind: true,
           accessTokenSecretRef: true,
           appUserId: true,
+          accessCheck: true,
+          // Milestone 13: GitHub Issues' installation, and its App's key reference.
+          codeHostInstallation: { select: { installationId: true, state: true, connection: { select: { appId: true, state: true, privateKeySecretRef: true } } } },
         },
       });
       if (row === null) {
@@ -164,15 +200,24 @@ export const createConnectionTrackers = (deps: ConnectionTrackersDeps): Connecti
         cache.delete(connectionId);
         return { ok: false, reason: "not-active", message: `the connection is ${row.state}` };
       }
-      if (row.accessTokenSecretRef === null) {
-        return { ok: false, reason: "no-token", message: "the connection has no token" };
+      // The secret the adapter is built with: the connection's token, or (GitHub Issues) its App's key.
+      const installation = row.codeHostInstallation;
+      const secretRef =
+        kind === "github_issues"
+          ? installation?.state === "linked" && installation.connection.state === "active"
+            ? installation.connection.privateKeySecretRef
+            : null
+          : row.accessTokenSecretRef;
+      if (secretRef === null) {
+        return { ok: false, reason: "no-token", message: kind === "github_issues" ? "the connection's GitHub App or installation isn't connected" : "the connection has no token" };
       }
       const now = deps.clock.now();
       const cached = cache.get(connectionId);
-      if (cached?.secretRef === row.accessTokenSecretRef && cached.until > now) {
+      const cacheKey = kind === "github_issues" ? `${secretRef}:${installation?.installationId ?? ""}` : secretRef;
+      if (cached?.secretRef === cacheKey && cached.until > now) {
         return cached.value;
       }
-      const ref = secretRefSchema.safeParse(row.accessTokenSecretRef);
+      const ref = secretRefSchema.safeParse(secretRef);
       const token = ref.success ? await deps.secretStore.get(organizationId, ref.data) : null;
       if (token?.ok !== true) {
         deps.logger.warn("tracker.token-unreadable", { organizationId, connectionId });
@@ -185,18 +230,31 @@ export const createConnectionTrackers = (deps: ConnectionTrackersDeps): Connecti
         idempotency: postgresIdempotencyStore(deps.db, organizationId),
       };
       const base = { credentialKind: row.credentialKind, token: token.value, context };
-      const tracker = build(
-        kind === "jira"
-          ? {
-              ...base,
-              kind,
-              site:
-                row.externalWorkspaceId === null || row.externalWorkspaceKey === null || row.accountEmail === null
-                  ? null
-                  : { cloudId: row.externalWorkspaceId, host: row.externalWorkspaceKey, email: row.accountEmail },
-            }
-          : { ...base, kind },
-      );
+      const input: TrackerBuildInput | null =
+        kind === "github_issues"
+          ? installation === null
+            ? null
+            : {
+                kind,
+                context,
+                install: {
+                  app: { appId: installation.connection.appId, privateKey: token.value },
+                  installationId: installation.installationId,
+                  appBotUserId: row.appUserId,
+                  subIssues: parseGitHubIssuesAccessCheck(row.accessCheck)?.subIssues ?? true,
+                },
+              }
+          : kind === "jira"
+            ? {
+                ...base,
+                kind,
+                site:
+                  row.externalWorkspaceId === null || row.externalWorkspaceKey === null || row.accountEmail === null
+                    ? null
+                    : { cloudId: row.externalWorkspaceId, host: row.externalWorkspaceKey, email: row.accountEmail },
+              }
+            : { ...base, kind };
+      const tracker = input === null ? null : build(input);
       if (tracker === null) {
         return { ok: false, reason: "unsupported", message: `a ${row.kind} connection has no tracker` };
       }
@@ -204,7 +262,7 @@ export const createConnectionTrackers = (deps: ConnectionTrackersDeps): Connecti
         ok: true,
         value: { connectionId: connectionIdSchema.parse(row.id), kind, name: row.name ?? defaultConnectionName(kind, row.externalWorkspaceName), tracker, ownUserId: row.appUserId },
       } as const;
-      cache.set(connectionId, { value, secretRef: row.accessTokenSecretRef, until: now + CACHE_MS });
+      cache.set(connectionId, { value, secretRef: cacheKey, until: now + CACHE_MS });
       return value;
     },
   };

@@ -518,7 +518,7 @@ describe("blob storage as an install runs it (F-114)", () => {
         secretStore: harness.fakes.secretStore,
         clock: systemClock,
         logger: silentLogger,
-        build: (input) => withoutAttachments(new LinearAdapter({ apiUrl: linear.apiUrl, auth: { kind: "oauth", token: input.token } }, input.context)),
+        build: (input) => input.kind === "github_issues" ? null : withoutAttachments(new LinearAdapter({ apiUrl: linear.apiUrl, auth: { kind: "oauth", token: input.token } }, input.context)),
       }),
       notices: postgresChangeNotices,
       clock: systemClock,

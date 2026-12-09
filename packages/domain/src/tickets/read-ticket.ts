@@ -66,7 +66,14 @@ export type TicketReadPorts = {
    * connection's own user (ostra's comments are left out by it). `unavailable` retries the job.
    */
   readonly readTicket: (task: { readonly organizationId: OrganizationId; readonly taskId: TaskId }) => Promise<
-    | { readonly ok: true; readonly context: TicketContext; readonly capability: TicketFilesCapability; readonly ownUserId: string | null }
+    | {
+        readonly ok: true;
+        readonly context: TicketContext;
+        readonly capability: TicketFilesCapability;
+        readonly ownUserId: string | null;
+        /** Milestone 13 (F-154/c8): comments by outside authors the context leaves out (`contextCommentsOf`); absent for none. */
+        readonly commentsLeftOut?: number;
+      }
     | { readonly ok: false; readonly reason: "unavailable" | "gone" }
   >;
   /** Fetches one of the ticket's files with the connection's credential, reading at most `maxBytes`. */

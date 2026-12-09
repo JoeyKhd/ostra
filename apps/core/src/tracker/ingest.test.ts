@@ -50,7 +50,8 @@ let otherTeamId: string;
 const queries: TicketQuery[] = [];
 
 /** The Linear adapter as core builds it, its `listTickets` calls recorded. */
-const build = (input: TrackerBuildInput): TrackerAdapter => {
+const build = (input: TrackerBuildInput): TrackerAdapter | null => {
+  if (input.kind === "github_issues") return null;
   const adapter = new LinearAdapter(
     { auth: input.credentialKind === "api_key" ? { kind: "api-key", token: input.token } : { kind: "oauth", token: input.token }, apiUrl: fake.apiUrl },
     input.context,
@@ -102,6 +103,7 @@ beforeAll(async () => {
   });
   connectionId = connectionIdSchema.parse(row.id);
   const adapter = build({ kind: "linear", credentialKind: "app_oauth", token: token.accessToken, context: { logger: silentLogger, clock: systemClock } });
+  if (adapter === null) throw new Error("a Linear connection builds an adapter");
   const statuses = await adapter.listStatuses({ externalId: fake.team.id });
   if (!statuses.ok) throw new Error(statuses.error.message);
   const mapping = mappingFor(statuses.value, "ostra");
