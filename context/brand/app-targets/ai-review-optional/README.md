@@ -14,7 +14,7 @@ These targets replace two earlier things:
 
 The rest of those targets stands.
 
-**Status: proposed, waiting on the maintainer's approval.** Nothing here is built. Each choice at the end has a recommendation, and the pictures follow it.
+**Status: approved 2026-12-09 by the maintainer** ("approved", after the `ui-taste` pass). Every choice at the end is settled as recommended. Build from these targets.
 
 ## How they're made
 
