@@ -144,6 +144,61 @@ describe("the git proxy with stock git", () => {
     expect(await upstream.refSha(repo, hiddenRef)).toBe(head);
   }, 60_000);
 
+  it("F-090/c1: a fetch sees no other task's hidden ref, by protocol v0 or v2, and a v2 want-ref of one is refused (security review credentials F8)", async () => {
+    // Another task of another project, on the same repo, saves its work through its own proxy.
+    const otherTask = taskIdSchema.parse("0196f1a0-task-of-another-project");
+    const otherRef = `refs/ostra/wip/${otherTask}`;
+    const otherProxy = await startGitProxy({
+      taskId: otherTask,
+      branch: "ostra/0196f1a0-another-change",
+      mode: "read-write",
+      repos: [{ repoId: repoIdSchema.parse("repo-1"), fullName: repo, cloneUrl: upstream.cloneUrl(repo), lfsActionHosts: [], token: () => Promise.resolve(token) }],
+      logger: createLogger((record) => logs.push(record)),
+      listenHost: "127.0.0.1",
+    });
+    proxies.push(otherProxy);
+    const theirs = await clone(otherProxy.urlFor(repo), "theirs-wip");
+    expect(theirs.run.code, theirs.run.stderr).toBe(0);
+    await commitFile(theirs.dir, "unfinished.txt", "another project's unfinished work\n");
+    const saved = await runGit(["push", "origin", `HEAD:${otherRef}`], theirs.dir);
+    expect(saved.code, saved.stderr).toBe(0);
+    expect(await upstream.refSha(repo, otherRef)).not.toBeNull();
+
+    // This task saves its own, which it still sees.
+    const proxy = await startProxy();
+    const ours = await clone(proxy.urlFor(repo), "ours-wip");
+    expect(ours.run.code, ours.run.stderr).toBe(0);
+    await commitFile(ours.dir, "mine.txt", "this task's work\n");
+    // Forced, as every save replaces the hidden ref: an earlier case left one of another history.
+    const own = await runGit(["push", "origin", `+HEAD:${hiddenRef}`], ours.dir);
+    expect(own.code, own.stderr).toBe(0);
+
+    for (const version of ["0", "2"]) {
+      const listed = await runGit(["-c", `protocol.version=${version}`, "ls-remote", proxy.urlFor(repo)], root);
+      expect(listed.code, listed.stderr).toBe(0);
+      expect(listed.stdout, `protocol v${version}`).toContain(hiddenRef);
+      expect(listed.stdout, `protocol v${version}`).toContain("refs/heads/main");
+      expect(listed.stdout, `protocol v${version}`).not.toContain(otherTask);
+      const fetched = await runGit(["-c", `protocol.version=${version}`, "fetch", "origin", `+refs/ostra/*:refs/remotes/stolen/*`], ours.dir);
+      expect(fetched.code, fetched.stderr).toBe(0);
+      expect((await runGit(["for-each-ref", "--format=%(refname)", "refs/remotes/stolen"], ours.dir)).stdout.trim(), `protocol v${version}`).toBe(`refs/remotes/stolen/wip/${taskId}`);
+      expect((await runGit(["-c", `protocol.version=${version}`, "fetch", "origin", `${otherRef}:refs/stolen`], ours.dir)).code, `protocol v${version}`).not.toBe(0);
+    }
+    // The push advertisement doesn't list it either.
+    const pushAdvert = await fetch(`${proxy.urlFor(repo)}/info/refs?service=git-receive-pack`);
+    expect(pushAdvert.status).toBe(200);
+    expect(await pushAdvert.text()).not.toContain(otherTask);
+
+    // Protocol v2's fetch by ref name, which stock git doesn't send but the protocol allows.
+    const wantRef = await fetch(`${proxy.urlFor(repo)}/git-upload-pack`, {
+      method: "POST",
+      headers: { "content-type": "application/x-git-upload-pack-request", "git-protocol": "version=2" },
+      body: Buffer.concat([encodePkt("command=fetch\n"), Buffer.from("0001"), encodePkt(`want-ref ${otherRef}\n`), encodePkt("done\n"), FLUSH_PKT]),
+    });
+    expect(wantRef.status).toBe(403);
+    expect(await wantRef.text()).toContain("another task's hidden ref");
+  }, 60_000);
+
   it("F-090/c2,c6, F-060/c2: refuses a push to the default branch in git's words, forwarding nothing, so an unprotected default branch is only a warning", async () => {
     const proxy = await startProxy();
     const { dir } = await clone(proxy.urlFor(repo), "to-main");
