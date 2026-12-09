@@ -12,6 +12,7 @@
 //   running its first turn's second test run; waiting on OpenCode's question; three turns later,
 //   its PR #483 open and CI running on GitHub (2 of 4 jobs done), its box idle.
 // - S3 is the AI review of PR #483 (a review task of S2's), S5-plan and S5-approved `CALC-196`.
+// - `finished` is S2's thread on a `CALC-192` whose session ended, so its page offers Reopen.
 // - `asks-1` and `asks-1-two` are `states-asks.md`'s cell 1 (ticket 13): a run that waits on one
 //   approval, and one that waits on two, each the approval's own row as core opened it.
 
@@ -497,6 +498,20 @@ const s2Task = await seedScene(s2, {
   pr: { number: calc192.pr.number, url: calc192.pr.url, title: calc192.pr.title, headSha: calc192.pushSha, jobs },
 });
 await seedChecksAndCompare(s2Task, s2);
+// S2's long thread once its session ended, the task still in review: its page offers `Reopen with a
+// message…` (`27-thread-frame.spec.ts`, the page's one scroll region). Its PR's CI has passed, so
+// Home's board doesn't show S2's `CI running · 2 of 4 jobs` twice (`27-thread-results.spec.ts`).
+const s2DoneTask = await seedScene(s2, {
+  title: "Add a history panel",
+  branch: `${sceneWorld.branch}-done`,
+  key: "CALC-192",
+  kind: "code",
+  state: "in_review",
+  subState: "ci_running",
+  spend: byTurn(calc192Spend.pr),
+  session: "ended",
+  pr: { number: calc192.pr.number, url: calc192.pr.url, title: calc192.pr.title, headSha: calc192.pushSha, jobs: jobs.map((job) => ({ ...job, conclusion: "success" })) },
+});
 const s3Task = await seedScene(s3, { title: "Review of PR #483", branch: "pending", key: null, kind: "review", state: "done", reviewOf: s2Task, spend: byTurn(review483Spend), session: "ended" });
 // Ticket 15: S3's round 2 of PR #483, handed in and posted with one nit; its box went with its session (`box released`).
 // S2's page is at 14:47, before this review ran, so the run hangs on S1's `CALC-192` (never in review)
@@ -675,6 +690,8 @@ console.log(
     asks: { tasks: { "asks-1": asksOneTask, "asks-1-two": asksTwoTask }, now: { "asks-1": asksOne.now, "asks-1-two": twoApprovalsPending.now } },
     results: { "messages-1": cell1Task, "messages-6": cell6Task, "messages-6-draft": cell6DraftTask },
     resultsNow: { "messages-1": cell1.now, "messages-6": cell6.now, "messages-6-draft": cell6Draft.now },
+    // S2's thread on a finished task, apart from the scenes' (a spec reading only the scenes ignores it).
+    finished: { task: s2DoneTask, now: s2.now },
   }),
 );
 await db.$disconnect();

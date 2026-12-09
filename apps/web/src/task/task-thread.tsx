@@ -24,6 +24,7 @@ import type { SubagentsAt } from "@/components/tasks/subagents-window";
 import type { RememberResult } from "@/components/tasks/task-changes/diff-view";
 import { Button } from "@/components/ui/button";
 import { NeedsYouInThread } from "@/components/ui/needs-you";
+import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
@@ -178,7 +179,22 @@ export type TaskThreadProps = {
   readonly results?: Omit<ThreadResults, "ciOnHead">;
   /** Ticket 15: what the agent does now, from the running turn's live step, for the status line; `null` when no step runs. */
   readonly onLiveDoing?: (doing: LiveDoing | null) => void;
+  /**
+   * Under this width the page and its properties stack and scroll as one (`PageFrame`), so the thread
+   * grows with the page and the composer docks at the window's bottom (m2's `phone-task`: "the page
+   * scrolls as a whole, and only the composer is fixed"). `lg` beside a side pane, `xl` otherwise.
+   */
+  readonly stackedBelow?: "lg" | "xl";
 };
+
+/**
+ * The composer's place while the page scrolls as a whole: on the window's bottom edge, over the
+ * thread scrolling behind it, 16px under the box as the column leaves it (`gap`: 8px over it).
+ */
+const docks = {
+  lg: { box: "md:max-lg:sticky md:max-lg:bottom-0 md:max-lg:z-[5] md:max-lg:bg-bg md:max-lg:pb-4", gap: "md:max-lg:pt-2" },
+  xl: { box: "md:max-xl:sticky md:max-xl:bottom-0 md:max-xl:z-[5] md:max-xl:bg-bg md:max-xl:pb-4", gap: "md:max-xl:pt-2" },
+} as const;
 
 /** The first message of each day after the first (the day divider's place, milestone 2's rule), with its time. */
 export const dayBreaksOf = (messages: readonly TaskUIMessage[]): ReadonlyMap<string, number> => {
@@ -198,8 +214,9 @@ const NO_TURNS: readonly UsageTurn[] = [];
 const NO_NAMES: readonly string[] = [];
 const noCi = (): HeadCi | null => null;
 
-export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, log, memberId, memberName, canSend, canInterrupt, running, agent, approvalSummary, approvalCard, approvalReceipt, approvalLostRace, questionCard, tail, live, notDriver, canReopen = false, composerWords = null, composerNextTurn = null, composerPhoneMenu = null, instead, hasEarlier, loadEarlier, onFold, composerFiles = null, usageTurns = NO_TURNS, checkoutDirs = NO_NAMES, mcpServers = NO_NAMES, capMicroUsd = null, ciOf = noCi, runnerName = null, title, results, onLiveDoing }: TaskThreadProps) => {
+export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, log, memberId, memberName, canSend, canInterrupt, running, agent, approvalSummary, approvalCard, approvalReceipt, approvalLostRace, questionCard, tail, live, notDriver, canReopen = false, composerWords = null, composerNextTurn = null, composerPhoneMenu = null, instead, hasEarlier, loadEarlier, onFold, composerFiles = null, usageTurns = NO_TURNS, checkoutDirs = NO_NAMES, mcpServers = NO_NAMES, capMicroUsd = null, ciOf = noCi, runnerName = null, title, results, onLiveDoing, stackedBelow = "xl" }: TaskThreadProps) => {
   const trpc = useTRPC();
+  const dock = docks[stackedBelow];
   const [optimistic, setOptimistic] = useState<readonly OptimisticMessage[]>([]);
   const previous = useRef<readonly TaskUIMessage[]>([]);
   // F-138: the subagents window, on a turn, and what opened it (the focus goes back there).
@@ -462,7 +479,12 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
             {live}
             {/* parts.md part 11: the pill's band lies over the thread's bottom, so the text scrolls behind it and the composer doesn't move. */}
             <div className="relative flex min-h-0 flex-1 flex-col">
-            <ThreadPrimitive.Viewport ref={viewport} autoScroll={focusSeq === null} className="min-h-0 flex-1 overflow-y-auto">
+            {/* `relative`: what the thread places absolutely (each `sr-only` label) is placed and clipped
+                here. Placed by the frame above instead, those labels sat at their place in the whole
+                thread, under the composer, and gave the page a second scroll and empty space.
+                With `?event=` the thread opens at that event, so it neither follows new messages nor
+                goes to its end once its messages first draw (assistant-ui does both by default). */}
+            <ThreadPrimitive.Viewport ref={viewport} autoScroll={focusSeq === null} scrollToBottomOnInitialize={focusSeq === null} className="relative min-h-0 flex-1 overflow-y-auto">
               {/* Milestone 10 (F-151, parts.md part 1): one 720px column, left-aligned in the page's padding;
                   a member's message 24px under what came before, 8px when it opens the column. */}
               <div data-part="thread-column" className="max-w-[720px] pb-2.5 pt-1.5 [&>[data-message-id]:first-child>[data-part=bubble]]:mt-2">
@@ -483,13 +505,13 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
             {canSend || canReopen ? (
               // parts.md part 1: the box sits right under the thread's 10px end, the composer as wide as the column.
               // s6.md: at a phone's width the dock spans the page, 10px in (the column's 16px sides undone).
-              <div className="max-w-[720px] shrink-0 max-md:-mx-4">
+              <div data-dock className={cn("max-w-[720px] shrink-0 max-md:-mx-4", dock.box, dock.gap)}>
                 <Composer interrupt={showsInterrupt({ canSend, running, canInterrupt })} onSend={sendText} reopen={!canSend} words={composerWords} nextTurn={composerNextTurn} phoneMenu={composerPhoneMenu} files={composerFiles} />
               </div>
             ) : instead !== undefined ? (
-              <div className="max-w-[720px] shrink-0">{instead}</div>
+              <div data-dock className={cn("max-w-[720px] shrink-0", dock.box, dock.gap)}>{instead}</div>
             ) : notDriver === undefined ? null : (
-              <div className="max-w-[720px] shrink-0 pt-3 text-sm" data-part="not-driver">{notDriver}</div>
+              <div data-dock className={cn("max-w-[720px] shrink-0 pt-3 text-sm", dock.box)} data-part="not-driver">{notDriver}</div>
             )}
           </ThreadPrimitive.Root>
           </NeedsYouInThread.Provider>

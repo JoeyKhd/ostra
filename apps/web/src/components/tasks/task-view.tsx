@@ -522,6 +522,13 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
     );
 
   const previewing = side === "preview";
+  // The thread shows on every tab but these (a refine task's Draft is its own).
+  const threadTab = tab !== "changes" && tab !== "events" && tab !== "checks" && !(tab === "draft" && isRefine);
+  // From 768px until the column fills the page beside its panel (`xl`, or `lg` beside the preview), the
+  // page and the properties under it scroll as one: the thread's column takes at least the window under
+  // the top bar, so its docked composer starts on the window's bottom and the properties follow below.
+  // The composer's dock keeps the 16px under it (`TaskThread`'s `stackedBelow`).
+  const stackedChat = !threadTab ? "" : previewing ? "md:max-lg:min-h-[calc(100dvh-46px)] md:max-lg:pb-0" : "md:max-xl:min-h-[calc(100dvh-46px)] md:max-xl:pb-0";
   // A tab's count (milestone 8's `.tab .n`): Plex Mono 12px `--faint`.
   const eventsMarker = eventRows.data === undefined || eventRows.data.rows === 0 ? null : <span className="font-mono text-xs text-faint" data-testid="event-log-count">{eventRows.data.rows}</span>;
   const previewPane = previewing ? (
@@ -649,7 +656,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       phoneProperties="sheet"
     >
       {/* Milestone 9 (ticket 15): the chat column is where files dropped on the page go (`data-chat-column`). */}
-      <div data-chat-column className={cn("relative flex min-h-full flex-col", previewing ? "px-4 pb-4 pt-6 sm:px-7 sm:pt-[22px] lg:h-full" : "px-4 pb-5 pt-6 sm:px-9 sm:pb-4 sm:pt-[26px] xl:h-full")}>
+      <div data-chat-column className={cn("relative flex min-h-full flex-col", previewing ? "px-4 pb-4 pt-6 sm:px-7 sm:pt-[22px] lg:h-full" : "px-4 pb-5 pt-6 sm:px-9 sm:pb-4 sm:pt-[26px] xl:h-full", stackedChat)}>
         <div className="shrink-0">
           <div className="flex items-center gap-2.5 font-mono text-sm leading-[17px] text-faint" data-testid="task-key-line">
             {/* Milestone 11 (ticket-chips.md, "A task's header"): its tracker's mark, brand colour, then `PROJ-12 · from Jira`. */}
@@ -880,6 +887,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           title={data.title}
           {...(threadResults === undefined ? {} : { results: threadResults })}
           onLiveDoing={onLiveDoing}
+          // The column fills the page beside the preview from `lg` (its `lg:h-full`), else from `xl`.
+          stackedBelow={previewing ? "lg" : "xl"}
         />
         )}
       </div>

@@ -155,11 +155,17 @@ export const PageFrame = ({ crumbs, actions, properties, phoneProperties = "stac
       </header>
       <DefaultPasswordBanner passwordChange={passwordChange} path={path} />
       <div className={cn("shrink-0 lg:hidden", pane === undefined && "hidden")}>{pane?.switcher}</div>
+      {/* From 768px the shell holds the window's height, so until the page and its panel sit side by
+          side (`xl`, or `lg` beside a side pane) they stack, and this is the one box that scrolls; `main`
+          keeps its content's height in it. Side by side, `main` and the panel each scroll on their own.
+          A bar the page docks on the window's bottom (`data-dock`: the task's composer) keeps what
+          the focus or a jump scrolls to clear of it. */}
       <div
         ref={split}
         data-testid={pane === undefined ? undefined : "side-split"}
         className={cn(
           "relative flex min-h-0 flex-1 flex-col",
+          pane === undefined ? "md:max-xl:overflow-y-auto md:max-xl:has-[[data-dock]]:scroll-pb-32" : "md:max-lg:overflow-y-auto md:max-lg:has-[[data-dock]]:scroll-pb-32",
           pane !== undefined
             ? "lg:grid"
             : properties === undefined
@@ -173,7 +179,7 @@ export const PageFrame = ({ crumbs, actions, properties, phoneProperties = "stac
         <main
           className={cn(
             "min-w-0 min-h-0",
-            pane === undefined ? "xl:overflow-y-auto" : "lg:overflow-y-auto",
+            pane === undefined ? "max-xl:shrink-0 xl:overflow-y-auto" : "max-lg:shrink-0 lg:overflow-y-auto",
             pane?.expanded === true && "lg:hidden",
             pane?.narrow === "pane" && "max-lg:hidden",
             padded && "px-4 pb-8 pt-6 sm:px-9 sm:pt-[26px]",
