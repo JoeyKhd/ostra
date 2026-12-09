@@ -88,6 +88,7 @@ import { isPlanLimit, readHttpFailure, retryDecision, statusOf, toAdapterError }
 import { createGitHubAppClient, GITHUB_RETRY, repoBudgetKey, splitRepo } from "./github-client.ts";
 import type { GitHubAppClient } from "./github-client.ts";
 import { buildAppManifest, missingAppEvents } from "./manifest.ts";
+import type { GitHubInstallationAccess } from "./manifest.ts";
 import {
   appSchema,
   branchProtectionSchema,
@@ -106,6 +107,7 @@ import {
   conversionSchema,
   graphqlAnswerSchema,
   installationRepositoriesWebhookSchema,
+  installationAccessSchema,
   installationSchema,
   installationWebhookSchema,
   issueCommentListSchema,
@@ -504,6 +506,32 @@ export class GitHubAdapter extends CodeHostAdapter {
         });
       }
       return ok(repos);
+    });
+  }
+
+  /**
+   * Milestone 13 (F-154/c2, ADR 0076): what an installation was granted, the events it receives and
+   * whether it's suspended, read with the App's JWT. `missingIssuesAccess` turns it, with the App's
+   * events from `readApp`, into what GitHub Issues still lacks.
+   */
+  async readInstallationAccess(app: CodeHostAppCredentials, installationId: string): Promise<AdapterResult<GitHubInstallationAccess>> {
+    if (!/^[1-9]\d{0,19}$/.test(installationId)) {
+      return adapterError("invalid-input", "an installation ID is GitHub's number");
+    }
+    return this.#client.guarded("reading an installation's access", `app:${app.appId}`, async () => {
+      const response = await this.#client.asApp(app).request("GET /app/installations/{installation_id}", { installation_id: Number(installationId) });
+      const parsed = parseVendor(installationAccessSchema, response.data, "GitHub's installation");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      const { account, permissions, events, suspended_at: suspendedAt } = parsed.value;
+      return ok({
+        installationId: String(parsed.value.id),
+        permissions,
+        events,
+        account: { id: String(account.id), login: account.login, kind: account.type === "Organization" ? "organization" : "user" },
+        suspended: suspendedAt !== null && suspendedAt !== undefined,
+      });
     });
   }
 

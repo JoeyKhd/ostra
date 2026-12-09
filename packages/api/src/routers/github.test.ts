@@ -156,7 +156,7 @@ describe("github.appRequest", () => {
       "pull_requests write",
       "checks write",
       "actions read",
-      "issues read",
+      "issues write",
       "statuses read",
       "metadata read",
     ]);
@@ -187,6 +187,8 @@ describe("github.appRequest", () => {
       "status",
       "push",
       "workflow_run",
+      "issues",
+      "sub_issues",
     ]);
   });
 

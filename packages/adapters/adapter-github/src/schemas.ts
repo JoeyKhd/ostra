@@ -35,6 +35,18 @@ export const installationSchema = z.looseObject({
   repository_selection: z.enum(["all", "selected"]),
 });
 
+/**
+ * Milestone 13 (F-154): `GET /app/installations/{id}`, what an installation was granted and whether
+ * it's suspended. An installation on an enterprise has no account: ostra reads only repo accounts'.
+ */
+export const installationAccessSchema = z.looseObject({
+  id: z.number().int(),
+  account: z.looseObject({ login: z.string().min(1), id: z.number().int(), type: z.string().optional() }),
+  permissions: permissionLevels.default({}),
+  events: z.array(z.string()).default([]),
+  suspended_at: z.string().nullish(),
+});
+
 export const repoSchema = z.looseObject({
   id: z.number().int(),
   full_name: z.string().min(1),

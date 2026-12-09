@@ -186,6 +186,82 @@ export type FakeAccount = {
   readonly installationId: number;
 };
 
+/** Milestone 13 (F-154/c2): what an installation's owner approved, and whether it's suspended. */
+type InstallationGrant = {
+  permissions: Readonly<Record<string, string>>;
+  events: readonly string[];
+  /** ISO, as GitHub sends it; `null` while it isn't suspended. */
+  suspendedAt: string | null;
+};
+
+/** The events GitHub Issues needs (F-154, ADR 0076). */
+const ISSUES_EVENTS = ["issues", "sub_issues"] as const;
+const ISSUES_EVENT_SET: ReadonlySet<string> = new Set(ISSUES_EVENTS);
+const isIssuesEvent = (event: string): boolean => ISSUES_EVENT_SET.has(event);
+
+/** What an installation was granted before milestone 13: the code host's permissions, and Issues read. */
+const DEFAULT_INSTALLATION_PERMISSIONS: Readonly<Record<string, string>> = {
+  contents: "write",
+  metadata: "read",
+  pull_requests: "write",
+  checks: "write",
+  actions: "read",
+  statuses: "read",
+  issues: "read",
+};
+
+const LEVELS: Readonly<Record<string, number>> = { read: 1, write: 2 };
+
+/**
+ * The permission each event of ostra's manifest needs: "you would first need to give your app
+ * permission to access 'Issues' under 'Repository permissions.' Then under 'Subscribe to events'
+ * you can select 'Issues'" (docs.github.com, "Using webhooks with GitHub Apps").
+ */
+const EVENT_PERMISSIONS: Readonly<Record<string, readonly string[]>> = {
+  pull_request: ["pull_requests"],
+  pull_request_review: ["pull_requests"],
+  pull_request_review_comment: ["pull_requests"],
+  pull_request_review_thread: ["pull_requests"],
+  issue_comment: ["issues", "pull_requests"],
+  check_run: ["checks"],
+  check_suite: ["checks"],
+  status: ["statuses"],
+  push: ["contents"],
+  workflow_run: ["actions"],
+  issues: ["issues"],
+  sub_issues: ["issues"],
+};
+
+/** Repository and organization permissions an App's manifest may ask for (docs.github.com, "Permissions required for GitHub Apps"). */
+const MANIFEST_PERMISSIONS: ReadonlySet<string> = new Set([
+  "actions", "administration", "checks", "contents", "deployments", "environments", "issues", "metadata", "packages", "pages",
+  "pull_requests", "repository_hooks", "repository_projects", "secret_scanning_alerts", "secrets", "security_events", "statuses",
+  "vulnerability_alerts", "workflows", "members", "organization_projects",
+]);
+
+/**
+ * What GitHub's manifest form would refuse in a manifest, as the fake models it: a default
+ * permission it doesn't list (`email_addresses` was refused: "Default permission records resource
+ * is not included in the list"), a level other than read or write, or an event whose permission
+ * isn't asked for. `null` when the form takes it.
+ */
+export const manifestRefusal = (manifest: Readonly<Record<string, unknown>>): string | null => {
+  const permissions = z.record(z.string(), z.string()).safeParse(manifest["default_permissions"] ?? {});
+  const events = z.array(z.string()).safeParse(manifest["default_events"] ?? []);
+  if (!permissions.success || !events.success) {
+    return "the manifest's permissions or events aren't GitHub's shape";
+  }
+  for (const [name, level] of Object.entries(permissions.data)) {
+    if (!MANIFEST_PERMISSIONS.has(name)) return `Default permission records resource is not included in the list: ${name}`;
+    if (LEVELS[level] === undefined) return `the level of ${name} isn't read or write`;
+  }
+  for (const event of events.data) {
+    const needs = EVENT_PERMISSIONS[event];
+    if (needs?.some((permission) => permissions.data[permission] !== undefined) !== true) return `the ${event} event needs a permission the manifest doesn't ask for`;
+  }
+  return null;
+};
+
 type TokenScope = {
   readonly installationId: number;
   /** `null`: every repo of the installation. */
@@ -321,6 +397,26 @@ export type FakeGitHub = {
   readonly authorizedLogDownloads: () => number;
   /** The events the App subscribes to (default: `pull_request` only, as an App made before milestone 6). */
   readonly setAppEvents: (events: readonly string[]) => void;
+  // ---- milestone 13 (ticket 05, F-154/c2) ----
+  /** What an installation was granted and the events it receives, as `GET /app/installations/{id}` answers; and when it was suspended. */
+  readonly installationAccess: (installationId: number) => {
+    readonly permissions: Readonly<Record<string, string>>;
+    readonly events: readonly string[];
+    readonly suspendedAt: string | null;
+  };
+  /**
+   * The App's owner asks for Issues write and the `issues` and `sub_issues` events in its settings.
+   * Each installation keeps what it had until its account's owner approves (`approvePermissions`).
+   */
+  readonly requestIssuesWrite: () => void;
+  /** An installation's owner approves what the App asks for: the body of its `installation.new_permissions_accepted` delivery. */
+  readonly approvePermissions: (installationId?: number) => string;
+  /** The App's owner drops Issues write and the two events, which takes effect on every installation at once. */
+  readonly revokeIssuesWrite: () => void;
+  /** An installation's account suspends the App, or lifts it: the `installation.suspend` or `unsuspend` delivery's body. Suspended, it mints no token. */
+  readonly suspendInstallation: (installationId: number, suspended: boolean) => string;
+  /** An installation's account removes the App: the `installation.deleted` delivery's body. */
+  readonly uninstall: (installationId: number) => string;
   // ---- milestone 8 (ticket 02, F-145) ----
   /** The requests left in the anonymous rate limit (60 an hour, as GitHub's per address); 0 refuses the next. */
   readonly setAnonymousRemaining: (remaining: number) => void;
@@ -391,6 +487,12 @@ export const createFakeGitHub = async (options: {
    * installation covers it. A public one reads anonymously, under the anonymous rate limit.
    */
   readonly trees?: FakeRepoTrees;
+  /**
+   * Milestone 13 (F-154): the App was made from milestone 13's manifest, so it asks for Issues
+   * write and the `issues` and `sub_issues` events, and every installation approved them. By
+   * default it's an App made before: Issues read, and neither event.
+   */
+  readonly issuesWrite?: boolean;
 }): Promise<FakeGitHub> => {
   const pair = await generate("rsa", {
     modulusLength: 2048,
@@ -478,7 +580,53 @@ export const createFakeGitHub = async (options: {
   let reviewCommentCounter = 0;
   let authorizedLogDownloads = 0;
   /** The events the App subscribes to, as GET /app lists them: an App made before milestone 6 by default. */
-  let appEvents: readonly string[] = ["pull_request"];
+  let appEvents: readonly string[] = options.issuesWrite === true ? ["pull_request", ...ISSUES_EVENTS] : ["pull_request"];
+  // ---- milestone 13 (ticket 05, F-154/c2): what the App asks for, and what each installation approved ----
+  /** The permissions the App asks for, as GET /app lists them. */
+  let appPermissionsAsked: Readonly<Record<string, string>> = {
+    contents: "write",
+    checks: "write",
+    actions: "read",
+    metadata: "read",
+    pull_requests: "write",
+    ...(options.issuesWrite === true ? { issues: "write" } : {}),
+  };
+  const installationGrants = new Map<number, InstallationGrant>();
+  /** What an installation was granted: what the App asked for when it was installed, until its owner approves more. */
+  const grantOf = (id: number): InstallationGrant => {
+    const held = installationGrants.get(id);
+    if (held !== undefined) {
+      return held;
+    }
+    const granted: InstallationGrant = {
+      permissions: { ...DEFAULT_INSTALLATION_PERMISSIONS, issues: options.issuesWrite === true ? "write" : "read" },
+      events: [...appEvents],
+      suspendedAt: null,
+    };
+    installationGrants.set(id, granted);
+    return granted;
+  };
+  /** An installation as `GET /app/installations/{id}` and the `installation` webhook write it. */
+  const installationJson = (id: number, account: { readonly login: string; readonly id: number; readonly type: string }, suspendedAt: string | null = grantOf(id).suspendedAt) => {
+    const grant = grantOf(id);
+    const ofSecond = second !== null && id === second.owner.installationId;
+    return {
+      id,
+      account: accountJson(account),
+      repository_selection: "selected",
+      access_tokens_url: `${apiBase()}/app/installations/${String(id)}/access_tokens`,
+      app_id: Number(ofSecond ? second.appId : appId),
+      app_slug: ofSecond ? second.appSlug : appSlug,
+      target_id: account.id,
+      target_type: account.type,
+      permissions: { ...grant.permissions },
+      events: [...grant.events],
+      created_at: "2026-11-19T10:00:00Z",
+      updated_at: "2026-11-19T10:00:00Z",
+      suspended_by: suspendedAt === null ? null : { login: account.login, id: account.id, type: "User" },
+      suspended_at: suspendedAt,
+    };
+  };
   // ---- milestone 8 (ticket 02): reading a repo at a commit ----
   let anonymousRemaining = 60;
   let authorizedArchiveDownloads = 0;
@@ -900,7 +1048,7 @@ export const createFakeGitHub = async (options: {
           id: Number(appId),
           slug: appSlug,
           name: "ostra fake",
-          permissions: { contents: "write", checks: "write", actions: "read", metadata: "read", pull_requests: "write" },
+          permissions: { ...appPermissionsAsked },
           events: [...appEvents],
           client_id: oauthClient.clientId,
           owner: accountJson({ login: org, id: orgId, type: "Organization" }),
@@ -929,6 +1077,17 @@ export const createFakeGitHub = async (options: {
         response.end();
         return;
       }
+      // Milestone 13 (F-154/c2): "find an installation's information using the installation id", with its permissions and events.
+      if (method === "GET" && uninstall !== null) {
+        const id = Number(uninstall[1]);
+        const account = accountOf(id);
+        if (account === undefined || !ofApp(app, id)) {
+          send(response, 404, { message: "Not Found" });
+          return;
+        }
+        send(response, 200, installationJson(id, account));
+        return;
+      }
       const mint = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
       if (method === "POST" && mint !== null) {
         const minting = Number(mint[1]);
@@ -939,6 +1098,17 @@ export const createFakeGitHub = async (options: {
         const body = bodySchema.parse(await readBody(request));
         if (body.repositories?.some((wanted) => !options.repos.some((repo) => repo.name === wanted && installationSees(minting, repo))) === true) {
           send(response, 422, { message: "There is at least one repository that does not exist or is not accessible to the parent installation." });
+          return;
+        }
+        // Milestone 13 (F-154/c2): a suspended installation mints nothing, and a token never holds more than its owner approved.
+        const grant = grantOf(minting);
+        if (grant.suspendedAt !== null) {
+          send(response, 403, { message: "This installation has been suspended" });
+          return;
+        }
+        const beyond = Object.entries(body.permissions ?? {}).some(([name, level]) => (LEVELS[level] ?? 0) > (LEVELS[grant.permissions[name] ?? "write"] ?? 0));
+        if (beyond) {
+          send(response, 422, { message: "The permissions requested are not granted to this installation." });
           return;
         }
         const token = `ghs_${randomBytes(18).toString("hex")}`;
@@ -1642,6 +1812,22 @@ export const createFakeGitHub = async (options: {
   const port = typeof address === "object" && address !== null ? address.port : 0;
   baseUrl = `http://127.0.0.1:${String(port)}`;
 
+  const installationPayloadOf = (action: string, id: number): string => {
+    const account = id === installationId ? { login: org, id: orgId, type: "Organization" } : otherAccounts.find((item) => item.installationId === id);
+    if (account === undefined) throw new Error("the fake has no such installation");
+    const repos = options.repos.filter((repo) => (id === installationId ? !notOwners.some((other) => other.login === repo.owner) : repo.owner === account.login));
+    const suspendedAt = action === "suspend" ? (grantOf(id).suspendedAt ?? "2026-11-19T10:05:00Z") : action === "unsuspend" ? null : grantOf(id).suspendedAt;
+    return JSON.stringify({
+      action,
+      installation: installationJson(id, account, suspendedAt),
+      ...(action === "created" || action === "deleted"
+        ? { repositories: repos.map((repo) => ({ id: repo.id, node_id: `R_fake_${String(repo.id)}`, name: repo.name, full_name: `${repo.owner}/${repo.name}`, private: repo.private ?? true })) }
+        : {}),
+      requester: null,
+      sender: { login: `${account.login}-admin`, id: account.id + 1, type: "User" },
+    });
+  };
+
   return {
     apiUrl: `http://127.0.0.1:${String(port)}`,
     webUrl: "https://github.example",
@@ -1756,34 +1942,38 @@ export const createFakeGitHub = async (options: {
     otherAccounts,
     removedInstallations: () => [...removedInstallations],
     secondApp: second === null ? null : { appId: second.appId, appSlug: second.appSlug, privateKey: second.pair.privateKey, installationId: second.owner.installationId, owner: second.owner },
-    installationPayload: (action, id) => {
-      const account = id === installationId ? { login: org, id: orgId, type: "Organization" } : otherAccounts.find((item) => item.installationId === id);
-      if (account === undefined) throw new Error("the fake has no such installation");
-      const repos = options.repos.filter((repo) => (id === installationId ? !notOwners.some((other) => other.login === repo.owner) : repo.owner === account.login));
-      return JSON.stringify({
-        action,
-        installation: {
-          id,
-          account: accountJson(account),
-          repository_selection: "selected",
-          access_tokens_url: `${apiBase()}/app/installations/${String(id)}/access_tokens`,
-          app_id: Number(appId),
-          app_slug: appSlug,
-          target_id: account.id,
-          target_type: account.type,
-          permissions: { contents: "write", metadata: "read", pull_requests: "write", checks: "write" },
-          events: ["pull_request"],
-          created_at: "2026-11-19T10:00:00Z",
-          updated_at: "2026-11-19T10:00:00Z",
-          suspended_by: action === "suspend" ? { login: account.login, id: account.id, type: "User" } : null,
-          suspended_at: action === "suspend" ? "2026-11-19T10:05:00Z" : null,
-        },
-        ...(action === "created" || action === "deleted"
-          ? { repositories: repos.map((repo) => ({ id: repo.id, node_id: `R_fake_${String(repo.id)}`, name: repo.name, full_name: `${repo.owner}/${repo.name}`, private: repo.private ?? true })) }
-          : {}),
-        requester: null,
-        sender: { login: `${account.login}-admin`, id: account.id + 1, type: "User" },
-      });
+    installationPayload: installationPayloadOf,
+    installationAccess: (id) => {
+      const grant = grantOf(id);
+      return { permissions: { ...grant.permissions }, events: [...grant.events], suspendedAt: grant.suspendedAt };
+    },
+    requestIssuesWrite: () => {
+      appPermissionsAsked = { ...appPermissionsAsked, issues: "write" };
+      appEvents = [...appEvents.filter((event) => !isIssuesEvent(event)), ...ISSUES_EVENTS];
+    },
+    approvePermissions: (id = installationId) => {
+      const grant = grantOf(id);
+      grant.permissions = { ...grant.permissions, ...appPermissionsAsked };
+      grant.events = [...appEvents];
+      return installationPayloadOf("new_permissions_accepted", id);
+    },
+    revokeIssuesWrite: () => {
+      // "If you remove permissions or webhooks from your GitHub App, the changes will take effect immediately."
+      appPermissionsAsked = { ...appPermissionsAsked, issues: "read" };
+      appEvents = appEvents.filter((event) => !isIssuesEvent(event));
+      for (const grant of installationGrants.values()) {
+        grant.permissions = { ...grant.permissions, issues: "read" };
+        grant.events = grant.events.filter((event) => !isIssuesEvent(event));
+      }
+    },
+    suspendInstallation: (id, suspended) => {
+      grantOf(id).suspendedAt = suspended ? new Date(Date.now()).toISOString() : null;
+      return installationPayloadOf(suspended ? "suspend" : "unsuspend", id);
+    },
+    uninstall: (id) => {
+      const body = installationPayloadOf("deleted", id);
+      removedInstallations.push(id);
+      return body;
     },
     installationRepositoriesPayload: (action, id, repoNames) => {
       const account = id === installationId ? { login: org, id: orgId, type: "Organization" } : otherAccounts.find((item) => item.installationId === id);

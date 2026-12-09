@@ -25,7 +25,7 @@ import { e2eBaseUrl, e2eFakeControlUrl } from "./settings.ts";
 const shots = process.env["OSTRA_E2E_SHOTS"];
 
 /** Every event ostra uses, in the manifest's order (`appEvents`). */
-const ALL_EVENTS = ["pull_request", "pull_request_review", "pull_request_review_comment", "pull_request_review_thread", "issue_comment", "check_run", "check_suite", "status", "push", "workflow_run"] as const;
+const ALL_EVENTS = ["pull_request", "pull_request_review", "pull_request_review_comment", "pull_request_review_thread", "issue_comment", "check_run", "check_suite", "status", "push", "workflow_run", "issues", "sub_issues"] as const;
 /** What the fake App subscribes to unless a spec changes it: an App made before milestone 6. */
 const FAKE_DEFAULT_EVENTS = ["pull_request"];
 const SECRET = "9f2c41d07a6b8e35c1f0d4a92b7e6c58";
