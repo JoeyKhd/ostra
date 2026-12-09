@@ -84,18 +84,15 @@ test("F-098/c3, F-104/c7: a removal of a repo in use is refused with the task na
   await expect(refused).toContainText("Parse negative exponents");
   await expect.poll(() => order(page)).toEqual([repo2, repo1]);
 
-  // F-104: the task with a PR in each repo shows both in its header, each with its check.
+  // F-098: the task with a PR in each repo shows both, each under its repo in the panel's Code
+  // group. Milestone 10's ticket 17 dropped the header's repo line (the maintainer: "Drop them"),
+  // and with it the desktop's independent-review state; the phone's Pull requests still read it
+  // (the next case).
   await page.goto(`/tasks/${world.bothTaskId}`);
-  const prs = page.getByTestId("task-pr");
-  await expect(prs).toHaveCount(2);
-  const first = page.locator(`[data-testid="task-pr"][data-repo="${repo1}"]`);
-  const second = page.locator(`[data-testid="task-pr"][data-repo="${repo2}"]`);
-  await expect(first).toContainText("#12");
-  await expect(first.getByTestId("review-check")).toHaveText("Only drivers approved");
-  await expect(first.getByTestId("review-check")).toHaveAttribute("data-state", "waiting");
-  await expect(second).toContainText("#7");
-  await expect(second.getByTestId("review-check")).toHaveText("Approved by repos-sam");
-  await expect(second.getByTestId("review-check")).toHaveAttribute("data-state", "passed");
+  const code = page.getByTestId("task-properties");
+  await expect(code.getByTestId("pr-link")).toHaveText(["#12", "#7"]);
+  await expect(code).toContainText(repo1);
+  await expect(code).toContainText(repo2);
 });
 
 test("F-104/c7, F-098/c3: a task with two PRs shows both with their check states, at phone width too", async ({ page }) => {
@@ -105,7 +102,16 @@ test("F-104/c7, F-098/c3: a task with two PRs shows both with their check states
   const { stdout } = await run(process.execPath, [path.join(import.meta.dirname, "seed-repos-world.ts"), JSON.stringify({ databaseUrl, password: e2eAdmin.password, ...(projectId === null ? {} : { projectId }) })], { cwd });
   const world = z.object({ bothTaskId: z.string() }).parse(JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}"));
   await page.goto(`/tasks/${world.bothTaskId}`);
-  await expect(page.getByTestId("task-pr")).toHaveCount(2);
-  await expect(page.getByTestId("review-check")).toHaveText(["Only drivers approved", "Approved by repos-sam"]);
+  const viewport = page.viewportSize();
+  if (viewport !== null && viewport.width < 640) {
+    // The phone's Pull requests: each repo's PR with its independent-review state (F-104).
+    const prs = page.getByTestId("phone-prs");
+    await expect(prs.locator("li[data-repo]")).toHaveCount(2);
+    await expect(prs.locator(`li[data-repo="${repo1}"]`)).toContainText("#12");
+    await expect(prs.locator(`li[data-repo="${repo2}"]`)).toContainText("#7");
+    await expect(prs.getByTestId("phone-review-check")).toHaveText(["Only drivers approved", "Approved by repos-sam"]);
+  } else {
+    await expect(page.getByTestId("task-properties").getByTestId("pr-link")).toHaveText(["#12", "#7"]);
+  }
   await expectNoHorizontalScroll(page);
 });
