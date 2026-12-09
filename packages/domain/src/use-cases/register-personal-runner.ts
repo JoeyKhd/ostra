@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { Tx } from "@ostra/db";
 import { registerRequestSchema, runnerIdSchema } from "@ostra/protocol";
 import type { MemberId, OrganizationId, RegisterRequest, RegisterResponse } from "@ostra/protocol";
@@ -9,16 +11,30 @@ import type { UseCaseResult } from "./common.ts";
 // F-013, F-014, ADR 0029, Q115: a personal runner's first contact. It presents the member's device
 // session; core creates a personal runner owned by that member, in the session's active
 // organization, with the runner's own Ed25519 public key, and then revokes the session. The runner
-// holds a runner key from then on, never a member's login. Written by ticket 24.
+// holds a runner key from then on, never a member's login. Written by ticket 24. Since the
+// pre-launch security review's L-2, the device session is a one-time registration grant, never a
+// login session: the panel takes it nowhere.
 
 export const registerPersonalRunnerInputSchema = registerRequestSchema;
 export type RegisterPersonalRunnerInput = RegisterRequest;
 
-/** The ID of a device session: the row better-auth keeps for it, which core revokes (not an ostra record). */
+/**
+ * The ID of a device session: since the pre-launch security review's L-2, the registration grant
+ * the device sign-in left (`RunnerRegistrationGrant`), which core deletes once it is used.
+ */
 export const deviceSessionIdSchema = z.string().min(1).regex(/^\S+$/, "an ID has no whitespace").brand<"DeviceSessionId">();
 export type DeviceSessionId = z.infer<typeof deviceSessionIdSchema>;
 
-/** Who the device session belongs to, as better-auth resolved it. */
+/** How long a personal runner's registration grant works after the device sign-in hands it over. */
+export const RUNNER_REGISTRATION_TTL_MS = 10 * 60_000;
+
+/**
+ * What a registration grant keeps of the token the runner was handed: its SHA-256, in hex. The
+ * panel stores it at the device sign-in and core looks the grant up by it at register.
+ */
+export const runnerRegistrationTokenHash = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
+
+/** Who the device session belongs to, as its registration grant names them. */
 export type DeviceSessionOwner = {
   readonly sessionId: DeviceSessionId;
   readonly memberId: MemberId;
@@ -61,10 +77,10 @@ export const registerPersonalRunner: RegisterPersonalRunner = async (deps, input
     return refuse("public-key-taken", "a runner with this key exists; make a new key pair");
   }
   const { owner } = deps;
-  // The device session is a full member session for about a week: it's used once, then revoked
-  // (Q115, spike 9). It goes first, so of two registers racing with it only the one that revokes
-  // it makes a runner: the other waits on its row, finds it gone, and makes nothing. If making the
-  // runner fails, the transaction puts the session back. From here on the runner holds its own key.
+  // The device session's grant is used once, then deleted (Q115). It goes first, so of two
+  // registers racing with it only the one that deletes it makes a runner: the other waits on its
+  // row, finds it gone, and makes nothing. If making the runner fails, the transaction puts the
+  // grant back. From here on the runner holds its own key.
   if (!(await deps.revokeSession(owner.sessionId))) {
     return refuse("no-session", "the device session was used already; sign in again");
   }

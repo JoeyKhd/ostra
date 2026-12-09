@@ -64,6 +64,7 @@ model User {
   members            Member[]
   invitations        Invitation[]
   cliSessions        CliSession[]
+  runnerRegistrationGrants RunnerRegistrationGrant[]
   // ---- milestone 4 ----
   resetLinkGrants    ResetLinkGrant[]
   // ---- milestone 7 ----
@@ -188,6 +189,8 @@ model Organization {
   // Post-v1 (F-057, ADR 0074): Slack, one install per organization and each member's matched user.
   slackInstallation     SlackInstallation?
   slackIdentities       SlackIdentity[]
+  // The pre-launch security review's L-2: a personal runner's one-time registration grants.
+  runnerRegistrationGrants RunnerRegistrationGrant[]
 
   @@unique([slug])
   @@map("organization")
@@ -282,6 +285,27 @@ model DeviceCode {
   @@unique([deviceCode], map: "deviceCode_deviceCode_uidx")
   @@unique([userCode], map: "deviceCode_userCode_uidx")
   @@map("deviceCode")
+}
+
+/// ostra (the pre-launch security review's L-2): what a personal runner's device sign-in leaves in
+/// place of the login session better-auth made for it. Good for one `POST /runner/v1/register`
+/// within 10 minutes, then deleted (F-013, Q115). It is no better-auth session, so the panel and
+/// better-auth's own routes take it nowhere. Only the token's SHA-256 is kept.
+model RunnerRegistrationGrant {
+  id             String       @id @default(uuid(7))
+  /// The organization the device session started in: the one the runner registers in.
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The SHA-256 of the token the runner was handed. The token itself is never stored.
+  tokenHash      String       @unique
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([userId])
+  @@map("runner_registration_grant")
 }
 
 // ===========================================================================

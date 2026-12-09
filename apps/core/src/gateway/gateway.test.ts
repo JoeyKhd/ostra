@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,11 +8,12 @@ import { recordingLogger } from "@ostra/adapter-sdk/testing";
 import { memoryJobQueue } from "@ostra/api/testing";
 import { createTestDatabase, seedIsolationFixture } from "@ostra/db/testing";
 import type { IsolationFixture, TestDatabase } from "@ostra/db/testing";
-import { notifyRunnerInTx, postgresAuditLog, postgresChangeNotices, postgresCommandOutbox } from "@ostra/domain";
+import { notifyRunnerInTx, postgresAuditLog, postgresChangeNotices, postgresCommandOutbox, runnerRegistrationTokenHash } from "@ostra/domain";
 import {
   closeCodes,
   infoResponseSchema,
   infoResponseSchemaV3,
+  memberIdSchema,
   PROTOCOL_MINOR,
   registerResponseSchema,
   runnerHeaders,
@@ -23,6 +24,7 @@ import {
   sessionIdSchema,
   taskIdSchema,
   tokenResponseSchema,
+  userIdSchema,
 } from "@ostra/protocol";
 import type { OrganizationId, RunnerId, Status, TokenAssertion } from "@ostra/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -116,7 +118,7 @@ describe("register with a device session", () => {
       state: "joining",
     });
     // Q115: the device session was used once and is gone.
-    expect(await test.db.authSession.count({ where: { token: session } })).toBe(0);
+    expect(await test.db.runnerRegistrationGrant.count({ where: { tokenHash: runnerRegistrationTokenHash(session) } })).toBe(0);
     const again = await postJson(`${harness.url}${runnerPaths.register}`, registerBody(await makeRunnerKey()), session);
     expect(again.status).toBe(401);
     const audit = await test.db.auditEntry.findFirst({ where: { action: "runner.registered", entityId: registered.runnerId } });
@@ -132,7 +134,7 @@ describe("register with a device session", () => {
     const release = Promise.withResolvers<undefined>();
     const holder = test.db.$transaction(
       async (tx) => {
-        await tx.$queryRaw`SELECT 1 FROM "auth_session" WHERE "token" = ${session} FOR UPDATE`;
+        await tx.$queryRaw`SELECT 1 FROM "runner_registration_grant" WHERE "tokenHash" = ${runnerRegistrationTokenHash(session)} FOR UPDATE`;
         locked.resolve(undefined);
         await release.promise;
       },
@@ -155,7 +157,7 @@ describe("register with a device session", () => {
       const responses = await Promise.all(registers);
       expect(responses.map((response) => response.status).sort()).toEqual([201, 401, 401]);
       expect(await test.db.runner.count({ where: { publicKey: { in: keys.map((key) => key.publicKey) } } })).toBe(1);
-      expect(await test.db.authSession.count({ where: { token: session } })).toBe(0);
+      expect(await test.db.runnerRegistrationGrant.count({ where: { tokenHash: runnerRegistrationTokenHash(session) } })).toBe(0);
     } finally {
       release.resolve(undefined);
       await holder.catch(() => undefined);
@@ -186,6 +188,37 @@ describe("register with a device session", () => {
       await seedDeviceSession(test.db, fixture.a.member),
     );
     expect(cluster.status).toBe(400);
+  });
+
+  it("F-013/c7: a grant past its 10 minutes registers nothing", async () => {
+    const key = await makeRunnerKey();
+    const expired = await seedDeviceSession(test.db, fixture.a.member, -1);
+    expect((await postJson(`${harness.url}${runnerPaths.register}`, registerBody(key), expired)).status).toBe(401);
+    expect(await test.db.runner.count({ where: { publicKey: key.publicKey } })).toBe(0);
+  });
+
+  it("F-013/c7: a removed member's grant, and one of a member still waiting on their address, registers no runner (L-1)", async () => {
+    for (const state of ["removed", "pending_verification"] as const) {
+      const user = await test.db.user.create({ data: { id: randomUUID(), name: `Was a member (${state})`, email: `${state}-${randomUUID()}@example.com`, username: `gone-${randomUUID().slice(0, 8)}` } });
+      const member = await test.db.member.create({ data: { id: randomUUID(), organizationId: fixture.a.organization.id, userId: user.id, role: "member", state, createdAt: new Date(), ...(state === "removed" ? { removedAt: new Date() } : {}) } });
+      const grant = await seedDeviceSession(test.db, { ...fixture.a.member, id: memberIdSchema.parse(member.id), userId: userIdSchema.parse(user.id) });
+      const key = await makeRunnerKey();
+      const response = await postJson(`${harness.url}${runnerPaths.register}`, registerBody(key), grant);
+      expect(response.status, state).toBe(401);
+      expect(await test.db.runner.count({ where: { publicKey: key.publicKey } }), state).toBe(0);
+      expect(await test.db.auditEntry.count({ where: { action: "runner.registered", actorId: member.id } }), state).toBe(0);
+    }
+  });
+
+  it("F-013/c7: a panel login session is no device session: core registers nothing with one (L-2)", async () => {
+    const token = randomBytes(24).toString("base64url");
+    await test.db.authSession.create({
+      data: { id: randomBytes(12).toString("hex"), token, userId: fixture.a.member.userId, expiresAt: new Date(Date.now() + 3_600_000), activeOrganizationId: fixture.a.organization.id },
+    });
+    const key = await makeRunnerKey();
+    expect((await postJson(`${harness.url}${runnerPaths.register}`, registerBody(key), token)).status).toBe(401);
+    expect(await test.db.runner.count({ where: { publicKey: key.publicKey } })).toBe(0);
+    expect(await test.db.authSession.count({ where: { token } })).toBe(1);
   });
 });
 
