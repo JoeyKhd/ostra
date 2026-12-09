@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 
 import type { Db } from "../client.ts";
 
@@ -237,8 +237,10 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
           boardId,
           connectionId: await linearOf(place),
           externalId: `ticket-${tag()}`,
-          key: `FIX-${String(Math.floor(Math.random() * 100_000))}`,
-          title: "A fixture ticket",
+          // Each its own, so the isolation suite looks for a ticket's key and title as well as its ID: six
+          // digits, so no key is the start of another.
+          key: `FIX-${String(100_000 + randomInt(900_000))}`,
+          title: `A fixture ticket ${tag()}`,
           url: "https://linear.example/FIX",
           trackerUpdatedAt: new Date(),
         },
