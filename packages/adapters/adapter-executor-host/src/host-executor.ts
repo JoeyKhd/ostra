@@ -1411,6 +1411,8 @@ export class HostExecutor extends ExecutorAdapter {
     let results: readonly CheckRunResult[];
     const root = this.#rootFor(input.outputDir);
     try {
+      // A folder outside the data folder is the caller's own, never the agent's: made as named.
+      if (root !== this.#dataDir) await mkdir(root, { recursive: true });
       results = await runChecksWith(
         { ...input, workspaceDir: record.workspaceDir },
         (check) => this.#runCheck(shell, unit, check),
