@@ -8,6 +8,8 @@ import type { ClipboardEvent, DragEvent } from "react";
 
 import type { BoardId, RefineDraft, TaskId } from "@ostra/protocol";
 
+import type { TicketTracker } from "@/components/trackers/ticket-tracker-words";
+
 import { AlertDialog, AlertDialogContent } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -17,7 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
 import { formatClock, formatElapsed } from "@/lib/format";
-import { plural, t } from "@/lib/messages";
+import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
 import { DraftList, DraftSubTickets, FieldLabel } from "./draft-field-list";
@@ -68,8 +70,8 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, tracker, bo
   /** A turn is running: the agent is drafting its next version. */
   readonly running: boolean;
   readonly ticket: { readonly key: string; readonly url: string } | null;
-  /** The tracker the draft is written to, by name (`draftTracker`, F-152/c4): `Jira`, or `the tracker`. */
-  readonly tracker: string;
+  /** The tracker the draft is written to (`draftTracker`, F-152/c4): `Jira` and its sub-tasks, or `the tracker`. */
+  readonly tracker: TicketTracker;
   /** The project's boards, for "Create ticket" on a prompt refine task. */
   readonly boards: readonly DraftBoard[];
   /** The name of the board's ready status, once the board's statuses are read. */
@@ -334,7 +336,7 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, tracker, bo
         {isApplied && data.applyFailed !== null && data.written === null ? (
           <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-1.5 text-ui text-text" data-testid="draft-partly">
             <TriangleAlertIcon aria-hidden className="size-[15px] stroke-[1.75] text-red" />
-            <span>{partlyAppliedText(appliedVersion.version, ticketKey ?? "", data.applyFailed.part)}</span>
+            <span>{partlyAppliedText(appliedVersion.version, ticketKey ?? "", data.applyFailed.part, tracker.sub)}</span>
             <Button variant="link" className="h-auto px-0 text-ui" disabled={retrySync.isPending} onClick={() => { retrySync.mutate({ taskId }); }} data-testid="draft-retry-sync">
               {retrySync.isPending ? t("draft.retrying") : t("draft.retrySync")}
             </Button>
@@ -379,6 +381,7 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, tracker, bo
               editable={editable}
               onChange={(items) => { edit({ ...fields, subTickets: [...items] }); }}
               applied={subTicketKeys === null ? null : subTicketKeys.map((key) => ({ key, url: siblingUrl(parent, key) }))}
+              word={tracker.sub.one}
             />
             <DraftImages
               images={shownDraft.images}
@@ -407,7 +410,7 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, tracker, bo
             ) : null}
             {isApplied ? (
               <p className="text-sm text-muted">
-                {t("draft.afterApplyBefore", { tracker })} <Link href={newRefineHref} className="text-teal hover:underline">{t("draft.afterApplyLink")}</Link> {t("draft.afterApplyAfter")}
+                {t("draft.afterApplyBefore", { tracker: tracker.name })} <Link href={newRefineHref} className="text-teal hover:underline">{t("draft.afterApplyLink")}</Link> {t("draft.afterApplyAfter")}
               </p>
             ) : (
               <p className="text-sm text-muted">{t("draft.neverApplied")}</p>
@@ -484,8 +487,8 @@ export const DraftView = ({ taskId, meId, needsYou, running, ticket, tracker, bo
       </div>
       {isApplied && data.written !== null ? (
         <p role="status" className="mt-3 text-sm text-muted" data-testid="draft-written">
-          {t("draft.updated", { key: data.written.ticketKey, tracker })}{" "}
-          {data.written.subTickets.length === 0 ? null : plural(data.written.subTickets.length, "draft.subIssuesCreated.one", "draft.subIssuesCreated.other")}
+          {t("draft.updated", { key: data.written.ticketKey, tracker: tracker.name })}{" "}
+          {data.written.subTickets.length === 0 ? null : t("draft.subTicketsCreated", { count: tracker.sub.count(data.written.subTickets.length) })}
         </p>
       ) : null}
     </div>

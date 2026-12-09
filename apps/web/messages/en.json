@@ -391,7 +391,7 @@
     "subTicketTitle": "Sub-ticket {n}'s title",
     "subTicketText": "Sub-ticket {n}'s text",
     "removeSubTicket": "Remove sub-ticket {n}",
-    "subIssueLink": "sub-issue ↗",
+    "subTicketLink": "{subTicket} ↗",
     "sizeKb": "{n} KB",
     "sizeMb": "{n} MB",
     "upload": "Upload",
@@ -414,34 +414,24 @@
     "discardConfirm": "Discard",
     "cancel": "Cancel",
     "footUpdate": "Update ticket writes version {n} to {key} on {tracker}",
-    "footSubIssues": {
-      "one": "{head} and creates {n} sub-issue.",
-      "other": "{head} and creates {n} sub-issues."
-    },
+    "footSubTickets": "{head} and creates {count}.",
     "footLinked": {
       "one": "{head} and creates {n} linked ticket.",
       "other": "{head} and creates {n} linked tickets."
     },
     "footReady": "Mark ready moves it to {status}.",
     "footCreate": "Create ticket makes a new ticket on {board} from version {n}.",
-    "footCreateWith": {
-      "one": "Create ticket makes a new ticket on {board} from version {version}, with {n} sub-issue.",
-      "other": "Create ticket makes a new ticket on {board} from version {version}, with {n} sub-issues."
-    },
+    "footCreateWith": "Create ticket makes a new ticket on {board} from version {version}, with {count}.",
     "appliedLine": "Version {n} applied to {key} by {name}",
     "movedLower": "moved to {status}",
     "updated": "{key} is updated on {tracker}.",
-    "subIssuesCreated": {
-      "one": "{n} sub-issue created.",
-      "other": "{n} sub-issues created."
-    },
+    "subTicketsCreated": "{count} created.",
     "afterApplyBefore": "Edits now happen in {tracker}. To refine again,",
     "afterApplyLink": "start a new refine task",
     "afterApplyAfter": "from the ticket.",
     "neverApplied": "This draft was never applied.",
     "previewNote": "The criteria go in the description: {tracker} has no field for them.",
     "attachmentLine": "![{name}](attachment)",
-    "subIssues": "Sub-issues",
     "group": "Draft",
     "versions": "Versions",
     "latest": "Latest",
@@ -453,11 +443,11 @@
     "appliedValue": "v{n}, {time} by {name}",
     "readyRow": "Ready",
     "readyStatus": "its ready status",
-    "nothingYet": "Nothing written yet. A draft reaches {tracker} only when someone presses Update ticket.",
+    "nothingYet": "Nothing written yet. A draft reaches {tracker} only when someone presses {button}.",
     "partly": {
       "images": "Version {n} is partly on {key}: the image wasn't attached.",
       "description": "Version {n} is partly on {key}: the description wasn't written.",
-      "subTickets": "Version {n} is partly on {key}: the sub-issues weren't all created."
+      "subTickets": "Version {n} is partly on {key}: the {subTickets} weren't all created."
     },
     "retrySync": "Retry sync",
     "retrying": "Retrying…",
@@ -467,10 +457,7 @@
       "one": "Attached {n} image",
       "other": "Attached {n} images"
     },
-    "rowSubIssues": {
-      "one": "Created {n} sub-issue",
-      "other": "Created {n} sub-issues"
-    },
+    "rowSubTickets": "Created {count}",
     "rowMoved": "Moved to {status}",
     "done": "done",
     "pending": "pending",
@@ -8095,7 +8082,7 @@
         "code": "Starts a code task",
         "refine": "Starts a refine task"
       },
-      "subIssues": "Skipped: it has {n} sub-issues; start them from its page",
+      "subIssues": "Skipped: it has {n} {subTickets}; start them from its page",
       "hasTask": "Skipped: it has a task,",
       "hasTaskNone": "Skipped: it has a task",
       "matchedBefore": "Skipped: this rule started it before",
@@ -8243,7 +8230,7 @@
   "bulk": {
     "reason": {
       "hasTask": "it already has a task",
-      "hasSubIssues": "it has sub-issues; start them from its page",
+      "hasSubIssues": "it has {subTickets}; start them from its page",
       "notOnABoard": "it is on none of the project's boards",
       "noAccess": "you can't start tasks there",
       "matchedBefore": "this rule started it before",
@@ -8302,8 +8289,8 @@
     },
     "startsTasks": "starts {n} tasks",
     "startsSubIssues": {
-      "one": "This starts {n} task, one for each sub-issue.",
-      "other": "This starts {n} tasks, one for each sub-issue."
+      "one": "This starts {n} task, one for each {subTicket}.",
+      "other": "This starts {n} tasks, one for each {subTicket}."
     },
     "openParent": "Open the parent",
     "plan": {
@@ -8311,13 +8298,13 @@
       "startReason": "On one of the project's pools, through the queue and the budget",
       "refineReason": "A refine task: it reads the code and pushes nothing",
       "subIssues": "Starts {n} tasks",
-      "subIssuesReason": "one for each sub-issue on this project's boards",
+      "subIssuesReason": "one for each {subTicket} on this project's boards",
       "skipped": "Skipped",
       "hasTask": "It already has a task,"
     },
     "reason": {
-      "overLimit": "It has {n} sub-issues, over the limit of {max}",
-      "noLeaf": "None of its sub-issues is on this project's boards"
+      "overLimit": "It has {n} {subTickets}, over the limit of {max}",
+      "noLeaf": "None of its {subTickets} is on this project's boards"
     },
     "result": {
       "pending": "Starting…",
@@ -8329,13 +8316,24 @@
       "failed": "Failed"
     }
   },
+  "subTicketWords": {
+    "jira": {
+      "one": "sub-task",
+      "other": "sub-tasks"
+    },
+    "linear": {
+      "one": "sub-issue",
+      "other": "sub-issues"
+    },
+    "unknown": {
+      "one": "sub-ticket",
+      "other": "sub-tickets"
+    }
+  },
   "ticketParent": {
     "title": "Parent ticket",
     "keyLine": "{key} · from {tracker} · parent ticket",
-    "statusLine": {
-      "one": "{n} sub-issue on {project}'s boards",
-      "other": "{n} sub-issues on {project}'s boards"
-    },
+    "statusLine": "{count} on {project}'s boards",
     "started": {
       "one": "{n} task started",
       "other": "{n} tasks started"
@@ -8343,7 +8341,7 @@
     "noneStarted": "none started yet",
     "allMerged": "all merged",
     "openIn": "Open in {tracker}",
-    "overLimit": "{key} has {n} sub-issues on {project}'s boards. ostra starts at most {max} at once: split the ticket, or start the sub-issues one by one.",
+    "overLimit": "{key} has {n} {subTickets} on {project}'s boards. ostra starts at most {max} at once: split the ticket, or start the {subTickets} one by one.",
     "progress": "Progress",
     "merged": "{n} of {total} merged",
     "part": {
@@ -8354,8 +8352,7 @@
       "stopped": "{n} stopped",
       "notStarted": "{n} not started"
     },
-    "subIssues": "Sub-issues",
-    "noneHere": "None of {key}'s sub-issues are on {project}'s boards.",
+    "noneHere": "None of {key}'s {subTickets} are on {project}'s boards.",
     "col": {
       "ticket": "Ticket",
       "title": "Title",
@@ -8367,7 +8364,7 @@
     "noTask": "No task",
     "now": {
       "closed": "Closed on {tracker}",
-      "parent": "Has sub-issues of its own",
+      "parent": "Has {subTickets} of its own",
       "addedAfter": "Added after the start",
       "notStarted": "Not started yet",
       "awaitingApproval": "Waiting for a member's approval",
@@ -8381,10 +8378,7 @@
     },
     "start": "Start",
     "open": "Open",
-    "startSubIssues": {
-      "one": "Start {n} sub-issue",
-      "other": "Start {n} sub-issues"
-    },
+    "startSubTickets": "Start {count}",
     "starting": "Starting…",
     "elsewhere": "Not on {project}'s boards",
     "elsewhereNote": "Listed, never started here. Start it from its own project.",
@@ -8393,10 +8387,7 @@
     "elsewhereNowhere": "on no project's board",
     "refined": "Refined",
     "refineTask": "Refine task",
-    "draftApplied": {
-      "one": "Draft v{version} applied by {name}, {date} · {n} sub-issue created",
-      "other": "Draft v{version} applied by {name}, {date} · {n} sub-issues created"
-    },
+    "draftApplied": "Draft v{version} applied by {name}, {date} · {count} created",
     "draftAppliedNoOne": "someone",
     "draftReady": "Draft ready, not applied yet",
     "refineStopped": "Stopped",
@@ -8409,7 +8400,6 @@
       "key": "Key",
       "status": "Status",
       "board": "Board",
-      "subIssues": "Sub-issues",
       "onBoards": "On this board",
       "tasks": "Tasks",
       "elsewhere": "Elsewhere",

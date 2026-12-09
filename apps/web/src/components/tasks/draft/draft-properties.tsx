@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { TaskId } from "@ostra/protocol";
 
 import { PropGroup, PropRow } from "@/components/shell/page-frame";
+import type { TicketTracker } from "@/components/trackers/ticket-tracker-words";
 import { cn } from "@/lib/cn";
 import { formatClock, formatElapsed } from "@/lib/format";
 import { t } from "@/lib/messages";
@@ -23,8 +24,8 @@ const stateKey = { done: "draft.done", pending: "draft.pending", failed: "draft.
 export const DraftProperties = ({ taskId, meId, tracker, readyStatusName, moveState, now }: {
   readonly taskId: TaskId;
   readonly meId: string | null;
-  /** The tracker the draft is written to, by name (`draftTracker`): `Jira`, or `the tracker`. */
-  readonly tracker: string;
+  /** The tracker the draft is written to (`draftTracker`): `Jira` and its sub-tasks, or `the tracker`. */
+  readonly tracker: TicketTracker;
   readonly readyStatusName: string | null;
   /** The ticket outbox's write that moves the ticket to ready, once "Mark ready" sent it. */
   readonly moveState: WriteState | null;
@@ -48,6 +49,7 @@ export const DraftProperties = ({ taskId, meId, tracker, readyStatusName, moveSt
     createdTicket: data.ticket === null,
     move: readyAt === null ? null : { state: moveState ?? "pending", status: readyStatusName ?? t("draft.readyStatus") },
     failed: data.applyFailed?.part ?? null,
+    sub: tracker.sub,
   });
   return (
     <>
@@ -79,9 +81,9 @@ export const DraftProperties = ({ taskId, meId, tracker, readyStatusName, moveSt
           </>
         )}
       </PropGroup>
-      <PropGroup title={t("taskPage.onTracker", { tracker })}>
+      <PropGroup title={t("taskPage.onTracker", { tracker: tracker.name })}>
         {rows.length === 0 ? (
-          <p className="text-sm text-faint">{t("draft.nothingYet", { tracker })}</p>
+          <p className="text-sm text-faint">{t("draft.nothingYet", { tracker: tracker.name, button: data.ticket === null ? t("draft.createTicket") : t("draft.updateTicket") })}</p>
         ) : (
           <ul data-testid="draft-sync">
             {rows.map((row) => (

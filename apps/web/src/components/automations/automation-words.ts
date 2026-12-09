@@ -1,6 +1,7 @@
 import type { IntakeFilter } from "@ostra/domain";
 import type { PayloadCondition } from "@ostra/domain/webhook-template";
 
+import type { SubTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { plural, t } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 
@@ -246,13 +247,14 @@ export const skipReasonText = (
 /** A dry run's outcome for one ticket. */
 export type DryOutcome = RouterOutputs["automations"]["dryRun"]["rows"][number]["outcome"];
 
-export const dryOutcomeText = (outcome: DryOutcome, kind: "code" | "refine"): string => {
+/** `sub`: the ticket's tracker's word for its children (Jira's sub-tasks), from the row's connection. */
+export const dryOutcomeText = (outcome: DryOutcome, kind: "code" | "refine", sub: SubTicketWords): string => {
   if (outcome.kind === "would-start") return kind === "code" ? t("automations.dry.starts.code") : t("automations.dry.starts.refine");
   switch (outcome.reason) {
     case "has-task":
       return outcome.shortId === null ? t("automations.dry.hasTaskNone") : t("automations.dry.hasTask");
     case "has-sub-issues":
-      return t("automations.dry.subIssues", { n: outcome.subIssues });
+      return t("automations.dry.subIssues", { n: outcome.subIssues, subTickets: sub.other });
     case "matched-before":
       return t("automations.dry.matchedBefore");
     case "last_open":
@@ -281,13 +283,16 @@ export const dryOutcomeText = (outcome: DryOutcome, kind: "code" | "refine"): st
 /** The count line of a dry run: "4 tickets match now". */
 export const dryCountText = (n: number): string => (n === 0 ? t("automations.dry.none") : plural(n, "automations.dry.count.one", "automations.dry.count.other"));
 
-/** Why a bulk start's ticket didn't start (the domain's reason codes), in words for every list that shows one. */
-export const bulkReasonText = (reason: string | null): string => {
+/**
+ * Why a bulk start's ticket didn't start (the domain's reason codes), in words for every list that
+ * shows one; `sub`: the ticket's tracker's word for its children (Jira's sub-tasks).
+ */
+export const bulkReasonText = (reason: string | null, sub: SubTicketWords): string => {
   switch (reason ?? "") {
     case "has-task":
       return t("bulk.reason.hasTask");
     case "has-sub-issues":
-      return t("bulk.reason.hasSubIssues");
+      return t("bulk.reason.hasSubIssues", { subTickets: sub.other });
     case "not-on-a-board":
       return t("bulk.reason.notOnABoard");
     case "no-access":

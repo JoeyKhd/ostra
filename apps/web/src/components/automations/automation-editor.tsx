@@ -12,6 +12,8 @@ import type { PayloadConditionOp, WebhookAuth } from "@ostra/domain/webhook-temp
 import type { AutomationId, BulkStartId, ProjectId } from "@ostra/protocol";
 
 import { PageFrame, PageHeading } from "@/components/shell/page-frame";
+import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
+import type { SubTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { AlertDialog, AlertDialogContent, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -1283,7 +1285,7 @@ const DryRunColumn = ({
                     <span className="block truncate text-[14px] text-text">{row.title}</span>
                     {result === undefined ? (
                       <span className={cn("block text-sm", row.outcome.kind === "would-start" ? "text-muted" : "text-faint")} data-testid="dry-outcome">
-                        {dryOutcomeText(row.outcome, kind)}
+                        {dryOutcomeText(row.outcome, kind, subTicketWords(row.connection?.kind ?? null))}
                         {row.outcome.kind === "would-skip" && row.outcome.reason === "has-task" && row.outcome.taskId !== null ? (
                           <>
                             {" "}
@@ -1292,7 +1294,7 @@ const DryRunColumn = ({
                         ) : null}
                       </span>
                     ) : (
-                      <BulkResult item={result} />
+                      <BulkResult item={result} sub={subTicketWords(row.connection?.kind ?? null)} />
                     )}
                   </span>
                 </li>
@@ -1344,7 +1346,7 @@ const DryRunColumn = ({
   );
 };
 
-const BulkResult = ({ item }: { readonly item: BulkItem }) => {
+const BulkResult = ({ item, sub }: { readonly item: BulkItem; readonly sub: SubTicketWords }) => {
   switch (item.state) {
     case "pending":
       return <span className="block text-sm text-muted" data-testid="dry-result">{t("automations.dry.result.pending")}</span>;
@@ -1356,9 +1358,9 @@ const BulkResult = ({ item }: { readonly item: BulkItem }) => {
         </span>
       );
     case "skipped":
-      return <span className="block text-sm text-faint" data-testid="dry-result">{t("automations.dry.result.skipped", { reason: bulkReasonText(item.reason) })}</span>;
+      return <span className="block text-sm text-faint" data-testid="dry-result">{t("automations.dry.result.skipped", { reason: bulkReasonText(item.reason, sub) })}</span>;
     case "failed":
-      return <span className="block text-sm text-red" data-testid="dry-result">{t("automations.dry.result.failed", { reason: bulkReasonText(item.reason) })}</span>;
+      return <span className="block text-sm text-red" data-testid="dry-result">{t("automations.dry.result.failed", { reason: bulkReasonText(item.reason, sub) })}</span>;
     default:
       return item.state satisfies never;
   }

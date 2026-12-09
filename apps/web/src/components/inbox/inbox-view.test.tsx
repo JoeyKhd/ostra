@@ -73,7 +73,9 @@ describe("the rows", () => {
   });
 
   it("a parent's chip gives way before its title: a narrow title cell keeps the count, the words in its tooltip and its name", () => {
-    const html = renderToStaticMarkup(<TicketRow ticket={{ ...ticket, subIssues: 4 }} several={false} selected={false} onSelect={() => undefined} now={now} />);
+    // A Linear parent: its chip says Linear's word (a Jira one's says sub-tasks, below).
+    const onLinear = { ...ticket.board, connection: { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c1"), kind: "linear" as const, name: "Acme Linear" } };
+    const html = renderToStaticMarkup(<TicketRow ticket={{ ...ticket, subIssues: 4, board: onLinear }} several={false} selected={false} onSelect={() => undefined} now={now} />);
     expect(html).toContain('class="@container');
     expect(html).toContain('title="4 sub-issues"');
     expect(html).toMatch(/<span class="hidden @min-\[22rem\]:inline">4 sub-issues<\/span>/);

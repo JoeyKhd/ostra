@@ -2,7 +2,9 @@ import { boardIdSchema, bulkStartIdSchema } from "@ostra/protocol";
 import { describe, expect, it } from "vitest";
 
 import { applyPreset, conditionsOf, filterOf, newDraft, presetOf, sameDraft, settingsOf } from "./automation-draft";
-import { bulkReasonText, filterWords, labelsNoRunnerCarries, noNames, occurrenceText, webhookWords } from "./automation-words";
+import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
+
+import { bulkReasonText, dryOutcomeText, filterWords, labelsNoRunnerCarries, noNames, occurrenceText, webhookWords } from "./automation-words";
 import type { FilterNames, HistoryRun } from "./automation-words";
 import { bandsOf, shownRuns } from "./history-bands";
 import { sampleBody, sampleCurl, SECRET_VARIABLE } from "./webhook-sample";
@@ -151,8 +153,16 @@ describe("the history's bands (automation-history.md)", () => {
   it("F-106: an occurrence is said in its zone, and a bulk reason in words", () => {
     expect(occurrenceText(Date.UTC(2026, 10, 23, 8, 0), "Europe/Amsterdam")).toBe("Mon 23 Nov, 09:00");
     expect(occurrenceText(Date.UTC(2026, 10, 23, 8, 0), "UTC")).toBe("Mon 23 Nov, 08:00");
-    expect(bulkReasonText("has-task")).toBe("it already has a task");
-    expect(bulkReasonText("something-new")).toBe("it couldn't start (something-new)");
+    expect(bulkReasonText("has-task", subTicketWords("linear"))).toBe("it already has a task");
+    expect(bulkReasonText("something-new", subTicketWords("linear"))).toBe("it couldn't start (something-new)");
+  });
+
+  it("F-008/c6: a Jira ticket skipped for its children says sub-tasks, a Linear one sub-issues", () => {
+    expect(bulkReasonText("has-sub-issues", subTicketWords("jira"))).toBe("it has sub-tasks; start them from its page");
+    expect(bulkReasonText("has-sub-issues", subTicketWords("linear"))).toBe("it has sub-issues; start them from its page");
+    const skip = { kind: "would-skip", reason: "has-sub-issues", subIssues: 3 } as const;
+    expect(dryOutcomeText(skip, "code", subTicketWords("jira"))).toBe("Skipped: it has 3 sub-tasks; start them from its page");
+    expect(dryOutcomeText(skip, "code", subTicketWords("linear"))).toBe("Skipped: it has 3 sub-issues; start them from its page");
   });
 });
 

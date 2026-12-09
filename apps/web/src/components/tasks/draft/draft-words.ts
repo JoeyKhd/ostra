@@ -1,7 +1,8 @@
 import type { RefineDraft } from "@ostra/protocol";
 
-import { trackerName } from "@/components/trackers/tracker-mark";
-import type { TrackerMarkKind } from "@/components/trackers/tracker-mark";
+import { ticketTracker } from "@/components/trackers/ticket-tracker-words";
+import type { SubTicketWords, TicketTracker } from "@/components/trackers/ticket-tracker-words";
+import type { TrackerKind } from "@/components/trackers/tracker-words";
 import { plural, t } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 
@@ -83,16 +84,16 @@ export const shownChips = <T,>(versions: readonly T[]): { readonly shown: readon
 export const lineCount = (text: string): number => (text.trim() === "" ? 0 : text.trim().split("\n").length);
 
 /**
- * The tracker a draft is written to, by name (F-152/c4): the ticket's own (`Jira`), else, on a
- * prompt refine task, the one every board of the project is on, else `the tracker`.
+ * The tracker a draft is written to, by name and with its word for sub-tickets (F-152/c4): the
+ * ticket's own (`Jira`, sub-tasks), else, on a prompt refine task, the one every board of the
+ * project is on, else `the tracker` and ostra's sub-tickets.
  */
-export const draftTracker = (ticketKind: TrackerMarkKind | null, boardKinds: readonly TrackerMarkKind[]): string => {
+export const draftTracker = (ticketKind: TrackerKind | null, boardKinds: readonly TrackerKind[]): TicketTracker => {
   const [first, ...rest] = boardKinds;
-  const kind = ticketKind ?? (first !== undefined && rest.every((other) => other === first) ? first : null);
-  return kind === null ? t("inbox.panel.theTracker") : trackerName[kind];
+  return ticketTracker(ticketKind ?? (first !== undefined && rest.every((other) => other === first) ? first : null));
 };
 
-/** The footnote under the buttons, naming what each button writes, and where (`tracker`: `Jira`). */
+/** The footnote under the buttons, naming what each button writes, and where, in the tracker's words. */
 export const footnote = (input: {
   readonly version: number;
   readonly ticketKey: string | null;
@@ -100,22 +101,22 @@ export const footnote = (input: {
   readonly subTickets: number;
   readonly subIssues: boolean;
   readonly readyStatus: string | null;
-  readonly tracker: string;
+  readonly tracker: TicketTracker;
 }): string => {
   const parts: string[] = [];
   if (input.ticketKey === null) {
     parts.push(
       input.subTickets === 0
         ? t("draft.footCreate", { board: input.boardName ?? "", n: input.version })
-        : plural(input.subTickets, "draft.footCreateWith.one", "draft.footCreateWith.other", { board: input.boardName ?? "", version: input.version }),
+        : t("draft.footCreateWith", { board: input.boardName ?? "", version: input.version, count: input.tracker.sub.count(input.subTickets) }),
     );
   } else {
-    const head = t("draft.footUpdate", { n: input.version, key: input.ticketKey, tracker: input.tracker });
+    const head = t("draft.footUpdate", { n: input.version, key: input.ticketKey, tracker: input.tracker.name });
     parts.push(
       input.subTickets === 0
         ? `${head}.`
         : input.subIssues
-          ? plural(input.subTickets, "draft.footSubIssues.one", "draft.footSubIssues.other", { head })
+          ? t("draft.footSubTickets", { head, count: input.tracker.sub.count(input.subTickets) })
           : plural(input.subTickets, "draft.footLinked.one", "draft.footLinked.other", { head }),
     );
   }
@@ -138,6 +139,8 @@ export const onTrackerRows = (input: {
   readonly move: { readonly state: WriteState; readonly status: string } | null;
   /** The part a failed write stopped at: it's `failed`, the parts before it `done`. */
   readonly failed?: FailedPart | null;
+  /** The tracker's word for the sub-tickets it made: Jira's sub-tasks. */
+  readonly sub: SubTicketWords;
 }): readonly { readonly id: string; readonly label: string; readonly state: WriteState }[] => {
   const rows: { id: string; label: string; state: WriteState }[] = [];
   if (input.appliedAt !== null) {
@@ -152,7 +155,7 @@ export const onTrackerRows = (input: {
       rows.push({ id: "images", label: plural(input.images.length, "draft.rowImages.one", "draft.rowImages.other"), state: attached ? "done" : failed === "images" ? "failed" : "pending" });
     }
     if (input.subTickets > 0) {
-      rows.push({ id: "sub-issues", label: plural(input.subTickets, "draft.rowSubIssues.one", "draft.rowSubIssues.other"), state: subTickets });
+      rows.push({ id: "sub-issues", label: t("draft.rowSubTickets", { count: input.sub.count(input.subTickets) }), state: subTickets });
     }
   }
   if (input.move !== null) rows.push({ id: "move", label: t("draft.rowMoved", { status: input.move.status }), state: input.move.state });
@@ -160,14 +163,14 @@ export const onTrackerRows = (input: {
 };
 
 /** The partly-applied line (refine-draft.md): `Version 3 is partly on CALC-180: the image wasn't attached.` */
-export const partlyAppliedText = (version: number, key: string, part: FailedPart): string => {
+export const partlyAppliedText = (version: number, key: string, part: FailedPart, sub: SubTicketWords): string => {
   switch (part) {
     case "images":
       return t("draft.partly.images", { n: version, key });
     case "description":
       return t("draft.partly.description", { n: version, key });
     case "sub_tickets":
-      return t("draft.partly.subTickets", { n: version, key });
+      return t("draft.partly.subTickets", { n: version, key, subTickets: sub.other });
     default:
       return part satisfies never;
   }
