@@ -6,6 +6,8 @@ import type { BoxId, BoxState, DispatchPurpose, LeaseEpoch, SessionId, TaskId } 
 import { z } from "zod";
 import { BRIDGE_FEATURES } from "./bridge/protocol.ts";
 import { boxBridgeName } from "./egress.ts";
+import { BUILD_NETWORK, egressCheckPlan, firstHost, gatewayOf, hostCheckProblems, runEgressCheck } from "./egress-check.ts";
+import type { EgressCheck, HostCheck } from "./egress-check.ts";
 import { emptySchema } from "./engine.ts";
 import type { Engine, EngineResult } from "./engine.ts";
 import { freeSubnet } from "./subnet-pool.ts";
@@ -29,7 +31,8 @@ import { freeSubnet } from "./subnet-pool.ts";
 // and mounts only the sidecar has (its state, its token file), are what keep the agent out.
 //
 // The egress baseline (no private ranges, no metadata address, no other box) is host rules on the
-// egress network (`egress.ts`), unverified until the live run on Linux.
+// egress network (`egress.ts`), which the runner checks for at start, from probe containers on the
+// networks a box's traffic leaves from, with the Engine's version (`egress-check.ts`, `checkHost`).
 //
 // Milestone 3 (ticket 14):
 //
@@ -424,9 +427,17 @@ export type DockerBoxes = {
   readonly limitsOf: (boxId: BoxId) => Promise<readonly InspectedLimits[]>;
   /** Milestone 5 (ADR 0059): the runner's whole offer, from the Engine's `info`; `null` when the Engine doesn't answer. */
   readonly readCapacity: (settings: CapacitySettings) => Promise<ExecutorCapacity | null>;
+  /**
+   * The start check (F-116; the security review's box F3 and F7): the Engine's version, and the
+   * egress baseline's host rules, probed from a box network, the egress network and Docker's default
+   * bridge. `serverPort` is the server's, which the egress network may reach; `allow` is
+   * `OSTRA_EGRESS_ALLOW`.
+   */
+  readonly checkHost: (input: { readonly serverPort: number | null; readonly allow: readonly string[] }) => Promise<HostCheck>;
 };
 
 const infoSchema = z.looseObject({ NCPU: z.number().int().nonnegative(), MemTotal: z.number().int().nonnegative() });
+const versionSchema = z.looseObject({ Version: z.string() });
 const limitsInspectSchema = z.looseObject({
   Name: z.string().optional(),
   HostConfig: z
@@ -508,13 +519,44 @@ export const createDockerBoxes = (engine: Engine, options: BoxOptions): DockerBo
 
   /** One box's networks at a time in this runner, so two boxes made at once never pick the same /24. */
   let networking: Promise<unknown> = Promise.resolve();
-  const makeNetworks = (resources: BoxResources): Promise<EngineResult<string>> => {
+  const makeNetworks = (egressNetwork: string, network: BoxResources["network"]): Promise<EngineResult<string>> => {
     const made = networking.then(async (): Promise<EngineResult<string>> => {
-      const egress = await ensureEgressNetwork(resources.egressNetwork);
-      return egress.ok ? carveBoxNetwork(resources.network) : egress;
+      const egress = await ensureEgressNetwork(egressNetwork);
+      return egress.ok ? carveBoxNetwork(network) : egress;
     });
     networking = made.catch(() => undefined);
     return made;
+  };
+
+  /** The egress check's probes, from a box network made for it (and removed after), the egress network and the default bridge. */
+  const checkEgress = async (input: { readonly serverPort: number | null; readonly allow: readonly string[] }): Promise<EngineResult<EgressCheck>> => {
+    const egressNetwork = options.egressNetwork ?? DEFAULT_EGRESS_NETWORK;
+    const boxNetwork = `ostra-egress-check-${randomBytes(4).toString("hex")}`;
+    const subnet = await makeNetworks(egressNetwork, { Name: boxNetwork, Driver: "bridge", Internal: true, Labels: { "ostra.role": "egress-check" } });
+    if (!subnet.ok) return subnet;
+    try {
+      const boxGateway = firstHost(subnet.value);
+      const egressGateway = await gatewayOf(engine, egressNetwork);
+      const buildGateway = await gatewayOf(engine, BUILD_NETWORK);
+      if (boxGateway === null) return { ok: false, error: { status: 500, message: `the box network's subnet ${subnet.value} has no gateway` } };
+      if (!egressGateway.ok) return egressGateway;
+      // An Engine with no default bridge (`"bridge": "none"`) has nowhere a build's steps run but its own networks.
+      if (!buildGateway.ok && buildGateway.error.status !== 404) return buildGateway;
+      const plan = egressCheckPlan({
+        gateways: { box: boxGateway, egress: egressGateway.value.gateway, build: buildGateway.ok ? buildGateway.value.gateway : null },
+        serverPort: input.serverPort,
+        allow: input.allow,
+      });
+      const results = await runEgressCheck(engine, {
+        image: options.images.runner,
+        networks: { box: boxNetwork, egress: egressNetwork, build: BUILD_NETWORK },
+        plan,
+        ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
+      });
+      return results.ok ? { ok: true, value: { results: results.value, egressNetwork, egressSubnet: egressGateway.value.subnet } } : results;
+    } finally {
+      await engine.call("DELETE", `/networks/${boxNetwork}`, emptySchema);
+    }
   };
 
   const removeBox = async (boxId: BoxId): Promise<EngineResult<void>> => {
@@ -557,7 +599,7 @@ export const createDockerBoxes = (engine: Engine, options: BoxOptions): DockerBo
         }
       }
       // The shared egress network once, then the box's own network on a /24 of the runner's pool.
-      const network = await makeNetworks(resources);
+      const network = await makeNetworks(resources.egressNetwork, resources.network);
       if (!network.ok) {
         return fail(network.error);
       }
@@ -731,6 +773,11 @@ export const createDockerBoxes = (engine: Engine, options: BoxOptions): DockerBo
     readCapacity: async (settings) => {
       const info = await engine.call("GET", "/info", infoSchema);
       return info.ok ? dockerCapacity({ cpus: info.value.NCPU, memoryBytes: info.value.MemTotal }, settings) : null;
+    },
+    checkHost: async (input) => {
+      const version = await engine.call("GET", "/version", versionSchema);
+      const problems = hostCheckProblems(version.ok ? version.value.Version : null, await checkEgress(input));
+      return problems.length === 0 ? { ok: true } : { ok: false, problems };
     },
   };
 };

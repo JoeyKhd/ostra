@@ -99,6 +99,7 @@ Each flag is also an environment variable, and a flag wins over its variable. Va
 | `--k8s-node-wait-minutes` | `OSTRA_K8S_NODE_WAIT_MINUTES` | 15 | How long a kubernetes box waits for a node before it fails and its task is queued again. |
 | `--k8s-runtime-class` | `OSTRA_K8S_RUNTIME_CLASS` | (none) | The RuntimeClass a kubernetes box's pod runs with, such as gvisor. |
 | `--egress-allow` | `OSTRA_EGRESS_ALLOW` | the server's address only | Comma-separated addresses a docker or kubernetes box may reach in private ranges, besides the server's (F-116). |
+| `--egress-check` | `OSTRA_EGRESS_CHECK` | refuse | What a docker runner does when its start check finds the egress baseline's host rules missing (deploy/egress-baseline.sh, run as root after every reboot) or a Docker Engine older than 25.0.4: refuse to start, or warn and take boxes anyway (F-116). |
 | `--sidecar-cpu-millis` | `OSTRA_SIDECAR_CPU_MILLIS` | 1000 | The CPU limit, in millicores, of a box's sidecar, counted in the box's footprint. |
 | `--sidecar-memory-mib` | `OSTRA_SIDECAR_MEMORY_MIB` | 256 | The memory limit, in MiB, of a box's sidecar, counted in the box's footprint. |
 | `--service-cpu-millis` | `OSTRA_SERVICE_CPU_MILLIS` | 1000 | The CPU limit, in millicores, of a service that names none, counted in the box's footprint. |
