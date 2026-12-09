@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { copyFile, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { gitShaSchema } from "@ostra/protocol";
@@ -8,6 +7,7 @@ import type { GitPerson, GitSha, TaskId } from "@ostra/protocol";
 import { adapterError, ok } from "../common/result.ts";
 import type { AdapterResult } from "../common/result.ts";
 import { porcelainChangedPaths, splitByCommitPaths } from "./commit-paths.ts";
+import { removeFileInside } from "./safe-files.ts";
 
 // The hidden ref (ADR 0039, Q150; spec section 4, "After every turn"). Ported from
 // spikes/can-a-session-move-to-a-fresh-box/src/lib/hidden-ref.ts, with ADR 0039's rule for a
@@ -24,8 +24,16 @@ import { porcelainChangedPaths, splitByCommitPaths } from "./commit-paths.ts";
 // index file.
 //
 // Executors run git their own way (on the machine, or in a container), so this takes a `WipGit`
-// bound to one checkout, and `WipFiles` for the temporary index. Every call is an argument array;
-// nothing is spliced into a shell.
+// bound to one checkout, and `WipFiles` to remove the temporary index. Every call is an argument
+// array; nothing is spliced into a shell.
+//
+// The checkout, `.git` included, is the agent's to change, links and all, and this runs in the
+// process that holds the task's token (the sidecar) or the runner's key (`host`). So that process
+// never reads, copies or writes a file of the checkout here: git, run where the agent's own
+// processes run, builds the temporary index from the real one (`read-tree -m --index-output`, which
+// keeps its stat data), and the one file step left, removing it, refuses a link on the way
+// (`removeFileInside`). Security review 2026-12-09, F1: a copy of `.git/index` made here followed a
+// link the agent put there, and wrote the task token where the agent could read it.
 
 /** git, run in one checkout. `env` is added to the executor's own git environment. */
 export type WipGit = (args: readonly string[], env?: Readonly<Record<string, string>>) => Promise<{
@@ -34,10 +42,9 @@ export type WipGit = (args: readonly string[], env?: Readonly<Record<string, str
   readonly stderr: string;
 }>;
 
-/** File operations where the checkout is, for git's temporary index. Paths are absolute. */
+/** The one file step where the checkout is: removing git's temporary index. Paths are absolute. */
 export type WipFiles = {
-  /** `false` when `from` doesn't exist. */
-  readonly copy: (from: string, to: string) => Promise<boolean>;
+  /** Removes the file, never what a link there points at; a file that isn't there is fine. */
   readonly remove: (file: string) => Promise<void>;
 };
 
@@ -155,14 +162,12 @@ export const saveWorkInProgressIn = async (deps: WipDeps, input: SaveWipInput): 
     const indexTree = commitPaths === null ? await git(["write-tree"]) : await git(["rev-parse", `${head}^{tree}`]);
     const indexCommit = await git(["commit-tree", indexTree, "-p", head, "-m", `ostra: the index of ${input.taskId} after turn ${String(input.turnOrdinal)}`], env);
     const gitDir = await git(["rev-parse", "--absolute-git-dir"]);
-    const realIndex = path.join(gitDir, "index");
-    tempIndex = `${realIndex}.ostra-wip`;
+    tempIndex = path.join(gitDir, "index.ostra-wip");
     const temp = { GIT_INDEX_FILE: tempIndex };
     if (commitPaths === null) {
-      // From the real index, so `add -A` sees what was staged; a repo without one starts from HEAD.
-      if (!(await deps.files.copy(realIndex, tempIndex))) {
-        await git(["read-tree", head], temp);
-      }
+      // The real index's entries, by git itself: what was staged, with each entry's stat data, so
+      // `add -A` reads only the files that changed. Never a copy of the index file by this process.
+      await git(["read-tree", "-m", `--index-output=${tempIndex}`, indexTree]);
       await git(["add", "-A"], temp);
     } else {
       // F-113: HEAD's tree, and only the allowed paths' changes from the working tree.
@@ -187,7 +192,7 @@ export const saveWorkInProgressIn = async (deps: WipDeps, input: SaveWipInput): 
   } catch (error) {
     return adapterError("unavailable", error instanceof WipFailure ? `saving the hidden ref: ${error.message}` : "saving the hidden ref failed");
   } finally {
-    if (tempIndex !== undefined) await deps.files.remove(tempIndex);
+    if (tempIndex !== undefined) await deps.files.remove(tempIndex).catch(() => undefined);
   }
 };
 
@@ -214,18 +219,16 @@ const parentsOf = async (git: Run, sha: GitSha): Promise<GitSha[]> => (await git
 /** Lays the work-in-progress commit's tree over a clean checkout at its first parent, then its index. */
 const applyOnto = async (git: Run, deps: WipDeps, base: GitSha, wip: GitSha, indexCommit: GitSha): Promise<void> => {
   const gitDir = await git(["rev-parse", "--absolute-git-dir"]);
-  const realIndex = path.join(gitDir, "index");
-  const tempIndex = `${realIndex}.ostra-restore`;
+  const tempIndex = path.join(gitDir, "index.ostra-restore");
   try {
     const temp = { GIT_INDEX_FILE: tempIndex };
-    // A fresh clone's index matches HEAD and has stat data, so the two-tree merge sees a clean tree.
-    if (!(await deps.files.copy(realIndex, tempIndex))) {
-      await git(["read-tree", base], temp);
-    }
+    // A fresh clone's index matches HEAD and has stat data, so the two-tree merge sees a clean tree:
+    // `base` read over it by git itself keeps that stat data (never a copy of the file by this process).
+    await git(["read-tree", "-m", `--index-output=${tempIndex}`, base]);
     await deps.git(["update-index", "-q", "--refresh"], temp);
     await git(["read-tree", "-m", "-u", base, `${wip}^{tree}`], temp);
   } finally {
-    await deps.files.remove(tempIndex);
+    await deps.files.remove(tempIndex).catch(() => undefined);
   }
   await git(["read-tree", `${indexCommit}^{tree}`]);
   // The index's stat data is stale after read-tree: refresh it, so status is exact.
@@ -302,17 +305,12 @@ export const localWipGit =
       });
     });
 
-/** `WipFiles` on this machine. */
-export const localWipFiles: WipFiles = {
-  copy: async (from, to) => {
-    try {
-      await copyFile(from, to);
-      return true;
-    } catch {
-      return false;
-    }
-  },
+/**
+ * `WipFiles` for checkouts below `root`, a folder whose own path the agent can't change (the
+ * executor's data folder): a temporary index that git names anywhere else, or past a link, stays.
+ */
+export const wipFilesInside = (root: string): WipFiles => ({
   remove: async (file) => {
-    await rm(file, { force: true });
+    await removeFileInside(root, file);
   },
-};
+});

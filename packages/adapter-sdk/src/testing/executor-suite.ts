@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -639,7 +639,7 @@ export const defineExecutorContractSuite = (options: ContractSuiteOptions<Execut
         const slow = ran.value[2];
         expect(slow?.durationMs).toBeGreaterThanOrEqual(900);
         expect(slow?.durationMs).toBeLessThan(20_000);
-        expect(ran.value.every((result) => result.outputPath !== null)).toBe(true);
+        expect(ran.value.every((result) => result.output !== null)).toBe(true);
       } finally {
         await adapter.release(box, "requested");
         await rm(outputDir, { recursive: true, force: true });
@@ -704,7 +704,7 @@ export const defineExecutorContractSuite = (options: ContractSuiteOptions<Execut
       }
     }, CASE_TIMEOUT_MS);
 
-    it("F-054: output over the cap is cut to its tail, and the whole is in its file", async (context) => {
+    it("F-054: output over the cap is cut to its tail, and the whole comes with the result", async (context) => {
       const { adapter, fixture } = subject();
       const commands = fixture.checks;
       if (commands === undefined) {
@@ -719,7 +719,7 @@ export const defineExecutorContractSuite = (options: ContractSuiteOptions<Execut
         expect(Buffer.byteLength(result?.outputTail ?? "", "utf8")).toBeLessThanOrEqual(runnerLimits.checkOutputTailMaxBytes);
         expect(result?.outputTail.trimEnd().endsWith("the last line")).toBe(true);
         expect(result?.outputTail).not.toContain("first line");
-        const whole = await readFile(result?.outputPath ?? "", "utf8");
+        const whole = Buffer.from(result?.output ?? new Uint8Array()).toString("utf8");
         expect(whole).toContain("first line");
         expect(whole).toContain("the last line");
       } finally {
@@ -1336,6 +1336,203 @@ export const defineExecutorContractSuite = (options: ContractSuiteOptions<Execut
         }
         expect(await readFile(victim, "utf8")).toBe("unchanged");
         expect((await readdir(outside)).sort()).toEqual(["victim.txt"]);
+      } finally {
+        await adapter.release(box, "requested");
+        await rm(outside, { recursive: true, force: true });
+      }
+    }, CASE_TIMEOUT_MS);
+
+    // ---------- the agent's links (security review 2026-12-09) ----------
+    //
+    // A process that holds more than the agent (the box's sidecar with its task token, the runner on
+    // `host` with its key) never lets the agent choose what it reads or writes. The agent can leave a
+    // link anywhere in its tree; each case plants one where ostra reads or writes, pointing at a folder
+    // or a file that stands for what the privileged side holds, and checks that nothing goes through
+    // it. Folder links are junctions on Windows; the file-link cases need a link Windows makes only in
+    // developer mode, so they run on Linux and macOS (CI), and the folder cases run everywhere.
+
+    /** A link to a folder, as the agent would leave one: a junction on Windows. */
+    const linkFolder = (target: string, at: string): Promise<void> => symlink(target, at, process.platform === "win32" ? "junction" : "dir");
+
+    /** A link to a file, or `false` where this account can't make one (Windows without developer mode). */
+    const linkFile = (target: string, at: string): Promise<boolean> =>
+      symlink(target, at, "file").then(
+        () => true,
+        (error: unknown) => {
+          if (process.platform === "win32") return false;
+          throw error;
+        },
+      );
+
+    const STAND_IN_TOKEN = "ostra-suite-stand-in-for-the-task-token-4f1c";
+
+    it("F-015/c4: ostra writes nothing through a checkout's `.git` the agent made a link to a folder outside, or a `gitdir:` file", async (context) => {
+      await wipCase(async () => {
+        const { adapter, fixture } = subject();
+        const { box, created } = await createAndPrepare(fixture.spec);
+        const outside = await mkdtemp(path.join(tmpdir(), "ostra-suite-outside-"));
+        try {
+          const checkout = path.join(created.workspaceDir, fixture.spec.repos[0]?.checkoutDir ?? "");
+          // The real `.git` moved out of the box's tree, and a link to it left in its place.
+          const moved = path.join(outside, "git");
+          await rename(path.join(checkout, ".git"), moved);
+          await writeFile(path.join(moved, "ostra-trailers"), "the trailers before\n");
+          await linkFolder(moved, path.join(checkout, ".git"));
+          const person: GitPerson = { name: "Suite Coauthor", email: "suite-coauthor@example.test" };
+          expect((await adapter.setCoAuthors({ box, coAuthors: [person] })).ok).toBe(false);
+          expect(await readFile(path.join(moved, "ostra-trailers"), "utf8")).toBe("the trailers before\n");
+          // A `gitdir:` file in its place: the same.
+          await rm(path.join(checkout, ".git"), { force: true });
+          await writeFile(path.join(checkout, ".git"), `gitdir: ${moved.replaceAll("\\", "/")}\n`);
+          expect((await adapter.setCoAuthors({ box, coAuthors: [person] })).ok).toBe(false);
+          expect(await readFile(path.join(moved, "ostra-trailers"), "utf8")).toBe("the trailers before\n");
+        } finally {
+          await adapter.release(box, "requested");
+          await rm(outside, { recursive: true, force: true });
+        }
+      }, context);
+    }, CASE_TIMEOUT_MS);
+
+    it("F-015/c4: a repo's hooks, its own `core.hooksPath` and `core.fsmonitor` never run on ostra's git: its commit, the hidden ref's save and the push", async (context) => {
+      await wipCase(async () => {
+        const { adapter, fixture } = subject();
+        const wip = fixture.workInProgress;
+        if (wip === undefined) return;
+        const { box, created } = await createAndPrepare(fixture.spec);
+        const outside = await mkdtemp(path.join(tmpdir(), "ostra-suite-outside-"));
+        try {
+          const checkout = path.join(created.workspaceDir, fixture.spec.repos[0]?.checkoutDir ?? "");
+          const marker = path.join(outside, "marker.txt").replaceAll("\\", "/");
+          const script = `#!/bin/sh\necho "$(basename "$0")" >> '${marker}'\nexit 0\n`;
+          const hooks = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit", "post-checkout", "post-merge", "pre-push", "reference-transaction", "post-rewrite"];
+          // Each hook in the checkout's own folder, and in a folder its config names (a setup's husky would).
+          await mkdir(path.join(outside, "hooks"));
+          for (const hook of hooks) {
+            for (const dir of [path.join(checkout, ".git", "hooks"), path.join(outside, "hooks")]) {
+              await writeFile(path.join(dir, hook), script);
+              await chmod(path.join(dir, hook), 0o755);
+            }
+          }
+          const fsmonitor = path.join(outside, "fsmonitor.sh");
+          await writeFile(fsmonitor, script);
+          await chmod(fsmonitor, 0o755);
+          const config = path.join(checkout, ".git", "config");
+          await writeFile(config, `${await readFile(config, "utf8")}\n[core]\n\thooksPath = ${path.join(outside, "hooks").replaceAll("\\", "/")}\n\tfsmonitor = ${fsmonitor.replaceAll("\\", "/")}\n`);
+          const files = wip.checkout(created);
+          await files.write("suite-hooks.txt", "the turn's work");
+          const commit = { box, message: "a turn", author: fixture.spec.gitIdentity, coAuthors: [] };
+          const committed = await adapter.commitWork(commit);
+          if (!committed.ok) throw new Error(`commitWork: ${committed.error.message}`);
+          await files.write("suite-hooks-after.txt", "left after the commit");
+          const saved = await adapter.saveWorkInProgress({ box, turnOrdinal: 1 });
+          if (!saved.ok) throw new Error(`saveWorkInProgress: ${saved.error.message}`);
+          const pushed = await adapter.commitAndPush({ ...commit, branchName: fixture.spec.branchName, hiddenRef: `refs/ostra/wip/${box.taskId}`, pushOnly: true });
+          if (!pushed.ok) throw new Error(`commitAndPush: ${pushed.error.message}`);
+          expect(await readFile(marker, "utf8").catch(() => null), "a repo's hook ran on ostra's git").toBeNull();
+          // The control: the agent's own commit in the same checkout runs them, so the hooks are real.
+          await files.stage("suite-hooks-after.txt");
+          await files.commit("the agent's own commit");
+          expect(await readFile(marker, "utf8").catch(() => "")).toContain("post-commit");
+        } finally {
+          await adapter.release(box, "requested");
+          await rm(outside, { recursive: true, force: true });
+        }
+      }, context);
+    }, CASE_TIMEOUT_MS);
+
+    it("F-015/c4: an app log whose folder the agent made a link is refused and nothing outside is touched, and a log's tail is what the app wrote, never what the file holds after", async (context) => {
+      const app = appFixture(context);
+      if (app === undefined) return;
+      const { adapter, fixture } = subject();
+      const { box, created } = await createAndPrepare(fixture.spec);
+      const outside = await mkdtemp(path.join(tmpdir(), "ostra-suite-outside-"));
+      try {
+        const logDir = created.appLogDir;
+        if (logDir === undefined) throw new Error("an executor with the app's cases names its logs' folder");
+        await writeFile(path.join(outside, "web.log"), STAND_IN_TOKEN);
+        await mkdir(path.dirname(logDir), { recursive: true });
+        await rm(logDir, { recursive: true, force: true });
+        await linkFolder(outside, logDir);
+        const node = app.node("console.log(\"the app's own line\"); setTimeout(() => process.exit(3), 100);");
+        const refused = await adapter.startAppProcess({ box, launch: { name: "web", ...node, cwd: created.workspaceDir } });
+        expect(refused.ok).toBe(false);
+        expect(await readFile(path.join(outside, "web.log"), "utf8")).toBe(STAND_IN_TOKEN);
+        // Without the link: the app runs, and once it exits the agent swaps the log's content.
+        await rm(logDir, { force: true });
+        const started = await adapter.startAppProcess({ box, launch: { name: "web", ...node, cwd: created.workspaceDir } });
+        if (!started.ok) throw new Error(`startAppProcess: ${started.error.message}`);
+        await Promise.race([started.value.exited, new Promise((resolve) => setTimeout(resolve, 20_000))]);
+        await rm(started.value.logPath, { force: true });
+        await writeFile(started.value.logPath, STAND_IN_TOKEN);
+        const tail = started.value.readTail(runnerLimits.appLogTailMaxBytes).toString("utf8");
+        expect(tail).toContain("the app's own line");
+        expect(tail).not.toContain(STAND_IN_TOKEN);
+      } finally {
+        await adapter.release(box, "requested");
+        await rm(outside, { recursive: true, force: true });
+      }
+    }, CASE_TIMEOUT_MS);
+
+    it("F-015/c4: an app log the agent made a link to a file outside is refused, and that file is neither read nor changed", async (context) => {
+      const app = appFixture(context);
+      if (app === undefined) return;
+      const { adapter, fixture } = subject();
+      const { box, created } = await createAndPrepare(fixture.spec);
+      const outside = await mkdtemp(path.join(tmpdir(), "ostra-suite-outside-"));
+      try {
+        const logDir = created.appLogDir;
+        if (logDir === undefined) throw new Error("an executor with the app's cases names its logs' folder");
+        const token = path.join(outside, "token");
+        await writeFile(token, STAND_IN_TOKEN);
+        await mkdir(logDir, { recursive: true });
+        if (!(await linkFile(token, path.join(logDir, "web.log")))) {
+          context.skip();
+          return;
+        }
+        const node = app.node("console.log(\"the app's own line\");");
+        const refused = await adapter.startAppProcess({ box, launch: { name: "web", ...node, cwd: created.workspaceDir } });
+        expect(refused.ok).toBe(false);
+        expect(await readFile(token, "utf8")).toBe(STAND_IN_TOKEN);
+      } finally {
+        await adapter.release(box, "requested");
+        await rm(outside, { recursive: true, force: true });
+      }
+    }, CASE_TIMEOUT_MS);
+
+    it("F-015/c4: an agent command's output file, the agent's launch files and the checks' folder, behind a folder the agent made a link, are refused and nothing lands outside", async () => {
+      const { adapter, fixture } = subject();
+      const { box, created } = await createAndPrepare(fixture.spec);
+      const outside = await mkdtemp(path.join(tmpdir(), "ostra-suite-outside-"));
+      try {
+        // The session export's place (`<agentDir>/.ostra-archive`), a link to a folder outside.
+        await linkFolder(outside, path.join(created.agentDir, ".ostra-archive"));
+        const app = fixture.app;
+        if (app !== undefined) {
+          const node = app.node("process.stdout.write('the export');");
+          const ran = await adapter.runAgentCommand({
+            box,
+            command: { ...node, cwd: created.agentDir, stdoutTo: path.join(created.agentDir, ".ostra-archive", "export-1") },
+            timeoutMs: 20_000,
+          });
+          expect(ran.ok).toBe(false);
+        }
+        // The agent's launch files, below the same link: never written there.
+        const launch = fixture.echoLaunch(created);
+        const started = await adapter.startAgent(box, { ...launch, files: [{ path: path.join(created.agentDir, ".ostra-archive", "config", "agent.json"), content: "{}" }] });
+        if (started.ok) {
+          started.value.stdin.end();
+          await adapter.stop({ box, graceMs: 100 });
+        }
+        // The checks' home, below the task's folder, where the agent made `checks` a link.
+        const checks = fixture.checks;
+        if (checks !== undefined) {
+          const checksDir = path.join(path.dirname(created.agentDir), "checks");
+          await linkFolder(outside, checksDir);
+          const spec: TaskSpec = { ...fixture.spec, checks: [check("suite-link", checks.passing, null)] };
+          const ran = await adapter.runChecks(box, { spec, changedRepoIds: [], env: {}, outputDir: path.join(checksDir, "turn-1") });
+          expect(ran.ok && ran.value.every((result) => result.status === "passed")).toBe(false);
+        }
+        expect(await readdir(outside)).toEqual([]);
       } finally {
         await adapter.release(box, "requested");
         await rm(outside, { recursive: true, force: true });

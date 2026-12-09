@@ -1,4 +1,3 @@
-import { open } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import path from "node:path";
 import { dialApp } from "@ostra/adapter-sdk";
@@ -215,24 +214,6 @@ const sleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms).unref();
   });
 
-/** The last `maxBytes` of a file; empty when it can't be read. Its content is never logged. */
-export const readTail = async (file: string, maxBytes: number): Promise<Buffer> => {
-  try {
-    const handle = await open(file, "r");
-    try {
-      const { size } = await handle.stat();
-      const length = Math.min(size, maxBytes);
-      const tail = Buffer.alloc(length);
-      await handle.read(tail, 0, length, size - length);
-      return tail;
-    } finally {
-      await handle.close();
-    }
-  } catch {
-    return Buffer.alloc(0);
-  }
-};
-
 /** Whether a port takes a connection where the runner reaches it at the box's `localhost` (`host`, `kubernetes`). */
 const dialAnswers = (reach: Pick<AppPortReach, "host" | "port">): Promise<boolean> =>
   new Promise((resolve) => {
@@ -354,9 +335,13 @@ export const createAppProcesses = (options: AppProcessesOptions): AppProcesses =
     await options.emit({ kind: "app.process", name: process.name, state, port: process.port, ...detail });
   };
 
-  /** The log's tail as a blob of the task, for a process that ended on its own or failed. */
+  /**
+   * The log's tail as a blob of the task, for a process that ended on its own or failed: as the
+   * executor kept it while writing the log, never read back from the log's path, which sits in the
+   * agent's tree and could be a link to the sidecar's token (security review 2026-12-09, F2).
+   */
   const logBlob = async (handle: AppProcessHandle): Promise<BlobId | null> => {
-    const tail = await readTail(handle.logPath, runnerLimits.appLogTailMaxBytes);
+    const tail = handle.readTail(runnerLimits.appLogTailMaxBytes);
     if (tail.length === 0) {
       return null;
     }

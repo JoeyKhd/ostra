@@ -1,4 +1,4 @@
-import { mkdir, open, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 import path from "node:path";
@@ -8,6 +8,7 @@ import { runnerLimits } from "@ostra/protocol";
 import type { BoxBrowser, NoBrowserReason, PortRefusal, ReservedPorts } from "@ostra/protocol";
 
 import type { BoxRef, ProcessExit } from "./base.ts";
+import { openFileInside } from "./safe-files.ts";
 
 // Milestone 8 (ADR 0068, spec section 5.2): what a box offers the running app, on every executor.
 //
@@ -51,6 +52,11 @@ export type AppProcessHandle = {
    * task's folder, capped at `APP_LOG_MAX_BYTES` with the oldest lines dropped. Its content is never logged.
    */
   readonly logPath: string;
+  /**
+   * The last `maxBytes` of what it wrote, as the executor kept it while writing the log: never read
+   * back from `logPath`, which the agent can replace with a link (security review 2026-12-09, F2).
+   */
+  readonly readTail: (maxBytes: number) => Buffer;
   /** Resolves when it has exited, with its code, and its log is written out. */
   readonly exited: Promise<ProcessExit>;
 };
@@ -321,19 +327,36 @@ export const identifyBrowser = (channel: BrowserChannel, program: string, timeou
 /** An app process's log as the executor writes it: its output in order, capped, closed with the process. */
 export type AppLogWriter = {
   readonly write: (chunk: Buffer) => void;
+  /**
+   * The last `maxBytes` (at most `APP_LOG_TAIL_KEPT_BYTES`) of what was written, kept in memory as it
+   * was written: the tail never comes back from the file, which sits in the agent's tree (F2).
+   */
+  readonly tail: (maxBytes: number) => Buffer;
   /** Resolves once everything written is in the file. */
   readonly close: () => Promise<void>;
 };
 
+/** The most of an app process's output kept in memory for its tail: the blob's own cap. */
+export const APP_LOG_TAIL_KEPT_BYTES = runnerLimits.appLogTailMaxBytes;
+
 /**
  * Opens an app process's log afresh (`.ostra/app/<name>.log` in the task's folder, ADR 0068), with
- * its folder. Past `maxBytes`, the oldest lines are dropped: the newest half is kept, from a line's
- * start. A write that fails is dropped, so a full disk never stops the app. Its content is never logged.
+ * its folder, below `root`, the folder above the agent's tree (`CreatedBox.ownedRoot`): through
+ * `openFileInside`, so a link the agent put at the log or at a folder on the way is refused, never
+ * followed (security review 2026-12-09, F2 and F3). Past `maxBytes`, the oldest lines are dropped: the
+ * newest half is kept, from a line's start. A write that fails is dropped, so a full disk never stops
+ * the app. Its content is never logged.
  */
-export const openAppLog = async (file: string, maxBytes = APP_LOG_MAX_BYTES): Promise<AppLogWriter> => {
-  await mkdir(path.dirname(file), { recursive: true });
-  // Read too: a trim reads back the newest half.
-  const handle = await open(file, "w+", 0o644);
+export const openAppLog = async (root: string, file: string, maxBytes = APP_LOG_MAX_BYTES): Promise<AppLogWriter> => {
+  // Read too: a trim reads back the newest half, through the same checked handle.
+  const handle = await openFileInside(root, file, 0o644);
+  let kept = Buffer.alloc(0);
+  const remember = (chunk: Buffer): void => {
+    kept = Buffer.concat([kept, chunk]);
+    if (kept.length > APP_LOG_TAIL_KEPT_BYTES) {
+      kept = Buffer.from(kept.subarray(kept.length - APP_LOG_TAIL_KEPT_BYTES));
+    }
+  };
   let size = 0;
   let queue: Promise<void> = Promise.resolve();
   const keep = Math.floor(maxBytes / 2);
@@ -354,6 +377,7 @@ export const openAppLog = async (file: string, maxBytes = APP_LOG_MAX_BYTES): Pr
   };
   return {
     write: (chunk) => {
+      remember(chunk);
       queue = queue
         .then(async () => {
           const bytes = size + chunk.length > maxBytes ? await trim(chunk) : chunk;
@@ -362,6 +386,7 @@ export const openAppLog = async (file: string, maxBytes = APP_LOG_MAX_BYTES): Pr
         })
         .catch(() => undefined);
     },
+    tail: (maxBytes) => Buffer.from(kept.subarray(Math.max(0, kept.length - Math.max(0, maxBytes)))),
     close: async () => {
       await queue;
       await handle.close().catch(() => undefined);

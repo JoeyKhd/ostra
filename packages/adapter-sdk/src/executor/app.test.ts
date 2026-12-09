@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import type { AddressInfo, Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { browserChannel, browserIdentity, createPipeMessageSplitter, dialApp, identifyBrowser, openAppLog, portRefusalWords, spliceStreams } from "./app.ts";
 import type { BrowserProcessEnds } from "./app.ts";
+import { UnsafePathError } from "./safe-files.ts";
 
 // Milestone 8 (ticket 03): the shared parts of the box's app that every executor uses, below the
 // executor suite's cases: the log's cap, the pipe's framing and channel, the browser's name, the
@@ -23,7 +24,7 @@ describe("an app process's log", () => {
     const dir = await mkdtemp(path.join(tmpdir(), "ostra-app-log-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const file = path.join(dir, ".ostra", "app", "web.log");
-    const log = await openAppLog(file, 1000);
+    const log = await openAppLog(dir, file, 1000);
     for (let line = 1; line <= 40; line += 1) {
       log.write(Buffer.from(`line ${String(line).padStart(3, "0")} $(whoami) of the dev server\n`));
     }
@@ -39,13 +40,37 @@ describe("an app process's log", () => {
     const dir = await mkdtemp(path.join(tmpdir(), "ostra-app-log-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const file = path.join(dir, "api.log");
-    const first = await openAppLog(file);
+    const first = await openAppLog(dir, file);
     first.write(Buffer.from("the first run\n"));
     await first.close();
-    const second = await openAppLog(file);
+    const second = await openAppLog(dir, file);
     second.write(Buffer.from("the second run\n"));
     await second.close();
     expect(await readFile(file, "utf8")).toBe("the second run\n");
+  });
+
+  it("F-015/c4: gives its tail from what it wrote, never from the file the agent can change", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ostra-app-log-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, ".ostra", "app", "web.log");
+    const log = await openAppLog(dir, file);
+    log.write(Buffer.from("the app's own line\n"));
+    await log.close();
+    // The agent replaces the log after the app wrote it: the tail is still the app's output.
+    await writeFile(file, "a stand-in for the task token\n");
+    expect(log.tail(64 * 1024).toString("utf8")).toBe("the app's own line\n");
+    expect(log.tail(4).toString("utf8")).toBe("ine\n");
+  });
+
+  it("F-015/c4: refuses a log whose folder the agent made a link, and writes nothing through it", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ostra-app-log-"));
+    const elsewhere = await mkdtemp(path.join(tmpdir(), "ostra-app-log-elsewhere-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }), () => rm(elsewhere, { recursive: true, force: true }));
+    await mkdir(path.join(dir, ".ostra"));
+    // A junction on Windows, a link elsewhere: both are what an agent can leave in its tree.
+    await symlink(elsewhere, path.join(dir, ".ostra", "app"), "junction");
+    await expect(openAppLog(dir, path.join(dir, ".ostra", "app", "web.log"))).rejects.toThrow(UnsafePathError);
+    expect(await readdir(elsewhere)).toEqual([]);
   });
 });
 

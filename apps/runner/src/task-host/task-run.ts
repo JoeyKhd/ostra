@@ -1448,6 +1448,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       taskId: currentSpec.taskId,
       leaseEpoch: currentSpec.leaseEpoch,
       agentDir: dirsCache.agentDir,
+      ownedRoot: dirsCache.ownedRoot,
       workspaceDir: agentCwd(dirsCache.workspaceDir, currentSpec.repos),
     };
   };
@@ -2293,6 +2294,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         leaseEpoch: taskSpec.leaseEpoch,
         files: ciFiles,
         sessionDir: agentCwd(dirsCache.workspaceDir, taskSpec.repos),
+        ownedRoot: dirsCache.ownedRoot,
         logger: log,
       });
     }
@@ -2306,6 +2308,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       leaseEpoch: taskSpec.leaseEpoch,
       files,
       sessionDir: agentCwd(dirsCache.workspaceDir, taskSpec.repos),
+      ownedRoot: dirsCache.ownedRoot,
       logger: log,
     });
     await emit({ kind: "ticket.files_ready", files: [...placed.files], ...(placed.skipped.length > 0 ? { skipped: [...placed.skipped] } : {}) });
@@ -2394,7 +2397,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       return;
     }
     const dirs = workspaceOf();
-    const written = await writeSkills({ link: deps.link, taskId: taskSpec.taskId, leaseEpoch: taskSpec.leaseEpoch, skills, agentDir: dirs.agentDir, logger: log });
+    const written = await writeSkills({ link: deps.link, taskId: taskSpec.taskId, leaseEpoch: taskSpec.leaseEpoch, skills, agentDir: dirs.agentDir, ownedRoot: dirs.ownedRoot, logger: log });
     launchSkills = written.skills;
     // F-021 (ADR 0049 amended 2026-11-21): a repo's own skill of a profile skill's name is the one
     // the agent doesn't get; the profile's wins. Each is logged by its name, never its content.
@@ -2424,6 +2427,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
     const hidden = await hideRepoAgentConfig(
       taskSpec.repos.map((repo) => path.join(dirs.workspaceDir, repo.checkoutDir)),
       running.repoConfigPaths,
+      dirs.ownedRoot,
     );
     if (!hidden.ok) {
       log.warn("the repo's agent config couldn't be hidden", { code: hidden.error.code });

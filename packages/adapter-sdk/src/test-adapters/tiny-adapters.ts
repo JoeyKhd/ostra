@@ -94,6 +94,7 @@ import type {
 import type { ExecutorCapabilities } from "../executor/capabilities.ts";
 import { writeTaskTokenFile } from "../executor/task-token.ts";
 import { runChecksWith } from "../executor/checks.ts";
+import { makeFolderInside, partsBelow } from "../executor/safe-files.ts";
 import type { CheckRunResult, RunChecksInput } from "../executor/checks.ts";
 import { ModelProviderAdapter } from "../model-provider/base.ts";
 import type { CatalogEntry, CatalogMatch, ConnectionTest, EndpointModel, ModelEndpoint } from "../model-provider/base.ts";
@@ -1612,6 +1613,14 @@ export class TinyExecutor extends ExecutorAdapter {
     if (box === undefined) {
       return adapterError("not-found", "no such box");
     }
+    try {
+      return await this.#runChecksIn(box, input);
+    } catch {
+      return adapterError("unavailable", "the checks couldn't run");
+    }
+  }
+
+  async #runChecksIn(box: { readonly root: string; readonly created: CreatedBox }, input: Omit<RunChecksInput, "workspaceDir">): Promise<AdapterResult<readonly CheckRunResult[]>> {
     return ok(
       await runChecksWith({ ...input, workspaceDir: box.created.workspaceDir }, ({ command, cwd, env, timeoutMs, onOutput }) =>
         new Promise((resolve) => {
@@ -1638,6 +1647,9 @@ export class TinyExecutor extends ExecutorAdapter {
             resolve({ exitCode: code, timedOut, error: null });
           });
         }),
+        // The checks' home, never through a link the agent left on the way (`safe-files`): below the
+        // box's folder when the turn's folder is there, as a real executor's is, else below its own parent.
+        (folder) => makeFolderInside(partsBelow(box.root, input.outputDir) === null ? path.dirname(path.resolve(input.outputDir)) : box.root, folder),
       ),
     );
   }
@@ -1652,7 +1664,7 @@ export class TinyExecutor extends ExecutorAdapter {
       return unfit;
     }
     const root = await mkdtemp(path.join(tmpdir(), "ostra-tiny-box-"));
-    const created = { workspaceDir: path.join(root, "workspace"), agentDir: path.join(root, "agent"), gitConfig: path.join(root, "git", "config") };
+    const created = { workspaceDir: path.join(root, "workspace"), agentDir: path.join(root, "agent"), gitConfig: path.join(root, "git", "config"), ownedRoot: root };
     await mkdir(created.workspaceDir, { recursive: true });
     await mkdir(created.agentDir, { recursive: true });
     const image = input.image ?? null;

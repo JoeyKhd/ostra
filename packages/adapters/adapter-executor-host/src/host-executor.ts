@@ -1,6 +1,5 @@
-import { createWriteStream } from "node:fs";
-import type { WriteStream } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -9,14 +8,22 @@ import {
   commitMessageFor,
   ExecutorAdapter,
   identifyBrowser,
-  localWipFiles,
+  listFolderInside,
+  makeFolderInside,
   nameStatusChanges,
   ok,
   openAppLog,
+  openFileInside,
+  partsBelow,
+  readFileInside,
+  removeFolderInside,
   restoreWorkInProgressIn,
   runChecksWith,
   saveWorkInProgressIn,
   splitByCommitPaths,
+  UnsafePathError,
+  wipFilesInside,
+  writeFileInside,
 } from "@ostra/adapter-sdk";
 import type {
   AdapterContext,
@@ -248,12 +255,17 @@ const projectFolder = (projectId: ProjectId): string => projectId.replace(/[^A-Z
 
 const boxKey = (box: BoxRef): string => `${box.taskId}\u0000${box.boxId}`;
 
-/** A box's folders as the agent sees them, the app's logs' folder too (`.ostra/app` in the task's folder, ticket 12). */
-const createdBoxOf = (record: BoxRecord): CreatedBox => ({
+/**
+ * A box's folders as the agent sees them, the app's logs' folder too (`.ostra/app` in the task's
+ * folder, ticket 12), and the data folder above them all, whose path the agent can't change: the
+ * runner reaches a file below it only through `safe-files` (security review 2026-12-09).
+ */
+const createdBoxOf = (record: BoxRecord, ownedRoot: string): CreatedBox => ({
   workspaceDir: record.workspaceDir,
   agentDir: record.agentDir,
   gitConfig: record.gitConfig,
   appLogDir: path.join(record.root, ...APP_LOG_DIR.split("/")),
+  ownedRoot,
 });
 
 /** ostra's own folder in a checkout or the workspace: the ticket's files go in its `ticket/` (ticket 26). */
@@ -336,9 +348,12 @@ export const commitMessageWithTrailers = (message: string, coAuthors: readonly G
 /** The file in a checkout's git folder the hook below reads its trailers from, one per line. */
 const TRAILERS_FILE = "ostra-trailers";
 
-/** Writes a checkout's trailers file: the co-authors every commit made in it gets from now on (F-078). */
-const writeTrailers = (gitDir: string, coAuthors: readonly GitPerson[]): Promise<void> =>
-  writeFile(path.join(gitDir, TRAILERS_FILE), coAuthors.map((person) => `${coAuthorTrailer(person)}\n`).join(""));
+/**
+ * Writes a checkout's trailers file: the co-authors every commit made in it gets from now on (F-078).
+ * Through `writeFileInside`: a `.git` the agent made a link, or a `gitdir:` file, is refused.
+ */
+const writeTrailers = (root: string, gitDir: string, coAuthors: readonly GitPerson[]): Promise<void> =>
+  writeFileInside(root, path.join(gitDir, TRAILERS_FILE), coAuthors.map((person) => `${coAuthorTrailer(person)}\n`).join(""));
 
 // Every commit in the task's repos gets the co-authors' trailers, the agent's own commits too
 // (F-078). The trailers come from a file, never from this script's text, so a name can't run code.
@@ -354,13 +369,40 @@ exit 0
 `;
 
 /**
- * Settings on every checkout git command, which beat the checkout's own config: no filesystem
- * monitor (a repo-local `core.fsmonitor` runs a program), no `ext::` transport, no ssh command. Not
- * `core.hooksPath`: the `prepare-commit-msg` hook below is how every commit gets its trailers. And
- * `core.longpaths`, on: Windows stops git at 260 characters otherwise, and a long data folder or a deep
- * file in a repo fails a clone with "Filename too long" and a checkout with "cannot lock ref".
+ * Settings on every git command ostra runs in a checkout, which beat the checkout's own config: no
+ * filesystem monitor (a repo-local `core.fsmonitor` runs a program), no `ext::` transport, no ssh
+ * command, no credential helper and no askpass program. And `core.longpaths`, on: Windows stops git
+ * at 260 characters otherwise, and a long data folder or a deep file in a repo fails a clone with
+ * "Filename too long" and a checkout with "cannot lock ref".
+ *
+ * These git commands run as the agent's user (the processes seam), so a repo's own config gains it
+ * nothing it doesn't have; the settings keep ostra's own steps ostra's. Hooks too: `noHooks` below
+ * goes on each (security review 2026-12-09, F6 and F12). `--no-verify` skips only `pre-commit` and
+ * `commit-msg`, and a repo's `post-commit`, `post-checkout` or `pre-push` would otherwise run on
+ * ostra's commits, checkouts and pushes. ostra's own commits carry their trailers in their message
+ * (`commitMessageWithTrailers`); the `prepare-commit-msg` hook below is for the agent's own commits.
  */
-const GIT_HARDENING = ["-c", "core.fsmonitor=false", "-c", "core.sshCommand=", "-c", "protocol.ext.allow=never", "-c", "core.longpaths=true"] as const;
+const GIT_HARDENING = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.sshCommand=",
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "credential.helper=",
+  "-c",
+  "core.askPass=",
+  "-c",
+  "core.longpaths=true",
+] as const;
+
+/**
+ * Where ostra's git commands look for hooks: nowhere. `/dev/null` is no folder, and no one can make
+ * one there, so git finds no hook; on Windows (a personal runner, where the agent is the member's own
+ * user) an empty folder of the runner's data folder.
+ */
+const noHooks = (dataDir: string): readonly string[] => ["-c", `core.hooksPath=${process.platform === "win32" ? path.join(dataDir, "no-hooks") : "/dev/null"}`];
 
 /** Setup output split so no piece passes the event's cap. */
 const splitOutput = (text: string): readonly string[] => {
@@ -377,7 +419,9 @@ const keptMarkers = async (dataDir: string): Promise<readonly string[]> => {
   const folders = await readdir(tasks).catch((): string[] => []);
   const markers: string[] = [];
   for (const folder of folders) {
-    const marker = (await readFile(path.join(tasks, folder, UNIT_MARKER_FILE), "utf8").catch(() => "")).trim();
+    // A task's folder is its agent's to change on a pool: the marker is read without following a link.
+    const kept = await readFileInside(dataDir, path.join(tasks, folder, UNIT_MARKER_FILE), 256).catch(() => null);
+    const marker = (kept?.toString("utf8") ?? "").trim();
     if (/^ostra-unit-[0-9a-f]{24}$/.test(marker)) {
       markers.push(marker);
     }
@@ -633,7 +677,7 @@ export class HostExecutor extends ExecutorAdapter {
       await mkdir(path.dirname(record.gitConfig), { recursive: true });
       // The task's unit, with its folder: the setup script and the agent join it (ticket 42).
       const marker = newUnitMarker();
-      await writeFile(path.join(root, UNIT_MARKER_FILE), marker);
+      await writeFileInside(this.#dataDir, path.join(root, UNIT_MARKER_FILE), marker);
       record.unit = await this.#processes.createUnit(`${input.taskId}-${input.boxId}`, marker);
       await this.#writeTaskGitConfig(record);
       // Milestone 5 (ticket 10): a pool's task folder, made by the runner, handed to the agent's user.
@@ -645,7 +689,7 @@ export class HostExecutor extends ExecutorAdapter {
       return adapterError("unavailable", `couldn't make the task's folder (${errorCode(error)})`);
     }
     this.plumbing.logger.info("box created", { taskId: input.taskId, boxId: input.boxId, repos: input.spec.repos.length });
-    return ok(createdBoxOf(record));
+    return ok(createdBoxOf(record, this.#dataDir));
   }
 
   async prepare(input: PrepareInput): Promise<AdapterResult<PrepareResult>> {
@@ -720,9 +764,14 @@ export class HostExecutor extends ExecutorAdapter {
     if (record.agent !== undefined) {
       return adapterError("conflict", "the box's agent is running already");
     }
-    for (const file of launch.files) {
-      await mkdir(path.dirname(file.path), { recursive: true });
-      await writeFile(file.path, file.content, { mode: 0o600 });
+    // The launch's files go in the agent's folder, which the agent changes between turns: written
+    // without following a link it left there (security review 2026-12-09, F3).
+    try {
+      for (const file of launch.files) {
+        await writeFileInside(this.#dataDir, file.path, file.content, 0o600);
+      }
+    } catch (error) {
+      return adapterError(error instanceof UnsafePathError ? "invalid-input" : "unavailable", `couldn't write the agent's files (${errorCode(error)})`);
     }
     const unit = record.unit;
     if (unit === undefined) {
@@ -831,7 +880,7 @@ export class HostExecutor extends ExecutorAdapter {
     record.spec = { ...record.spec, coAuthors: [...input.coAuthors] };
     try {
       for (const repo of record.spec.repos) {
-        await writeTrailers(path.join(record.workspaceDir, repo.checkoutDir, ".git"), input.coAuthors);
+        await writeTrailers(this.#dataDir, path.join(record.workspaceDir, repo.checkoutDir, ".git"), input.coAuthors);
       }
     } catch {
       return adapterError("unavailable", "writing a checkout's trailers failed");
@@ -875,7 +924,7 @@ export class HostExecutor extends ExecutorAdapter {
     const logPath = path.join(record.root, ...appLogPath(launch.name).split("/"));
     let log;
     try {
-      log = await openAppLog(logPath);
+      log = await openAppLog(this.#dataDir, logPath);
     } catch (error) {
       return adapterError("unavailable", `couldn't open the app process's log (${errorCode(error)})`);
     }
@@ -906,7 +955,7 @@ export class HostExecutor extends ExecutorAdapter {
       this.plumbing.logger.info("app process exited", { taskId: record.ref.taskId, boxId: record.ref.boxId, app: launch.name, code: exit.code, signal: exit.signal });
       return exit;
     });
-    const handle: AppProcessHandle = { name: launch.name, pid: running.pid, logPath, exited };
+    const handle: AppProcessHandle = { name: launch.name, pid: running.pid, logPath, readTail: (maxBytes) => log.tail(maxBytes), exited };
     record.apps.set(launch.name, { handle, stop: running.stop });
     this.plumbing.logger.info("app process started", { taskId: record.ref.taskId, boxId: record.ref.boxId, app: launch.name, pid: running.pid });
     return ok(handle);
@@ -1087,13 +1136,19 @@ export class HostExecutor extends ExecutorAdapter {
     }
     // `stdoutTo`: the command's standard output goes to that file as it comes (OpenCode's export
     // prints the archive), never through a shell.
+    // The file sits in the agent's folder: opened without following a link the agent left there, and
+    // written through that one handle (security review 2026-12-09, F1 and F3).
     const target = input.command.stdoutTo;
-    let sink: WriteStream | undefined;
+    let sink: FileHandle | undefined;
     if (target !== undefined) {
-      await mkdir(path.dirname(target), { recursive: true });
-      sink = createWriteStream(target, { mode: 0o600 });
+      try {
+        sink = await openFileInside(this.#dataDir, target, 0o600);
+      } catch (error) {
+        return adapterError(error instanceof UnsafePathError ? "invalid-input" : "unavailable", `couldn't open the command's output file (${errorCode(error)})`);
+      }
     }
     const writing = sink;
+    let written: Promise<unknown> = Promise.resolve();
     const result = await this.#processes.run(input.command.command, input.command.args, {
       cwd: input.command.cwd,
       // Exactly the command's environment, as the agent's own launch (ADR 0030).
@@ -1106,17 +1161,14 @@ export class HostExecutor extends ExecutorAdapter {
         : {
             onOutput: (stream: "stdout" | "stderr", text: string) => {
               if (stream === "stdout") {
-                writing.write(text);
+                written = written.then(() => writing.write(text)).catch(() => undefined);
               }
             },
           }),
     });
     if (writing !== undefined) {
-      await new Promise<void>((resolve) => {
-        writing.end(() => {
-          resolve();
-        });
-      });
+      await written;
+      await writing.close().catch(() => undefined);
     }
     this.plumbing.logger.info("agent command ran", { taskId: input.box.taskId, boxId: input.box.boxId, exitCode: result.code });
     return ok({ exitCode: result.code, stdout: writing === undefined ? result.stdout.slice(0, AGENT_COMMAND_OUTPUT_MAX) : "" });
@@ -1152,7 +1204,7 @@ export class HostExecutor extends ExecutorAdapter {
             return adapterError("unavailable", `configuring the checkout failed (${key})`);
           }
         }
-        await writeTrailers(path.join(checkout, ".git"), record.spec.coAuthors);
+        await writeTrailers(this.#dataDir, path.join(checkout, ".git"), record.spec.coAuthors);
         // Milestone 6 (F-100): a review task reopened for its next round moves to the round's heads.
         const reviewed = reviewRepoOf(record.spec, repo.repoId);
         if (reviewed !== null) {
@@ -1182,7 +1234,7 @@ export class HostExecutor extends ExecutorAdapter {
     await this.#recordHeads(record);
     record.state = "ready";
     this.plumbing.logger.info("box resumed", { taskId: input.taskId, boxId: input.boxId });
-    return ok(createdBoxOf(record));
+    return ok(createdBoxOf(record, this.#dataDir));
   }
 
   /**
@@ -1255,7 +1307,9 @@ export class HostExecutor extends ExecutorAdapter {
       return adapterError("not-found", "no such box");
     }
     try {
-      return ok(await readdir(record.workspaceDir));
+      // The workspace's names, never through a link the agent made of the workspace itself.
+      const names = await listFolderInside(this.#dataDir, record.workspaceDir);
+      return names === null ? adapterError("unavailable", "couldn't list the workspace (ENOENT)") : ok(names);
     } catch (error) {
       return adapterError("unavailable", `couldn't list the workspace (${errorCode(error)})`);
     }
@@ -1355,10 +1409,19 @@ export class HostExecutor extends ExecutorAdapter {
     const shell = setupShell.command;
     const unit = record.unit;
     let results: readonly CheckRunResult[];
+    const root = this.#rootFor(input.outputDir);
     try {
-      results = await runChecksWith({ ...input, workspaceDir: record.workspaceDir }, (check) => this.#runCheck(shell, unit, check));
+      results = await runChecksWith(
+        { ...input, workspaceDir: record.workspaceDir },
+        (check) => this.#runCheck(shell, unit, check),
+        (folder) => makeFolderInside(root, folder),
+      );
     } catch (error) {
       return adapterError("unavailable", `the checks couldn't run (${errorCode(error)})`);
+    } finally {
+      // What the checks left (their home), removed as the agent's user: a link a check's leftover
+      // process swaps in mid-removal reaches nothing the agent can't (security review 2026-12-09).
+      await this.#removeAsAgent(root, input.outputDir);
     }
     // Statuses only: a check's output is untrusted and never logged.
     this.plumbing.logger.info("checks ran", {
@@ -1383,14 +1446,20 @@ export class HostExecutor extends ExecutorAdapter {
       return null;
     }
     const folder = path.join(this.#dataDir, SNAPSHOT_FOLDER);
-    const held = (await readFile(path.join(folder, "snapshot-id"), "utf8").catch(() => "")).trim();
+    // The volume's content came from the image a repo's setup made: read and moved without following a link in it.
+    const held = ((await readFileInside(this.#dataDir, path.join(folder, "snapshot-id"), 1024).catch(() => null))?.toString("utf8") ?? "").trim();
     if (held !== wanted.snapshotId) {
       this.plumbing.logger.info("the box has no copy of the task's snapshot: a full setup", { taskId: record.ref.taskId, snapshotId: wanted.snapshotId });
       return "fell-back";
     }
     try {
       for (const repo of record.spec.repos) {
-        await rename(path.join(folder, "workspace", repo.checkoutDir), path.join(record.workspaceDir, repo.checkoutDir));
+        const from = path.join(folder, "workspace", repo.checkoutDir);
+        // A real folder through real folders, or the box sets up in full.
+        if ((await listFolderInside(this.#dataDir, from)) === null) {
+          throw new UnsafePathError("the snapshot has no such checkout");
+        }
+        await rename(from, path.join(record.workspaceDir, repo.checkoutDir));
       }
     } catch (error) {
       this.plumbing.logger.warn("the snapshot's checkouts couldn't move in: a full setup", { taskId: record.ref.taskId, code: errorCode(error) });
@@ -1474,7 +1543,8 @@ export class HostExecutor extends ExecutorAdapter {
     const gitConfig = path.join(dir, "gitconfig");
     try {
       await mkdir(dir, { recursive: true });
-      const keptKey = (await readFile(keyFile, "utf8").catch(() => "")).trim();
+      // On a pool the agent's user writes in the cache (its git runs as that user): read and written without following a link.
+      const keptKey = ((await readFileInside(this.#dataDir, keyFile, 4096).catch(() => null))?.toString("utf8") ?? "").trim();
       const depsThere = (await stat(deps).catch(() => null))?.isDirectory() === true;
       let reused = keptKey === input.cacheKey && depsThere;
       if (keptKey !== input.cacheKey) {
@@ -1482,7 +1552,7 @@ export class HostExecutor extends ExecutorAdapter {
       }
       await mkdir(deps, { recursive: true });
       // The mirrors' own global config: empty, so the member's never applies.
-      await writeFile(gitConfig, "");
+      await writeFileInside(this.#dataDir, gitConfig, "");
       for (const repo of input.repos) {
         const mirror = this.#mirrorOf(input.projectId, repo.repoId);
         if ((await stat(path.join(mirror, "HEAD")).catch(() => null)) === null) {
@@ -1512,10 +1582,15 @@ export class HostExecutor extends ExecutorAdapter {
           return adapterError("unavailable", `fetching the mirror of ${repo.repoId} through the git proxy failed${this.#reason(fetched)}`);
         }
       }
-      await writeFile(keyFile, input.cacheKey);
+      await writeFileInside(this.#dataDir, keyFile, input.cacheKey);
       const now = new Date();
-      await writeFile(path.join(dir, "last-used"), now.toISOString());
-      await utimes(path.join(dir, "last-used"), now, now);
+      const lastUsed = await openFileInside(this.#dataDir, path.join(dir, "last-used"));
+      try {
+        await lastUsed.writeFile(now.toISOString());
+        await lastUsed.utimes(now, now);
+      } finally {
+        await lastUsed.close();
+      }
       this.plumbing.logger.info("host cache prepared", { projectId: input.projectId, repos: input.repos.length, reused });
       return ok({ cacheKey: input.cacheKey, reused, dependencyCacheDir: deps });
     } catch (error) {
@@ -1534,7 +1609,7 @@ export class HostExecutor extends ExecutorAdapter {
   ): Promise<RunResult> {
     const to = `${proxies.gitBaseUrl.replace(/\/+$/, "")}/`;
     const from = `${new URL(cloneUrl).origin}/`;
-    return this.#processes.run("git", [...GIT_HARDENING, "-c", "credential.helper=", "-c", `url.${to}.insteadOf=${from}`, ...args], {
+    return this.#processes.run("git", [...GIT_HARDENING, ...noHooks(this.#dataDir), "-c", `url.${to}.insteadOf=${from}`, ...args], {
       cwd,
       env: {
         ...baseEnv(this.#env),
@@ -1607,7 +1682,8 @@ export class HostExecutor extends ExecutorAdapter {
       const staged = await this.#git(record, ["diff", "--cached", "--name-status", "-z", "--find-renames"], checkout);
       text = commitMessageFor(message.message, repo.repoId, staged.code === 0 ? nameStatusChanges(staged.stdout) : []);
     }
-    await writeFile(message.file, commitMessageWithTrailers(text, message.coAuthors));
+    // The task's own folder, which its agent can change: written without following a link there.
+    await writeFileInside(this.#dataDir, message.file, commitMessageWithTrailers(text, message.coAuthors));
   }
 
   /** Commits everything the turn left in one repo: changed, new and untracked files (the env files are excluded). */
@@ -1766,7 +1842,7 @@ export class HostExecutor extends ExecutorAdapter {
    * that missed its checkout fails instead of acting on whatever repo holds the runner's folder.
    */
   #git(record: BoxRecord, args: readonly string[], cwd: string, extra: Readonly<Record<string, string>> = {}): Promise<RunResult> {
-    return this.#processes.run("git", [...GIT_HARDENING, ...args], {
+    return this.#processes.run("git", [...GIT_HARDENING, ...noHooks(this.#dataDir), ...args], {
       cwd,
       env: {
         ...baseEnv(this.#env),
@@ -1780,9 +1856,32 @@ export class HostExecutor extends ExecutorAdapter {
     });
   }
 
-  /** The shared work-in-progress steps' git, bound to one checkout of the box. */
+  /** The shared work-in-progress steps' git, bound to one checkout of the box, and its one file step, below the data folder. */
   #wip(record: BoxRecord, checkout: string): WipDeps {
-    return { git: (args, env) => this.#git(record, args, checkout, env ?? {}), files: localWipFiles };
+    return { git: (args, env) => this.#git(record, args, checkout, env ?? {}), files: wipFilesInside(this.#dataDir) };
+  }
+
+  /**
+   * The folder `safe-files` checks a place below: the data folder, whose path the agent can't
+   * change, for every folder of a task; a caller's own folder elsewhere (a test's) is its parent.
+   */
+  #rootFor(target: string): string {
+    return partsBelow(this.#dataDir, target) === null ? path.dirname(path.resolve(target)) : this.#dataDir;
+  }
+
+  /**
+   * Removes a folder the agent's processes wrote in, as the agent's user where that's another user
+   * than this process's (a pool's, or a box's container): `rm` there reaches nothing the agent can't,
+   * whatever link a process it left behind swaps in while it runs. Where the agent is this process's
+   * own user (a personal runner), `removeFolderInside`. A removal that fails leaves the folder to the
+   * task folder's own removal.
+   */
+  async #removeAsAgent(root: string, folder: string): Promise<void> {
+    if (this.#agentUser.user.kind === "separate" || this.capabilities.processContainment === "container") {
+      await this.#processes.run("rm", ["-rf", "--", folder], { cwd: this.#dataDir, env: baseEnv(this.#env) }).catch(() => undefined);
+      return;
+    }
+    await removeFolderInside(root, folder).catch(() => undefined);
   }
 
   async #hasLfs(): Promise<boolean> {
@@ -1828,13 +1927,29 @@ export class HostExecutor extends ExecutorAdapter {
     return settings;
   }
 
+  /**
+   * The task's git config, made by git in a folder of this process's own (`mkdtemp`: its user's
+   * alone), which no repo or link of the agent's reaches, then written whole into the task's folder
+   * without following a link there (security review 2026-12-09, F1 and F3). git here runs as this
+   * process, so it reads no config of the machine's, the member's or a repo's.
+   */
   async #writeTaskGitConfig(record: BoxRecord): Promise<void> {
-    await writeFile(record.gitConfig, "");
-    for (const [key, value] of await this.#settings(record, record.spec.gitIdentity)) {
-      const set = await runProgram("git", ["config", "--file", record.gitConfig, key, value], { cwd: record.root, env: baseEnv(this.#env) });
-      if (set.code !== 0) {
-        throw new Error(`git config ${key} failed`);
+    const own = await mkdtemp(path.join(os.tmpdir(), "ostra-git-config-"));
+    try {
+      const file = path.join(own, "config");
+      const empty = path.join(own, "empty");
+      await writeFileInside(own, empty, "", 0o600);
+      await writeFileInside(own, file, "", 0o600);
+      const env = { ...baseEnv(this.#env), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: empty, GIT_CEILING_DIRECTORIES: path.dirname(own) };
+      for (const [key, value] of await this.#settings(record, record.spec.gitIdentity)) {
+        const set = await runProgram("git", ["config", "--file", file, key, value], { cwd: own, env });
+        if (set.code !== 0) {
+          throw new Error(`git config ${key} failed`);
+        }
       }
+      await writeFileInside(this.#dataDir, record.gitConfig, await readFile(file));
+    } finally {
+      await rm(own, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
@@ -1866,14 +1981,17 @@ export class HostExecutor extends ExecutorAdapter {
         return adapterError("unavailable", "checking out the task's branch failed");
       }
     }
+    // The checkout's `.git` as the clone made it: a real folder, never a link or a `gitdir:` file the
+    // agent made (each write below refuses one), so nothing of ostra's is written elsewhere.
     const gitDir = path.join(checkout, ".git");
-    // ostra's own folder (`.ostra/`: the ticket's files, ticket 26) never lands in a commit or the hidden ref.
-    await excludeFromGit(gitDir, [OSTRA_DIR]);
-    const hook = path.join(gitDir, "hooks", "prepare-commit-msg");
-    await mkdir(path.dirname(hook), { recursive: true });
-    await writeFile(hook, PREPARE_COMMIT_MSG_HOOK);
-    await chmod(hook, 0o755);
-    await writeTrailers(gitDir, record.spec.coAuthors);
+    try {
+      // ostra's own folder (`.ostra/`: the ticket's files, ticket 26) never lands in a commit or the hidden ref.
+      await excludeFromGit(this.#dataDir, gitDir, [OSTRA_DIR]);
+      await writeFileInside(this.#dataDir, path.join(gitDir, "hooks", "prepare-commit-msg"), PREPARE_COMMIT_MSG_HOOK, 0o755);
+      await writeTrailers(this.#dataDir, gitDir, record.spec.coAuthors);
+    } catch (error) {
+      return adapterError(error instanceof UnsafePathError ? "invalid-input" : "unavailable", `configuring the checkout failed (${errorCode(error)})`);
+    }
     return ok(undefined);
   }
 
@@ -1907,7 +2025,25 @@ export class HostExecutor extends ExecutorAdapter {
     return ok(undefined);
   }
 
+  /**
+   * A repo's variables and files in its checkout, which the repo's own content shapes: a link the
+   * repo commits (or the agent leaves) at a file's place, or at a folder on its way, is refused, never
+   * followed, so no secret is written outside the checkout (security review 2026-12-09, F3).
+   */
   async #writeEnvironment(
+    record: BoxRecord,
+    repoId: TaskSpec["repos"][number]["repoId"],
+    checkout: string,
+    secrets: readonly RepoSecret[],
+  ): Promise<AdapterResult<void>> {
+    try {
+      return await this.#writeEnvironmentFiles(record, repoId, checkout, secrets);
+    } catch (error) {
+      return adapterError(error instanceof UnsafePathError ? "invalid-input" : "unavailable", `writing the environment's files failed (${errorCode(error)})`);
+    }
+  }
+
+  async #writeEnvironmentFiles(
     record: BoxRecord,
     repoId: TaskSpec["repos"][number]["repoId"],
     checkout: string,
@@ -1929,7 +2065,7 @@ export class HostExecutor extends ExecutorAdapter {
       if (target === null) {
         return adapterError("invalid-input", "the env file's path leaves the checkout");
       }
-      await writeCheckoutFile(target, renderEnvFile(variables));
+      await writeCheckoutFile(this.#dataDir, target, renderEnvFile(variables));
       written.push(envFile);
     }
     for (const file of files) {
@@ -1937,7 +2073,7 @@ export class HostExecutor extends ExecutorAdapter {
       if (target === null) {
         return adapterError("invalid-input", "an environment file's path leaves the checkout");
       }
-      await writeCheckoutFile(target, file.content);
+      await writeCheckoutFile(this.#dataDir, target, file.content);
       written.push(file.path);
     }
     // Keep every file ostra wrote out of git, whatever the repo's own .gitignore says.
@@ -1948,7 +2084,7 @@ export class HostExecutor extends ExecutorAdapter {
         notIgnored.push(relative);
       }
     }
-    await excludeFromGit(path.join(checkout, ".git"), notIgnored);
+    await excludeFromGit(this.#dataDir, path.join(checkout, ".git"), notIgnored);
     return ok(undefined);
   }
 
@@ -1958,8 +2094,11 @@ export class HostExecutor extends ExecutorAdapter {
       return ok(null);
     }
     const file = path.join(record.root, "setup", "setup.sh");
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, script.replace(/\r\n/g, "\n"));
+    try {
+      await writeFileInside(this.#dataDir, file, script.replace(/\r\n/g, "\n"));
+    } catch (error) {
+      return adapterError(error instanceof UnsafePathError ? "invalid-input" : "unavailable", `writing the setup script failed (${errorCode(error)})`);
+    }
     const setupShell = await this.#resolveShell();
     if (setupShell.kind === "missing") {
       return adapterError("unavailable", setupShell.reason);

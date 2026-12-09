@@ -1,4 +1,3 @@
-import { readFile, rm } from "node:fs/promises";
 import { checksToRun, GIT_GUARD_ENV_NAMES } from "@ostra/adapter-sdk";
 import type { BoxRef, CheckRunResult, ExecutorAdapter, Logger } from "@ostra/adapter-sdk";
 import { runnerLimits } from "@ostra/protocol";
@@ -12,7 +11,9 @@ import type { ServerLink } from "./server-link.ts";
 // path). Nothing here blocks the push: a failing, timed-out or broken check is reported, and the
 // caller pushes either way; the draft is core's (ticket 23).
 //
-// A check's output is untrusted: it goes to the event and the blob, never to a log line.
+// A check's output is untrusted: it goes to the event and the blob, never to a log line. It comes
+// from the executor with the result, never read back from a file in the agent's tree, which the
+// agent could swap for a link to the sidecar's token (security review 2026-12-09, F1).
 
 export type TurnChecksDeps = {
   readonly executor: Pick<ExecutorAdapter, "runChecks">;
@@ -28,7 +29,7 @@ export type TurnChecksInput = {
   readonly spec: TaskSpec;
   /** The repos the turn changed: a check that names another repo isn't run and emits nothing (Q188). */
   readonly changedRepoIds: readonly RepoId[];
-  /** Where each check's output file and home folder go for the turn; removed after. */
+  /** The turn's folder for the checks (their home); the executor removes it after each run, as the agent's user. */
   readonly outputDir: string;
   /** The session ending cuts the running check short. */
   readonly signal?: AbortSignal;
@@ -69,74 +70,69 @@ export const runTurnChecks = async (deps: TurnChecksDeps, input: TurnChecksInput
   const deadline = now() + totalMs;
   const env = checkVariables(input.spec);
   const saved: SavedCheck[] = [];
-  try {
-    for (const check of checks) {
-      await deps.emit({ kind: "check.started", checkId: check.checkId, repoId: check.repoId, name: check.name });
-      const remaining = deadline - now();
-      let result: CheckRunResult;
-      if (remaining <= 0 || input.signal?.aborted === true) {
-        // Past the total: the rest are timed out without running.
-        result = { checkId: check.checkId, name: check.name, repoId: check.repoId, status: "timed-out", exitCode: null, durationMs: 0, outputTail: NOT_RUN_TOTAL, outputPath: null };
-      } else {
-        const ran = await deps.executor.runChecks(input.box, {
-          // One check at a time, so each one's start is reported as it starts.
-          spec: { ...input.spec, checks: [check] },
-          changedRepoIds: input.changedRepoIds,
-          env,
-          outputDir: input.outputDir,
-          totalTimeoutMs: remaining,
-          ...(input.signal === undefined ? {} : { signal: input.signal }),
-        });
-        const first = ran.ok ? ran.value[0] : undefined;
-        result =
-          first ??
-          {
-            checkId: check.checkId,
-            name: check.name,
-            repoId: check.repoId,
-            status: "error",
-            exitCode: null,
-            durationMs: 0,
-            outputTail: ran.ok ? "The check didn't run." : `The check couldn't run: ${ran.error.message}`.slice(0, 500),
-            outputPath: null,
-          };
-        if (!ran.ok) {
-          log.warn("a check couldn't run", { checkId: check.checkId, code: ran.error.code });
-        }
+  for (const check of checks) {
+    await deps.emit({ kind: "check.started", checkId: check.checkId, repoId: check.repoId, name: check.name });
+    const remaining = deadline - now();
+    let result: CheckRunResult;
+    if (remaining <= 0 || input.signal?.aborted === true) {
+      // Past the total: the rest are timed out without running.
+      result = { checkId: check.checkId, name: check.name, repoId: check.repoId, status: "timed-out", exitCode: null, durationMs: 0, outputTail: NOT_RUN_TOTAL, output: null };
+    } else {
+      const ran = await deps.executor.runChecks(input.box, {
+        // One check at a time, so each one's start is reported as it starts.
+        spec: { ...input.spec, checks: [check] },
+        changedRepoIds: input.changedRepoIds,
+        env,
+        outputDir: input.outputDir,
+        totalTimeoutMs: remaining,
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      });
+      const first = ran.ok ? ran.value[0] : undefined;
+      result =
+        first ??
+        {
+          checkId: check.checkId,
+          name: check.name,
+          repoId: check.repoId,
+          status: "error",
+          exitCode: null,
+          durationMs: 0,
+          outputTail: ran.ok ? "The check didn't run." : `The check couldn't run: ${ran.error.message}`.slice(0, 500),
+          output: null,
+        };
+      if (!ran.ok) {
+        log.warn("a check couldn't run", { checkId: check.checkId, code: ran.error.code });
       }
-      const outputBlobId = await uploadOutput(deps, input.spec, result.outputPath);
-      await deps.emit({
-        kind: "check.finished",
-        checkId: result.checkId,
-        status: result.status,
-        exitCode: result.exitCode,
-        durationMs: result.durationMs,
-        outputTail: result.outputTail.slice(-runnerLimits.checkOutputTailMaxBytes),
-        outputBlobId,
-      });
-      // Its status and figures only: the output is untrusted.
-      log.info("check finished", {
-        checkId: result.checkId,
-        status: result.status,
-        exitCode: result.exitCode,
-        durationMs: result.durationMs,
-        outputUploaded: outputBlobId !== null,
-      });
-      saved.push({ checkId: result.checkId, status: result.status });
     }
-  } finally {
-    await rm(input.outputDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+    const outputBlobId = await uploadOutput(deps, input.spec, result.output);
+    await deps.emit({
+      kind: "check.finished",
+      checkId: result.checkId,
+      status: result.status,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      outputTail: result.outputTail.slice(-runnerLimits.checkOutputTailMaxBytes),
+      outputBlobId,
+    });
+    // Its status and figures only: the output is untrusted.
+    log.info("check finished", {
+      checkId: result.checkId,
+      status: result.status,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      outputUploaded: outputBlobId !== null,
+    });
+    saved.push({ checkId: result.checkId, status: result.status });
   }
   return saved;
 };
 
-/** A check's full output, up as a blob; `null` when there's no file or the upload failed. */
-const uploadOutput = async (deps: TurnChecksDeps, spec: TaskSpec, outputPath: string | null): Promise<BlobId | null> => {
-  if (outputPath === null) {
+/** A check's full output, up as a blob; `null` when the check never ran or the upload failed. */
+const uploadOutput = async (deps: TurnChecksDeps, spec: TaskSpec, bytes: Uint8Array | null): Promise<BlobId | null> => {
+  if (bytes === null) {
     return null;
   }
   try {
-    const bytes = await readFile(outputPath);
     const uploaded = await deps.link.uploadBlob({
       taskId: spec.taskId,
       leaseEpoch: spec.leaseEpoch,
@@ -150,9 +146,7 @@ const uploadOutput = async (deps: TurnChecksDeps, spec: TaskSpec, outputPath: st
     }
     return uploaded.value.blobId;
   } catch (error) {
-    deps.logger.warn("a check's output couldn't be read", { taskId: spec.taskId, error: error instanceof Error ? error.name : "unknown" });
+    deps.logger.warn("a check's output couldn't be uploaded", { taskId: spec.taskId, error: error instanceof Error ? error.name : "unknown" });
     return null;
-  } finally {
-    await rm(outputPath, { force: true }).catch(() => undefined);
   }
 };

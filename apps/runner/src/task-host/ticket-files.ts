@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { writeFileInside } from "@ostra/adapter-sdk";
 import type { Logger } from "@ostra/adapter-sdk";
 import { CI_FILES_DIR, runnerLimits, TICKET_FILES_DIR, ticketFileNameFor } from "@ostra/protocol";
 import type { BlobId, LeaseEpoch, TaskId, TaskSpecContextFile, TicketFileSkipReason } from "@ostra/protocol";
@@ -16,6 +16,10 @@ import type { ServerLink } from "./server-link.ts";
 // checkout), so the files never land in a commit or the hidden ref. A file that fails is skipped
 // and named; the turn starts anyway. Nothing of a file's content, or its name in the tracker, is
 // ever logged.
+//
+// The session folder is the agent's to change between turns: each file is written through
+// `writeFileInside`, below the box's `ownedRoot`, so a link the agent left at a file's name or at
+// `.ostra` itself is refused (the file is skipped), never followed (security review 2026-12-09, F3).
 
 export type WrittenTicketFile = { readonly path: string; readonly blobId: BlobId };
 export type SkippedTicketFile = { readonly blobId: BlobId; readonly reason: TicketFileSkipReason };
@@ -29,6 +33,8 @@ export type WriteTicketFilesInput = {
   readonly files: readonly TaskSpecContextFile[];
   /** The folder the agent's session opens on: the files go in its `.ostra/ticket/`. */
   readonly sessionDir: string;
+  /** The folder above the box's, whose path the agent can't change (`CreatedBox.ownedRoot`). */
+  readonly ownedRoot: string;
   readonly logger: Logger;
 };
 
@@ -75,8 +81,7 @@ export const writeTicketFiles = async (input: WriteTicketFilesInput): Promise<Ti
       continue;
     }
     try {
-      await mkdir(dir, { recursive: true });
-      await writeFile(target, bytes, { mode: 0o644, flag: "w" });
+      await writeFileInside(input.ownedRoot, target, bytes, 0o644);
     } catch {
       skip(file.blobId, "write-failed");
       continue;
@@ -137,8 +142,7 @@ export const writeCiFiles = async (input: WriteTicketFilesInput): Promise<Ticket
       continue;
     }
     try {
-      await mkdir(dir, { recursive: true });
-      await writeFile(target, bytes, { mode: 0o644, flag: "w" });
+      await writeFileInside(input.ownedRoot, target, bytes, 0o644);
     } catch {
       skip(file.blobId, "write-failed");
       continue;

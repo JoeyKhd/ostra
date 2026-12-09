@@ -130,6 +130,14 @@ export type CreatedBox = {
    * which works in a checkout below the task's folder. Absent for an executor that runs no app process.
    */
   readonly appLogDir?: string;
+  /**
+   * The folder above the task's whose own path the agent can't change: the executor's data folder
+   * (`/task` in a box, the runner's data folder on `host`). Everything below it may be the agent's to
+   * change, links included, so the runner's process opens a file there only through `safe-files`
+   * (`readFileInside`, `writeFileInside` and the rest), with this as their root (security review
+   * 2026-12-09, F1 to F4).
+   */
+  readonly ownedRoot: string;
 };
 
 /** The names `gitGuardEnv` sets: an agent's launch environment takes them from the runner only. */
