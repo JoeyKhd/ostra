@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import {
   acceptOffer,
   dispatchTask,
+  dispatchWaitFromDb,
   jobPayloadSchemas,
   postgresAuditLog,
   postgresChangeNotices,
@@ -12,6 +13,7 @@ import {
   stopTask,
   reviewHeadsSchema,
   submitReview,
+  utcDayOf,
 } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import { blobIdSchema, clientMessageIdSchema, connectionIdSchema, memberIdSchema, questionIdSchema, segmentIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
@@ -513,5 +515,27 @@ describe("the review loop's fixes (2026-12-09): a finding is one finding across 
     const second = await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId, round: 2 } });
     expect(await h.db.finding.findFirstOrThrow({ where: { reviewRunId: firstRunId } })).toMatchObject({ state: "resolved", resolvedInRunId: second.id });
     expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+  });
+});
+
+describe("the review loop's fixes (2026-12-09): a review the budget holds says so", () => {
+  it("F-100/c6: an AI review held at 100% of the budget records the budget as what it waits for, which its code task's line reads", async () => {
+    const model = await h.db.agentProfile.findUniqueOrThrow({ where: { id: reviewProfileId }, select: { modelId: true } });
+    if (model.modelId === null) throw new Error("the review profile has no model");
+    await h.db.model.update({ where: { id: model.modelId }, data: { inputPricePerMTok: 3, outputPricePerMTok: 15 } });
+    const budget = await h.db.budget.create({ data: { organizationId: h.world.organizationId, projectId: h.world.projectId, monthlyMicroUsd: 1_000_000n } });
+    const spend = await h.db.spendDaily.create({
+      data: { organizationId: h.world.organizationId, projectId: h.world.projectId, day: utcDayOf(h.clock.now()), modelId: model.modelId, spentMicroUsd: 1_000_000n },
+    });
+    try {
+      const { reviewTaskId } = await reviewQueued();
+      expect(await h.db.heldTurn.count({ where: { taskId: reviewTaskId, releasedAt: null } })).toBe(1);
+      const row = await h.db.task.findUniqueOrThrow({ where: { id: reviewTaskId }, select: { state: true, dispatchWait: true } });
+      expect(row.state).toBe("queued");
+      expect(dispatchWaitFromDb(row.dispatchWait)?.code).toBe("budget-reached");
+    } finally {
+      await h.db.spendDaily.delete({ where: { id: spend.id } });
+      await h.db.budget.delete({ where: { id: budget.id } });
+    }
   });
 });

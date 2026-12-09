@@ -1,5 +1,6 @@
 import type { Db, DbEnum } from "@ostra/db";
-import { followUpOf, reviewHeadsSchema } from "@ostra/domain";
+import { dispatchWaitFromDb, followUpOf, reviewHeadsSchema } from "@ostra/domain";
+import type { DispatchWaitCode } from "@ostra/domain";
 import { readAgentMessage } from "@ostra/domain/agent-message";
 import { taskEventSchema, taskIdSchema } from "@ostra/protocol";
 import type { OrganizationId, TaskId } from "@ostra/protocol";
@@ -26,8 +27,12 @@ export type ReviewOfView = {
   readonly run: ReviewRunView | null;
 };
 
-/** A code task's AI review: its review task's state, and the newest round's. */
-export type AiReviewView = { readonly taskId: TaskId; readonly state: DbEnum.TaskState; readonly run: ReviewRunView | null };
+/**
+ * A code task's AI review: its review task's state, and the newest round's. While it's queued,
+ * why it waits (`Task.dispatchWait`'s code), so a review the budget holds never reads as waiting
+ * for a runner (the review loop's 2026-12-09 bug 9); `null` with no recorded reason.
+ */
+export type AiReviewView = { readonly taskId: TaskId; readonly state: DbEnum.TaskState; readonly run: ReviewRunView | null; readonly waits: DispatchWaitCode | null };
 
 /**
  * Milestone 10 (F-151/c7, ticket 08; the targets' choice 10, `s3.md`): a review task's figures, for
@@ -124,10 +129,11 @@ export const loadFollowUp = async (
   if (task.kind !== "code") {
     return { reviewOf: null, aiReview: null, review: null };
   }
-  const review = await db.task.findFirst({ where: { organizationId, reviewOfTaskId: task.id, kind: "review" }, orderBy: { createdAt: "asc" }, select: { id: true, state: true } });
+  const review = await db.task.findFirst({ where: { organizationId, reviewOfTaskId: task.id, kind: "review" }, orderBy: { createdAt: "asc" }, select: { id: true, state: true, dispatchWait: true } });
   if (review === null) {
     return { reviewOf: null, aiReview: null, review: null };
   }
   const run = await db.reviewRun.findFirst({ where: { organizationId, codeTaskId: task.id }, orderBy: { round: "desc" }, select: runSelect });
-  return { reviewOf: null, aiReview: { taskId: taskIdSchema.parse(review.id), state: review.state, run: runViewOf(run) }, review: null };
+  const waits = review.state === "queued" ? (dispatchWaitFromDb(review.dispatchWait)?.code ?? null) : null;
+  return { reviewOf: null, aiReview: { taskId: taskIdSchema.parse(review.id), state: review.state, run: runViewOf(run), waits }, review: null };
 };

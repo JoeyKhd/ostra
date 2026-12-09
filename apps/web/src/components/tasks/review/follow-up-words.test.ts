@@ -49,7 +49,7 @@ describe("a follow-up's words (F-100/c6)", () => {
   });
 
   it("F-100/c6: the code task's page says its AI review is waiting for a runner, running, or how its round went", () => {
-    const review = (state: AiReview["state"], run: AiReview["run"] = { round: 1, state: "running", blocking: 0, nits: 0 }): AiReview => ({ taskId: reviewTaskId, state, run });
+    const review = (state: AiReview["state"], run: AiReview["run"] = { round: 1, state: "running", blocking: 0, nits: 0 }): AiReview => ({ taskId: reviewTaskId, state, run, waits: null });
     expect(aiReviewLine(review("queued"))).toEqual({ state: "waiting", text: "AI review: waiting for a runner" });
     expect(aiReviewLine(review("preparing"))).toEqual({ state: "running", text: "AI review: running" });
     expect(aiReviewLine(review("running"))).toEqual({ state: "running", text: "AI review: running" });
@@ -59,14 +59,25 @@ describe("a follow-up's words (F-100/c6)", () => {
     expect(aiReviewLine(review("stopped", null))).toBeNull();
   });
 
+  it("F-100/c6: a queued AI review says what holds it: the budget, its model's provider or the project's setup, else a runner", () => {
+    // The review loop's fixes (2026-12-09, bug 9): a review the budget held read "waiting for a runner".
+    const queued = (waits: AiReview["waits"]): AiReview => ({ taskId: reviewTaskId, state: "queued", run: { round: 1, state: "running", blocking: 0, nits: 0 }, waits });
+    expect(aiReviewLine(queued("budget-reached"))).toEqual({ state: "waiting", text: "AI review: held by the budget" });
+    expect(aiReviewLine(queued("model-unpriced"))).toEqual({ state: "waiting", text: "AI review: held by the budget" });
+    expect(aiReviewLine(queued("provider-held"))).toEqual({ state: "waiting", text: "AI review: waiting for its model's provider" });
+    expect(aiReviewLine(queued("installation-not-linked"))).toEqual({ state: "waiting", text: "AI review: waiting for the project's setup" });
+    expect(aiReviewLine(queued("pool-full"))).toEqual({ state: "waiting", text: "AI review: waiting for a runner" });
+    expect(aiReviewLine(queued(null))).toEqual({ state: "waiting", text: "AI review: waiting for a runner" });
+  });
+
   it("F-100/c6: a posted round is the AI review's result while a member talks to its review task, and a review that needs its driver says so, never running", () => {
     // The stuck review (2026-11-23): a member's message reopened a review whose round had posted,
     // and its code task said "AI review: running" for as long as that task ran.
     const posted = { round: 1, state: "posted", blocking: 0, nits: 1 } as const;
     for (const state of ["queued", "preparing", "running", "needs_you", "done", "stopped"] as const) {
-      expect(aiReviewLine({ taskId: reviewTaskId, state, run: posted })).toEqual({ state: "result", text: "AI review round 1: nothing blocking" });
+      expect(aiReviewLine({ taskId: reviewTaskId, state, run: posted, waits: null })).toEqual({ state: "result", text: "AI review round 1: nothing blocking" });
     }
     // Crashed, or its session ended without its review: it waits for its driver's one click.
-    expect(aiReviewLine({ taskId: reviewTaskId, state: "needs_you", run: { round: 1, state: "running", blocking: 0, nits: 0 } })).toEqual({ state: "waiting", text: "AI review: needs you" });
+    expect(aiReviewLine({ taskId: reviewTaskId, state: "needs_you", run: { round: 1, state: "running", blocking: 0, nits: 0 }, waits: null })).toEqual({ state: "waiting", text: "AI review: needs you" });
   });
 });

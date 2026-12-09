@@ -65,10 +65,50 @@ export const followUpWaitWords = (reason: Reason, context: WaitContext): string 
 };
 
 /**
- * The AI review's state on its code task's page: waiting for a runner, running, waiting for its
- * driver, or its round's result. A round posted is the result, whatever its review task does after
- * (a member's message to it, answered in a turn of its own): the stuck review (2026-11-23) said
- * "running" for as long as that task ran.
+ * Why a queued AI review waits, in its code task's line (the review loop's 2026-12-09 bug 9): the
+ * budget, its model's provider or the project's setup hold it as they'd hold any task; anything
+ * else is a runner it waits for.
+ */
+const aiReviewWaitingWords = (waits: AiReview["waits"]): string => {
+  if (waits === null) return t("review.followUp.lineWaiting");
+  switch (waits) {
+    case "budget-reached":
+    case "model-unpriced":
+      return t("review.followUp.lineHeldBudget");
+    case "no-model":
+    case "provider-held":
+    case "provider-cap":
+    case "no-provider-for-model":
+    case "provider-not-allowed":
+      return t("review.followUp.lineWaitingModel");
+    case "installation-not-linked":
+    case "needs-services":
+    case "needs-services-runner":
+    case "needs-registry":
+    case "personal-runner-not-allowed":
+      return t("review.followUp.lineWaitingSetup");
+    case "no-runner-online":
+    case "personal-runner-unavailable":
+    case "offer-declined":
+    case "offer-timed-out":
+    case "needs-protocol":
+    case "no-runner-with-labels":
+    case "size-too-large":
+    case "project-share-reached":
+    case "pool-full":
+    case "queued":
+    case "follow-up-waits":
+      return t("review.followUp.lineWaiting");
+    default:
+      return waits satisfies never;
+  }
+};
+
+/**
+ * The AI review's state on its code task's page: waiting (for a runner, or held by the budget or
+ * its model), running, waiting for its driver, or its round's result. A round posted is the
+ * result, whatever its review task does after (a member's message to it, answered in a turn of its
+ * own): the stuck review (2026-11-23) said "running" for as long as that task ran.
  */
 export const aiReviewLine = (review: AiReview): { readonly state: "waiting" | "running" | "result"; readonly text: string } | null => {
   if (review.run?.state === "posted") {
@@ -76,7 +116,7 @@ export const aiReviewLine = (review: AiReview): { readonly state: "waiting" | "r
   }
   switch (review.state) {
     case "queued":
-      return { state: "waiting", text: t("review.followUp.lineWaiting") };
+      return { state: "waiting", text: aiReviewWaitingWords(review.waits) };
     case "needs_you":
       // Crashed, or its session ended without its review: one click on its page carries it on.
       return { state: "waiting", text: t("review.followUp.lineNeedsYou") };
