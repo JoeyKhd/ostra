@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
+import { promisify } from "node:util";
+import { createGunzip, gunzip } from "node:zlib";
 import type { Logger } from "@ostra/adapter-sdk";
 import type { RepoFullName, RepoId, TaskId } from "@ostra/protocol";
 import { RUNNER_VERSION } from "../../version.ts";
@@ -25,7 +26,8 @@ import { checkPushPaths } from "./path-check.ts";
 import type { PathCheckLimits } from "./path-check.ts";
 import { emptyReceivePackAdvertisement, encodeRefusal, MAX_COMMAND_HEAD_BYTES, parseReceivePackHead, readPkt } from "./pkt-line.ts";
 import type { ReceivePackHead, RefUpdateCommand } from "./pkt-line.ts";
-import { decidePush, describeRefusal, sameRepo } from "./policy.ts";
+import { decidePush, describeRefusal, hiddenRefFor, sameRepo } from "./policy.ts";
+import { filterAdvertisement, filterLsRefs, isOtherTasksRef, readUploadPackRequest } from "./ref-filter.ts";
 import type { ProxyMode, RefusalCode, TaskGitPolicy } from "./policy.ts";
 
 // The git proxy (ADR 0030 as amended, F-090). The agent's own git reaches it through an
@@ -126,6 +128,9 @@ export const MAX_DISCARD_BYTES = 1024 * 1024 * 1024;
 /** The largest push the proxy holds to check its paths (F-113): an onboarding push is one small commit. */
 export const MAX_CHECKED_PUSH_BYTES = 32 * 1024 * 1024;
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
+/** The largest ref list (an advertisement, an `ls-refs` answer) or upload-pack request the proxy reads whole to filter (credentials F8). */
+export const MAX_REF_LIST_BYTES = 64 * 1024 * 1024;
+const gunzipAsync = promisify(gunzip);
 
 const PROXY_USER_AGENT = `ostra-git-proxy/${RUNNER_VERSION}`;
 
@@ -248,6 +253,8 @@ export const startGitProxy = async (options: GitProxyOptions): Promise<GitProxy>
   const describe = (code: RefusalCode): string => describeRefusal(code, commitPaths ?? []);
   const log = options.logger.child({ taskId: options.taskId, component: "git-proxy" });
   const policy: TaskGitPolicy = { taskId: options.taskId, branch: options.branch, mode: options.mode };
+  /** The one ref under `refs/ostra/` a fetch through this proxy sees (credentials F8). */
+  const ownHiddenRef = hiddenRefFor(options.taskId);
   const secret = randomBytes(24).toString("base64url");
   const counts: Record<Endpoint, number> = {
     "info-refs": 0,
@@ -328,6 +335,43 @@ export const startGitProxy = async (options: GitProxyOptions): Promise<GitProxy>
     }
     response.writeHead(status, headers);
     await pipeline(upstream, response);
+  };
+
+  /** A body as sent, or its bytes when gzip'd; `null` for another encoding, or one too large once unpacked. */
+  const decoded = async (body: Buffer, encoding: string | undefined): Promise<Buffer | null> => {
+    if (encoding === undefined || encoding === "identity") return body;
+    if (encoding !== "gzip") return null;
+    return gunzipAsync(body, { maxOutputLength: MAX_REF_LIST_BYTES }).catch(() => null);
+  };
+
+  /**
+   * Relays an upstream ref list with other tasks' refs taken out (credentials F8): read whole,
+   * filtered, and sent with its new length. A refusal or an error answer goes through `relay`.
+   */
+  const relayFiltered = async (upstream: IncomingMessage, response: ServerResponse, endpoint: Endpoint, filter: (body: Buffer) => Buffer | null): Promise<void> => {
+    const status = upstream.statusCode ?? 502;
+    if (status < 200 || status >= 300) {
+      await relay(upstream, response, endpoint, "code-host");
+      return;
+    }
+    const raw = await readAll(upstream, MAX_REF_LIST_BYTES);
+    const body = raw === null ? null : await decoded(raw, typeof upstream.headers["content-encoding"] === "string" ? upstream.headers["content-encoding"] : undefined);
+    const filtered = body === null ? null : filter(body);
+    if (filtered === null) {
+      upstream.resume();
+      deny(response, 502, "ref-list", "ostra: couldn't read the code host's list of refs");
+      return;
+    }
+    const headers: Record<string, string> = {};
+    for (const name of RESPONSE_HEADERS) {
+      const value = upstream.headers[name];
+      if (typeof value === "string" && name !== "content-encoding" && name !== "content-length") {
+        headers[name] = value;
+      }
+    }
+    headers["content-length"] = String(filtered.length);
+    response.writeHead(status, headers);
+    response.end(filtered);
   };
 
   const withToken = async (repo: GitProxyRepo, headers: Record<string, string>): Promise<Record<string, string>> => ({
@@ -511,8 +555,39 @@ export const startGitProxy = async (options: GitProxyOptions): Promise<GitProxy>
       return;
     }
     const target = upstreamUrl(repo, "info/refs", `?service=${service}`);
-    const upstream = await sendUpstream("info-refs", target, "GET", await withToken(repo, pickClientHeaders(request, false, false)), null);
-    await relay(upstream, response, "info-refs", "code-host");
+    // Asked for plain bytes, so the advertisement can be read and other tasks' refs taken out (credentials F8).
+    const headers = { ...pickClientHeaders(request, false, false), "accept-encoding": "identity" };
+    const upstream = await sendUpstream("info-refs", target, "GET", await withToken(repo, headers), null);
+    await relayFiltered(upstream, response, "info-refs", (body) => filterAdvertisement(body, ownHiddenRef));
+  };
+
+  /**
+   * A fetch (credentials F8): the request is read whole first. A v2 `fetch` naming another task's
+   * ref is refused; a v2 `ls-refs` answer comes back without other tasks' refs; anything else is
+   * sent as it came, and its answer (a pack) streamed back.
+   */
+  const handleUploadPack = async (repo: GitProxyRepo, request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const raw = await readAll(request, MAX_REF_LIST_BYTES);
+    const encoding = headerOne(request, "content-encoding");
+    const body = raw === null ? null : await decoded(raw, encoding);
+    const asked = body === null ? null : readUploadPackRequest(body);
+    if (raw === null || asked === null) {
+      request.resume();
+      deny(response, 400, "upload-pack-request", "ostra: couldn't read the fetch's request");
+      return;
+    }
+    if (asked.wantRefs.some((ref) => isOtherTasksRef(ref, ownHiddenRef))) {
+      deny(response, 403, "other-task-ref", "ostra: another task's hidden ref can't be fetched");
+      return;
+    }
+    const lsRefs = asked.command === "ls-refs";
+    const headers = { ...pickClientHeaders(request, false, true), "content-length": String(raw.length), ...(lsRefs ? { "accept-encoding": "identity" } : {}) };
+    const upstream = await sendUpstream("upload-pack", upstreamUrl(repo, "git-upload-pack", ""), "POST", await withToken(repo, headers), raw);
+    if (lsRefs) {
+      await relayFiltered(upstream, response, "upload-pack", (answer) => filterLsRefs(answer, ownHiddenRef));
+      return;
+    }
+    await relay(upstream, response, "upload-pack", "code-host");
   };
 
   const handleReceivePack = async (repo: GitProxyRepo | undefined, request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -825,14 +900,7 @@ export const startGitProxy = async (options: GitProxyOptions): Promise<GitProxy>
         return;
       case "upload-pack":
         if (methodIs(request, response, "POST") && repo !== undefined) {
-          const upstream = await sendUpstream(
-            "upload-pack",
-            upstreamUrl(repo, "git-upload-pack", ""),
-            "POST",
-            await withToken(repo, pickClientHeaders(request, true, true)),
-            request,
-          );
-          await relay(upstream, response, "upload-pack", "code-host");
+          await handleUploadPack(repo, request, response);
         }
         return;
       case "receive-pack":
