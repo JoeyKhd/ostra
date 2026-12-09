@@ -193,6 +193,8 @@ const handlersOf = (side: () => RunnerSide | undefined): CommandHandlers => {
       void pictures.memberScreenshot(command.body);
       return Promise.resolve({ result: "accepted" });
     },
+    "agent.prepare": refused,
+    "credentials.changed": refused,
   };
 };
 

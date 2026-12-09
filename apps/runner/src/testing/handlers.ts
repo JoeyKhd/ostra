@@ -23,4 +23,6 @@ export const rejectAllHandlers: CommandHandlers = {
   "preview.open": reject,
   "preview.close": reject,
   "preview.input": reject,
+  "agent.prepare": reject,
+  "credentials.changed": reject,
 };

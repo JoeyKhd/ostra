@@ -9,6 +9,7 @@ import {
   boxIdSchema,
   budgetIdSchema,
   checkIdSchema,
+  claudeSubscriptionIdSchema,
   clientMessageIdSchema,
   diffCommentIdSchema,
   draftIdSchema,
@@ -50,6 +51,7 @@ import {
 } from "../common.ts";
 import { effortLevelSchema } from "../agent/effort.ts";
 import { approvalSubjectSchema, taskRuleSchema } from "../agent/rules.ts";
+import { subscriptionRefusalStatusSchema, subscriptionUsageSchema, subscriptionWindowSchema } from "../agent/subscription.ts";
 import { memoryNoteTitleSchema, memoryUseViaSchema } from "../memory/notes.ts";
 import { blobRefSchema } from "../runner/blobs.ts";
 import {
@@ -550,11 +552,27 @@ const usageRecordedV2 = z.strictObject({
   estimated: z.boolean(),
 });
 
-/** `usage.recorded` at the current minor (3): minor 2's, with the reasoning subset (F-137). */
-const usageRecorded = usageRecordedV2.extend({
+/** `usage.recorded` at minors 3 to 10: minor 2's, with the reasoning subset (F-137). */
+const usageRecordedV10 = usageRecordedV2.extend({
   /** Minor 3: the reasoning tokens, a part of `outputTokens`, where the endpoint reports them. Missing means 0. */
   reasoningTokens: tokenCount.optional(),
 });
+
+/**
+ * `usage.recorded` at the current minor (11): minor 3's, and from minor 11 with no provider and no
+ * ostra model (both `null`, never one alone) when a member's subscription paid the call (F-018,
+ * ADR 0062): its tokens are counted, and priced at nothing (Q365). A minor-10 reader refuses a
+ * `null`, and is never offered such a task.
+ */
+const usageRecorded = usageRecordedV10
+  .extend({
+    providerId: providerIdSchema.nullable(),
+    modelId: modelIdSchema.nullable(),
+  })
+  .refine((event) => (event.providerId === null) === (event.modelId === null), {
+    message: "a provider and its model, or neither (a member's subscription)",
+    path: ["modelId"],
+  });
 
 // ---------- the events new in minor 2 ----------
 
@@ -1241,6 +1259,49 @@ const minor10NewEventOptions = [
   }),
 ] as const;
 
+// ---------- the events new in minor 11 ----------
+
+/** What every minor-11 subscription event leaves out. */
+const NO_TOKEN_NO_CONTENT =
+  "Numbers, enums and the subscription's ID only: never a token, a placeholder, a Claude account, a subscription's name or email, a header's value or a reply's content.";
+
+const minor11NewEventOptions = [
+  /**
+   * The runner's (F-018): a member's subscription's figures, read by the key proxy from a reply's
+   * headers through the agent's adapter, sent when a figure changes. `subscriptionId` is the one the
+   * credentials named for the token that made the request.
+   */
+  z
+    .strictObject({
+      kind: z.literal("subscription.usage"),
+      subscriptionId: claudeSubscriptionIdSchema,
+      ...subscriptionUsageSchema.shape,
+    })
+    .describe(`A subscription's usage figures. ${NO_TOKEN_NO_CONTENT}`),
+  /**
+   * The runner's (F-018): the turn ended at that subscription's usage limit, never failed. `window`
+   * binds until `resetAt` (ms since the epoch, `null` when the reply named none). Core moves the task
+   * to the payer's next subscription, or makes it wait.
+   */
+  z
+    .strictObject({
+      kind: z.literal("turn.limited"),
+      turnId: turnIdSchema,
+      subscriptionId: claudeSubscriptionIdSchema,
+      window: subscriptionWindowSchema,
+      resetAt: epochMsSchema.nullable(),
+    })
+    .describe(`A turn ended at a subscription's usage limit. ${NO_TOKEN_NO_CONTENT}`),
+  /** The runner's (F-018): the vendor refused that subscription's token (401 or 403). Core ends the subscription. */
+  z
+    .strictObject({
+      kind: z.literal("subscription.refused"),
+      subscriptionId: claudeSubscriptionIdSchema,
+      status: subscriptionRefusalStatusSchema,
+    })
+    .describe(`The vendor refused a subscription's token. ${NO_TOKEN_NO_CONTENT}`),
+] as const;
+
 // ---------- the events every minor shares ----------
 
 const sharedEventOptions = [
@@ -1378,10 +1439,11 @@ const sharedEventOptions = [
 ] as const;
 
 /**
- * The event union at the current minor (9): minor 8's kinds. Minor 9 added only server events'
- * optional fields (`question.answered`'s `other`, `review.submitted`'s `repeat`, `draft.submitted`'s
- * counts), which no runner sends: the older unions take them too, and a runner's frame refuses
- * every server kind (`runnerEventSchema`).
+ * The event union at the current minor (11). Minor 9 added only server events' optional fields
+ * (`question.answered`'s `other`, `review.submitted`'s `repeat`, `draft.submitted`'s counts), which
+ * no runner sends: the older unions take them too, and a runner's frame refuses every server kind
+ * (`runnerEventSchema`). Minor 10 added `egress.blocked`; minor 11 the subscription's three events
+ * and a `usage.recorded` with no provider (F-018).
  */
 export const taskEventSchema = z.discriminatedUnion("kind", [
   userMessageV8,
@@ -1404,16 +1466,25 @@ export const taskEventSchema = z.discriminatedUnion("kind", [
   ...minor7NewEventOptions,
   ...minor8NewEventOptions,
   ...minor10NewEventOptions,
+  ...minor11NewEventOptions,
   ...agentOutputOptions,
   ...sharedEventOptions,
 ]);
 
 /**
- * Minor 9's event union, kept for the codecs (ADR 0034): a minor-9 peer's events parse with it,
- * and it refuses minor 10's `egress.blocked` (F-052).
+ * Minor 10's event union, kept for the codecs (ADR 0034): a minor-10 peer's events parse with it,
+ * and it refuses minor 11's kinds and a `usage.recorded` with no provider (F-018).
  */
-export const taskEventSchemaV9 = taskEventSchema.refine((event) => eventKindMinMinor(event.kind) < 10, {
-  error: "an event kind a minor-9 runner doesn't have",
+export const taskEventSchemaV10 = taskEventSchema.refine((event) => eventMinMinor(event) < 11, {
+  error: "an event a minor-10 runner doesn't have",
+});
+
+/**
+ * Minor 9's event union, kept for the codecs (ADR 0034): a minor-9 peer's events parse with it,
+ * and it refuses minor 10's `egress.blocked` (F-052) and minor 11's events.
+ */
+export const taskEventSchemaV9 = taskEventSchema.refine((event) => eventMinMinor(event) < 10, {
+  error: "an event a minor-9 runner doesn't have",
 });
 
 /**
@@ -1429,7 +1500,7 @@ export const taskEventSchemaV7 = z.discriminatedUnion("kind", [
   ticketFilesReadyV2,
   workspaceFilesOutsideRepos,
   turnStarted,
-  usageRecorded,
+  usageRecordedV10,
   approvalRequested,
   approvalAnswered,
   setupFinished,
@@ -1456,7 +1527,7 @@ export const taskEventSchemaV6 = z.discriminatedUnion("kind", [
   ticketFilesReadyV2,
   workspaceFilesOutsideRepos,
   turnStarted,
-  usageRecorded,
+  usageRecordedV10,
   approvalRequested,
   approvalAnswered,
   setupFinished,
@@ -1482,7 +1553,7 @@ export const taskEventSchemaV5 = z.discriminatedUnion("kind", [
   ticketFilesReadyV2,
   workspaceFilesOutsideRepos,
   turnStarted,
-  usageRecorded,
+  usageRecordedV10,
   approvalRequestedV5,
   approvalAnswered,
   setupFinished,
@@ -1507,7 +1578,7 @@ export const taskEventSchemaV4 = z.discriminatedUnion("kind", [
   ticketFilesReadyV2,
   workspaceFilesOutsideRepos,
   turnStarted,
-  usageRecorded,
+  usageRecordedV10,
   approvalRequestedV5,
   approvalAnswered,
   setupFinished,
@@ -1531,7 +1602,7 @@ export const taskEventSchemaV3 = z.discriminatedUnion("kind", [
   ticketFilesReadyV2,
   workspaceFilesOutsideRepos,
   turnStarted,
-  usageRecorded,
+  usageRecordedV10,
   approvalRequestedV5,
   approvalAnswered,
   setupFinished,
@@ -1703,8 +1774,20 @@ export const minor10EventKinds: ReadonlySet<TaskEventKind> = new Set<TaskEventKi
   minor10NewEventOptions.map((option) => option.shape.kind.value),
 );
 
+/**
+ * The kinds minor 11 added (F-018, ADR 0062): the runner's `subscription.usage`, `turn.limited` and
+ * `subscription.refused`, for a task a member's subscription pays. A minor-10 runner sends none and
+ * receives none: it's never offered such a task.
+ */
+export const minor11EventKinds: ReadonlySet<TaskEventKind> = new Set<TaskEventKind>(
+  minor11NewEventOptions.map((option) => option.shape.kind.value),
+);
+
 /** The lowest minor that carries an event kind. */
 export const eventKindMinMinor = (kind: TaskEventKind): number => {
+  if (minor11EventKinds.has(kind)) {
+    return 11;
+  }
   if (minor10EventKinds.has(kind)) {
     return 10;
   }
@@ -1735,6 +1818,16 @@ export const eventKindMinMinor = (kind: TaskEventKind): number => {
 /** Whether a peer at `minor` can read an event of `kind`. */
 export const eventKindSupportedAt = (kind: TaskEventKind, minor: number): boolean =>
   eventKindMinMinor(kind) <= minor;
+
+/**
+ * The lowest minor that carries this event: its kind's, or 11 for a `usage.recorded` with no
+ * provider (a member's subscription paid it, F-018), which a minor-10 reader refuses.
+ */
+export const eventMinMinor = (event: TaskEvent): number =>
+  event.kind === "usage.recorded" && event.providerId === null ? Math.max(11, eventKindMinMinor(event.kind)) : eventKindMinMinor(event.kind);
+
+/** Whether a peer at `minor` can read this event, value and all: a sender checks it before it records one. */
+export const eventSupportedAt = (event: TaskEvent, minor: number): boolean => eventMinMinor(event) <= minor;
 
 // Minor 1's shapes of the events that grew in minor 2, as stripping objects: parsing a current
 // event with one keeps minor 1's fields and drops the rest.
@@ -1850,7 +1943,8 @@ const dropMinor2Fields = (event: TaskEvent): TaskEvent => {
  * `usage.recorded` its reasoning tokens (F-137). Below minor 6, the agent's output and an
  * approval's request lose their subagent (F-138). Below minor 8, a `user.message` loses its files
  * and a `ticket-update` intent (ADR 0070). A kind the minor lacks is returned as it is, and that
- * peer refuses it: senders check `eventKindSupportedAt` first.
+ * peer refuses it: senders check `eventKindSupportedAt` first. So is a `usage.recorded` with no
+ * provider (minor 11, F-018), which a minor-10 peer refuses: senders check `eventSupportedAt`.
  */
 export const encodeEventForMinor = (event: TaskEvent, minor: number): TaskEvent => {
   if (minor >= 8) {
@@ -2013,6 +2107,13 @@ export const runnerEventSchema = z.strictObject({
   }),
 });
 export type RunnerEvent = z.infer<typeof runnerEventSchema>;
+
+/** Minor 10's `runnerEventSchema`, for the up codec of a minor-10 peer: it refuses minor 11's events. */
+export const runnerEventSchemaV10 = runnerEventSchema.extend({
+  event: taskEventSchemaV10.refine((event) => !serverOnlyKinds.has(event.kind), {
+    message: "only the server writes this kind",
+  }),
+});
 
 /** Minor 9's `runnerEventSchema`, for the up codec of a minor-9 peer: it refuses minor 10's kinds. */
 export const runnerEventSchemaV9 = runnerEventSchema.extend({

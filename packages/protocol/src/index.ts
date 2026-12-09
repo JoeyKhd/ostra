@@ -14,6 +14,8 @@ export * from "./events/message-deliveries.ts";
 export * from "./agent/rules.ts";
 export * from "./agent/prompts.ts";
 export * from "./agent/effort.ts";
+export * from "./agent/agents.ts";
+export * from "./agent/subscription.ts";
 
 export * from "./memory/notes.ts";
 export * from "./memory/quote.ts";

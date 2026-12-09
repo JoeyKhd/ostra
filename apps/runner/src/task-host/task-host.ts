@@ -232,6 +232,10 @@ export const createTaskHost = (options: TaskHostOptions): TaskHost => {
     },
     // The `host` executor builds no snapshot image (ADR 0038), so it refuses a build.
     "snapshot-build": () => done({ result: "rejected", reason: "not-supported" }),
+    // Protocol minor 11 (F-018): fetching a task's credentials again, and preparing an agent, come
+    // with milestone 12's tickets 07 and 06.
+    "credentials.changed": () => done({ result: "rejected", reason: "not-supported" }),
+    "agent.prepare": () => done({ result: "rejected", reason: "not-supported" }),
   };
 
   return {

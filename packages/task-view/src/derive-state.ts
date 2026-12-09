@@ -30,6 +30,8 @@ export type TaskActivity =
   | { readonly kind: "stopping" }
   | { readonly kind: "turn-ended"; readonly stopReason: StopReason }
   | { readonly kind: "turn-failed"; readonly error: string }
+  /** Milestone 12 (F-018): the turn ended at a subscription's usage limit; core moves on or waits. */
+  | { readonly kind: "turn-limited"; readonly resetAt: number | null }
   | { readonly kind: "crashed"; readonly error: string }
   | { readonly kind: "runner-lost" }
   | { readonly kind: "session-ended"; readonly outcome: SessionOutcome };
@@ -135,6 +137,11 @@ export const deriveTaskState = (
         running = false;
         openTools.clear();
         activity = { kind: "turn-failed", error: event.error };
+        break;
+      case "turn.limited":
+        running = false;
+        openTools.clear();
+        activity = { kind: "turn-limited", resetAt: event.resetAt };
         break;
       case "turn.cancel_requested":
         if (running) activity = { kind: "stopping" };
@@ -299,6 +306,10 @@ export const deriveTaskState = (
         break;
       case "egress.blocked":
         // Post-v1 (F-052): a refused destination is bookkeeping; it changes no state.
+        break;
+      case "subscription.usage":
+      case "subscription.refused":
+        // Milestone 12 (F-018): the payer's figures and a refused token are core's; no state here.
         break;
       default:
         event satisfies never;

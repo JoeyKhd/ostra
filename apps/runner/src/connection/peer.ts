@@ -755,6 +755,10 @@ export const startConnection = async (options: ConnectionOptions): Promise<Runne
         return handlers["preview.close"](command);
       case "preview.input":
         return handlers["preview.input"](command);
+      case "agent.prepare":
+        return handlers["agent.prepare"](command);
+      case "credentials.changed":
+        return handlers["credentials.changed"](command);
       default:
         return command satisfies never;
     }

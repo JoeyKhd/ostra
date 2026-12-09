@@ -127,6 +127,8 @@ export const startSimRunner = async (input: {
     "preview.open": done,
     "preview.close": done,
     "preview.input": done,
+    "agent.prepare": done,
+    "credentials.changed": done,
   };
 
   const tokens = createAccessTokens({ serverUrl: input.serverUrl, runnerId: input.runner.runnerId, keyPair: input.runner.keyPair });

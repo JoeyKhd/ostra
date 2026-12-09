@@ -168,6 +168,13 @@ export const runnerHttpErrorSchema = z.strictObject({
       "digest-mismatch",
       /** Over the blob cap, or a chunk over the chunk cap. */
       "too-large",
+      // Minor 11 (F-018, ADR 0062):
+      /**
+       * The credentials endpoint: the session is paid by its member's subscriptions, and none can pay
+       * its next turn (every one gone, the organization's switch off, or the member removed). The
+       * runner ends the start without a crash; core opens the `subscription_unavailable` needs-you.
+       */
+      "subscription-unavailable",
     ]),
     message: z.string().max(2000),
     currentEpoch: leaseEpochSchema.optional(),
@@ -181,9 +188,14 @@ export type RunnerHttpError = z.infer<typeof runnerHttpErrorSchema>;
 
 /**
  * An error body as a runner at `minor` reads it. Every field is strict, so below minor 2 it goes
- * without the token refusal's `reason` and `serverTime`, and parses as it did in minor 1.
+ * without the token refusal's `reason` and `serverTime`, and parses as it did in minor 1. Below
+ * minor 11, `subscription-unavailable` reads as `conflict`: such a runner is never given a session a
+ * subscription pays, so it never asks.
  */
 export const encodeRunnerHttpErrorForMinor = (body: RunnerHttpError, minor: number): RunnerHttpError => {
+  if (minor < 11 && body.error.code === "subscription-unavailable") {
+    return encodeRunnerHttpErrorForMinor({ error: { ...body.error, code: "conflict" } }, minor);
+  }
   if (minor >= 2) {
     return body;
   }

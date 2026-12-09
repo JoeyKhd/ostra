@@ -1,0 +1,25 @@
+{
+  "build": "a synthetic minor one ahead of minor 11",
+  "minor": 12,
+  "hello": {
+    "type": "hello",
+    "protocolMajor": 1,
+    "protocolMinor": 12,
+    "runnerVersion": "0.13.0",
+    "peer": {
+      "kind": "runner",
+      "runnerId": "0196f1a0-0000-7000-8000-000000000009"
+    },
+    "carrier": "websocket",
+    "lastCommandSeq": 0,
+    "sessions": [],
+    "agents": [
+      {
+        "name": "opencode",
+        "version": "1.14.29",
+        "state": "ready",
+        "image": null
+      }
+    ]
+  }
+}

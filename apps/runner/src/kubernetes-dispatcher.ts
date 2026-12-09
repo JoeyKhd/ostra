@@ -531,6 +531,10 @@ export const createKubernetesDispatcher = (options: KubernetesDispatcherOptions)
     "preview.open": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
     "preview.close": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
     "preview.input": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
+    // Protocol minor 11 (F-018): a box's credentials are its sidecar's to fetch again, on its own
+    // connection. Preparing an agent's image comes with milestone 12's ticket 06.
+    "credentials.changed": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
+    "agent.prepare": () => done({ result: "rejected", reason: "not-supported" }),
     // Ticket 21 (F-120): accepted at once, built in turn with BuildKit, and pushed to the registry.
     "snapshot-build": (command) => {
       const push = command.body.push ?? null;

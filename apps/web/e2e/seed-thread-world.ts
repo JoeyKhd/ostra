@@ -26,7 +26,7 @@ import { postgresChangeNotices, seedMember } from "@ostra/domain";
 import { seedAuditEntry } from "@ostra/domain/testing";
 import { APP_SCREENSHOT_CONTENT_TYPE, organizationIdSchema, projectIdSchema, storedEventSchema, taskIdSchema } from "@ostra/protocol";
 import type { StoredEvent } from "@ostra/protocol";
-import { eventFixtures } from "@ostra/protocol/testing";
+import { fixtureIds } from "@ostra/protocol/testing";
 import { calc192, calc192Spend, review483, review483Spend, s1, s1Working, s2, s3, s5Approved, s5Plan, sceneMembers, sceneWorld, stateCells, twoApprovalsPending } from "@ostra/task-view/testing";
 import type { Scene } from "@ostra/task-view/testing";
 import { z } from "zod";
@@ -128,8 +128,8 @@ const worldIds = (): Map<string, string> =>
     [sceneWorld.repoId, repo.id],
     [sceneWorld.runners.buildFleet03, runner.id],
     [sceneWorld.runners.buildFleet07, runner.id],
-    [eventFixtures["usage.recorded"].providerId, provider.id],
-    [eventFixtures["usage.recorded"].modelId, model.id],
+    [fixtureIds.provider, provider.id],
+    [fixtureIds.model, model.id],
   ]);
 
 /** A stored event with the scene's IDs swapped for the world's, parsed as the server stores it. */

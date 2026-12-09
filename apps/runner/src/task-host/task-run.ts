@@ -1910,9 +1910,11 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         // when it reaches well past the last one, so an agent retrying into a limit doesn't fill its log.
         const retryAfterSeconds = rateLimitHoldSeconds(limit.retryAfterMs);
         const until = Date.now() + retryAfterSeconds * 1000;
-        if (until >= rateLimitedUntil + RATE_LIMIT_REPORT_STEP_MS) {
+        // A member's subscription has no provider to hold (minor 11, F-018): its limit is its own.
+        const providerId = taskSpec.agent.providerId;
+        if (providerId !== null && until >= rateLimitedUntil + RATE_LIMIT_REPORT_STEP_MS) {
           rateLimitedUntil = until;
-          void emit({ kind: "provider.rate_limited", providerId: taskSpec.agent.providerId, retryAfterSeconds });
+          void emit({ kind: "provider.rate_limited", providerId, retryAfterSeconds });
         }
       },
       onUpstreamRefused: (refusal: UpstreamRefusal) => {

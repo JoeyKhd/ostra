@@ -1,4 +1,5 @@
 import type {
+  AgentPaidBy,
   ApiFormat,
   ApprovalSubjectKind,
   ApprovalTool,
@@ -17,16 +18,21 @@ import type {
   ReviewCheckStatus,
   SessionLimit,
   SessionOutcome,
+  SubscriptionUsageStatus,
+  SubscriptionWindow,
   TurnOrigin,
 } from "@ostra/protocol";
 
 import type {
+  AgentPaidBy as DbAgentPaidBy,
   ApiFormat as DbApiFormat,
   ApprovalRuleSource as DbApprovalRuleSource,
   ApprovalSubjectKind as DbApprovalSubjectKind,
   ApprovalTool as DbApprovalTool,
   AuthScheme as DbAuthScheme,
   CheckRunStatus as DbCheckRunStatus,
+  ClaudeLimitWindow as DbClaudeLimitWindow,
+  ClaudeUsageStatus as DbClaudeUsageStatus,
   BoxReleaseReason as DbBoxReleaseReason,
   BoxWaitingReason as DbBoxWaitingReason,
   CommandKind as DbCommandKind,
@@ -84,6 +90,8 @@ export const commandKindToDb = {
   "preview.open": "preview_open",
   "preview.close": "preview_close",
   "preview.input": "preview_input",
+  "agent.prepare": "agent_prepare",
+  "credentials.changed": "credentials_changed",
 } as const satisfies Record<CommandKind, DbCommandKind>;
 export const commandKindFromDb = {
   dispatch: "dispatch",
@@ -105,6 +113,8 @@ export const commandKindFromDb = {
   preview_open: "preview.open",
   preview_close: "preview.close",
   preview_input: "preview.input",
+  agent_prepare: "agent.prepare",
+  credentials_changed: "credentials.changed",
 } as const satisfies Record<DbCommandKind, CommandKind>;
 
 export const commandResultToDb = {
@@ -309,3 +319,31 @@ export const boxWaitingReasonToDb = {
   node: "node",
   "image-pull": "image_pull",
 } as const satisfies Record<BoxWaitingReason, DbBoxWaitingReason>;
+
+// ---------- milestone 12 (F-018, ADR 0062) ----------
+
+/** Who pays a profile's model calls: the protocol's `member-subscription` is `member_subscription` here. */
+export const agentPaidByToDb = {
+  key: "key",
+  "member-subscription": "member_subscription",
+} as const satisfies Record<AgentPaidBy, DbAgentPaidBy>;
+export const agentPaidByFromDb = {
+  key: "key",
+  member_subscription: "member-subscription",
+} as const satisfies Record<DbAgentPaidBy, AgentPaidBy>;
+
+/** A subscription's usage window, spelled the same in the database and the protocol (Claude's own names). Checked both ways. */
+export const claudeLimitWindowFromDb = {
+  five_hour: "five_hour",
+  seven_day: "seven_day",
+  seven_day_opus: "seven_day_opus",
+  seven_day_sonnet: "seven_day_sonnet",
+  other: "other",
+} as const satisfies Record<DbClaudeLimitWindow, SubscriptionWindow> & Record<SubscriptionWindow, DbClaudeLimitWindow>;
+
+/** A subscription's status after a reply, spelled the same in the database and the protocol. Checked both ways. */
+export const claudeUsageStatusFromDb = {
+  allowed: "allowed",
+  allowed_warning: "allowed_warning",
+  rejected: "rejected",
+} as const satisfies Record<DbClaudeUsageStatus, SubscriptionUsageStatus> & Record<SubscriptionUsageStatus, DbClaudeUsageStatus>;

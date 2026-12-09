@@ -75,7 +75,7 @@ export const pruneLiveText = (
       copy ??= new Map(state);
       copy.delete(event.segmentId);
     }
-    if ((event.kind === "turn.ended" || event.kind === "turn.failed") && state.size > 0) {
+    if ((event.kind === "turn.ended" || event.kind === "turn.failed" || event.kind === "turn.limited") && state.size > 0) {
       for (const [segmentId, live] of copy ?? state) {
         if (live.turnId === event.turnId) {
           copy ??= new Map(state);

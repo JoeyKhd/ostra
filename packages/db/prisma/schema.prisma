@@ -3444,6 +3444,10 @@ enum CommandKind {
   preview_open
   preview_close
   preview_input
+  /// Protocol minor 11: prepare an agent on a runner (milestone 12, F-018).
+  agent_prepare
+  /// Protocol minor 11: fetch a task's credentials again before its next command (milestone 12, F-018).
+  credentials_changed
 }
 
 /// A reasoning level (F-137, ADR 0066): `@ostra/protocol`'s `effortLevelSchema`. `default`

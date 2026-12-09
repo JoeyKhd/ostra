@@ -136,4 +136,8 @@ export const foldCoverage = {
   "ticket.context_read": eventLog("\"What the agent got\" reads `tasks.ticketContext` (milestone 9)"),
   // Post-v1 (F-052, ADR 0073).
   "egress.blocked": eventLog("post-v1, F-052"),
+  // Protocol minor 11 (milestone 12, F-018): a member's subscription.
+  "subscription.usage": eventLog("the payer's figures, which Account › Claude and Insights read (milestone 12)"),
+  "turn.limited": turn("limit", "with `turnState` ended and `endedAt`: never failed (milestone 12)"),
+  "subscription.refused": eventLog("core ends that subscription and moves its tasks on (milestone 12)"),
 } as const satisfies Record<TaskEventKind, FoldPlace>;

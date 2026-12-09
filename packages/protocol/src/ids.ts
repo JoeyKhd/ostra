@@ -418,3 +418,20 @@ export type MessageFileId = z.infer<typeof messageFileIdSchema>;
 /** The ID of one read of a ticket for a task (`TaskTicketRead`): its round's record. */
 export const ticketReadIdSchema = idBase.brand<"TicketReadId">();
 export type TicketReadId = z.infer<typeof ticketReadIdSchema>;
+
+// ---- milestone 12 (F-018, ADR 0062): Claude Code and members' own subscriptions ----
+
+/**
+ * A member's connected Claude subscription (`ClaudeSubscription`): the one the credentials named
+ * for a model token, in the runner's events about it. Never Claude's account ID, and never a token.
+ */
+export const claudeSubscriptionIdSchema = idBase.brand<"ClaudeSubscriptionId">();
+export type ClaudeSubscriptionId = z.infer<typeof claudeSubscriptionIdSchema>;
+
+/** A sign-in with Claude in progress (`ClaudeSignIn`). Not its state or its verifier, which are secrets. */
+export const claudeSignInIdSchema = idBase.brand<"ClaudeSignInId">();
+export type ClaudeSignInId = z.infer<typeof claudeSignInIdSchema>;
+
+/** An agent image a runner built or uses (`AgentImage`, F-018). */
+export const agentImageIdSchema = idBase.brand<"AgentImageId">();
+export type AgentImageId = z.infer<typeof agentImageIdSchema>;

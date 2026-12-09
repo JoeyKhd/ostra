@@ -1,5 +1,6 @@
 -- Milestone 12 (F-018, ADR 0062, spec section 5.1, ticket 01): Claude Code, and members' own Claude
--- subscriptions. Additive (AGENTS.md: add first): seven enums, one enum value, nullable columns or
+-- subscriptions. Additive (AGENTS.md: add first): seven enums, three enum values (a needs-you
+-- reason and protocol minor 11's two commands), nullable columns or
 -- columns with a default, and five tables. Nothing is copied, rewritten or dropped: every profile
 -- starts `key` with no options, every organization's switch reads on, every session's, turn's
 -- and task's subscription is null (Automatic), and every runner reports no agents. An older release
@@ -32,6 +33,10 @@ CREATE TYPE "AgentImageState" AS ENUM ('building', 'ready', 'failed');
 
 -- AlterEnum
 ALTER TYPE "NeedsYouReason" ADD VALUE 'subscription_unavailable';
+
+-- AlterEnum
+ALTER TYPE "CommandKind" ADD VALUE 'agent_prepare';
+ALTER TYPE "CommandKind" ADD VALUE 'credentials_changed';
 
 -- AlterTable
 ALTER TABLE "agent_profile" ADD COLUMN     "agentOptions" JSONB NOT NULL DEFAULT '{}',

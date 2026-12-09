@@ -29,6 +29,7 @@ import {
   leaseEpochSchema,
   repoFullNameSchema,
 } from "../common.ts";
+import { agentNameSchema, agentVersionSchema } from "../agent/agents.ts";
 import { effortLevelSchema } from "../agent/effort.ts";
 import { taskRuleSchema } from "../agent/rules.ts";
 import {
@@ -429,6 +430,36 @@ export const releaseBodySchema = z.strictObject({
   reason: releaseCommandReasonSchema,
 });
 
+// ---------- minor 11 (milestone 12, F-018, ADR 0062) ----------
+
+/**
+ * `agent.prepare` (minor 11): install an agent at its adapter's pin on this runner, or build its
+ * agent image, and report `agent.preparing`, then `agent.ready` or `agent.failed`. Its name and
+ * version only: never an install's path, a registry's credential or an agent's environment.
+ */
+export const agentPrepareBodySchema = z
+  .strictObject({ agent: agentNameSchema, version: agentVersionSchema })
+  .describe("Prepare an agent on a runner: its name and version only, never a path, a credential or an environment.");
+
+/**
+ * `credentials.changed` (minor 11): the task's credentials changed (its session moved to another of
+ * its payer's subscriptions). A reference only, as every command is: before the task's next
+ * command the runner fetches them again through the lease-checked endpoint, and its key proxy uses
+ * the new model token from its next request (a request in flight finishes on the old one).
+ */
+export const credentialsChangedBodySchema = z
+  .strictObject({ taskId: taskIdSchema })
+  .describe("A task's credentials changed: its ID only, never a token. The runner fetches them again.");
+
+/**
+ * Why a runner declines a `dispatch`: core reads the `command-ack`'s `reason` with it and offers the
+ * task elsewhere. `agent-missing` (minor 11): the spec's agent isn't ready on this runner and the
+ * runner can't prepare it (`OSTRA_AGENT_PREPARE=off`, or an install it can't make). Older reasons
+ * stay free text in the ack.
+ */
+export const dispatchDeclineReasonSchema = z.enum(["no-capacity", "draining", "agent-missing"]);
+export type DispatchDeclineReason = z.infer<typeof dispatchDeclineReasonSchema>;
+
 /** Each command kind's body, for the outbox to validate a body by its kind. */
 export const commandBodySchemas = {
   dispatch: dispatchBodySchema,
@@ -450,6 +481,8 @@ export const commandBodySchemas = {
   "preview.open": previewOpenBodySchema,
   "preview.close": previewCloseBodySchema,
   "preview.input": previewInputBodySchema,
+  "agent.prepare": agentPrepareBodySchema,
+  "credentials.changed": credentialsChangedBodySchema,
 } as const;
 
 export const commandKindSchema = z.enum([
@@ -473,6 +506,9 @@ export const commandKindSchema = z.enum([
   "preview.open",
   "preview.close",
   "preview.input",
+  // Minor 11 (milestone 12, F-018): preparing an agent, and a task's credentials changed.
+  "agent.prepare",
+  "credentials.changed",
 ]);
 export type CommandKind = z.infer<typeof commandKindSchema>;
 export type CommandBody<K extends CommandKind> = z.infer<(typeof commandBodySchemas)[K]>;
@@ -500,6 +536,9 @@ export const commandKindSupportedOn = (kind: CommandKind, minor: number, carrier
 /** The lowest minor that carries a command kind. The outbox never sends one to a lower peer. */
 export const commandKindMinMinor = (kind: CommandKind): number => {
   switch (kind) {
+    case "agent.prepare":
+    case "credentials.changed":
+      return 11;
     case "app.start":
     case "app.stop":
     case "screenshot.take":
@@ -589,11 +628,8 @@ const minor7CommandOptions = [
 ] as const;
 const previewInput = z.strictObject({ ...envelope, kind: z.literal("preview.input"), body: previewInputBodySchema });
 
-/**
- * Commands at the current minor (8): minor 7's, with the steer's files (ADR 0070). `preview.input`
- * is in the type, and only the HTTP carrier's codec reads it (`httpDownFrameCodec`).
- */
-export const commandSchema = z.discriminatedUnion("kind", [
+/** Minor 8's commands on every carrier: minor 7's, with the steer's files (ADR 0070). No `preview.input`. */
+const minor8CommandOptions = [
   ...sharedCommandOptions,
   z.strictObject({ ...envelope, kind: z.literal("dispatch"), body: dispatchBodySchema }),
   steer,
@@ -605,25 +641,31 @@ export const commandSchema = z.discriminatedUnion("kind", [
   setEffort,
   resume,
   ...minor7CommandOptions,
-  previewInput,
-]);
+] as const;
+
+/** Minor 11's new commands (F-018), on every carrier: preparing an agent, and a task's credentials changed. */
+const minor11CommandOptions = [
+  z.strictObject({ ...envelope, kind: z.literal("agent.prepare"), body: agentPrepareBodySchema }),
+  z.strictObject({ ...envelope, kind: z.literal("credentials.changed"), body: credentialsChangedBodySchema }),
+] as const;
+
+/**
+ * Commands at the current minor (11): minor 8's, with `agent.prepare` and `credentials.changed`
+ * (F-018). `preview.input` is in the type, and only the HTTP carrier's codec reads it
+ * (`httpDownFrameCodec`).
+ */
+export const commandSchema = z.discriminatedUnion("kind", [...minor8CommandOptions, previewInput, ...minor11CommandOptions]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandOf<K extends CommandKind> = Extract<Command, { kind: K }>;
 
-/** Minor 8's commands on the WebSocket: every kind but `preview.input`, which rides the preview connection there. */
-export const commandSchemaV8WebSocket = z.discriminatedUnion("kind", [
-  ...sharedCommandOptions,
-  z.strictObject({ ...envelope, kind: z.literal("dispatch"), body: dispatchBodySchema }),
-  steer,
-  approvalAnswer,
-  release,
-  questionAnswer,
-  planAnswer,
-  snapshotBuild,
-  setEffort,
-  resume,
-  ...minor7CommandOptions,
-]);
+/** Minor 11's commands on the WebSocket: every kind but `preview.input`, which rides the preview connection there. */
+export const commandSchemaV11WebSocket = z.discriminatedUnion("kind", [...minor8CommandOptions, ...minor11CommandOptions]);
+
+/** Minors 8 to 10's commands on the HTTP carrier: `preview.input` included, no minor-11 kind. */
+export const commandSchemaV10 = z.discriminatedUnion("kind", [...minor8CommandOptions, previewInput]);
+
+/** Minors 8 to 10's commands on the WebSocket: every kind but `preview.input`, and no minor-11 kind. */
+export const commandSchemaV8WebSocket = z.discriminatedUnion("kind", [...minor8CommandOptions]);
 
 /**
  * Minor 7's commands, for the HTTP carrier's down codec: minor 5's, with the dispatch's purpose,
@@ -735,7 +777,7 @@ const steerForMinor7 = (body: CommandOf<"steer">["body"]): CommandOf<"steer">["b
  * minor 4, `dispatch` loses `box` and
  * `snapshot-build` loses `push` and `builder`; below minor 2, `steer` loses `intent` and
  * `approval-answer` loses `reason` and `taskRule`. Minor 3 added a kind only (`set-effort`), no
- * field. A kind the minor lacks is returned as it is,
+ * field, and so did minor 11 (`agent.prepare`, `credentials.changed`). A kind the minor lacks is returned as it is,
  * and that peer refuses it: the outbox checks `commandKindSupportedAt` first.
  */
 export const encodeCommandForMinor = (current: Command, minor: number): Command => {
