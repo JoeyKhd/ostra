@@ -363,7 +363,7 @@ export const subscriptionConnectedInTx = async (deps: Pick<MovesDeps, "jobs" | "
 };
 
 /** The tasks whose session a member's subscription pays and which is live: the switch's dialog counts them. */
-export const liveSubscriptionSessionsInTx = (tx: Tx, organizationId: OrganizationId) =>
+export const liveSubscriptionSessionsInTx = (tx: Pick<Tx, "session">, organizationId: OrganizationId) =>
   tx.session.findMany({
     where: { organizationId, paidByMemberId: { not: null }, state: { in: [...LIVE_SESSION_STATES] } },
     select: { state: true, task: { select: taskFactsSelect } },

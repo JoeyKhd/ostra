@@ -4,6 +4,7 @@ import { createLogger } from "@ostra/adapter-sdk";
 import { createTestDatabase, seedIsolationFixture } from "@ostra/db/testing";
 import type { IsolationFixture, TestDatabase } from "@ostra/db/testing";
 import {
+  createClaudeAccountKit,
   ensureClaudeCodeSubscriptionProfile,
   finishClaudeSignIn,
   issueTaskCredentials,
@@ -39,7 +40,6 @@ import { FakeCodeHost, FakeModelProvider, FakeSecretStore } from "../testing/fak
 import { drive } from "../testing/turns.ts";
 import { PROVIDER_TOKEN, seedOnlineRunner, seedWorld } from "../testing/world.ts";
 import type { World } from "../testing/world.ts";
-import { createClaudeAccountKit } from "./account-kit.ts";
 
 // Milestone 12, ticket 09 (F-018/c6, c7, c8, c15): a member's Claude subscriptions on Postgres, in
 // core. Renew in place; the sign-in's refusals; the plan and a pasted token's year; the changes'

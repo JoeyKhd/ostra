@@ -197,6 +197,8 @@ const ORGANIZATION_ADMIN_WRITES: Readonly<Record<string, readonly string[]>> = {
     "providers.testConnection",
     "providers.update",
     "providers.updateModel",
+    // Milestone 12 (F-018/c10, ticket 12): whether members' own Claude subscriptions may pay.
+    "models.subscriptions.set",
   ],
   "runner pools": [
     "joinTokens.create",
@@ -260,6 +262,7 @@ const ADMIN_ROUTERS: readonly string[] = [
   "library",
   "linear",
   "members",
+  "models",
   "pools",
   "providers",
   "trackers",

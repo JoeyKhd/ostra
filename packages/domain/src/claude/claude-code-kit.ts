@@ -1,12 +1,14 @@
 import { authorizeUrl, exchangeCode, parsePastedCode, readProfile } from "@ostra/adapter-claude-code/account";
 import type { AccountFetch } from "@ostra/adapter-claude-code/account";
-import type { ClaudeAccountKit, Clock, CodeExchange, ProfileRead } from "@ostra/domain";
+
+import type { Clock } from "../ports.ts";
+import type { ClaudeAccountKit, CodeExchange, ProfileRead } from "./account-kit.ts";
 
 // The domain's `ClaudeAccountKit` port on the Claude Code adapter's account kit (milestone 12,
-// F-018, ticket 09): Sign in with Claude's authorize page, the pasted `code#state`, the code's
-// exchange and a token's profile read, with the platform's `fetch`. The kit holds no state; the
-// domain keeps the verifier and the token in the secret store. Nothing here logs: a token, a code
-// and a verifier pass through and never reach an error's words.
+// F-018, tickets 09 and 12), for core and the panel's API: Sign in with Claude's authorize page,
+// the pasted `code#state`, the code's exchange and a token's profile read, with the platform's
+// `fetch`. The kit holds no state; the domain keeps the verifier and the token in the secret store.
+// Nothing here logs: a token, a code and a verifier pass through and never reach an error's words.
 
 /** The platform's `fetch`, as the account kit calls it. */
 const platformFetch: AccountFetch = (url, init) =>

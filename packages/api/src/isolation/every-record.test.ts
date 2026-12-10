@@ -199,6 +199,10 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "automations.previewSchedule": { input: () => ({ cron: "0 9 * * 1", timeZone: "Europe/Amsterdam" }), about: "organization" },
   "automations.pausedByLimit": { input: none, about: "organization" },
   "boxSizes.list": { input: none, about: "organization" },
+  // Milestone 12 (F-018/c7, c11; ticket 12): Account › Claude, the caller's own subscriptions only. The
+  // fixture's are the admin's: anyone else's list is empty, and another's ID is not found.
+  "claude.list": { input: none, about: "organization" },
+  "claude.disconnect.preview": { input: (target) => ({ subscriptionId: row(target, "ClaudeSubscription") }), about: "organization" },
   "fleetUse.boxSizes": { input: none, about: "organization" },
   "fleetUse.project": { input: project, about: "project" },
   // Milestone 11 (F-152/c4, F-008/c5; ticket 10): the attach picker of every connection, and a board's workflow.
@@ -261,6 +265,8 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "me.get": { input: none, about: "organization" },
   "members.invitations": { input: none, about: "organization" },
   "members.list": { input: () => ({ includeRemoved: true }), about: "organization" },
+  // Milestone 12 (F-018/c10, c11; ticket 12): Models › Keys' switch, with counts and no member's figures.
+  "models.subscriptions.get": { input: none, about: "organization" },
   "memory.note": { input: (target) => ({ noteId: row(target, "MemoryNote") }), about: "project" },
   "memory.notes": { input: (target) => ({ scope: "project", projectId: target.projectId }), about: "project" },
   "memory.index": { input: (target) => ({ scope: "project", projectId: target.projectId }), about: "project" },
@@ -444,10 +450,11 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   SlackIdentity: [],
   // The security review's L-2: only core reads a registration grant, at a runner's register.
   RunnerRegistrationGrant: [],
-  // Milestone 12 (F-018): Account › Claude's, the runner page's and the held turns' readers are
-  // tickets 12 and 13's; until then no procedure reads them.
-  ClaudeSubscription: [],
-  ClaudeSubscriptionProject: [],
+  // Milestone 12 (F-018): Account › Claude reads a member's own subscriptions and their projects
+  // (ticket 12); Models › Keys counts them. A sign-in is read only by its own finish (a mutation).
+  // The runner page's and the held turns' readers are ticket 13's; until then no procedure reads them.
+  ClaudeSubscription: ["claude.list", "claude.disconnect.preview", "models.subscriptions.get"],
+  ClaudeSubscriptionProject: ["claude.list"],
   ClaudeSignIn: [],
   AgentImage: [],
   UsageLimitHeldTurn: [],
@@ -733,6 +740,9 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "automations.previewSchedule": ["ok", "ok", "ok", "ok", "ok"],
   "automations.pausedByLimit": ["ok", "ok", "ok", "ok", "ok"],
   "boxSizes.list": ["ok", "ok", "ok", "ok", "ok"],
+  // The fixture's subscription is the organization admin's: anyone else's call finds no such subscription.
+  "claude.list": ["ok", "ok", "ok", "ok", "ok"],
+  "claude.disconnect.preview": ["ok", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND"],
   "fleetUse.boxSizes": ["ok", "ok", "ok", "ok", "ok"],
   "fleetUse.project": ["ok", "FORBIDDEN", "ok", "FORBIDDEN", "NOT_FOUND"],
   // Milestone 11: a project admin's; a connection that can't list its boards says so in its group.
@@ -793,6 +803,7 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "me.get": ["ok", "ok", "ok", "ok", "ok"],
   "members.invitations": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "members.list": ["ok", "ok", "ok", "ok", "ok"],
+  "models.subscriptions.get": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "memory.note": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "memory.notes": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "memory.index": ["ok", "ok", "ok", "ok", "NOT_FOUND"],

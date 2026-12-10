@@ -1,8 +1,10 @@
 import type { Db } from "@ostra/db";
+import type { OrganizationId } from "@ostra/protocol";
 
 import { requireOrganizationAdmin } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import type { UseCaseResult } from "../use-cases/common.ts";
+import { totalTokens } from "../use-cases/spend.ts";
 import { memberSubscriptionsOnInTx } from "./choice.ts";
 import { liveSubscriptionSessionsInTx, subscriptionsSwitchedInTx } from "./moves.ts";
 import type { MovesDeps } from "./moves.ts";
@@ -21,6 +23,58 @@ export type SubscriptionsSwitchState = { readonly on: boolean; readonly runningT
 export type SetSubscriptionsSwitchResult = UseCaseResult<SubscriptionsSwitchState, "forbidden">;
 
 const FORBIDDEN = "Only an admin turns members' Claude subscriptions on or off.";
+
+const DAY_MS = 86_400_000;
+const WEEK_DAYS = 7;
+
+/**
+ * What Models › Keys shows an admin of members' subscriptions (F-018/c10, c11): how many members
+ * connected one, the profiles they pay, the tasks on them now, and ostra's turns and tokens this
+ * week. Counts and ostra's own figures only: never a member's percentage, limit, reset,
+ * subscription name, email, or how many subscriptions a member has.
+ */
+export type SubscriptionsSwitchView = {
+  readonly on: boolean;
+  /** Active members with at least one subscription connected (not ended), of `members`. */
+  readonly membersConnected: number;
+  /** The organization's active members. */
+  readonly members: number;
+  /** Profiles, not archived, paid by members' subscriptions. */
+  readonly profilesPaid: number;
+  /** The tasks on a subscription now: what turning it off stops after their turn. */
+  readonly runningTasks: number;
+  /** The last seven days as Insights counts them (to the end of today, UTC): every subscription turn's. */
+  readonly week: { readonly start: number; readonly end: number; readonly turns: number; readonly tokens: number };
+};
+
+/** The switch and its counts, for an admin (the router checks the role). */
+export const subscriptionsSwitchView = async (db: Db, organizationId: OrganizationId, now: number): Promise<SubscriptionsSwitchView> => {
+  const end = Math.floor(now / DAY_MS) * DAY_MS + DAY_MS;
+  const start = end - WEEK_DAYS * DAY_MS;
+  const [on, connected, members, profilesPaid, running, turns] = await Promise.all([
+    memberSubscriptionsOnInTx(db, organizationId),
+    db.claudeSubscription.findMany({
+      where: { organizationId, endedAt: null, expiresAt: { gt: new Date(now) }, member: { state: "active" } },
+      distinct: ["memberId"],
+      select: { memberId: true },
+    }),
+    db.member.count({ where: { organizationId, state: "active" } }),
+    db.agentProfile.count({ where: { organizationId, paidBy: "member_subscription", archivedAt: null } }),
+    liveSubscriptionSessionsInTx(db, organizationId),
+    db.turn.findMany({
+      where: { organizationId, startedAt: { gte: new Date(start), lt: new Date(end) }, session: { paidByMemberId: { not: null } } },
+      select: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true },
+    }),
+  ]);
+  return {
+    on,
+    membersConnected: connected.length,
+    members,
+    profilesPaid,
+    runningTasks: new Set(running.map((session) => session.task.id)).size,
+    week: { start, end, turns: turns.length, tokens: turns.reduce((sum, turn) => sum + totalTokens(turn), 0) },
+  };
+};
 
 export const setMemberSubscriptionsSwitch = async (deps: SubscriptionsSwitchDeps, scope: MemberScope, input: { readonly on: boolean }): Promise<SetSubscriptionsSwitchResult> => {
   if (!requireOrganizationAdmin(scope, scope.organizationId).ok) {

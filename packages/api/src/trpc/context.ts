@@ -1,6 +1,6 @@
 import type { Db } from "@ostra/db";
 import type { Logger } from "@ostra/adapter-sdk";
-import type { GitHubIssuesAccessKit, JiraConnectKit, LinearAppKit, MemberScope, MessageFilesDeps, PanelPreviewTokens, Ports, PreviewDomainProbe, ServerSettings } from "@ostra/domain";
+import type { ClaudeAccountKit, GitHubIssuesAccessKit, JiraConnectKit, LinearAppKit, MemberScope, MessageFilesDeps, PanelPreviewTokens, Ports, PreviewDomainProbe, ServerSettings } from "@ostra/domain";
 
 import type { OstraAuth } from "../auth/create-auth.ts";
 import { loadMemberContext, resolveSession } from "../auth/scope.ts";
@@ -122,6 +122,11 @@ export type ApiDeps = {
   readonly jira: JiraConnectKit;
   /** Milestone 13 (F-154, ticket 09): what GitHub says of a linked installation, for connecting GitHub Issues and Check again. */
   readonly githubIssues: GitHubIssuesAccessKit;
+  /**
+   * Milestone 12 (F-018, ticket 12): Sign in with Claude's authorize page, the code's exchange and
+   * a token's profile read, for Account › Claude. Holds no state and logs nothing.
+   */
+  readonly claude: ClaudeAccountKit;
   /** The adapters that send mail for the install's email, by provider (ticket 37); the test mail goes through one. */
   readonly email: EmailDirectory;
   /**

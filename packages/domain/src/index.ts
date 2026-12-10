@@ -309,6 +309,7 @@ export * from "./tickets/context-comments.ts";
 export * from "./agents/catalog.ts";
 export * from "./lifecycles/m12-claude.ts";
 export * from "./claude/account-kit.ts";
+export * from "./claude/claude-code-kit.ts";
 export * from "./claude/choice.ts";
 export * from "./claude/credentials.ts";
 export * from "./claude/expiry.ts";

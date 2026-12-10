@@ -14,9 +14,9 @@ import {
   startAppForMember,
   systemClock,
 } from "@ostra/domain";
-import type { FileSettings, GitHubIssuesAccessKit } from "@ostra/domain";
-import { createFakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
-import type { FakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
+import type { ClaudeAccountKit, FileSettings, GitHubIssuesAccessKit } from "@ostra/domain";
+import { createFakeClaudeAccountKit, createFakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
+import type { FakeClaudeAccountKit, FakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
 import { createTestDatabase, seedIsolationFixture } from "@ostra/db/testing";
 import type { IsolationFixture, SeededMember, TestDatabase } from "@ostra/db/testing";
 import { hashPassword } from "better-auth/crypto";
@@ -127,6 +127,11 @@ export type BareHarness = {
      * again (`deps.githubIssues`, unless the options gave a kit of their own).
      */
     readonly githubIssues: FakeGitHubIssuesAccessKit;
+    /**
+     * Milestone 12: Sign in with Claude and the profile read, in memory (`deps.claude`, unless the
+     * options gave a kit of their own): a test approves a sign-in as one of `FAKE_CLAUDE_ACCOUNTS`.
+     */
+    readonly claude: FakeClaudeAccountKit;
     /** Milestone 8 (ticket 30): the library's sources, which the library's calls out reach and nothing else. */
     readonly library: FakeLibrary;
     /** Milestone 9 (ticket 14): core's side of a member's upload (`deps.fileUploader`), and every upload it was asked for. */
@@ -171,6 +176,8 @@ export type BareHarnessOptions = {
   readonly jiraApiUrl?: string;
   /** Milestone 13: the GitHub Issues access kit the routers use. Default: the fake (`fakes.githubIssues`). */
   readonly githubIssues?: GitHubIssuesAccessKit;
+  /** Milestone 12: the Claude account kit the routers use. Default: the fake (`fakes.claude`). */
+  readonly claude?: ClaudeAccountKit;
   /** The adapters that send mail (the test mail). Default: none. */
   readonly email?: EmailDirectory;
   /** F-137: each agent's reasoning levels. Default: the one the runtime uses. */
@@ -220,6 +227,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
   const jiraTrackers: { readonly host: string; readonly cloudId: string; readonly email: string }[] = [];
   const githubIssuesTrackers: BareHarness["fakes"]["githubIssuesTrackers"] = [];
   const githubIssues = createFakeGitHubIssuesAccessKit();
+  const claude = createFakeClaudeAccountKit();
   const hub = createStreamHub({ db: test.db, databaseUrl: test.url, logger: silentLogger, pollMs: 50 });
   const catalogEntries: CatalogEntry[] = [];
   const uploads: UploadedBlob[] = [];
@@ -308,6 +316,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
     linear: createLinearAppKit(options.linearEndpoints === undefined ? {} : { endpoints: options.linearEndpoints }),
     jira: createJiraConnectKit({ apiUrl: options.jiraApiUrl ?? null, timeoutMs: 5000 }),
     githubIssues: options.githubIssues ?? githubIssues.kit,
+    claude: options.claude ?? claude.kit,
     trackers: createTrackerDirectory({
       db: test.db,
       secretStore,
@@ -397,7 +406,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
     deps,
     auth,
     hub,
-    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, githubIssuesTrackers, githubIssues, library, core },
+    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, githubIssuesTrackers, githubIssues, claude, library, core },
     emailSwitch,
     logs,
     uploads,

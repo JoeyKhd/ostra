@@ -40,6 +40,8 @@ import { budgetsRouter, spendRouter } from "./spend.ts";
 import { memoryRouter } from "./memory.ts";
 import { providersRouter } from "./providers.ts";
 import { setupRouter } from "./setup.ts";
+import { claudeRouter } from "./claude.ts";
+import { modelsRouter } from "./models.ts";
 
 /** Every router of the panel's API. `AppRouter` is the type the web app imports, and nothing else. */
 export const appRouter = router({
@@ -93,6 +95,9 @@ export const appRouter = router({
   previews: previewsRouter,
   // Milestone 9 (ticket 14): the message box's limits and its "remove"; uploads are a route.
   files: filesRouter,
+  // Milestone 12 (F-018, ticket 12): Account › Claude, a member's own subscriptions; Models › Keys' switch for them.
+  claude: claudeRouter,
+  models: modelsRouter,
 });
 
 export type AppRouter = typeof appRouter;
