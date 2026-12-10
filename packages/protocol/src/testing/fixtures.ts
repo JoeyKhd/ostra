@@ -50,6 +50,9 @@ import type { TaskEvent, TaskEventKind, TaskEventOf } from "../events/agent-even
 import type { Command, CommandKind } from "../runner/commands.ts";
 import type { Hello, RunnerAgent, RunnerAgentEvent, RunnerCapabilities, Status } from "../runner/messages.ts";
 import type {
+  AgentImagePushRefusal,
+  AgentImagePushRequest,
+  AgentImagePushResponse,
   HttpSuperseded,
   InfoResponse,
   PullCredentialRequest,
@@ -2024,6 +2027,26 @@ export const runnerAgentEventFixtures = {
   readyImage: { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: fixtureDigests.imageDigest, baseDigest: fixtureDigests.baseImageDigest },
   failed: { kind: "agent.failed", agent: "claude-code", version: "0.116.0", reason: "checksum", detail: "The binary's SHA-256 isn't the pinned one." },
 } as const satisfies Readonly<Record<string, RunnerAgentEvent>>;
+
+/** A `kubernetes` runner's agent image in the registry (minor 11): the request, both answers and each refusal. Every value is fake. */
+export const agentImagePushFixtures = {
+  request: { agent: "claude-code", version: "0.116.0", baseDigest: fixtureDigests.baseImageDigest },
+  ready: { state: "ready", ref: "registry.ostra-test.dev/ostra/agents/claude-code:0.116.0-0123456789ab", digest: fixtureDigests.imageDigest },
+  push: {
+    state: "push",
+    ref: "registry.ostra-test.dev/ostra/agents/claude-code:0.116.0-0123456789ab",
+    credential: { registry: "registry.ostra-test.dev", username: "fixture-user", token: "fixture-registry-token-not-real", expiresAt: 1_900_000_000_000 },
+  },
+  refusals: {
+    "no-registry": { error: { code: "no-registry", message: "the organization has no registry to push the agent image to" } },
+    "not-a-builder": { error: { code: "not-a-builder", message: "this runner isn't on kubernetes, or doesn't list the agent at that version" } },
+  },
+} as const satisfies {
+  readonly request: AgentImagePushRequest;
+  readonly ready: AgentImagePushResponse;
+  readonly push: AgentImagePushResponse;
+  readonly refusals: { readonly [K in AgentImagePushRefusal["error"]["code"]]: AgentImagePushRefusal & { readonly error: { readonly code: K } } };
+};
 
 /** Minor 11's task events: a model call a member's subscription paid (no provider, no model), and figures near a limit. */
 export const minor11EventFixtures = {

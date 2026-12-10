@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { agentNameSchema, agentVersionSchema } from "../agent/agents.ts";
 import {
   draftIdSchema,
   environmentProposalIdSchema,
@@ -14,6 +15,7 @@ import {
   epochMsSchema,
   executorKindSchema,
   httpUrlSchema,
+  imageDigestSchema,
   leaseEpochSchema,
   runnerKindSchema,
   runnerLabelSchema,
@@ -98,6 +100,9 @@ export const runnerPaths = {
   preview: previewPaths.connection,
   /** `POST`: a view's frames over the HTTP carrier, as a multipart body. */
   previewFrames: previewPaths.frames,
+  // Minor 11 (milestone 12, F-018): a `kubernetes` runner's agent image, in the organization's registry.
+  /** `POST`: where an agent image goes in the registry, and either its digest there or a push credential. */
+  agentImagePush: `${RUNNER_PATH_PREFIX}/agent-images/push`,
 } as const;
 
 /** Headers the HTTP carrier uses (ADR 0034). */
@@ -616,6 +621,38 @@ export const registryCredentialRefusalSchema = z.strictObject({
   }),
 });
 export type RegistryCredentialRefusal = z.infer<typeof registryCredentialRefusalSchema>;
+
+// ---------- a `kubernetes` runner's agent image (minor 11, F-018, ADR 0062) ----------
+
+/**
+ * `POST /agent-images/push`: the agent image a `kubernetes` runner is preparing, named by its
+ * agent, version and the digest of the base it's built on. Core answers a runner on `kubernetes`
+ * that lists the agent at that version, when the organization has a registry.
+ */
+export const agentImagePushRequestSchema = z
+  .strictObject({ agent: agentNameSchema, version: agentVersionSchema, baseDigest: imageDigestSchema })
+  .describe("An agent image to prepare in the registry: its agent, version and base digest.");
+export type AgentImagePushRequest = z.infer<typeof agentImagePushRequestSchema>;
+
+/**
+ * Where the agent image goes: `ready`, the registry holds it already (its digest, which every
+ * Claude Code box of the organization pulls by); `push`, it doesn't, and here is a push credential
+ * for this one build. The credential is never logged.
+ */
+export const agentImagePushResponseSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("ready"), ref: z.string().min(1).max(512), digest: imageDigestSchema }),
+  z.strictObject({ state: z.literal("push"), ref: z.string().min(1).max(512), credential: registryCredentialSchema }),
+]);
+export type AgentImagePushResponse = z.infer<typeof agentImagePushResponseSchema>;
+
+/**
+ * Why core refused, as `409` with this body: `no-registry`, the organization has none to push to;
+ * `not-a-builder`, the runner isn't on `kubernetes` or doesn't list the agent at that version.
+ */
+export const agentImagePushRefusalSchema = z.strictObject({
+  error: z.strictObject({ code: z.enum(["no-registry", "not-a-builder"]), message: z.string().max(2000) }),
+});
+export type AgentImagePushRefusal = z.infer<typeof agentImagePushRefusalSchema>;
 
 // ---------- the sidecar's milestone 6 tools (minor 5, ADR 0028, ADR 0038, ADR 0058) ----------
 //

@@ -30,6 +30,7 @@ import {
   taskSpecSchemaV10,
 } from "../task/spec.ts";
 import {
+  agentImagePushFixtures,
   commandFixtures,
   eventFixtures,
   fixtureIds as ids,
@@ -48,7 +49,14 @@ import {
 } from "../testing/fixtures.ts";
 import { commandKindMinMinor, commandSchema, dispatchDeclineReasonSchema, encodeCommandForMinor } from "./commands.ts";
 import type { Command } from "./commands.ts";
-import { encodeRunnerHttpErrorForMinor, runnerHttpErrorSchema } from "./http.ts";
+import {
+  agentImagePushRefusalSchema,
+  agentImagePushRequestSchema,
+  agentImagePushResponseSchema,
+  encodeRunnerHttpErrorForMinor,
+  runnerHttpErrorSchema,
+  runnerPaths,
+} from "./http.ts";
 import {
   downFrameCodec,
   helloSchema,
@@ -413,5 +421,23 @@ describe("the commands at minor 11 (F-018)", () => {
     // Missing reads as OpenCode; a name that isn't one is refused.
     expect(commandSchema.parse(roundTrip(base))).toEqual(base);
     expect(commandSchema.safeParse({ ...base, body: { ...base.body, agent: "../claude-code" } }).success).toBe(false);
+  });
+});
+
+describe("a kubernetes runner's agent image in the registry (F-018)", () => {
+  it("F-018/c3: the push request names the agent, its version and its base digest only; the answer is the image's digest or one push credential", () => {
+    expect(runnerPaths.agentImagePush).toMatch(/\/agent-images\/push$/);
+    expect(agentImagePushRequestSchema.parse(roundTrip(agentImagePushFixtures.request))).toEqual(agentImagePushFixtures.request);
+    // Strict: never a path, a credential or a reference of the runner's choosing.
+    expect(agentImagePushRequestSchema.safeParse({ ...agentImagePushFixtures.request, ref: "elsewhere/image:latest" }).success).toBe(false);
+    expect(agentImagePushRequestSchema.safeParse({ ...agentImagePushFixtures.request, baseDigest: "latest" }).success).toBe(false);
+    expect(agentImagePushResponseSchema.parse(roundTrip(agentImagePushFixtures.ready))).toEqual(agentImagePushFixtures.ready);
+    expect(agentImagePushResponseSchema.parse(roundTrip(agentImagePushFixtures.push))).toEqual(agentImagePushFixtures.push);
+    // A ready image carries no credential, and a push no digest.
+    expect(agentImagePushResponseSchema.safeParse({ ...agentImagePushFixtures.ready, credential: agentImagePushFixtures.push.credential }).success).toBe(false);
+    expect(agentImagePushResponseSchema.safeParse({ ...agentImagePushFixtures.push, digest: agentImagePushFixtures.ready.digest }).success).toBe(false);
+    for (const refusal of Object.values(agentImagePushFixtures.refusals)) {
+      expect(agentImagePushRefusalSchema.parse(roundTrip(refusal))).toEqual(refusal);
+    }
   });
 });
