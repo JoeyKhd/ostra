@@ -81,5 +81,65 @@ const project =
   (await db.project.findFirst({ where: { organizationId, slug: "calculator" } })) ??
   (await db.project.create({ data: { organizationId, name: "calculator", slug: "calculator", access: "open" } }));
 
+// Members' subscriptions on, as by default (Models › Keys, ticket 18): an earlier run may have turned them off.
+await db.organizationSetting.updateMany({ where: { organizationId }, data: { memberClaudeSubscriptions: true } });
+
+// Tasks paid by members' subscriptions, with today's turns: Sam's running now, Mia's done. A run
+// starts from these two alone.
+const BRANCH = "ostra/e2e-claude-sub-";
+await db.task.deleteMany({ where: { organizationId, branchName: { startsWith: BRANCH } } });
+const subscriptionTask = async (args: { readonly title: string; readonly memberId: string; readonly running: boolean; readonly turns: readonly number[]; readonly index: number }) => {
+  const paidWith = await db.claudeSubscription.findFirstOrThrow({ where: { organizationId, memberId: args.memberId }, orderBy: { position: "asc" } });
+  const task = await db.task.create({
+    data: {
+      organizationId,
+      projectId: project.id,
+      kind: "code",
+      source: "prompt",
+      title: args.title,
+      prompt: args.title,
+      branchName: `${BRANCH}${String(args.index)}`,
+      state: args.running ? "running" : "stopped",
+      ...(args.running ? {} : { stoppedReason: "requested" as const }),
+      driverMemberId: args.memberId,
+      creatorMemberId: args.memberId,
+      agentProfileId: bySubscription.id,
+    },
+  });
+  const session = await db.session.create({
+    data: {
+      organizationId,
+      projectId: project.id,
+      taskId: task.id,
+      origin: "new",
+      state: args.running ? "running" : "ended",
+      ...(args.running ? {} : { outcome: "without_changes" as const, endedAt: new Date() }),
+      paidByMemberId: args.memberId,
+      claudeSubscriptionId: paidWith.id,
+      subscriptionModel: "claude-opus-5-5",
+    },
+  });
+  for (const [ordinal, tokens] of args.turns.entries()) {
+    await db.turn.create({
+      data: {
+        organizationId,
+        projectId: project.id,
+        taskId: task.id,
+        sessionId: session.id,
+        ordinal: ordinal + 1,
+        startSeq: ordinal,
+        startedAt: new Date(Date.now() - (args.turns.length - ordinal) * 60_000),
+        endedAt: new Date(Date.now() - (args.turns.length - ordinal) * 60_000 + 30_000),
+        inputTokens: tokens,
+        outputTokens: Math.round(tokens / 10),
+        claudeSubscriptionId: paidWith.id,
+        claudeSubscriptionName: paidWith.name,
+      },
+    });
+  }
+};
+await subscriptionTask({ title: "Fix the login redirect", memberId: sam.id, running: true, turns: [400_000, 300_000], index: 1 });
+await subscriptionTask({ title: "Add CSV export to reports", memberId: mia.id, running: false, turns: [500_000, 200_000, 100_000], index: 2 });
+
 process.stdout.write(`${JSON.stringify({ subscriptionProfileId: bySubscription.id, keyProfileId: onKey.id, projectId: project.id })}\n`);
 await db.$disconnect();

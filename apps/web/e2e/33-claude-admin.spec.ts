@@ -122,3 +122,76 @@ test("F-018/c5, F-018/c9: an automation's profile picker shows a subscription pr
   await expect(page.getByRole("option", { name: "Project default" })).not.toHaveAttribute("data-disabled", "");
   await shoot(page, "automation-profile-picker");
 });
+
+test("F-018/c10: Models › Keys' Claude subscriptions are on by default; off asks first with the running tasks named; on again doesn't ask", { tag: "@desktop-only" }, async ({ page }) => {
+  await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page);
+  await page.goto("/organization/models");
+  const toggle = page.getByTestId("claude-subscriptions-switch");
+  const panel = page.getByTestId("claude-subscriptions-panel");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(panel).toContainText("SettingOn· the default");
+  await expectNoHorizontalScroll(page);
+  await shoot(page, "models-subscriptions");
+
+  // Off asks first, naming the profiles and the task running on a subscription now; Cancel keeps it on.
+  await toggle.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Turn off members' Claude subscriptions?");
+  await expect(page.getByTestId("claude-subscriptions-confirm")).toHaveText(
+    /^\d+ profiles? (is|are) paid by them\. New tasks on them can't start, and the (1 running now finishes its|\d+ running now finish their) current step, then waits?\. Members stay connected until you turn this back on\.$/,
+  );
+  await shoot(page, "models-subscriptions-confirm");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toBeFocused();
+
+  await toggle.click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Turn off" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(panel).toContainText("SettingOff");
+  await page.reload();
+  await expect(page.getByTestId("claude-subscriptions-switch")).toHaveAttribute("aria-checked", "false");
+
+  // On again saves at once.
+  await page.getByTestId("claude-subscriptions-switch").click();
+  await expect(page.getByTestId("claude-subscriptions-switch")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("claude-subscriptions-switch")).toHaveAttribute("aria-checked", "true");
+});
+
+test("F-018/c11: Models › Keys' Claude subscriptions carry turns and tokens and no percentage, limit, reset, subscription name or count", { tag: "@desktop-only" }, async ({ page }) => {
+  await seed();
+  await signIn(page);
+  await page.goto("/organization/models");
+  const section = page.getByTestId("claude-subscriptions");
+  const panel = page.getByTestId("claude-subscriptions-panel");
+  await expect(section.getByTestId("claude-subscriptions-counts")).toHaveText(/^\d+ of \d+ members connected·\d+ profiles? paid by them$/);
+  // The seeded week: five turns on Sam's and Mia's subscriptions, 1.65M tokens, and any other run's.
+  const week = panel.getByTestId("claude-subscriptions-week");
+  await expect(week).toHaveText(/^\d+ turns · [\d.]+[kM]? tokens$/);
+  expect(Number(/^(\d+)/.exec((await week.textContent()) ?? "")?.[1])).toBeGreaterThanOrEqual(5);
+  await expect(panel.getByRole("link", { name: "Who used them, in Insights →" })).toHaveAttribute("href", "/organization/insights#subscription-use");
+  for (const text of [await section.innerText(), await panel.innerText()]) {
+    expect(text).not.toMatch(/\d\s*%/);
+    expect(text).not.toMatch(/\bresets?\b/i);
+    for (const name of ["Work", "Mia's Max", "Raj's Pro"]) expect(text).not.toContain(name);
+  }
+
+  // A key's panel, then the setting's again from its row.
+  await page.getByTestId("key-block").first().click();
+  await expect(panel).toHaveCount(0);
+  await section.getByText("Members can use their own Claude subscriptions").click();
+  await expect(panel).toBeVisible();
+
+  // On a phone, the section fits.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("claude-subscriptions-switch")).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.getByTestId("claude-subscriptions").scrollIntoViewIfNeeded();
+  await shoot(page, "models-subscriptions");
+});

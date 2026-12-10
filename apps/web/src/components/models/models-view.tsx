@@ -14,6 +14,7 @@ import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
 import { AddProviderForm, formatLabel } from "./add-provider-form";
+import { ClaudeSubscriptionsPanel, ClaudeSubscriptionsSection } from "./claude-subscriptions";
 import { DefaultListSection, KeysSection, ToConfirmSection, defaultListOf, useDefaultListEdit } from "./keys-sections";
 import { ModelEditor, modelReasoningOf } from "./model-editor";
 import { ModelsTable } from "./models-table";
@@ -26,6 +27,7 @@ type Model = RouterOutputs["providers"]["models"][number];
 
 type Selection =
   | { readonly kind: "add" }
+  | { readonly kind: "subscriptions" }
   | { readonly kind: "provider"; readonly providerId: string }
   | { readonly kind: "model"; readonly providerId: string; readonly modelId: string };
 
@@ -50,6 +52,9 @@ export const ModelsView = () => {
   const defaultList = defaultListOf(providers.data);
   const toConfirm = useQuery(trpc.providers.choicesToConfirm.queryOptions(undefined, { enabled: me.data?.organization?.role === "admin" }));
   const edit = useDefaultListEdit(defaultList);
+  // Milestone 12 (F-018/c10, c11): members' Claude subscriptions, for an admin; the panel's default on Keys.
+  const subscriptions = useQuery(trpc.models.subscriptions.get.queryOptions(undefined, { enabled: admin }));
+  const subscriptionProfiles = (profiles.data ?? []).filter((profile) => profile.paidBy === "member-subscription").map((profile) => profile.name);
 
   const builtIn = profiles.data?.find((profile) => profile.builtIn && profile.adapter === "opencode");
   const defaultModelId = builtIn?.model?.id ?? null;
@@ -161,6 +166,8 @@ export const ModelsView = () => {
           format: formatLabel(selectedRow.provider.apiFormat),
         })}
       />
+    ) : admin && tab === "keys" ? (
+      <ClaudeSubscriptionsPanel view={subscriptions.data} profileNames={subscriptionProfiles} />
     ) : (
       <p className="text-sm text-muted">{t("models.selectHint")}</p>
     );
@@ -224,7 +231,12 @@ export const ModelsView = () => {
       />
       {providers.error === null ? null : <p role="alert" className="mt-2 text-sm text-red">{errorText(providers.error)}</p>}
       <ToConfirmSection rows={toConfirm.data ?? []} />
-
+      {admin ? (
+        <>
+          <ClaudeSubscriptionsSection view={subscriptions.data} onSelect={() => { setSelection({ kind: "subscriptions" }); }} />
+          {subscriptions.error === null ? null : <p role="alert" className="mt-2 text-sm text-red">{errorText(subscriptions.error)}</p>}
+        </>
+      ) : null}
       </>
       ) : (
         <div className="mt-6" role="tabpanel" id="models-tab-models" aria-labelledby="models-tab-models-tab">
