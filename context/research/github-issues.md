@@ -2,6 +2,7 @@
 
 **Read:** 2026-12-09, for F-154 (GitHub Issues, milestone 13), ADR 0076 and `specs/m13-trackers-github-issues/`. The maintainer, 2026-12-09: "add support for github issues as well".
 **Sources:** GitHub's own docs (docs.github.com, the REST reference at API version `2026-03-10`, the webhook reference, the Apps docs, the Enterprise Server docs and release notes) and the GitHub changelog (github.blog/changelog). Where only a GitHub community discussion or a third party says something, it's marked **community** or **third-party**, and nothing in ostra's design rests on it alone. **Unverified** means no primary source settles it; section 14 says how ostra handles each.
+**Updated 2026-12-10** by `research/github-issues-complete.md` (milestone 14), which adds issue statuses' API, issue fields, issue types' API, filtering, assignees, reactions, Project fields, issue artifacts and token-scoped relationship lists, and corrects this file: GitHub now lists a `Draft` status beside the seven of §6, the docs list only organizations, not Apps, for Project webhooks (§11), and GHES 3.23 was released on 2026-12-10 (§13).
 
 The question: can ostra treat GitHub Issues as a third tracker beside Linear and Jira, through the organization's existing GitHub App (ADR 0040, ADR 0065), with no new credential?
 

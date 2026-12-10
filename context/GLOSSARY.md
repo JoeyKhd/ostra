@@ -653,7 +653,7 @@ A label on a GitHub repository that a project admin maps to ostra's started or i
 _Avoid_: status label, column
 
 **Label filter**:
-The labels a GitHub board takes issues by: with one set, only issues carrying all of them show in the Inbox and reach automations; with none, every issue of the repository does.
+The labels a GitHub board takes issues by: with one set, only issues carrying all of them show in the Inbox and reach automations; with none, every issue of the repository does. *Since milestone 14, the board filter's labels condition ("all of"); a milestone 13 board's label filter reads as that, unchanged.*
 _Avoid_: query, view
 
 **Board's GitHub Project**:
@@ -668,6 +668,38 @@ _Not_: an outside task's starter, who is someone in the tracker starting a task 
 **Key's branch form**:
 A ticket key rewritten so it can name a git branch: lowercase, with every run of characters outside letters, digits and hyphens turned into one hyphen and none at either end (`acme/calculator#42` becomes `acme-calculator-42`; `ABC-12` stays `abc-12`).
 _Avoid_: slug (that's the title's part of the branch name), branch key
+
+**GitHub issue status**:
+One of GitHub's own statuses on an issue (Backlog, Todo, In progress, In review, Done, Not planned, Duplicate, and any GitHub adds), each with a category that ostra maps to its own, never its name. A public preview since 2026-11-23, used where a repository has it (ADR 0077).
+_Avoid_: state (that's open or closed), column
+
+**Status source**:
+Where a GitHub board's statuses come from: GitHub's issue statuses, when the repository has them, or step labels on an open issue. Chosen per board; a board on statuses falls back to its step labels when GitHub stops offering them.
+_Avoid_: status mode, workflow
+
+**Board filter**:
+The conditions a GitHub board takes issues by (labels, types, milestones, assignees, field values, Project fields and authors), evaluated by ostra over the issues it reads, never by GitHub's search. An issue is the board's while it matches. Intake rules take the same conditions.
+_Avoid_: query, saved search, view
+
+**Ticket type**:
+What kind of ticket a tracker says it is: GitHub's issue types (Bug, Feature, Task or an organization's own) or Jira's issue types. Linear has none.
+_Avoid_: task kind (refine, code or review is the task's), category
+
+**Ticket field**:
+A named value a tracker keeps on a ticket beside its labels, such as GitHub's issue fields (Priority, Effort, Start date, Target date, or an organization's own). The agent reads them, and filters can test them.
+_Avoid_: custom field (Jira's word), property
+
+**Priority field**:
+The ticket field a GitHub board reads as the ticket's priority, each of its options mapped to ostra's scale of 1 (urgent) to 4 (low).
+_Avoid_: priority label
+
+**Issue command**:
+A comment on a GitHub issue that asks ostra, starting with `/ostra` (or `@ostra`), from a member whose verified GitHub link matches: it starts the issue's task, steers it, or reopens it.
+_Avoid_: mention (a mention names a person), slash command (alone)
+
+**Project field**:
+A field of one of an organization's GitHub Projects (Status, Iteration, or one of the Project's own) that a GitHub board reads for its issues, to show them and filter by them. Not the board's GitHub Project, whose Status ostra writes.
+_Avoid_: project property
 
 **Code host**:
 The service where an organization's repos live and pull requests are reviewed: GitHub, later others.
