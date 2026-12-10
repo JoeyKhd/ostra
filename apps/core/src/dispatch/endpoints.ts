@@ -6,6 +6,7 @@ import type { Db } from "@ostra/db";
 import { issueTaskCredentials } from "@ostra/domain";
 import type { AuditLog, Clock, ServerAdapters } from "@ostra/domain";
 import {
+  encodeRunnerHttpErrorForMinor,
   encodeTaskCredentialsForMinor,
   encodeTaskSpecForMinor,
   minorFromHeader,
@@ -279,6 +280,13 @@ export const handleTaskEndpoint =
         case "token-mint-failed":
           sendError(response, 502, "internal", result.message);
           return true;
+        case "subscription-unavailable": {
+          // Minor 11 (F-018): the runner ends the start without a crash. Below it, `conflict`.
+          const header = request.headers[runnerHeaders.minor];
+          const minor = minorFromHeader(typeof header === "string" ? header : undefined);
+          sendJson(response, 409, encodeRunnerHttpErrorForMinor({ error: { code: "subscription-unavailable", message: result.message } }, minor));
+          return true;
+        }
         default:
           return result satisfies never;
       }

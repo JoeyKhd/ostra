@@ -2,13 +2,17 @@ import { isPreviewNotice, isRunnerNotice } from "@ostra/adapter-sdk";
 import type { AdapterError, BoardRef, Logger, MomentNotification, NotificationAdapter, PreviewNotificationKind, RunnerNotificationKind, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db, Prisma } from "@ostra/db";
 import {
+  accountClaudeUrlOf,
   boardRefOf,
   budgetNoticeIdOfKey,
   budgetNoticePanelWords,
+  claudeTokenNoticePanelWords,
   deliveryChangeOf,
   fanOutNotification,
   isBudgetNoticeKind,
+  isClaudeTokenNoticeKind,
   loadBudgetNoticeView,
+  loadClaudeTokenNoticeView,
   loadPreviewShareNotice,
   loadRunnerNoticeView,
   renderPreviewNotice,
@@ -300,9 +304,42 @@ const previewPanelOutcome = async (deps: NotifyDeps, row: DeliveryRow, kind: Pre
   return sent.ok ? { outcome: "sent", providerMessageId: sent.value.providerMessageId } : { outcome: "failed", error: words(sent.error), retryable: retryable(sent.error) };
 };
 
+/**
+ * Milestone 12 (F-018/c16, Q374): a Claude token's coming end, its words read from the subscription
+ * when it's due. Renewed, disconnected or ended meanwhile, it has nothing to say.
+ */
+const claudeTokenPanelOutcome = async (deps: NotifyDeps, row: DeliveryRow, kind: "claude_token_expiring"): Promise<ChannelOutcome> => {
+  const organizationId = organizationIdSchema.parse(row.organizationId);
+  const memberId = memberIdSchema.parse(row.notification.memberId);
+  const view = await loadClaudeTokenNoticeView(deps.db, { organizationId, memberId, key: row.idempotencyKey });
+  if (view === null) {
+    return { outcome: "skipped", why: "closed" };
+  }
+  const text = claudeTokenNoticePanelWords(view);
+  const sent = await deps.channels.panel(organizationId).send({
+    organizationId,
+    memberIds: [memberId],
+    title: text.title,
+    body: text.line,
+    url: accountClaudeUrlOf(deps.publicUrl),
+    idempotencyKey: row.idempotencyKey,
+    kind,
+    recipients: [{ memberId, email: null, trackerMention: null }],
+    subject: view.subscriptionName,
+    rendered: null,
+    notificationId: notificationIdSchema.parse(row.notification.id),
+    taskId: null,
+    ticket: null,
+  });
+  return sent.ok ? { outcome: "sent", providerMessageId: sent.value.providerMessageId } : { outcome: "failed", error: words(sent.error), retryable: retryable(sent.error) };
+};
+
 const panelOutcome = async (deps: NotifyDeps, row: DeliveryRow, change: "created" | "answered" | "dismissed"): Promise<ChannelOutcome> => {
   if (isBudgetNoticeKind(row.notification.kind)) {
     return budgetPanelOutcome(deps, row, row.notification.kind);
+  }
+  if (isClaudeTokenNoticeKind(row.notification.kind)) {
+    return claudeTokenPanelOutcome(deps, row, row.notification.kind);
   }
   if (isRunnerNotice(row.notification.kind)) {
     return runnerPanelOutcome(deps, row, row.notification.kind);

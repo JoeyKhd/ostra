@@ -305,3 +305,37 @@ export const renderBudgetReachedMail = (input: BudgetMailInput): RenderedEmail =
     `${name} reached its budget`,
   );
 };
+
+/** Milestone 12 (F-018/c16, Q374): a member's Claude token ends within 14 days. */
+export type ClaudeTokenEndingMailInput = {
+  readonly organizationName: string;
+  /** The member's own name for the subscription. */
+  readonly subscriptionName: string;
+  /** The end, as `mailDate` writes it. */
+  readonly ends: string;
+  /** Account › Claude. */
+  readonly link: string;
+  readonly publicUrl: string;
+};
+
+export const renderClaudeTokenEndingMail = (input: ClaudeTokenEndingMailInput): RenderedEmail => {
+  const name = oneLine(input.subscriptionName);
+  return layout(
+    {
+      organizationName: input.organizationName,
+      context: "Account › Claude",
+      heading: "Renew your Claude token",
+      lede: [
+        { text: "Your Claude subscription " },
+        { text: name, strong: true },
+        { text: ` stops working on ${input.ends}. Until you renew it, the tasks it pays for move on to your next subscription, or wait.` },
+      ],
+      button: "Renew it",
+      link: input.link,
+      note: "Renewing signs in with Claude again: the subscription keeps its name, its place in your order and its projects.",
+      reason: "You get this because you connected this Claude subscription to ostra.",
+      publicUrl: input.publicUrl,
+    },
+    `Your Claude token ${name} ends on ${input.ends}`,
+  );
+};

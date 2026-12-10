@@ -72,6 +72,7 @@ import type { NotifyDeps } from "./notifications/index.ts";
 import { accountMailSendHandler } from "./reactions/account-mail.ts";
 import { runnerJoinNoticeHandler } from "./notifications/runner-notices.ts";
 import { budgetCheckHandler, budgetNewMonthHandler, budgetReleaseHandler, ensureBudgetNewMonthSchedule } from "./reactions/budgets.ts";
+import { claudeTokenExpiryHandler, ensureClaudeTokenExpirySchedule } from "./reactions/claude.ts";
 import { ensureInsightsSchedule, insightsComputeHandler } from "./reactions/insights.ts";
 import { enqueueSearchBackfill, searchBackfillHandler } from "./search/backfill.ts";
 import { linkRelatedHandler } from "./reactions/related-prs.ts";
@@ -277,7 +278,7 @@ export const startCore = async (
   const signingKey = await loadRunnerTokenKey(settings);
   // Ticket 34: each frame's ingest is timed, and an `ingest.timing` line every 10 s says how long they took.
   const ingest = timedIngest(
-    createIngest({ db, jobs, notices, clock: systemClock, liveText, logger, timers, outbox: postgresCommandOutbox, budgetWarnPercent: settings.budgetWarnPercent, reviewLoop: adapters.codeHost.capabilities }),
+    createIngest({ db, jobs, notices, clock: systemClock, liveText, logger, timers, outbox: postgresCommandOutbox, audit: postgresAuditLog, budgetWarnPercent: settings.budgetWarnPercent, reviewLoop: adapters.codeHost.capabilities }),
     logger,
   );
   const gateway = createGateway({
@@ -748,6 +749,13 @@ export const startCore = async (
   await jobs.work("budget.release", budgetReleaseHandler(budgetDeps), { localConcurrency: 1 });
   await jobs.work("budget.new-month", budgetNewMonthHandler(budgetDeps), { localConcurrency: 1 });
   await ensureBudgetNewMonthSchedule(jobs);
+  // Milestone 12 (F-018/c16): each Claude subscription's coming end, told once, and its end.
+  await jobs.work(
+    "claude.token-expiry",
+    claudeTokenExpiryHandler({ db, jobs, outbox: postgresCommandOutbox, notices, audit: postgresAuditLog, clock: systemClock, emailDelaySeconds: settings.emailDelaySeconds }),
+    { localConcurrency: 1 },
+  );
+  await ensureClaudeTokenExpirySchedule(jobs);
   // Milestone 4 (ticket 14): Insights, recomputed from ostra's own tables on a schedule.
   await jobs.work("insights.compute", insightsComputeHandler({ db, clock: systemClock }), { localConcurrency: 1 });
   await ensureInsightsSchedule(jobs, settings.insightsIntervalMinutes);

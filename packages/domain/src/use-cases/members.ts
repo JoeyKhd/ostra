@@ -1,3 +1,4 @@
+import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { Tx } from "@ostra/db";
 import { memberIdSchema, organizationIdSchema, projectIdSchema, runnerIdSchema, sessionIdSchema, taskIdSchema, userIdSchema } from "@ostra/protocol";
 import type { MemberId, OrganizationId, ProjectId, UserId } from "@ostra/protocol";
@@ -8,6 +9,7 @@ import type { AccountScope, MemberScope, OrganizationRole } from "../access.ts";
 import type { M4Deps } from "./m4-signatures.ts";
 import type { GrantInstanceAdmin, RemoveMember, SetProjectAccess, SetProjectMember } from "./m4-signatures.ts";
 import type { UseCaseResult } from "./common.ts";
+import { removeMemberSubscriptionsInTx } from "../claude/subscriptions.ts";
 import { handDriverItemsToProjectInTx } from "./needs-you-items.ts";
 import { revokeRunner } from "./revoke-runner.ts";
 import { appendServerEvent } from "./server-events.ts";
@@ -97,7 +99,7 @@ export type RemovalCounts = {
  * themselves, and the last active admin can't be removed.
  */
 export const removeMember = async (
-  deps: MembersDeps,
+  deps: MembersDeps & Pick<M4Deps, "outbox" | "adapters">,
   scope: MemberScope,
   input: { readonly memberId: MemberId },
 ): Promise<UseCaseResult<{ readonly removedAt: number; readonly counts: RemovalCounts }, "forbidden" | "not-found" | "last-admin" | "self">> => {
@@ -110,7 +112,7 @@ export const removeMember = async (
   }
   const now = deps.clock.now();
   const at = new Date(now);
-  return deps.db.$transaction(async (tx) => {
+  const removed = await deps.db.$transaction(async (tx) => {
     const admins = await lockActiveAdmins(tx, organizationId);
     // The remover is read again under the lock: an admin removed a moment ago removes no one.
     if (!admins.has(scope.memberId)) {
@@ -192,6 +194,10 @@ export const removeMember = async (
       data: { status: "canceled", revokedAt: at, revokedByMemberId: scope.memberId },
     });
 
+    // Milestone 12 (F-018/c15, Q375): their Claude subscriptions are deleted; each one's tasks have
+    // none left and wait with the needs-you for the project's members. The secrets go after the commit.
+    const claudeSecretRefs = await removeMemberSubscriptionsInTx(deps, tx, organizationId, memberId);
+
     const counts: RemovalCounts = {
       projectRoles: projectRoles.count,
       runnersRevoked,
@@ -207,12 +213,22 @@ export const removeMember = async (
       action: "member.removed",
       entity: "member",
       entityId: memberId,
-      data: { ...counts },
+      data: { ...counts, claudeSubscriptions: claudeSecretRefs.length },
     });
     // The member's own notice: an open stream of theirs looks at its access again at once.
     await deps.notices.emitInTx(tx, { organizationId, projectId: null, entity: "member", entityId: memberId });
-    return { ok: true as const, removedAt: now, counts };
+    return { ok: true as const, removedAt: now, counts, claudeSecretRefs };
   });
+  if (!removed.ok) {
+    return removed;
+  }
+  for (const ref of removed.claudeSecretRefs) {
+    const parsed = secretRefSchema.safeParse(ref);
+    if (parsed.success) {
+      await deps.adapters.secretStore.delete(organizationId, parsed.data);
+    }
+  }
+  return { ok: true, removedAt: removed.removedAt, counts: removed.counts };
 };
 
 removeMember satisfies RemoveMember;

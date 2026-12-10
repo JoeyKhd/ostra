@@ -109,8 +109,17 @@ export type PreviewNoticeSubject = {
   readonly url: string;
 };
 
-/** A moment's kinds: milestone 3's, the budget notices, the runner notices, milestone 6's and milestone 8's. */
-export type MomentNotificationKind = NotificationKind | BudgetNotificationKind | RunnerNotificationKind | TeamNotificationKind | PreviewNotificationKind;
+/**
+ * Milestone 12 (F-018/c16, Q374): one of a member's Claude subscriptions' tokens ends within 14
+ * days. For that member alone, in the panel and by mail, as the budget notices are; core never makes
+ * a tracker delivery of it, since it's no ticket's business. It names the subscription to its member,
+ * and nothing of the token.
+ */
+export const claudeNotificationKinds = ["claude_token_expiring"] as const;
+export type ClaudeNotificationKind = (typeof claudeNotificationKinds)[number];
+
+/** A moment's kinds: milestone 3's, the budget notices, the runner notices, milestone 6's, milestone 8's and milestone 12's. */
+export type MomentNotificationKind = NotificationKind | BudgetNotificationKind | RunnerNotificationKind | TeamNotificationKind | PreviewNotificationKind | ClaudeNotificationKind;
 
 /**
  * Milestone 4: what a notification is. A `moment` is a needs-you moment or a budget notice for

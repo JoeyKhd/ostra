@@ -1,7 +1,7 @@
 import type { Logger } from "@ostra/adapter-sdk";
 import type { Db, Tx } from "@ostra/db";
 import { createNeedsYouItemInTx, ingestEvents } from "@ostra/domain";
-import type { ChangeNotices, Clock, CommandOutbox, JobQueue, ReviewLoopCapabilities, SessionIngestOutcome, SessionTimers } from "@ostra/domain";
+import type { AuditLog, ChangeNotices, Clock, CommandOutbox, JobQueue, ReviewLoopCapabilities, SessionIngestOutcome, SessionTimers } from "@ostra/domain";
 import { lockTask } from "@ostra/jobs";
 import {
   epochMsSchema,
@@ -204,6 +204,8 @@ export const createIngest = (options: {
   readonly logger: Logger;
   /** Milestone 2: the session's and the box's timers (tickets 17, 19, 20). */
   readonly timers?: SessionTimers;
+  /** Milestone 12 (F-018): the audit log, for a refused Claude token and a move at a limit. */
+  readonly audit?: AuditLog;
   /** Milestone 2: the outbox, for the `stop` a runner's `session.limit_reached` asks for (ticket 19). */
   readonly outbox?: CommandOutbox;
   /** Milestone 4: `OSTRA_BUDGET_WARN_PERCENT` (F-037). */
@@ -224,6 +226,7 @@ export const createIngest = (options: {
           logger,
           ...(options.timers === undefined ? {} : { timers: options.timers }),
           ...(options.outbox === undefined ? {} : { outbox: options.outbox }),
+          ...(options.audit === undefined ? {} : { audit: options.audit }),
           budgetWarnPercent: options.budgetWarnPercent,
           reviewLoop: options.reviewLoop,
         },

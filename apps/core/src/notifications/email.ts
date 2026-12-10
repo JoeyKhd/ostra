@@ -5,7 +5,21 @@ import type { SmtpEmailAdapterOptions } from "@ostra/adapter-email-smtp";
 import { isPreviewNotice, isRunnerNotice, secretRefSchema } from "@ostra/adapter-sdk";
 import type { AccountNotification, AdapterContext, AdapterError, Logger, Notification, NotificationAdapter, PreviewNotificationKind, Result, RunnerNotificationKind, SecretStoreAdapter, SendResult } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { budgetNoticeIdOfKey, emailStillNeeded, isBudgetNoticeKind, loadBudgetNoticeView, anyMomentHeading, momentKindOf, renderBudgetNoticeMail, renderNeedsYouEmail, spendUrlOf } from "@ostra/domain";
+import {
+  accountClaudeUrlOf,
+  anyMomentHeading,
+  budgetNoticeIdOfKey,
+  emailStillNeeded,
+  isBudgetNoticeKind,
+  isClaudeTokenNoticeKind,
+  loadBudgetNoticeView,
+  loadClaudeTokenNoticeView,
+  momentKindOf,
+  renderBudgetNoticeMail,
+  renderClaudeTokenNoticeMail,
+  renderNeedsYouEmail,
+  spendUrlOf,
+} from "@ostra/domain";
 import type { Clock, EmailFromSettings, MomentDetail } from "@ostra/domain";
 import { approvalSubjectSchema, memberIdSchema, notificationIdSchema, organizationIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { ApprovalSubject } from "@ostra/protocol";
@@ -305,6 +319,57 @@ export const createEmailChannel = (deps: EmailChannelDeps): EmailChannel & { rea
   };
 
   /**
+   * Milestone 12 (F-018/c16, Q374): a Claude token's coming end, to its member, rendered from the
+   * subscription when it's due. Skipped once read in the panel, or when it was renewed, disconnected
+   * or ended meanwhile.
+   */
+  const deliverClaudeTokenNotice = async (
+    row: DeliveryRow,
+    kind: "claude_token_expiring",
+    fingerprint: string,
+    config: Exclude<EmailConfig, { readonly provider: "off" }>,
+  ): Promise<ChannelOutcome> => {
+    const stored = row.notification;
+    if (stored.readAt !== null) {
+      return { outcome: "skipped", why: "read" };
+    }
+    const organizationId = organizationIdSchema.parse(row.organizationId);
+    const memberId = memberIdSchema.parse(stored.memberId);
+    const view = await loadClaudeTokenNoticeView(deps.db, { organizationId, memberId, key: row.idempotencyKey });
+    if (view === null) {
+      return { outcome: "skipped", why: "closed" };
+    }
+    const address = stored.member.user.email.trim();
+    if (address === "") {
+      return { outcome: "skipped", why: "no-address" };
+    }
+    const rendered = renderClaudeTokenNoticeMail(view, deps.publicUrl);
+    const sent = await adapterFor(fingerprint, config).send({
+      organizationId,
+      memberIds: [memberId],
+      title: rendered.subject,
+      body: rendered.subject,
+      url: accountClaudeUrlOf(deps.publicUrl),
+      idempotencyKey: row.idempotencyKey,
+      kind,
+      recipients: [{ memberId, email: address, trackerMention: null }],
+      subject: view.subscriptionName,
+      rendered,
+      notificationId: notificationIdSchema.parse(stored.id),
+      taskId: null,
+      ticket: null,
+    });
+    if (!sent.ok) {
+      return { outcome: "failed", error: words(sent.error), retryable: retryable(sent.error) };
+    }
+    const refused = sent.value.refused.find((entry) => entry.memberId === memberId);
+    if (refused !== undefined) {
+      return { outcome: "failed", error: `the mail provider refused the address: ${refused.reason}`.slice(0, 500), retryable: false };
+    }
+    return { outcome: "sent", providerMessageId: sent.value.providerMessageId };
+  };
+
+  /**
    * Milestone 5 (F-091, ticket 12): a runner notice's mail to an admin, rendered from the runner when
    * it's due. Skipped once they read it in the panel, the runner is gone, or the approval is answered.
    */
@@ -415,6 +480,9 @@ export const createEmailChannel = (deps: EmailChannelDeps): EmailChannel & { rea
     const { notification: stored } = row;
     if (isBudgetNoticeKind(stored.kind)) {
       return deliverBudgetNotice(row, stored.kind, configured.fingerprint, configured.config);
+    }
+    if (isClaudeTokenNoticeKind(stored.kind)) {
+      return deliverClaudeTokenNotice(row, stored.kind, configured.fingerprint, configured.config);
     }
     if (isRunnerNotice(stored.kind)) {
       return deliverRunnerNotice(row, stored.kind, configured.fingerprint, configured.config);

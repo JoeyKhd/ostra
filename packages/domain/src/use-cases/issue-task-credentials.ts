@@ -2,9 +2,10 @@ import { secretRefSchema } from "@ostra/adapter-sdk";
 import { apiFormatFromDb, authSchemeFromDb } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import { agentProfileIdSchema, HTTP_HEADER_VALUE, organizationIdSchema, projectIdSchema, repoFullNameSchema, repoIdSchema, runnerIdSchema, taskCredentialsRequestSchema, taskCredentialsSchema } from "@ostra/protocol";
-import type { LeaseEpoch, OrganizationId, RepoSecret, ServiceSecrets, TaskCredentials, TaskId } from "@ostra/protocol";
+import type { ClaudeSubscriptionId, LeaseEpoch, MemberId, ModelEndpointCredentials, OrganizationId, ProjectId, RepoSecret, RunnerId, ServiceSecrets, TaskCredentials, TaskId } from "@ostra/protocol";
 import type { z } from "zod";
 
+import { subscriptionModelInTx } from "../claude/credentials.ts";
 import { serviceVariablesFromDb } from "../environment/services.ts";
 import type { Ports } from "../ports.ts";
 import { providerAuditActions } from "../providers/provider-lists.ts";
@@ -34,7 +35,9 @@ export type IssueTaskCredentialsResult =
   /** Milestone 4 (F-135): the session's provider is no longer on its project's list; an audit entry records the refusal. */
   | { readonly ok: false; readonly error: "provider-not-allowed"; readonly message: string }
   /** Milestone 4 (F-136): a repo's GitHub installation was unlinked or removed; nothing was minted. */
-  | { readonly ok: false; readonly error: "installation-not-linked"; readonly message: string };
+  | { readonly ok: false; readonly error: "installation-not-linked"; readonly message: string }
+  /** Milestone 12 (F-018): none of the payer's Claude subscriptions can pay this session now; the runner ends the start. */
+  | { readonly ok: false; readonly error: "subscription-unavailable"; readonly message: string };
 
 export type IssueTaskCredentialsDeps = Pick<Ports, "audit" | "clock" | "adapters"> & {
   readonly tx: Tx;
@@ -46,6 +49,67 @@ export type IssueTaskCredentials = (
   deps: IssueTaskCredentialsDeps,
   input: IssueTaskCredentialsInput,
 ) => Promise<IssueTaskCredentialsResult>;
+
+/** The model endpoint a session gets, with the subscription it names when one pays. */
+type ModelIssue =
+  | { readonly ok: true; readonly model: ModelEndpointCredentials; readonly subscriptionId?: ClaudeSubscriptionId; readonly payer?: MemberId }
+  | Extract<IssueTaskCredentialsResult, { readonly ok: false }>;
+
+/**
+ * A key-paid session's model endpoint (milestone 4, F-135, ADR 0065): the provider is the
+ * session's recorded row, never the profile's, and it must be on the project's list now, checked
+ * before the token is read; a personal runner gets it only where an admin allowed it.
+ */
+const providerModelInTx = async (
+  deps: IssueTaskCredentialsDeps,
+  input: {
+    readonly organizationId: OrganizationId;
+    readonly projectId: ProjectId;
+    readonly session: { readonly id: string; readonly providerId: string | null; readonly modelId: string | null };
+    readonly runnerId: RunnerId;
+    readonly leaseRunnerId: string;
+    readonly leaseEpoch: LeaseEpoch;
+    readonly taskId: TaskId;
+  },
+): Promise<ModelIssue> => {
+  const { tx } = deps;
+  const { organizationId, projectId, session } = input;
+  const failed = (message: string) => ({ ok: false, error: "token-mint-failed", message }) as const;
+  const sessionProviderId = session.providerId;
+  const sessionModelId = session.modelId;
+  if (sessionProviderId === null || sessionModelId === null) {
+    return failed("the session has no model provider");
+  }
+  if (!(await sessionRowAllowedInTx(tx, { organizationId, projectId, providerId: sessionProviderId, modelId: sessionModelId }))) {
+    await deps.audit.recordInTx(tx, {
+      organizationId,
+      projectId,
+      actor: { kind: "runner", id: input.runnerId },
+      action: providerAuditActions.credentialsRefused,
+      entity: "task",
+      entityId: input.taskId,
+      data: { leaseEpoch: input.leaseEpoch, sessionId: session.id, providerId: sessionProviderId, reason: "provider-not-allowed" },
+    });
+    return { ok: false, error: "provider-not-allowed", message: "the session's model provider isn't on its project's list" };
+  }
+  const provider = await tx.modelProvider.findFirst({ where: { id: sessionProviderId, organizationId } });
+  if (provider === null) {
+    return failed("the session has no model provider");
+  }
+  const runner = await tx.runner.findUniqueOrThrow({ where: { id: input.leaseRunnerId }, select: { kind: true } });
+  if (runner.kind === "personal" && !provider.allowOnPersonalRunners) {
+    return {
+      ok: false,
+      error: "provider-not-allowed-on-personal-runners",
+      message: "this model provider's token never goes to a personal runner unless an admin allows it",
+    };
+  }
+  const token = await deps.adapters.secretStore.get(organizationId, secretRefSchema.parse(provider.tokenSecretRef));
+  if (!token.ok) {
+    return failed("the provider's token couldn't be read from the secret store");
+  }
+  return { ok: true, model: { baseUrl: provider.baseUrl, apiFormat: apiFormatFromDb[provider.apiFormat], authScheme: authSchemeFromDb[provider.authScheme], token: token.value } };
+};
 
 /** The git token's permissions: push the task's branch and its hidden ref, read the repo (ADR 0030). */
 const GIT_PERMISSIONS = { contents: "write", metadata: "read" } as const;
@@ -83,41 +147,25 @@ export const issueTaskCredentials: IssueTaskCredentials = async (deps, input) =>
     session?.agentProfileId === null || session === null
       ? null
       : await tx.agentProfile.findFirst({ where: { id: session.agentProfileId, organizationId } });
-  // Milestone 4 (F-135, ADR 0065): the provider is the session's recorded row, never the profile's,
-  // and it must be on the project's list now, checked before the token is read.
-  const sessionProviderId = session?.providerId ?? null;
-  const sessionModelId = session?.modelId ?? null;
-  if (session === null || sessionProviderId === null || sessionModelId === null) {
+  if (session === null) {
     return failed("the session has no model provider");
   }
   const projectId = projectIdSchema.parse(task.projectId);
-  if (!(await sessionRowAllowedInTx(tx, { organizationId, projectId, providerId: sessionProviderId, modelId: sessionModelId }))) {
-    await deps.audit.recordInTx(tx, {
-      organizationId,
-      projectId,
-      actor: { kind: "runner", id: input.runnerId },
-      action: providerAuditActions.credentialsRefused,
-      entity: "task",
-      entityId: input.taskId,
-      data: { leaseEpoch: input.leaseEpoch, sessionId: session.id, providerId: sessionProviderId, reason: "provider-not-allowed" },
-    });
-    return { ok: false, error: "provider-not-allowed", message: "the session's model provider isn't on its project's list" };
-  }
-  const provider = await tx.modelProvider.findFirst({ where: { id: sessionProviderId, organizationId } });
-  if (provider === null) {
-    return failed("the session has no model provider");
-  }
-  const runner = await tx.runner.findUniqueOrThrow({ where: { id: lease.runnerId }, select: { kind: true } });
-  if (runner.kind === "personal" && !provider.allowOnPersonalRunners) {
-    return {
-      ok: false,
-      error: "provider-not-allowed-on-personal-runners",
-      message: "this model provider's token never goes to a personal runner unless an admin allows it",
-    };
-  }
-  const token = await secretStore.get(organizationId, secretRefSchema.parse(provider.tokenSecretRef));
-  if (!token.ok) {
-    return failed("the provider's token couldn't be read from the secret store");
+  // Milestone 12 (F-018/c8, ADR 0062): a session its member's Claude subscriptions pay for gets the
+  // token of the one in use, and only it; a provider's rules (its list, the personal-runner switch)
+  // are a key's.
+  const issued =
+    session.paidByMemberId === null
+      ? await providerModelInTx(deps, { organizationId, projectId, session, runnerId: input.runnerId, leaseRunnerId: lease.runnerId, leaseEpoch: input.leaseEpoch, taskId: input.taskId })
+      : await subscriptionModelInTx(tx, secretStore, {
+          organizationId,
+          projectId,
+          creatorMemberId: task.creatorMemberId,
+          session: { paidByMemberId: session.paidByMemberId, claudeSubscriptionId: session.claudeSubscriptionId },
+          now: deps.clock.now(),
+        });
+  if (!issued.ok) {
+    return issued;
   }
 
   const taskRepos = await tx.taskRepo.findMany({
@@ -240,12 +288,7 @@ export const issueTaskCredentials: IssueTaskCredentials = async (deps, input) =>
   const credentials = taskCredentialsSchema.parse({
     taskId: input.taskId,
     leaseEpoch: input.leaseEpoch,
-    model: {
-      baseUrl: provider.baseUrl,
-      apiFormat: apiFormatFromDb[provider.apiFormat],
-      authScheme: authSchemeFromDb[provider.authScheme],
-      token: token.value,
-    },
+    model: issued.model,
     repos,
     secrets,
     mcpToken: deps.mcpToken(input.taskId, input.leaseEpoch),
@@ -267,5 +310,17 @@ export const issueTaskCredentials: IssueTaskCredentials = async (deps, input) =>
       mcpServers: mcpServers.length,
     },
   });
+  if (issued.subscriptionId !== undefined && issued.payer !== undefined) {
+    // F-018/c8: which subscription's token went to which runner, for whose task: IDs only.
+    await deps.audit.recordInTx(tx, {
+      organizationId,
+      projectId,
+      actor: { kind: "runner", id: input.runnerId },
+      action: "claude.token_issued",
+      entity: "task",
+      entityId: input.taskId,
+      data: { leaseEpoch: input.leaseEpoch, runnerId: input.runnerId, memberId: issued.payer, subscriptionId: issued.subscriptionId },
+    });
+  }
   return { ok: true, credentials };
 };

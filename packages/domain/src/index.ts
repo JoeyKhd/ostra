@@ -304,6 +304,8 @@ export * from "./agents/catalog.ts";
 export * from "./lifecycles/m12-claude.ts";
 export * from "./claude/account-kit.ts";
 export * from "./claude/choice.ts";
+export * from "./claude/credentials.ts";
+export * from "./claude/expiry.ts";
 export * from "./claude/gate.ts";
 export * from "./claude/insights.ts";
 export * from "./claude/moves.ts";

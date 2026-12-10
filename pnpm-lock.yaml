@@ -50,6 +50,9 @@ importers:
       '@ostra/adapter-blob-s3':
         specifier: workspace:*
         version: link:../../packages/adapters/adapter-blob-s3
+      '@ostra/adapter-claude-code':
+        specifier: workspace:*
+        version: link:../../packages/adapters/adapter-claude-code
       '@ostra/adapter-email-resend':
         specifier: workspace:*
         version: link:../../packages/adapters/adapter-email-resend
