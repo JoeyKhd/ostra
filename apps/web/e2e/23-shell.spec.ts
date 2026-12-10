@@ -58,7 +58,8 @@ test.describe("at 1440px", { tag: "@desktop-only" }, () => {
 
     await railSpace(page, "Organization").click();
     await page.waitForURL(/\/organization\/insights$/);
-    const adminRows = ["Insights", "Spend", "Memory", "Runners", "Box sizes", "Registry", "Agent profiles", "Skills and MCP", "Models", "GitHub", "Linear", "Members", "Audit log", "Accounts", "Storage", "Email"];
+    // Trackers replaced the Linear row in milestone 11 (F-152/c1).
+    const adminRows = ["Insights", "Spend", "Memory", "Runners", "Box sizes", "Registry", "Agent profiles", "Skills and MCP", "Models", "GitHub", "Trackers", "Members", "Audit log", "Accounts", "Storage", "Email"];
     // A row may end in its count (Runners, Members…), read out after its name.
     for (const row of adminRows) await expect(contextPanel(page).getByRole("link", { name: new RegExp(`^${row}(\\s|$)`) })).toBeVisible();
     // Two rows named Previews for an admin who is also the instance admin: the organization's public
@@ -73,8 +74,9 @@ test.describe("at 1440px", { tag: "@desktop-only" }, () => {
     await member.waitForURL(/\/organization\/insights$/);
     const shown = await contextPanel(member).getByRole("link").evaluateAll((links) => links.map((link) => (link.querySelector("[data-row-label]") ?? link).textContent.trim()));
     // Ticket 31 (F-145): the library's `Skills and MCP` row is every member's to read (app-shell.md, "A member, not an admin").
-    expect(shown).toEqual(["Insights", "Memory", "Runners", "Box sizes", "Agent profiles", "Skills and MCP", "Members"]);
-    await expect(contextPanel(member).getByText("Connections", { exact: true })).toHaveCount(0);
+    // Milestone 11 (F-152): a member reads Trackers' list too, so Connections holds it, without GitHub.
+    expect(shown).toEqual(["Insights", "Memory", "Runners", "Box sizes", "Agent profiles", "Skills and MCP", "Trackers", "Members"]);
+    await expect(contextPanel(member).getByText("Connections", { exact: true })).toHaveCount(1);
     await context.close();
   });
 
