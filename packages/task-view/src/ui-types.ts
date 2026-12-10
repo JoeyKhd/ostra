@@ -102,6 +102,10 @@ export type SystemEvent = TaskEventOf<
   | "session.crashed"
   | "session.config_changed"
   | "turn.cancel_requested"
+  // F-155 (2026-12-10): history lines outside the turns: a person's approval on the code host, and
+  // a code task's AI review result.
+  | "pr.reviewed"
+  | "review.submitted"
 >;
 
 export type QuestionStatus =

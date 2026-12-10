@@ -616,6 +616,8 @@ export const eventFixtures: { readonly [K in TaskEventKind]: TaskEventOf<K> } = 
     resetAt: 1_900_000_000_000,
     unavailable: null,
   },
+  // Minor 11 (F-155): a person's review on the code host.
+  "pr.reviewed": { kind: "pr.reviewed", repoId: ids.repo, prNumber: 7, memberId: ids.otherMember, login: "ostra-test-reviewer", state: "approved" },
 };
 
 /**

@@ -82,6 +82,24 @@ export const meRouter = router({
           : null,
     };
   }),
+
+  /**
+   * F-155/c5 and F-151 (2026-12-10): the task page's two disclosures, remembered per member on every
+   * task and device: the pull request bar's summary, and the properties panel's Details.
+   */
+  setTaskPagePrefs: memberProcedure
+    .input(z.strictObject({ prSummaryOpen: z.boolean().optional(), taskDetailsOpen: z.boolean().optional() }))
+    .mutation(async ({ ctx, input }) => {
+      const saved = await ctx.deps.db.member.update({
+        where: { id: ctx.scope.memberId },
+        data: {
+          ...(input.prSummaryOpen === undefined ? {} : { prSummaryOpen: input.prSummaryOpen }),
+          ...(input.taskDetailsOpen === undefined ? {} : { taskDetailsOpen: input.taskDetailsOpen }),
+        },
+        select: { prSummaryOpen: true, taskDetailsOpen: true },
+      });
+      return saved;
+    }),
 });
 
 const storageViewSchema = z.object({

@@ -233,6 +233,11 @@ model Member {
   claudeSubscriptions     ClaudeSubscription[]
   claudeSignIns           ClaudeSignIn[]
   paidSessions            Session[]
+  // ---- F-155, F-151 (2026-12-10): the task page's two remembered disclosures ----
+  /// Whether the pull request bar's summary opens for this member: closed until they open it (F-155).
+  prSummaryOpen           Boolean @default(false)
+  /// Whether the properties panel's Details opens for this member: folded until they open it (F-151).
+  taskDetailsOpen         Boolean @default(false)
 
   // ostra: one membership per account and organization, not just unlikely twice (spike 9).
   @@unique([organizationId, userId])
@@ -2839,6 +2844,16 @@ model TaskPullRequest {
   closedAt       DateTime?
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
+  // ---- F-155 (2026-12-10): the code host's review summary, refreshed on its PR and review webhooks ----
+  /// `null` until the summary is read, or when the PR's branch needs no review and none decided.
+  reviewDecision    PrReviewDecision?
+  /// `null` until the summary is read.
+  mergeState        PrMergeState?
+  /// The approvals a rule on the base branch requires, or `null` when no rule the App can read sets any.
+  requiredApprovals Int?
+  unresolvedThreads Int?
+  /// When the summary was last read: `null`, never, so the bar shows the checks and reviewers only.
+  summaryReadAt     DateTime?
 
   @@unique([taskRepoId, number])
   @@map("task_pull_request")
@@ -3681,6 +3696,24 @@ enum PullRequestState {
   open
   merged
   closed_unmerged
+}
+
+/// A PR's review decision on the code host (F-155).
+enum PrReviewDecision {
+  approved
+  changes_requested
+  review_required
+}
+
+/// Whether the code host can merge a PR now, and if not, why (F-155).
+enum PrMergeState {
+  clean
+  unstable
+  blocked
+  behind
+  conflicts
+  draft
+  unknown
 }
 
 /// The moments a member is notified of (ADR 0050), and a test mail.

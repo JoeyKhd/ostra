@@ -56,6 +56,8 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
   subState: null,
   reviewOf: null,
   aiReview: null,
+  prBar: null,
+  prefs: { prSummaryOpen: false, taskDetailsOpen: false },
   review: null,
   roundCounts: { ci: { used: 0, limit: 3 }, review: { used: 0, limit: 3 }, automaticTurns: { used: 0, limit: 10 }, lastPersonActionAt: null },
   reason: null,
@@ -101,7 +103,7 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
     reopenWithoutText: false,
     retrySync: false,
     answerQuestions: false,
-    answerPlan: false, requestReview: false,
+    answerPlan: false, requestReview: false, askForReview: false,
   },
   ...over,
 });

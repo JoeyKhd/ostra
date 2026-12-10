@@ -94,6 +94,7 @@ import { agentTakesQuestionFreeText } from "../services/agent-questions.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { loadTaskExtras, prStateOf } from "./task-extras.ts";
 import { loadFollowUp, shortKeyOf } from "./task-follow-up.ts";
+import { askForReviewProcedure, loadPrBarView, reviewerChoicesProcedure } from "./task-pr-bar.ts";
 import { queuePlacesOf } from "./fleet-view.ts";
 import { loadProjectAccess, memberProcedure, projectProcedure, router, taskProcedure, unwrap } from "../trpc/init.ts";
 
@@ -399,6 +400,8 @@ export const tasksRouter = router({
             reviewChecks: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
             // Ticket 41: the code host's CI per head, for the Code group's CI row.
             ciRuns: { orderBy: { firstSeenAt: "desc" }, take: 5, select: { headSha: true, state: true, checks: true } },
+            // F-155: who is asked to review, for the pull request bar.
+            taskReviewers: { orderBy: { id: "asc" }, select: { githubUserId: true, login: true, teamSlug: true, memberId: true, lastReviewState: true } },
           },
           orderBy: { createdAt: "asc" },
         },
@@ -434,6 +437,11 @@ export const tasksRouter = router({
       loadTaskExtras(ctx.deps, task, agent?.model?.id ?? null, runner?.name ?? null),
       loadFollowUp(db, organizationId, task, ctx.deps.settings.team.roundLimits),
       task.kind === "code" ? aiReviewAskFactsInTx(db, ctx.deps.ports.adapters.codeHost.capabilities, task).then(aiReviewAskRefusal) : Promise.resolve("not-in-review" as const),
+    ]);
+    // F-155, F-156: the pull request bar, and the member's two remembered disclosures.
+    const [prBar, prefs] = await Promise.all([
+      loadPrBarView(ctx.deps, ctx.scope, task, followUp.aiReview),
+      db.member.findFirst({ where: { id: ctx.scope.memberId, organizationId }, select: { prSummaryOpen: true, taskDetailsOpen: true } }),
     ]);
     // F-137: the levels of the model the newest session runs, or the profile's before there's one.
     const effortLevels = await taskEffortLevels(ctx.deps, organizationId, session?.modelId ?? agent?.model?.id ?? null, agent?.adapter ?? null);
@@ -490,6 +498,13 @@ export const tasksRouter = router({
       reviewOf: followUp.reviewOf,
       /** For a code task with an AI review: its review task's state and the newest round's; else `null`. */
       aiReview: followUp.aiReview,
+      /**
+       * F-155 (2026-12-10): the pull request bar of a code task with a PR, `null` otherwise: the step
+       * each PR is on, the one furthest behind, the one button, the reviewers and the meters' figures.
+       */
+      prBar,
+      /** F-155/c5, F-151 (2026-12-10): whether the bar's summary and the panel's Details open for this member. */
+      prefs: { prSummaryOpen: prefs?.prSummaryOpen ?? false, taskDetailsOpen: prefs?.taskDetailsOpen ?? false },
       /**
        * Milestone 10 (F-151/c7, ticket 08): a review task's figures for its status line, its Result
        * group and its top bar (`round 2 of 3: nothing blocking, 1 nit`, `Open the code task`,
@@ -639,6 +654,8 @@ export const tasksRouter = router({
          * automatic review says. The budget is checked on the press (`tasks.requestReview`).
          */
         requestReview: reviewAsk === null,
+        /** F-156 (2026-12-10): Ask for a review, where the code host asks for ostra and a PR is open. */
+        askForReview: prBar !== null && prBar.canAsk && prBar.prs.some((pr) => pr.state === "open"),
       },
     };
   }),
@@ -847,6 +864,11 @@ export const tasksRouter = router({
    * review says. It's a person acting (the round counts start again), and `review.start` runs it as
    * an automatic round, naming who asked. Refused, with why, when the task can't be reviewed now.
    */
+  /** F-156 (2026-12-10): asks a member of the project for a review on one of the task's open PRs. */
+  askForReview: askForReviewProcedure,
+  /** F-156/c1: the members the Ask menu lists for one of the task's PRs. */
+  reviewerChoices: reviewerChoicesProcedure,
+
   requestReview: taskProcedure("read", taskInput).mutation(async ({ ctx, input }) => {
     const { db, ports } = ctx.deps;
     const result = await requestAiReview({ db, jobs: ports.jobs, notices: ports.notices, clock: ports.clock, adapters: ports.adapters }, ctx.scope, { taskId: input.taskId });

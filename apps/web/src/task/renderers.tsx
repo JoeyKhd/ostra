@@ -36,6 +36,7 @@ import type { QuestionData, SubagentNode, TaskDataPart } from "@ostra/task-view"
 
 import { AppProcessLine, AttachmentsRow, NoBrowserLine, SkippedLine } from "@/components/tasks/attachments/attachment-strip";
 import { monthWord } from "@/components/tasks/budget-reason";
+import { aiReviewHistoryText } from "./thread/history-words";
 import { RowState } from "@/components/tasks/subagent-marks";
 import { TicketFilesRow } from "@/components/tasks/attachments/thread-files";
 import { callCount, nodeDurationMs, shortDuration, stateWord } from "@/components/tasks/subagent-words";
@@ -622,6 +623,13 @@ const DataBody = ({ part }: { readonly part: TaskDataPart }) => {
           break;
         case "turn.cancel_requested":
           text = t("task.system.stopRequested", { name: memberName(event.memberId) });
+          break;
+        case "pr.reviewed":
+          // F-155: the fold draws an approval only; the other states are the Event log's.
+          text = t("task.system.prApproved", { name: event.memberId === null ? event.login : memberName(event.memberId) });
+          break;
+        case "review.submitted":
+          text = aiReviewHistoryText(event.blocking, event.nits);
           break;
         default:
           return event satisfies never;

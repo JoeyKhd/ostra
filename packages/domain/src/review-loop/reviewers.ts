@@ -1,7 +1,7 @@
-import type { Logger, PullRequestReview, RequestedReviewers } from "@ostra/adapter-sdk";
+import type { Logger, PullRequestReview, PullRequestReviewState, RequestedReviewers } from "@ostra/adapter-sdk";
 import type { Db, Tx } from "@ostra/db";
 import { memberIdSchema, needsYouItemIdSchema, organizationIdSchema, projectIdSchema, repoIdSchema, sessionIdSchema, taskIdSchema, taskRepoIdSchema } from "@ostra/protocol";
-import type { MemberId, OrganizationId, TaskRepoId } from "@ostra/protocol";
+import type { MemberId, OrganizationId, PrReviewState, TaskRepoId } from "@ostra/protocol";
 
 import { reviewersRefreshSingletonSeconds } from "../jobs.ts";
 import type { ChangeNotices, Clock, JobQueue, ServerAdapters } from "../ports.ts";
@@ -9,6 +9,7 @@ import { resolveNeedsYouItemsInTx } from "../use-cases/needs-you-items.ts";
 import { repoAccessFor } from "../use-cases/repo-access.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
 import type { RefreshReviewers } from "../use-cases/m6-signatures.ts";
+import { refreshReviewSummary } from "../review/review-summary.ts";
 import { ownersFor, parseCodeOwners } from "./codeowners.ts";
 
 // A task PR's reviewers (F-102, F-036, ADR 0058, ADR 0050; milestone 6's ticket 19). ostra reads who
@@ -236,6 +237,8 @@ export const refreshReviewers = async (deps: ReviewersDeps, input: { readonly or
     { timeout: 20_000 },
   );
   deps.logger?.info("reviewers.refreshed", { taskId, taskRepoId: taskRepo.id, prNumber, matched: result.matched, unmatched: result.unmatched, teams: result.teams, changed: result.changed });
+  // F-155: the PR's review summary, for the pull request bar, on the same `pull_request` webhooks.
+  await refreshReviewSummary(deps, { organizationId, taskRepoId: taskRepo.id, prNumber });
   return result;
 };
 
@@ -298,6 +301,21 @@ const latestByUser = (reviews: readonly PullRequestReview[]): ReadonlyMap<string
   return latest;
 };
 
+/** The review states the thread's history records (F-155): a comment changes nothing a reader waits on. */
+const recordedReviewState = (state: PullRequestReviewState): PrReviewState | null => {
+  switch (state) {
+    case "approved":
+    case "changes_requested":
+    case "dismissed":
+      return state;
+    case "commented":
+    case "pending":
+      return null;
+    default:
+      return state satisfies never;
+  }
+};
+
 /**
  * A task PR's reviews, as milestone 4's `review.evaluate` reads them: each reviewer's latest state
  * kept on their `TaskReviewer` row (made for a user who reviewed without being asked, so the
@@ -308,9 +326,16 @@ const latestByUser = (reviews: readonly PullRequestReview[]): ReadonlyMap<string
 export const recordReviewerStatesInTx = async (
   deps: { readonly jobs: JobQueue; readonly notices: ChangeNotices },
   tx: Tx,
-  input: { readonly organizationId: OrganizationId; readonly taskRepoId: string; readonly reviews: readonly PullRequestReview[]; readonly now: number },
+  input: {
+    readonly organizationId: OrganizationId;
+    readonly taskRepoId: string;
+    /** F-155: the PR the reviews are of, for the thread's `… approved on GitHub`. */
+    readonly prNumber: number;
+    readonly reviews: readonly PullRequestReview[];
+    readonly now: number;
+  },
 ): Promise<readonly MemberId[]> => {
-  const taskRepo = await tx.taskRepo.findUnique({ where: { id: input.taskRepoId }, select: { id: true, taskId: true, projectId: true } });
+  const taskRepo = await tx.taskRepo.findUnique({ where: { id: input.taskRepoId }, select: { id: true, taskId: true, projectId: true, repoId: true } });
   if (taskRepo === null) {
     return [];
   }
@@ -321,9 +346,27 @@ export const recordReviewerStatesInTx = async (
   const users = [...latest.keys()];
   const members = await tx.member.findMany({ where: { organizationId: input.organizationId, state: "active", user: { githubUserId: { in: users } } }, select: { id: true, user: { select: { githubUserId: true } } } });
   const memberOfUser = new Map(members.flatMap((member) => (member.user.githubUserId === null ? [] : [[member.user.githubUserId, member.id] as const])));
+  // F-155: each person whose latest state changed gets one `pr.reviewed`, for the thread's history line.
+  const before = new Map(
+    (await tx.taskReviewer.findMany({ where: { taskRepoId: taskRepo.id, githubUserId: { in: users } }, select: { githubUserId: true, lastReviewState: true } })).flatMap((row) =>
+      row.githubUserId === null ? [] : [[row.githubUserId, row.lastReviewState] as const],
+    ),
+  );
+  const session = await tx.session.findFirst({ where: { taskId: taskRepo.taskId }, orderBy: { startedAt: "desc" }, select: { id: true } });
   for (const review of latest.values()) {
     if (review.isBot) continue;
     const memberId = memberOfUser.get(review.userId) ?? null;
+    const recorded = recordedReviewState(review.state);
+    if (recorded !== null && before.get(review.userId) !== review.state && session !== null) {
+      await appendServerEvent(tx, {
+        organizationId: input.organizationId,
+        projectId: projectIdSchema.parse(taskRepo.projectId),
+        taskId: taskIdSchema.parse(taskRepo.taskId),
+        sessionId: sessionIdSchema.parse(session.id),
+        at: review.submittedAt ?? input.now,
+        event: { kind: "pr.reviewed", repoId: repoIdSchema.parse(taskRepo.repoId), prNumber: input.prNumber, memberId: memberId === null ? null : memberIdSchema.parse(memberId), login: review.login.slice(0, 100), state: recorded },
+      });
+    }
     await tx.taskReviewer.upsert({
       where: { taskRepoId_githubUserId: { taskRepoId: taskRepo.id, githubUserId: review.userId } },
       create: { organizationId: input.organizationId, projectId: taskRepo.projectId, taskRepoId: taskRepo.id, githubUserId: review.userId, login: review.login.slice(0, 100), memberId, source: "requested", lastReviewState: review.state },

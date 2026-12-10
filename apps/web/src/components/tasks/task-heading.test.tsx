@@ -46,7 +46,7 @@ const capabilities: Task["capabilities"] = {
   reopenWithoutText: false,
   retrySync: false,
   answerQuestions: false,
-  answerPlan: false, requestReview: false,
+  answerPlan: false, requestReview: false, askForReview: false,
 };
 
 /** A task as `tasks.get` answers for it: S2's `CALC-192` by default. */
@@ -61,6 +61,8 @@ const taskOf = (over: Partial<Task>): Task => ({
   subState: "ci_running",
   reviewOf: null,
   aiReview: null,
+  prBar: null,
+  prefs: { prSummaryOpen: false, taskDetailsOpen: false },
   review: null,
   roundCounts: { ci: { used: 0, limit: 2 }, review: { used: 0, limit: 2 }, automaticTurns: { used: 0, limit: 4 }, lastPersonActionAt: null },
   reason: null,

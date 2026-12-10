@@ -268,8 +268,9 @@ describe("unchanged at minor 9", () => {
   });
 
   it("F-151: every runner event and every command is minor 8's: encoded for a minor-8 peer exactly as for a minor-9 one", () => {
-    // Minor 10 adds one kind (`egress.blocked`, F-052), minor 11 four (F-018: three the runner's, `subscription.moved` core's): 103 in all.
-    expect(taskEventKinds).toHaveLength(103);
+    // Minor 10 adds one kind (`egress.blocked`, F-052), minor 11 five (F-018: three the runner's,
+    // `subscription.moved` core's; F-155: the server's `pr.reviewed`): 104 in all.
+    expect(taskEventKinds).toHaveLength(104);
     const runnerEvents = [...Object.values(eventFixtures), ...Object.values(minor8EventFixtures)].filter(
       (event) => !serverOnlyKinds.has(event.kind) && !minor10EventKinds.has(event.kind) && !minor11EventKinds.has(event.kind),
     );

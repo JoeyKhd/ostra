@@ -1506,6 +1506,11 @@ export const foldTaskEvents = (
         // Milestone 10 (F-151): a review task's hand-in is a result of the turn that handed it in; a
         // repeat for a round already in is its own result, with the same posts. The code task's
         // copy of the first hand-in was made by none of its turns: the Event log keeps it.
+        if (options.taskKind === "code") {
+          // F-155 (F-100/c6): a code task's copy of the first hand-in is the AI review's history line.
+          if (event.repeat !== true) row(seq, sessionId, { type: "data-system", id: `system:${String(seq)}`, data: { seq, event } });
+          break;
+        }
         if (options.taskKind !== "review") break;
         const existing = reviews.get(event.reviewRunId);
         const rec: ReviewRecord = existing ?? { reviewRunId: event.reviewRunId, posted: [], owners: [] };
@@ -1664,6 +1669,13 @@ export const foldTaskEvents = (
       case "subscription.moved":
         // Protocol minor 11 (F-018): the payer's figures, and a token refused, are core's to act on;
         // the thread draws core's own lines (`subscription.moved`), which the API names for the payer.
+        break;
+      case "pr.reviewed":
+        // F-155: an approval on the code host is a history line; a change request is F-105's
+        // outlined bubble, and a dismissal is the Event log's.
+        if (event.state === "approved") {
+          row(seq, sessionId, { type: "data-system", id: `system:${String(seq)}`, data: { seq, event } });
+        }
         break;
       case "subagent.started": {
         // F-138: placed in the tree of its parent's turn, or of the turn of the call that started it.

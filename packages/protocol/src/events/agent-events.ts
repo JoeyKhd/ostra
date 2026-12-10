@@ -1321,6 +1321,31 @@ const minor11NewEventOptions = [
     .describe(`The subscription paying a task changed, or none can. ${NO_TOKEN_NO_CONTENT}`),
 ] as const;
 
+/** A person's review state on a PR, as `pr.reviewed` records it (F-155). */
+export const prReviewStateSchema = z.enum(["approved", "changes_requested", "dismissed"]);
+export type PrReviewState = z.infer<typeof prReviewStateSchema>;
+
+/**
+ * The server's events new in minor 11 beside milestone 12's (F-155, 2026-12-10). Server-only: no
+ * runner sends or receives them.
+ */
+const minor11ServerEventOptions = [
+  /**
+   * A person handed in a review on a task's PR on the code host, or theirs was dismissed (F-155):
+   * the thread's `Priya Shah approved on GitHub`. `memberId` is the member their verified link
+   * names (F-119), `null` for a person no member links; `login` is their login on the host. One
+   * per change of their latest review's state.
+   */
+  z.strictObject({
+    kind: z.literal("pr.reviewed"),
+    repoId: repoIdSchema,
+    prNumber: prNumberSchemaV5,
+    memberId: memberIdSchema.nullable(),
+    login: z.string().min(1).max(100),
+    state: prReviewStateSchema,
+  }),
+] as const;
+
 // ---------- the events every minor shares ----------
 
 const sharedEventOptions = [
@@ -1486,6 +1511,7 @@ export const taskEventSchema = z.discriminatedUnion("kind", [
   ...minor8NewEventOptions,
   ...minor10NewEventOptions,
   ...minor11NewEventOptions,
+  ...minor11ServerEventOptions,
   ...agentOutputOptions,
   ...sharedEventOptions,
 ]);
@@ -1802,9 +1828,14 @@ export const minor11EventKinds: ReadonlySet<TaskEventKind> = new Set<TaskEventKi
   minor11NewEventOptions.map((option) => option.shape.kind.value),
 );
 
+/** The server's kinds new in minor 11 (F-155): `pr.reviewed`. No runner sends or receives them. */
+export const minor11ServerEventKinds: ReadonlySet<TaskEventKind> = new Set<TaskEventKind>(
+  minor11ServerEventOptions.map((option) => option.shape.kind.value),
+);
+
 /** The lowest minor that carries an event kind. */
 export const eventKindMinMinor = (kind: TaskEventKind): number => {
-  if (minor11EventKinds.has(kind)) {
+  if (minor11EventKinds.has(kind) || minor11ServerEventKinds.has(kind)) {
     return 11;
   }
   if (minor10EventKinds.has(kind)) {
@@ -2073,6 +2104,8 @@ export const serverOnlyKinds: ReadonlySet<TaskEventKind> = new Set<TaskEventKind
   "ticket.context_read",
   // Minor 11 (milestone 12): core's line when the subscription paying a task changes.
   "subscription.moved",
+  // Minor 11 (F-155):
+  "pr.reviewed",
 ]);
 
 // ---------- the read side ----------

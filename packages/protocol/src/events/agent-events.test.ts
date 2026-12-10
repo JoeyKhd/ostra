@@ -16,8 +16,8 @@ import { typedToolSchemas } from "./tools.ts";
 const fixtures = Object.values(eventFixtures);
 
 describe("the event union", () => {
-  it("has the 29 kinds of spike 7, milestone 1's 9, minor 1's 4, minor 2's 11, minor 3's 7, minor 4's 5, minor 5's 16, minor 6's 2, minor 7's 12, minor 8's 3, minor 10's 1 and minor 11's 4 (three the runner's, one core's)", () => {
-    expect(taskEventKinds).toHaveLength(103);
+  it("has the 29 kinds of spike 7, milestone 1's 9, minor 1's 4, minor 2's 11, minor 3's 7, minor 4's 5, minor 5's 16, minor 6's 2, minor 7's 12, minor 8's 3, minor 10's 1 and minor 11's 5 (three the runner's, two the server's)", () => {
+    expect(taskEventKinds).toHaveLength(104);
     for (const kind of [
       "environment.setup_started",
       "environment.setup_output",

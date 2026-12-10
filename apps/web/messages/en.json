@@ -2566,7 +2566,13 @@
       "workConflict": "the unfinished work conflicts with the branch",
       "previousReleased": "a fresh box",
       "previousLost": "the box before it was lost",
-      "boxLost": "The box was lost before the agent answered."
+      "boxLost": "The box was lost before the agent answered.",
+      "prApproved": "{name} approved on GitHub",
+      "aiReview": {
+        "clean": "AI review: nothing to fix",
+        "nits": { "one": "AI review: nothing to fix, 1 suggestion", "other": "AI review: nothing to fix, {n} suggestions" },
+        "blocking": "AI review: {n} to fix"
+      }
     },
     "composer": {
       "label": "Message the agent",

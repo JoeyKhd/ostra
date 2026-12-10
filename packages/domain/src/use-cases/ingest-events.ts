@@ -784,6 +784,8 @@ const applyEffects = async (
       // moves (the proxy already refused the request).
       case "egress.blocked":
       case "subscription.moved":
+      // F-155: a person's review on the code host, written by the server only; a runner's is refused before here.
+      case "pr.reviewed":
         // Stored for the task page; nothing else moves.
         break;
       // Protocol minor 11 (F-018, tickets 09, 11): the payer's figures (the latest by time), and a

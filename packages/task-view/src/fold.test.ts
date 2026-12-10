@@ -655,6 +655,13 @@ const kindCases: Readonly<Record<TaskEventKind, KindCase>> = {
     prefix: [],
     check: (m) => {
       expect(m).toEqual([]);
+      },
+    },
+  "pr.reviewed": {
+    // F-155: an approval on the code host is a history line outside the turns.
+    prefix: [],
+    check: (m) => {
+      expect(findPart(m, "data-system")).toMatchObject({ data: { event: { kind: "pr.reviewed", state: "approved", login: "ostra-test-reviewer" } } });
     },
   },
   "pr.opened": {

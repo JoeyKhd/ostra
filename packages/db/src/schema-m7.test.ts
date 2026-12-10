@@ -128,9 +128,14 @@ describe("the milestone 7 migration", () => {
     for (const column of laterTaskColumns) {
       expect((after["task"] ?? []).map((row) => row[column]), column).toEqual([null]);
     }
+    // 2026-12-10 (F-155/c5): each member's two task page choices, off.
+    const laterMemberColumns = ["prSummaryOpen", "taskDetailsOpen"];
+    for (const column of laterMemberColumns) {
+      expect((after["member"] ?? []).map((row) => row[column]), column).toEqual([false, false]);
+    }
     const without = (rows: readonly Row[] | undefined, columns: readonly string[]): Row[] =>
       (rows ?? []).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !columns.includes(key))));
-    expect({ ...after, user: without(after["user"], ["theme"]), project: without(after["project"], ["repoSkills", "aiReview"]), task: without(after["task"], laterTaskColumns) }).toEqual({
+    expect({ ...after, user: without(after["user"], ["theme"]), project: without(after["project"], ["repoSkills", "aiReview"]), task: without(after["task"], laterTaskColumns), member: without(after["member"], laterMemberColumns) }).toEqual({
       ...before,
       project: without(before["project"], ["aiReview"]),
     });

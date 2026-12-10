@@ -312,6 +312,9 @@ export const deriveTaskState = (
       case "subscription.moved":
         // Milestone 12 (F-018): the payer's figures and a refused token are core's; no state here.
         break;
+      case "pr.reviewed":
+        // F-155: a person's review on the code host is a history line; the task's state is core's.
+        break;
       default:
         event satisfies never;
     }

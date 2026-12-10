@@ -109,7 +109,7 @@ export const foldCoverage = {
   "ci.updated": eventLog("the PR's CI line reads `tasks.get` (milestone 6)"),
   "round.started": eventLog("the round's message is ostra's own (milestone 6)"),
   "round.capped": eventLog("the round limit's block reads `tasks.get` (milestone 6)"),
-  "review.submitted": part(["data-review"], "in a review task (`taskKind`), a result of the turn that handed it in (milestone 10); a repeat is its own, `repeat: true`; the code task's copy of the first hand-in, made by none of its turns, is the Event log's"),
+  "review.submitted": part(["data-review"], "in a review task (`taskKind`), a result of the turn that handed it in (milestone 10); a repeat is its own, `repeat: true`; in a code task, the first hand-in's copy is a history line outside the turns, `AI review: nothing to fix, 1 suggestion` (F-155, F-100/c6)"),
   "review.posted": part(["data-review"], "its hand-in's `posted` in a review task (milestone 10); the code task's copy, whose hand-in joined no turn, is the Event log's"),
   "reviewers.updated": eventLog("milestone 6"),
   "environment.proposed": eventLog("milestone 6"),
@@ -141,4 +141,5 @@ export const foldCoverage = {
   "turn.limited": turn("limit", "with `turnState` ended and `endedAt`: never failed (milestone 12)"),
   "subscription.refused": eventLog("core ends that subscription and moves its tasks on (milestone 12)"),
   "subscription.moved": eventLog("the task's move, wait and continue lines, named for the payer by the API (milestone 12)"),
+  "pr.reviewed": part(["data-system"], "a history line outside the turns, `Priya Shah approved on GitHub`, for an approval (F-155); a change request is F-105's outlined bubble, and a dismissal the Event log's"),
 } as const satisfies Record<TaskEventKind, FoldPlace>;

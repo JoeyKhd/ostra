@@ -9,6 +9,7 @@ import { repoAccessFor } from "../use-cases/repo-access.ts";
 import type { EvaluateReviewCheck } from "../use-cases/m4-signatures.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
 import { recordReviewerStatesInTx } from "../review-loop/reviewers.ts";
+import { refreshReviewSummary } from "./review-summary.ts";
 import { evaluateIndependentReview, INDEPENDENT_REVIEW_CHECK_NAME, pendingReasonWords } from "./independent-review.ts";
 import type { IndependentReviewVerdict, ReviewLite } from "./independent-review.ts";
 
@@ -83,6 +84,8 @@ export const evaluateReviewCheck = (async (
   if (pull === null) {
     return { ok: false, error: "not-a-task-pr", message: "the PR isn't one ostra opened for the task" };
   }
+  // F-155: the PR's review summary, for the pull request bar; a failed read changes nothing here.
+  await refreshReviewSummary(deps, { organizationId: input.organizationId, taskRepoId: taskRepo.id, prNumber: input.prNumber });
   const { codeHost } = deps.adapters;
   if (!codeHost.capabilities.reviews || !codeHost.capabilities.checkRuns) {
     return { ok: true, verdict: { status: "pending", reason: "no-approval" }, outcome: "unsupported" };
@@ -99,7 +102,9 @@ export const evaluateReviewCheck = (async (
   if (deps.jobs !== undefined) {
     // Milestone 6 (F-102, ticket 19): each reviewer's latest state, and a reviewer's review clears their own item.
     const jobs = deps.jobs;
-    await db.$transaction((tx) => recordReviewerStatesInTx({ jobs, notices: deps.notices }, tx, { organizationId: input.organizationId, taskRepoId: taskRepo.id, reviews: listed.value, now: deps.clock.now() }));
+    await db.$transaction((tx) =>
+      recordReviewerStatesInTx({ jobs, notices: deps.notices }, tx, { organizationId: input.organizationId, taskRepoId: taskRepo.id, prNumber: input.prNumber, reviews: listed.value, now: deps.clock.now() }),
+    );
   }
   const reviews = listed.value.flatMap((review) => {
     const lite = liteOf(review);

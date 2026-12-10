@@ -327,6 +327,8 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "review.screen": { input: task, about: "project" },
   "tasks.startCheck": { input: project, about: "project" },
   "tasks.runnerChoices": { input: project, about: "project" },
+  // F-156 (2026-12-10): who Ask for a review lists, for one of the task's repos.
+  "tasks.reviewerChoices": { input: (target) => ({ taskId: row(target, "Task"), taskRepoId: row(target, "TaskRepo") }), about: "project" },
   // Milestone 9 (ticket 14): the message box's limits, a task's files and its ticket's context.
   "files.limits": { input: none, about: "organization" },
   "tasks.files": { input: task, about: "project" },
@@ -855,6 +857,7 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "previews.list": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "tasks.startCheck": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "tasks.runnerChoices": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
+  "tasks.reviewerChoices": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   // Milestone 9 (ticket 14): the box's limits are every member's; a task's files and ticket context
   // every member's who can open the task, and the same NOT_FOUND for anyone else.
   "files.limits": ["ok", "ok", "ok", "ok", "ok"],

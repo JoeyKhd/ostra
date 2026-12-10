@@ -251,11 +251,13 @@ describe("results in their turn", () => {
     const before = fold(s2);
     const after = foldTaskEvents(log, s2.liveText, { taskKind: s2.kind, previous: before });
     expect(partsOf(after).some((part) => part.type === "data-review")).toBe(false);
-    // Its thread is as it was, every message the same object.
-    expect(after).toHaveLength(before.length);
-    after.forEach((message, i) => {
-      expect(message).toBe(before[i]);
+    // Its turns are as they were, every message the same object. F-155 (2026-12-10): the hand-in's
+    // copy adds one history line after them, `AI review: nothing to fix, 1 suggestion`.
+    expect(after).toHaveLength(before.length + 1);
+    before.forEach((message, i) => {
+      expect(after[i]).toBe(message);
     });
+    expect(after.at(-1)?.parts.map((part) => (part.type === "data-system" ? part.data.event.kind : part.type))).toEqual(["review.submitted"]);
     // A fold that isn't told the task's kind reads it as not a review task.
     expect(partsOf(foldTaskEvents(log, [])).some((part) => part.type === "data-review")).toBe(false);
   });
