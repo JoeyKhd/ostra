@@ -557,22 +557,23 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
   // Milestone 12 (ticket 04, F-018): Claude Code, its suite run on `FakeClaudeCode` in CI. Each
   // capability research gives it reads its safe value, and its rows name that value's cases, until
   // its case passes on the real Claude Code at the pins (ticket 05), which moves the row with it.
-  // `sessionLoad` is declared; its case is the archive's, which runs once `sessionArchive` is proved.
+  // Ticket 05 (2026-12-10) moved the images, free-text, inline-subagent and approval rows; the
+  // archive stays a fallback (`sessionArchive` unproved), and `sessionLoad` with it.
   "claude-code": {
     ...common,
     ...milestone6WithTools,
     ...milestone8Fakes,
-    ...imagesAsFiles,
-    ...freeTextOptionsOnly,
+    ...imagesTaken,
+    ...freeTextTaken,
     "F-018 A member's subscription": cases(suiteCases.subscriptionLaunch, suiteCases.replyReadings, suiteCases.limited),
-    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.subagentsNone, suiteCases.subagentsFlat),
+    "F-023 Live activity": cases(suiteCases.turn, suiteCases.tools, suiteCases.plan, suiteCases.unknownUpdate, suiteCases.planOperations, suiteCases.inlineSubagent),
     "F-025 Stop": cases(suiteCases.cancel, suiteCases.leftover),
     "F-089 Key proxy": cases(suiteCases.everyCall, suiteCases.usageMatch, suiteCases.endpoint),
     "F-078 Repo conventions": cases(suiteCases.twoRepos, sharedCases.trailer),
     "F-032, F-033, F-096 Reopen anywhere": fallback("sessionArchive", sharedCases.rebuild, suiteCases.otherAgent, suiteCases.archive),
     "F-021 Agent profiles": fallback("projectConfigOverride", suiteCases.repoConfigHidden, suiteCases.repoAllowsAll, suiteCases.skillsMcp),
     "F-024 Steer": cases(suiteCases.steer, suiteCases.nextTurn),
-    "F-026 Approvals": fallback("rejectAndContinue", suiteCases.deny, suiteCases.denyReason, suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask),
+    "F-026 Approvals": cases(suiteCases.deny, suiteCases.denyReason, suiteCases.ruleAsks, suiteCases.taskRule, suiteCases.allowForTask),
     "F-063 Plan first": cases(suiteCases.planTurn, suiteCases.buildMode),
     "F-062 Questions": cases(suiteCases.question),
     "F-110, F-111 Memory": cases(suiteCases.memoryBlock, suiteCases.memoryTools),

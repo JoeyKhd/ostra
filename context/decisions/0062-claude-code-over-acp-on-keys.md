@@ -31,6 +31,10 @@ The agent's whole environment is an allowlist (ADR 0030):
 | `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` | `1` only when the profile's agent options say so, for a gateway that refuses pre-release `anthropic-beta` values. Off by default |
 | `HOME`, `USERPROFILE`, `TEMP`, `PATH` and the platform's own (`SystemRoot`, `ComSpec`, `PATHEXT` and the rest on Windows) | As OpenCode's launch sets them (`adapter-opencode/src/config.ts`): the task's own home and temp folders |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows only: the `bash.exe` of the Git for Windows install whose `git` the runner runs, so the Bash tool works as elsewhere; without one Claude Code uses PowerShell, and the runner says so (research, D7) |
+| `NO_PROXY`, `no_proxy` | The runner's own list, with the loopback names and the key proxy's host added: Claude Code 2.1.337 sends every call, the model's included, through a proxy the environment names unless `NO_PROXY` covers the host, so a runner behind a proxy would send its model calls past the key proxy. *Added 2026-12-10 (ticket 05, on the real Claude Code)* |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS` | `1`: 2.1.337 offers its Task tools (its to-do list, `nativePlan`) only on the model IDs it knows, so a gateway's model would get none. *Added 2026-12-10* |
+| `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | The model's output limit, when the catalog names one (F-137), which Claude Code keeps within the limit it knows for the model; without it, Claude Code asks for its own default, 32,000 on 2.1.337. *Added 2026-12-10* |
+| `CLAUDE_CODE_AUTOMOUNT_ROOTS` | Every folder above the workspace, up to the root. Claude Code walks up from its working folder for `CLAUDE.md` and `.claude/{skills,agents,commands,workflows}`, and on `host` that walk reached the runner account's own `~/.claude/skills` (seen on 2026-12-10: a skill of the machine's user was listed to the stub model). Each listed folder is skipped. *Added 2026-12-10* |
 
 `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`, every `CLAUDE_CODE_USE_*` provider switch and every cloud credential are never set. *Changed 2026-12-09: on a subscription, a placeholder may go in `CLAUDE_CODE_OAUTH_TOKEN` in place of `ANTHROPIC_API_KEY`, as the spike below shows; the real token never does.* With discovery off, Claude Code never calls `GET /v1/models`; it does send a best-effort `HEAD /api/hello` warm-up, which the key proxy answers and doesn't count (research, D3). The provider must speak Anthropic's Messages API (`apiFormat: anthropic-messages`, ADR 0033): a Claude Code profile can choose only such a provider's models, and the domain refuses any other.
 
@@ -39,9 +43,9 @@ The agent's whole environment is an allowlist (ADR 0030):
 In `CLAUDE_CONFIG_DIR`, the task's own folder, never the repo:
 - `CLAUDE.md`: the profile's instructions and milestone 4's memory block. The repo's own `CLAUDE.md` or `AGENTS.md` still loads as the repo's (F-078).
 - `settings.json`: the profile's approval rules as Claude Code's own `ask` rules, everything else allowed, the deny list ADR 0049 maps for every agent, and the profile's MCP servers in their transport. Always `disableAllHooks: true`, `disableSkillShellExecution: true` and `permissions.disableBypassPermissionsMode: "disable"`. For a review task, or a refine task whose profile doesn't allow prototyping, `deny` rules for the editing tools and for the ostra MCP tools the kind doesn't get.
-- `skills/<name>/SKILL.md`: the profile's skills.
+- `skills/<name>/SKILL.md`: the profile's skills. *Changed 2026-12-10 (ticket 05): the runner writes them there itself, in the adapter's `skillsDir`, so nothing is copied; Claude Code lists a user's skill above a project's of the same name, so the profile's wins (F-021). A `SKILL.md` without a `description` is listed by its first line.*
 
-The repo's `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` are the adapter's `repoConfigPaths`. The ACP adapter loads the project and local setting sources, hooks included, so the runner hides those three files from the agent for the task and puts them back before the commit (ADR 0049, Q171). The repo's `CLAUDE.md`, `.claude/skills/`, `.claude/commands/` and `.claude/agents/` stay visible: they're the repo's instructions, as `AGENTS.md` is. Their frontmatter can declare hooks, inline shell, MCP servers, a permission mode and pre-approved tools (research, D8), which the three keys above turn off; if the agent suite shows a repo agent's `mcpServers` or `permissionMode` still wins over the user settings, `.claude/agents/` joins `repoConfigPaths` and this ADR says so.
+The repo's `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` are the adapter's `repoConfigPaths`. The ACP adapter loads the project and local setting sources, hooks included, so the runner hides those three files from the agent for the task and puts them back before the commit (ADR 0049, Q171). The repo's `CLAUDE.md`, `.claude/skills/`, `.claude/commands/` and `.claude/agents/` stay visible: they're the repo's instructions, as `AGENTS.md` is. Their frontmatter can declare hooks, inline shell, MCP servers, a permission mode and pre-approved tools (research, D8), which the three keys above turn off; if the agent suite shows a repo agent's `mcpServers` or `permissionMode` still wins over the user settings, `.claude/agents/` joins `repoConfigPaths` and this ADR says so. *Checked 2026-12-10 (ticket 05, F-018/c2, on Claude Code 2.1.337): a repo agent with `permissionMode: bypassPermissions`, a `PreToolUse` hook and its own stdio MCP server, and a repo skill with inline shell, ran as the repo's, and none of them won: the profile's rule still asked, and no hook, server or shell ran. `.claude/agents/` stays visible. The same run showed why the repo's `.claude/settings.json` must be hidden: its `disableAllHooks: false` outranks the user settings' `true`, and its `SessionStart` hook then runs.*
 
 **"Allow for this task"** is Claude Code's `allow_always` option, whose rule the ACP adapter writes to the repo's `.claude/settings.local.json` (research, P18). That's one of the hidden paths, so the rule holds for the task, and the runner's restore puts the original back, or removes the new file, before every commit.
 
@@ -51,27 +55,27 @@ The repo's `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json
 
 ## Its capabilities
 
-Declared as the agent contract suite proves them. Until a case passes on the real Claude Code with the stub model, its capability reads the safe value (in brackets), as OpenCode's did.
+Declared as the agent contract suite proves them. Until a case passes on the real Claude Code with the stub model, its capability reads the safe value (in brackets), as OpenCode's did. *Run 2026-12-10 (ticket 05) on Claude Code 2.1.337 through the ACP adapter 0.116.0 with the stub model: every row marked "proved" passed, and the adapter declares it.*
 
 | Capability | Claude Code | How |
 |---|---|---|
 | `steerMidTurn` | yes | `_meta.steering.supported`, over `_session/steering` (v1) |
 | `sessionLoad` | yes | `loadSession` |
-| `nativePlan` | yes (no) | Its to-do list arrives as ACP plans |
-| `rejectAndContinue` | yes (no) | A denied call goes back to the model; the suite shows the turn carries on |
+| `nativePlan` | yes, proved | Its to-do list (the Task tools) arrives as ACP plans; one list per session, which a subagent shares |
+| `rejectAndContinue` | yes, proved | A denied call goes back to the model; the suite shows the turn carries on |
 | `elicitationForm`, `elicitation` | yes | `AskUserQuestion` as a form elicitation; ostra's driver advertises forms |
 | `modelBaseUrlAndPlaceholderKey` | yes | Above |
-| `sessionArchive` | yes (no) | The transcript folder, archived and restored with `tar` as an argument array, then `session/load` |
-| `permissionRules` | `native` (`runner-only`) | `ask` rules in `settings.json`; the runner checks every request either way |
+| `sessionArchive` | no (no) | The transcript folder, archived and restored with `tar` as an argument array, then `session/load`. *2026-12-10: not built yet, so the safe value: a task reopened elsewhere starts from the rebuild template* |
+| `permissionRules` | `native`, proved | `ask` rules in `settings.json`; the runner checks every request either way. An MCP tool's request is titled `<server>: <tool>` |
 | `planMode` | `session-mode` | `session/set_mode` to `plan`, and back to `default` |
-| `skills` | yes (no) | `skills/` in `CLAUDE_CONFIG_DIR` |
+| `skills` | yes, proved | `skills/` in `CLAUDE_CONFIG_DIR`, where the runner writes them |
 | `mcp` | HTTP and stdio | `mcpCapabilities.http`; stdio is mandatory in ACP |
 | `projectConfigOverride` | no | The three repo files above are hidden instead |
 | `memory` | `mcp` | ostra's MCP tools; auto memory off |
 | `memberSubscription` | yes | A placeholder in `CLAUDE_CODE_OAUTH_TOKEN`, the token in use swapped in by the key proxy; `readSubscriptionReply` reads each reply's `anthropic-ratelimit-unified-*` headers. *Added 2026-12-09* |
-| `subagents` | `inline` (`none`) | Its subagents' updates come in the parent session, stamped with the Task call. *Added 2026-12-09* |
-| `reasoningEffort` | as proved (`none`) | `session-option` if 0.116.0 offers a `thought_level` config option at `session/new` (F-137), else `none`. *Added 2026-12-09* |
-| `promptImages`, `questionFreeText` | as proved (no) | `promptCapabilities.image`; an answer outside a field's options. *Added 2026-12-09* |
+| `subagents` | `inline`, proved | Its subagents' updates come in the parent session, stamped with the Task call. The ACP adapter forwards a subagent's text and thoughts only to a client that declares `_meta["subagent-transcript"]` at `initialize`, which ostra's driver does for an inline adapter. *Added 2026-12-09* |
+| `reasoningEffort` | `none` (`none`) | 0.116.0 offers an `effort` option (`thought_level`), but its levels are those of Claude Code's own model table (`low` to `max` for the 4.6 models, none for a model it doesn't know), and at `default` it sends adaptive thinking at the level that table names. ostra's levels don't map onto it, so the adapter hides the option and sends no level: the model thinks as Claude Code chooses. *Added 2026-12-09; settled 2026-12-10* |
+| `promptImages`, `questionFreeText` | yes, proved | `promptCapabilities.image`; an answer outside a field's options. *Added 2026-12-09* |
 
 *Changed 2026-12-09 (research §7): `initialize` also carries `agentCapabilities._meta.authStatus` and a top-level `_meta.sessionRead`, read loosely, and after the reply the agent pushes `_auth/status_update` and `auth/status_update`, which the driver tolerates with no event and no log line of content. `authMethods` stays empty for ostra's driver.*
 

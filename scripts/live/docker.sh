@@ -187,4 +187,19 @@ not_run nginx-fallback "no test drives the runner's HTTP fallback through a real
 not_run sidecar-memory "no live test reads the sidecar's memory under 50 boxes yet"
 not_run gvisor "runsc is optional (ticket 35) and not installed on this run"
 
+# ---- F-018 (milestone 12's ticket 05): Claude Code at its pins, installed as `ostra agents install
+# claude-code` installs it on a `host` runner, into a scratch folder: its checksum matched against
+# the pin, the agent suite on it with the stub model (no key, no subscription), and its agent image
+# built FROM the base image by digest, as a `docker` runner builds it, then found again ----
+CLAUDE_CODE_AGENTS="$RUNNER_TEMP_DIR/ostra-claude-code/agents"
+step claude-code-install env OSTRA_AGENTS_DIR="$CLAUDE_CODE_AGENTS" node apps/runner/src/main.ts agents install claude-code
+if passed claude-code-install; then
+  step claude-code-suite env OSTRA_CLAUDE_CODE_LIVE=1 OSTRA_AGENTS_DIR="$CLAUDE_CODE_AGENTS" \
+    pnpm --filter @ostra/adapter-claude-code exec vitest run --reporter verbose src/claude-code-adapter.live.test.ts
+else
+  skipped claude-code-suite "claude-code-install failed"
+fi
+step claude-code-agent-image env OSTRA_AGENT_IMAGE_LIVE=1 OSTRA_BOX_BASE_IMAGE="$BASE" \
+  pnpm --filter @ostra/runner exec vitest run --reporter verbose src/agents/docker-agent-image.live.test.ts
+
 finish

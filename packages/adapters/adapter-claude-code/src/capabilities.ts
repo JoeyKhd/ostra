@@ -27,8 +27,21 @@ export const claudeCodeCases = [
 ] as const;
 export type ClaudeCodeCase = (typeof claudeCodeCases)[number];
 
-/** The cases that have passed on the real Claude Code at the pins. Ticket 05 fills it, one case at a time. */
-export const VERIFIED_CASES: ReadonlySet<ClaudeCodeCase> = new Set<ClaudeCodeCase>([]);
+/**
+ * The cases that have passed on the real Claude Code at the pins (ticket 05, 2026-12-10). Left out:
+ * `session-archive`, since the adapter has no export or import of a session yet, and `thought-level`,
+ * since its `effort` option offers the levels of Claude Code's own model table, not ostra's, and
+ * its `default` sends adaptive thinking of its own: ostra hides the option and sends no level.
+ */
+export const VERIFIED_CASES: ReadonlySet<ClaudeCodeCase> = new Set<ClaudeCodeCase>([
+  "native-plan",
+  "reject-and-continue",
+  "native-rules",
+  "skills",
+  "inline-subagents",
+  "prompt-images",
+  "question-free-text",
+]);
 
 /**
  * Claude Code's capabilities, given the cases that have passed on it. What research and the spike
