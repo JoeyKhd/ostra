@@ -17,7 +17,10 @@ import { z } from "zod";
 // - every list answers with an `ETag`, and a request with its `If-None-Match` gets `304` with the
 //   rate limit's remaining count unchanged;
 // - labels a write names that the repo lacks are made, unless the fake drops labels, as GitHub does
-//   for a writer without push access (research/github-issues.md §1).
+//   for a writer without push access (research/github-issues.md §1);
+// - an issue or comment asked for with `application/vnd.github.full+json` carries its rendered
+//   body (`body_html`, with `fake-user-images.ts`' signed images) beside its markdown, and with
+//   `html+json` the rendered body alone (ticket 13, F-154/c6).
 
 /** A GitHub App, as `performed_via_github_app` names it. */
 export type FakeIssueApp = { readonly id: number; readonly slug: string };
@@ -149,6 +152,16 @@ export type FakeIssuesDeps = {
   readonly signWebhook: (body: string) => string;
   readonly send: (response: ServerResponse, status: number, body: unknown, headers?: Record<string, string>) => void;
   readonly readBody: (request: IncomingMessage) => Promise<unknown>;
+  /** Ticket 13: a body's markdown rendered as `body_html`, its uploads freshly signed. */
+  readonly renderHtml: (markdown: string | null) => string | null;
+};
+
+/** What a request's `Accept` asks of an issue's or comment's body: its markdown, with its rendered body too, or that alone. */
+type BodyMedia = "json" | "full" | "html";
+
+const bodyMediaOf = (request: IncomingMessage): BodyMedia => {
+  const accept = request.headers.accept ?? "";
+  return accept.includes("full+json") ? "full" : accept.includes("html+json") ? "html" : "json";
 };
 
 /** A repo request routed to the issues: what the fake GitHub read of it. */
@@ -229,6 +242,14 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     default: false,
   });
   const userJson = (user: FakeIssueUser) => ({ id: user.id, login: user.login, type: user.type });
+  /** A JSON body as the request's media asks: its markdown, plus `body_text` and `body_html` (`full`), or `body_html` alone (`html`). */
+  const withMedia = <T extends { readonly body: string | null }>(json: T, media: BodyMedia): Omit<T, "body"> & { readonly body?: string | null; readonly body_text?: string | null; readonly body_html?: string | null } => {
+    if (media === "json") {
+      return json;
+    }
+    const { body, ...rest } = json;
+    return media === "full" ? { ...rest, body, body_text: body, body_html: deps.renderHtml(body) } : { ...rest, body_html: deps.renderHtml(body) };
+  };
   const appJson = (app: FakeIssueApp) => ({ id: app.id, slug: app.slug, name: app.slug });
   const issueUrl = (issue: { readonly repo: string; readonly number: number }): string => `${deps.apiBase()}/repos/${issue.repo}/issues/${String(issue.number)}`;
   const issueJson = (issue: FakeIssue) => {
@@ -426,7 +447,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           return true;
         }
         if (comment === undefined) return notFound(input);
-        sendOne(input, 200, commentJson(comment));
+        sendOne(input, 200, withMedia(commentJson(comment), bodyMediaOf(input.request)));
         return true;
       }
       if (method === "PATCH") {
@@ -465,7 +486,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
         const own = issues
           .filter((issue) => issue.repo === fullName && (state === "all" || issue.state === state) && since(issue.updatedAt))
           .filter((issue) => wanted.every((label) => issue.labels.some((name) => name.toLowerCase() === label)))
-          .map(issueJson);
+          .map((issue) => withMedia(issueJson(issue), bodyMediaOf(input.request)));
         // GitHub's issues list holds the repo's PRs too, each with `pull_request`; a label filter leaves them out here, as they carry none.
         const prs = wanted.length > 0 ? [] : deps.pullsOf(fullName).filter((pr) => (state === "all" || (pr.state === "open") === (state === "open")) && since(pr.updatedAt)).map((pr) => pullAsIssue(fullName, pr));
         sendList(input, sorted(input, [...own, ...prs]));
@@ -552,7 +573,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           input.forbid();
           return true;
         }
-        sendOne(input, 200, issueJson(issue));
+        sendOne(input, 200, withMedia(issueJson(issue), bodyMediaOf(input.request)));
         return true;
       }
       if (method === "PATCH") {
@@ -583,7 +604,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           return true;
         }
         // Ascending by ID.
-        sendList(input, comments.filter((comment) => comment.issueId === issue.id && since(comment.updatedAt)).map(commentJson));
+        sendList(input, comments.filter((comment) => comment.issueId === issue.id && since(comment.updatedAt)).map((comment) => withMedia(commentJson(comment), bodyMediaOf(input.request))));
         return true;
       }
       if (method === "POST") {

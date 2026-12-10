@@ -735,7 +735,8 @@ const defineFilesCases = (subject: () => { readonly adapter: TrackerAdapter; rea
     }
     const seeded = await hooks.seedTicketWithFiles();
     const read = must(await adapter.getTicketContext(fixture.board, { externalId: seeded.externalId }, { own: ownWritesOf(fixture.ownUserId) }), "getTicketContext");
-    if (adapter.capabilities.ticketFiles !== "none") {
+    // Milestone 13: a tracker with no attachments (GitHub Issues) shows its link in the text instead.
+    if (adapter.capabilities.ticketFiles !== "none" && adapter.capabilities.attachments) {
       expect(read.attachments.map((attachment) => attachment.url)).toContain(seeded.linkAttachment);
     }
     expect(read.files.map((file) => file.url)).not.toContain(seeded.linkAttachment);

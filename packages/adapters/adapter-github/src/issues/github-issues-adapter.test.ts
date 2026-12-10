@@ -3,6 +3,10 @@ import type { AuthoredTicket, SeededTicket, SeedTicketInput, TrackerSuiteFixture
 import { checkTrackerParity, defineTrackerContractSuite, memoryAdapterContext } from "@ostra/adapter-sdk/testing";
 import { externalTicketIdSchema, ticketKeySchema } from "@ostra/protocol";
 import type { ExternalTicketId } from "@ostra/protocol";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -10,6 +14,7 @@ import { createFakeGitHub } from "../fake-github.ts";
 import type { FakeAccount, FakeGitHub, FakePullRequest, FakeRepo } from "../fake-github.ts";
 import { GITHUB_ISSUES_CAPABILITIES, GitHubIssuesAdapter, isIssuesAccessLost, isProjectsAccessLost } from "./github-issues-adapter.ts";
 import type { FakeIssue, FakeIssueSeed } from "./fake-issues.ts";
+import type { IssueImageHosts } from "./issue-images.ts";
 
 // F-154/c9 (ADR 0076): the tracker contract suite for `GitHubIssuesAdapter`, on the fake GitHub's
 // issues through the organization's App. A board is a private repo with two step labels; another
@@ -40,10 +45,13 @@ const STRANGER: FakeAccount = { login: "stranger-co", id: 9001, type: "Organizat
 // The organization's second GitHub account (F-152/c3): a client's, with its own installation of the App.
 const CLIENT: FakeAccount = { login: "client-co", id: 9002, type: "Organization", installationId: 92 };
 
+/** The fake's image hosts, as github.com's are (Q369): its web host names an upload, its user-content host serves it signed. */
+const fakeImageHosts = (fake: FakeGitHub): IssueImageHosts => ({ web: fake.webUrl, images: fake.images.url() });
+
 const issuesAdapterOn = (
   fake: FakeGitHub,
   installationId: string = fake.installationId,
-  options: { readonly subIssues?: boolean; readonly context?: AdapterContext; readonly privateKey?: string } = {},
+  options: { readonly subIssues?: boolean; readonly context?: AdapterContext; readonly privateKey?: string; readonly fileHosts?: IssueImageHosts } = {},
 ): GitHubIssuesAdapter =>
   new GitHubIssuesAdapter(
     {
@@ -51,6 +59,7 @@ const issuesAdapterOn = (
       installationId,
       apiUrl: fake.apiUrl,
       appBotUserId: String(fake.botId),
+      fileHosts: options.fileHosts ?? fakeImageHosts(fake),
       ...(options.subIssues === undefined ? {} : { subIssues: options.subIssues }),
     },
     options.context,
@@ -111,7 +120,7 @@ defineTrackerContractSuite({
             fake.issues.seed({
               repo: fullName,
               title: input.title,
-              body: input.withImage === true ? `${input.description ?? ""}\n\n![shot.png](https://github.example/user-attachments/assets/0196f1a0-shot)` : (input.description ?? null),
+              body: input.withImage === true ? `${input.description ?? ""}\n\n${fake.images.upload({ name: "shot.png" }).markdown}` : (input.description ?? null),
               labels: input.labels ?? [],
               comments: (input.comments ?? []).map((body) => ({ body })),
             }),
@@ -121,8 +130,15 @@ defineTrackerContractSuite({
       const delivery = fake.issues.delivery({ event: "issues", action: "edited", issueId: issueId(ticket.externalId), by: byOwnUser ? "bot" : "person" });
       return Promise.resolve({ rawBody: new TextEncoder().encode(delivery.body), headers: delivery.headers });
     };
+    const adapter = issuesAdapterOn(fake);
+    /** An issue showing the upload, read once: GitHub's image is fetched through the issue that shows it (Q369). */
+    const shown = async (upload: { readonly url: string; readonly markdown: string }): Promise<string> => {
+      const issue = fake.issues.seed({ repo: "fake-org/issues", title: "An image", body: upload.markdown });
+      must(await adapter.getTicketContext(board, { externalId: externalTicketIdSchema.parse(String(issue.id)) }), "getTicketContext");
+      return upload.url;
+    };
     return {
-      adapter: issuesAdapterOn(fake),
+      adapter,
       fixture: {
         board,
         boardKey: "fake-org/issues",
@@ -167,6 +183,43 @@ defineTrackerContractSuite({
         webhookVerification: "route",
         ticketKeyPrefix: "fake-org/issues#",
         links: "comment",
+        // Q369: an issue's images, on the fake's signed host; GitHub has no attachments, so its "attached"
+        // file is one no text shows, and its link is a Figma frame written in the body.
+        files: {
+          seedTicketWithFiles: () => {
+            const descriptionImage = fake.images.upload({ name: "screen.png" });
+            const commentImage = fake.images.upload({ name: "after.png" });
+            const spareImage = fake.images.upload({ name: "progress.png" });
+            const descriptionFile = fake.images.fileLink("report.docx");
+            const linkAttachment = "https://www.figma.com/file/0196f1a0/frame";
+            const issue = fake.issues.seed({
+              repo: "fake-org/issues",
+              title: "With files",
+              body: `${descriptionImage.markdown}\n\n[report.docx](${descriptionFile})\n\nThe frame: ${linkAttachment}`,
+              comments: [{ body: `After: ${commentImage.markdown}` }],
+            });
+            const comment = fake.issues.comments(issue.id)[0];
+            if (comment === undefined) throw new Error("the fake made no comment");
+            return Promise.resolve({
+              ...seededOf(issue),
+              descriptionImage: descriptionImage.url,
+              descriptionFile,
+              commentId: String(comment.id),
+              commentImage: commentImage.url,
+              attachedFile: fake.images.fileLink("spec.pdf"),
+              linkAttachment,
+              spareImage: spareImage.url,
+            });
+          },
+          followUpText: () => {
+            const image = fake.images.upload({ name: "shot.png" });
+            const file = fake.images.fileLink("notes.docx");
+            const offHost = "https://files.example.test/shot.png";
+            return Promise.resolve({ text: `${image.markdown}\n\n[notes.docx](${file})\n\n![elsewhere](${offHost})`, image: image.url, file, offHost });
+          },
+          seedFile: (size) => shown(fake.images.upload({ name: "big.png", size })),
+          seedEndlessFile: () => shown(fake.images.uploadEndless()),
+        },
       },
       dispose: () => fake.close(),
     };
@@ -225,7 +278,7 @@ describe("the GitHub Issues adapter", () => {
 
   it("F-154/c9: declares spec section 6's capabilities, and answers the parity table's rows", async () => {
     expect(adapter.capabilities).toEqual(GITHUB_ISSUES_CAPABILITIES);
-    expect(adapter.capabilities).toMatchObject({ agentSessions: false, transitions: false, mentions: false, attachments: false, subIssues: true, ticketFiles: "none" });
+    expect(adapter.capabilities).toMatchObject({ agentSessions: false, transitions: false, mentions: false, attachments: false, subIssues: true, ticketFiles: "images" });
     expect(await checkTrackerParity(adapter, BOARD)).toEqual([]);
   });
 
@@ -705,6 +758,176 @@ describe("the GitHub Issues adapter", () => {
     expect(must(await adapter.detectCodeHostIntegration(), "detectCodeHostIntegration")).toEqual({ installed: false, name: null });
     expect(await adapter.health()).toEqual({ status: "ok" });
     expect(await issuesAdapterOn(fake, "4040").health()).toMatchObject({ status: "down" });
+  });
+});
+
+/** A host that isn't GitHub's API: it records every request it gets, and the credentials each carried. */
+const startRecordingHost = async (): Promise<{ readonly origin: string; readonly requests: readonly { readonly path: string; readonly credentials: readonly string[] }[]; readonly close: () => Promise<void> }> => {
+  const requests: { readonly path: string; readonly credentials: readonly string[] }[] = [];
+  const server: Server = createServer((request, response) => {
+    requests.push({ path: request.url ?? "/", credentials: ["authorization", "cookie", "proxy-authorization"].filter((name) => request.headers[name] !== undefined) });
+    response.writeHead(200, { "content-type": "image/png" });
+    response.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("the recording host has no TCP address");
+  return {
+    origin: `http://127.0.0.1:${String(address.port)}`,
+    requests,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
+};
+
+// F-154/c6 (ADR 0076 section 6, Q369, research §12): a private repo's images, on the fake GitHub's
+// user-content host. An upload is written under its stable `user-attachments` URL, which no token
+// fetches; the rendered body shows it signed for 5 minutes, and the adapter reads it again for a
+// fresh signature when it downloads. Another site's host records whatever reaches it.
+describe("a private repo's images (F-154/c6)", () => {
+  let fake: FakeGitHub;
+  let adapter: GitHubIssuesAdapter;
+  let elsewhere: Awaited<ReturnType<typeof startRecordingHost>>;
+  const seed = (title: string, more: Partial<FakeIssueSeed> = {}): FakeIssue => fake.issues.seed({ repo: "fake-org/issues", title, ...more });
+  const refOf = (issue: FakeIssue) => ({ externalId: externalTicketIdSchema.parse(String(issue.id)) });
+  const bytesOf = (seedByte: number, size: number): Uint8Array => {
+    const bytes = new Uint8Array(size).fill(seedByte);
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    return bytes;
+  };
+
+  beforeAll(async () => {
+    fake = await createFakeGitHub({ repos: ISSUES_REPOS, otherAccounts: [STRANGER], issuesWrite: true });
+    adapter = issuesAdapterOn(fake);
+    elsewhere = await startRecordingHost();
+  });
+  afterAll(async () => {
+    await elsewhere.close();
+    await fake.close();
+  });
+
+  it("F-154/c6: the files the capability declares are listed and fetched: each image of the body and its comments, once, under its stable URL, through a fresh signed URL after the first expired", async () => {
+    expect(adapter.capabilities.ticketFiles).toBe("images");
+    const screen = bytesOf(1, 2048);
+    const after = bytesOf(2, 4096);
+    const shot = fake.images.upload({ name: "Screenshot", bytes: screen });
+    const second = fake.images.upload({ bytes: after, extension: "jpg" });
+    const issue = seed("With images", {
+      body: `Before:\n\n${shot.markdown}\n\nThe spec: [spec.docx](${fake.images.fileLink("spec.docx")})\n\nAgain: ${shot.markdown}`,
+      comments: [{ body: `After: <img width="300" alt="after" src="${second.url}" />` }, { body: "No image here" }],
+    });
+    const commentId = String(fake.issues.comments(issue.id)[0]?.id);
+    const read = must(await adapter.getTicketContext(BOARD, refOf(issue)), "getTicketContext");
+    // The images only: the document stays a link, and an image shown twice is one file.
+    expect(read.files).toEqual([
+      { url: shot.url, name: "Screenshot.png", contentType: null, size: null, where: "description", commentId: null, byOstra: false },
+      { url: second.url, name: "after.jpg", contentType: null, size: null, where: "comment", commentId, byOstra: false },
+    ]);
+    expect(read.images).toEqual([
+      { url: shot.url, name: "Screenshot.png", contentType: null },
+      { url: second.url, name: "after.jpg", contentType: null },
+    ]);
+    // The markdown is the ticket's text, as written; the rendered body is never in it.
+    expect(read.ticket.description).toContain(shot.url);
+    expect(read.ticket.description).not.toContain("jwt=");
+    // The signatures that read saw expire; each download reads the issue or the comment again for a fresh one.
+    fake.issues.advance(10 * 60_000);
+    const from = fake.requests.length;
+    const fetchedFrom = fake.images.requests.length;
+    expect(must(await adapter.downloadFile(shot.url, 1024 * 1024), "the description's image")).toMatchObject({ bytes: screen, contentType: "image/png" });
+    expect(must(await adapter.downloadFile(second.url, 1024 * 1024), "the comment's image")).toMatchObject({ bytes: after, contentType: "image/jpeg" });
+    expect(fake.requests.slice(from).filter((request) => !request.path.endsWith("/access_tokens")).map((request) => `${request.method} ${request.path}`)).toEqual([
+      `GET /repos/fake-org/issues/issues/${String(issue.number)}`,
+      `GET /repos/fake-org/issues/issues/comments/${commentId}`,
+    ]);
+    expect(fake.images.requests.slice(fetchedFrom)).toHaveLength(2);
+    // An issue whose image was edited away no longer gives it.
+    fake.issues.edit(issue.id, { body: "Before: gone" });
+    expect(await adapter.downloadFile(shot.url, 1024 * 1024)).toMatchObject({ ok: false, error: { code: "not-found" } });
+  });
+
+  it("F-154/c6: a link to another site is never fetched: an image or a file on another host, one shaped like GitHub's signed URL, and a stable URL no read listed", async () => {
+    const lookalike = `${elsewhere.origin}/583231/380000001-${randomUUID()}.png?jwt=0196f1a0`;
+    const unseen = fake.images.upload({ name: "unseen.png" });
+    const issue = seed("Links elsewhere", {
+      body: `![elsewhere](${elsewhere.origin}/shot.png)\n\n<img src="${lookalike}" alt="lookalike.png">\n\n[a file](${elsewhere.origin}/spec.docx)`,
+      comments: [{ body: `![on GitHub's web host](${fake.webUrl}/user-attachments/assets/not-an-upload)` }],
+    });
+    const fetchedFrom = fake.images.requests.length;
+    const read = must(await adapter.getTicketContext(BOARD, refOf(issue)), "getTicketContext");
+    expect([read.files, read.images]).toEqual([[], []]);
+    for (const url of [`${elsewhere.origin}/shot.png`, lookalike, `${elsewhere.origin}/spec.docx`, `${unseen.url}?x=1`, `${unseen.url}#frag`]) {
+      expect((await adapter.downloadFile(url, 1024 * 1024)).ok, url).toBe(false);
+    }
+    // An upload no read has shown: nothing to read it through, so nothing is asked.
+    expect(await adapter.downloadFile(unseen.url, 1024 * 1024)).toMatchObject({ ok: false, error: { code: "not-found" } });
+    expect(elsewhere.requests).toEqual([]);
+    expect(fake.images.requests.slice(fetchedFrom)).toEqual([]);
+  });
+
+  it("F-154/c6: the credential never leaves api.github.com: the issue is read with the repo's token from the API alone, and its image fetched with no credential", async () => {
+    // The web host that names an upload is a recording host here: the adapter never asks it anything.
+    const named = issuesAdapterOn(fake, fake.installationId, { fileHosts: { web: elsewhere.origin, images: fake.images.url() } });
+    const image = fake.images.upload({ name: "secret-plan.png" });
+    const issue = seed("The credential", { body: image.markdown, comments: [{ body: image.markdown }] });
+    const from = fake.requests.length;
+    const fetchedFrom = fake.images.requests.length;
+    const read = must(await named.getTicketContext(BOARD, refOf(issue)), "getTicketContext");
+    const url = `${elsewhere.origin}/user-attachments/assets/${image.asset}`;
+    expect(read.files.map((file) => file.url)).toEqual([url]);
+    must(await named.downloadFile(url, 1024 * 1024), "downloadFile");
+    must(await named.downloadFile(url, 1024 * 1024), "downloadFile again");
+    // Every API request carried a token narrowed to the board's repo, Issues read and metadata read; or
+    // listed the installation's repos, metadata alone; or minted one.
+    for (const request of fake.requests.slice(from)) {
+      if (request.path.endsWith("/access_tokens")) continue;
+      if (request.path === "/installation/repositories") {
+        expect(request.scope).toEqual({ installationId: Number(fake.installationId), repos: null, permissions: { metadata: "read" } });
+        continue;
+      }
+      expect(request.path.startsWith("/repos/fake-org/issues/"), request.path).toBe(true);
+      expect(request.scope).toEqual({ installationId: Number(fake.installationId), repos: ["issues"], permissions: { issues: "read", metadata: "read" } });
+    }
+    // The user-content host was asked twice, with no credential; the web host and every other host, never.
+    expect(fake.images.requests.slice(fetchedFrom)).toHaveLength(2);
+    expect(fake.images.requests.slice(fetchedFrom).flatMap((request) => request.credentials)).toEqual([]);
+    expect(elsewhere.requests).toEqual([]);
+  });
+
+  it("F-154/c6: over maxBytes is invalid-input, having read no more; a body that never ends stops at the cap", async () => {
+    const big = fake.images.upload({ name: "big.png", size: 64 * 1024 });
+    const endless = fake.images.uploadEndless();
+    const issue = seed("Big images", { body: `${big.markdown}\n\n${endless.markdown}` });
+    expect(must(await adapter.getTicketContext(BOARD, refOf(issue)), "getTicketContext").files.map((file) => file.url)).toEqual([big.url, endless.url]);
+    expect(await adapter.downloadFile(big.url, 64 * 1024 - 1)).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    expect(must(await adapter.downloadFile(big.url, 64 * 1024), "within maxBytes").bytes.length).toBe(64 * 1024);
+    expect(await adapter.downloadFile(endless.url, 256 * 1024)).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+
+  it("F-154/c6: on a GitHub Enterprise Server, where no run has shown its images, ticketFiles is none: nothing is listed or fetched; github.com's API reads them", async () => {
+    // The fake's API URL is no github.com: with no hosts named, the adapter reads none.
+    const ghes = new GitHubIssuesAdapter({ app: { appId: fake.appId, privateKey: fake.privateKey }, installationId: fake.installationId, apiUrl: fake.apiUrl, appBotUserId: String(fake.botId) });
+    expect(ghes.capabilities.ticketFiles).toBe("none");
+    const image = fake.images.upload({ name: "on-ghes.png" });
+    const issue = seed("On a GHES", { body: image.markdown });
+    const fetchedFrom = fake.images.requests.length;
+    const read = must(await ghes.getTicketContext(BOARD, refOf(issue)), "getTicketContext");
+    expect([read.files, read.images]).toEqual([[], []]);
+    expect(ghes.filesInText(image.markdown)).toEqual([]);
+    expect(await ghes.downloadFile(image.url, 1024 * 1024)).toMatchObject({ ok: false, error: { code: "unsupported" } });
+    expect(fake.images.requests.slice(fetchedFrom)).toEqual([]);
+    const dotCom = new GitHubIssuesAdapter({ app: { appId: fake.appId, privateKey: fake.privateKey }, installationId: fake.installationId, appBotUserId: null });
+    expect(dotCom.capabilities.ticketFiles).toBe("images");
+    expect(dotCom.filesInText("![shot.png](https://github.com/user-attachments/assets/0196f1a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b)").map((file) => [file.url, file.name])).toEqual([
+      ["https://github.com/user-attachments/assets/0196f1a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "shot.png"],
+    ]);
   });
 });
 

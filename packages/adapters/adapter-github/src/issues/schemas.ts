@@ -34,6 +34,8 @@ export const issueSchema = z.looseObject({
   parent_issue_url: z.string().nullish(),
   /** Present on a pull request: "GitHub's REST API considers every pull request an issue". */
   pull_request: z.looseObject({}).nullish(),
+  /** The rendered body, read with `application/vnd.github.full+json` or `html+json` (F-154/c6). */
+  body_html: z.string().nullish(),
 });
 export type GitHubIssue = z.infer<typeof issueSchema>;
 
@@ -48,6 +50,8 @@ export const issueCommentSchema = z.looseObject({
   issue_url: z.string().optional(),
   created_at: z.string(),
   updated_at: z.string(),
+  /** The rendered body, read with `application/vnd.github.full+json` or `html+json` (F-154/c6). */
+  body_html: z.string().nullish(),
 });
 export type GitHubIssueComment = z.infer<typeof issueCommentSchema>;
 

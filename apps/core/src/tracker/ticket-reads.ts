@@ -6,6 +6,7 @@ import {
   boardRefOf,
   contextCommentsOf,
   fetchTicketFiles,
+  filesOfKeptComments,
   linkedMembersByGitHubIdInTx,
   noTicketFiles,
   PARENT_COMMENT_MARKER,
@@ -165,13 +166,17 @@ export const ticketReadPorts = (deps: TicketReadsDeps): TicketReadPorts => {
         return { ok: false, reason: read.error.code === "rate-limited" || read.error.code === "unavailable" ? "unavailable" : "gone" };
       }
       // Milestone 13 (F-154/c8, ADR 0076 section 5): on a public repo, outside authors' comments stay
-      // out of the prompt, "What the agent got" and a reopen, unless the board takes comments from anyone.
+      // out of the prompt, "What the agent got" and a reopen, unless the board takes comments from
+      // anyone; and their images with them (F-154/c6).
       const outsiders = read.value.comments.filter((comment) => comment.author?.outside === true);
       const linked = outsiders.length === 0 ? new Map<string, string>() : await linkedMembersByGitHubIdInTx(deps.db, task.organizationId, outsiders.map((comment) => comment.author?.id ?? null));
       const kept = contextCommentsOf(read.value.comments, { commentsFromAnyone: parseBoardMapping(tracker.board.statusMap)?.commentsFromAnyone === true, linked });
       return {
         ok: true,
-        context: kept.leftOut === 0 ? read.value : { ...read.value, comments: kept.comments },
+        context:
+          kept.leftOut === 0
+            ? read.value
+            : { ...read.value, comments: kept.comments, files: filesOfKeptComments(read.value.files, { all: read.value.comments, kept: kept.comments }) },
         capability: tracker.tracker.capabilities.ticketFiles,
         ownUserId: tracker.ownUserId,
         ...(kept.leftOut === 0 ? {} : { commentsLeftOut: kept.leftOut }),

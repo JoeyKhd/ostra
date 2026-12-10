@@ -719,8 +719,10 @@ export abstract class TrackerAdapter {
   /**
    * Fetches a ticket's file (one of `getTicketContext`'s `images` or `files`, or of `filesInText`)
    * with the adapter's credential, which never leaves the server: it goes only to the tracker's
-   * own file host, and no redirect is followed. Over `maxBytes` is `invalid-input`, and nothing
-   * more is read.
+   * own API or file host, and at most one hop, to the tracker's own storage, without the
+   * credential (milestone 13: GitHub Issues reads the issue again for an image's signed URL, then
+   * fetches that with none). No other redirect is followed. Over `maxBytes` is `invalid-input`,
+   * and nothing more is read.
    */
   abstract downloadFile(url: string, maxBytes: number): Promise<AdapterResult<DownloadedFile>>;
 

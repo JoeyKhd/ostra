@@ -15,6 +15,8 @@ import { createFakeIssues } from "./issues/fake-issues.ts";
 import type { FakeIssues } from "./issues/fake-issues.ts";
 import { createFakeProjects } from "./issues/fake-projects.ts";
 import type { FakeProjects } from "./issues/fake-projects.ts";
+import { createFakeUserImages } from "./issues/fake-user-images.ts";
+import type { FakeUserImages } from "./issues/fake-user-images.ts";
 
 // A fake GitHub for this package's tests: enough of the REST API for the code host contract suite
 // and the adapter's own cases. Like the real one it refuses a request with no `User-Agent`, checks
@@ -478,6 +480,11 @@ export type FakeGitHub = {
   // ---- milestone 13 (ticket 04, F-154) ----
   /** The repos' issues, labels, sub-issues and dependencies, as people change them on GitHub. */
   readonly issues: FakeIssues;
+  /**
+   * Milestone 13, ticket 13 (F-154/c6): images uploaded into issues, and the user-content host that
+   * serves `body_html`'s signed URLs for them, on a server of its own.
+   */
+  readonly images: FakeUserImages;
   /** The fake App's bot user, the author of what the App writes. */
   readonly bot: { readonly id: number; readonly login: string };
   // ---- milestone 13 (ticket 11, F-154/c11) ----
@@ -922,6 +929,7 @@ export const createFakeGitHub = async (options: {
   const repoByFullName = (fullName: string): FakeRepo | undefined => options.repos.find((repo) => fullNameOf(repo) === fullName);
   const ownerOf = (fullName: string): string => fullName.slice(0, fullName.indexOf("/"));
   const bot = { id: botId, login: `${appSlug}[bot]`, type: "Bot" } as const;
+  const userImages = createFakeUserImages({ webBase: "https://github.example", now: () => clock });
   const fakeIssues = createFakeIssues({
     apiBase,
     webBase: "https://github.example",
@@ -944,6 +952,7 @@ export const createFakeGitHub = async (options: {
     signWebhook: (body) => `sha256=${createHmac("sha256", webhookSecret).update(body).digest("hex")}`,
     send,
     readBody,
+    renderHtml: userImages.render,
   });
   const fakeProjects = createFakeProjects({
     send,
@@ -2060,6 +2069,15 @@ export const createFakeGitHub = async (options: {
   const address: AddressInfo | string | null = server.address();
   const port = typeof address === "object" && address !== null ? address.port : 0;
   baseUrl = `http://127.0.0.1:${String(port)}`;
+  // Ticket 13: the user-content host, apart from the API, as github.com's is.
+  const userContent = http.createServer((request, response) => {
+    userImages.serve(request, response);
+  });
+  await new Promise<void>((resolve) => {
+    userContent.listen(0, "127.0.0.1", resolve);
+  });
+  const userContentAddress: AddressInfo | string | null = userContent.address();
+  userImages.listening(`http://127.0.0.1:${String(typeof userContentAddress === "object" && userContentAddress !== null ? userContentAddress.port : 0)}`);
 
   const installationPayloadOf = (action: string, id: number): string => {
     const account = id === installationId ? { login: org, id: orgId, type: "Organization" } : otherAccounts.find((item) => item.installationId === id);
@@ -2191,6 +2209,7 @@ export const createFakeGitHub = async (options: {
     authorizedArchiveDownloads: () => authorizedArchiveDownloads,
     trees: options.trees,
     issues: fakeIssues.issues,
+    images: userImages.images,
     bot: { id: bot.id, login: bot.login },
     projects: fakeProjects.projects,
     requestProjectsWrite: () => {
@@ -2259,12 +2278,19 @@ export const createFakeGitHub = async (options: {
         sender: { login: `${account.login}-admin`, id: account.id + 1, type: "User" },
       });
     },
-    close: () =>
-      new Promise<void>((resolve) => {
+    close: async () => {
+      await new Promise<void>((resolve) => {
         server.closeAllConnections();
         server.close(() => {
           resolve();
         });
-      }),
+      });
+      await new Promise<void>((resolve) => {
+        userContent.closeAllConnections();
+        userContent.close(() => {
+          resolve();
+        });
+      });
+    },
   };
 };

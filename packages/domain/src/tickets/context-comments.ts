@@ -33,6 +33,20 @@ export const contextCommentsOf = <C extends { readonly author: AuthorAccess | nu
   return { comments: kept, leftOut: comments.length - kept.length };
 };
 
+/**
+ * Milestone 13 (F-154/c6, c8): the files a context keeps once its comments are left out: a left-out
+ * comment's files go with it, so an outside author's image never reaches the agent either. Every
+ * other file (the description's, an attachment, a kept comment's) stays, in its order.
+ */
+export const filesOfKeptComments = <F extends { readonly where: string; readonly commentId: string | null }>(
+  files: readonly F[],
+  comments: { readonly all: readonly { readonly id: string }[]; readonly kept: readonly { readonly id: string }[] },
+): readonly F[] => {
+  const kept = new Set(comments.kept.map((comment) => comment.id));
+  const leftOut = new Set(comments.all.filter((comment) => !kept.has(comment.id)).map((comment) => comment.id));
+  return leftOut.size === 0 ? files : files.filter((file) => file.where !== "comment" || file.commentId === null || !leftOut.has(file.commentId));
+};
+
 /** The prompt's line for comments left out: "2 comments by people outside the repository were left out." `null` for none. */
 export const commentsLeftOutLine = (leftOut: number): string | null =>
   leftOut <= 0 ? null : `${String(leftOut)} ${leftOut === 1 ? "comment" : "comments"} by people outside the repository ${leftOut === 1 ? "was" : "were"} left out.`;

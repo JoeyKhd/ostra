@@ -21,7 +21,7 @@ import { isOutsideAuthor, isTicketAuthorOutside, linkedMembersByGitHubIdInTx } f
 import { boardMappingSchema, draftBoardMapping, parseBoardMapping } from "./tickets/board-mapping.ts";
 import type { MappableStatus } from "./tickets/board-mapping.ts";
 import { boardRefOf } from "./tickets/board-ref.ts";
-import { commentsLeftOutLine, contextCommentsOf } from "./tickets/context-comments.ts";
+import { commentsLeftOutLine, contextCommentsOf, filesOfKeptComments } from "./tickets/context-comments.ts";
 import { ticketBranchNameFor, ticketKeyBranchForm, ticketMagicLine } from "./tickets/contracts.ts";
 import {
   applyInstallationEvent,
@@ -470,5 +470,10 @@ describe("people", () => {
     expect(commentsLeftOutLine(1)).toBe("1 comment by people outside the repository was left out.");
     expect(commentsLeftOutLine(0)).toBeNull();
     expect(contextCommentsOf(comments, { commentsFromAnyone: true, linked })).toEqual({ comments, leftOut: 0 });
+    // F-154/c6: a left-out comment's images go with it; the description's and a kept comment's stay.
+    const file = (url: string, where: "description" | "comment", commentId: string | null) => ({ url, where, commentId });
+    const files = [file("d.png", "description", null), file("c1.png", "comment", "c1"), file("c2.png", "comment", "c2"), file("c4.png", "comment", "c4"), file("c5.png", "comment", "c5")];
+    expect(filesOfKeptComments(files, { all: comments, kept: filtered.comments }).map((one) => one.url)).toEqual(["d.png", "c1.png", "c5.png"]);
+    expect(filesOfKeptComments(files, { all: comments, kept: comments })).toBe(files);
   });
 });

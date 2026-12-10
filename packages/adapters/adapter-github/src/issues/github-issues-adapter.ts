@@ -1,5 +1,5 @@
 import type { Octokit } from "@octokit/rest";
-import { adapterError, ok, parseVendor, TrackerAdapter } from "@ostra/adapter-sdk";
+import { adapterError, isOwnComment, ok, parseVendor, TrackerAdapter } from "@ostra/adapter-sdk";
 import type {
   AdapterContext,
   AdapterError,
@@ -24,6 +24,10 @@ import type {
   TicketAuthor,
   TicketComment,
   TicketContext,
+  TicketContextFile,
+  TicketContextOptions,
+  TicketFileWhere,
+  TicketImage,
   TicketPage,
   TicketQuery,
   TicketRef,
@@ -46,6 +50,8 @@ import type { ExternalTicketId, RepoFullName, TicketKey } from "@ostra/protocol"
 import { isMissingPermission, statusOf } from "../errors.ts";
 import { createGitHubAppClient, installationBudgetKey, splitRepo } from "../github-client.ts";
 import type { GitHubAppClient } from "../github-client.ts";
+import { assetOf, GITHUB_COM_IMAGE_HOSTS, imageFileName, shownImagesIn, stableImageUrl, uploadedImagesIn } from "./issue-images.ts";
+import type { IssueImageHosts } from "./issue-images.ts";
 import { isLinksOnly, linkableUrl, linksMarker, newLinksComment, progressWithLinks, withLink } from "./links-comment.ts";
 import type { IssueLink } from "./links-comment.ts";
 import {
@@ -81,7 +87,8 @@ import { parseIssuesWebhook } from "./webhooks.ts";
 // - `since` is strictly after, so a list asks from a second early, and every list pages by `link`;
 // - a transferred issue answers `301` at its old address: it has left the board;
 // - ostra's links live in its one comment (`links-comment.ts`); the App's route verifies
-//   deliveries, so `verifyWebhook` refuses every one.
+//   deliveries, so `verifyWebhook` refuses every one;
+// - an issue's images are read from its rendered body, on github.com (`issue-images.ts`, Q369).
 //
 // An issue's text, a token and the App's key never reach a log line or an error.
 
@@ -103,8 +110,9 @@ export const GITHUB_ISSUES_CAPABILITIES = {
   // No address-to-user lookup (research §10).
   mentions: false,
   ticketFields: { acceptanceCriteria: false },
-  // Until ticket 06's finding (a private repo's files), a task starts from the issue's text.
-  ticketFiles: "none",
+  // Q369 (ADR 0076 section 6): the images of an issue and its comments, from their rendered body's
+  // signed URLs on github.com; a non-media file stays a link. `none` on any other API URL (a GHES).
+  ticketFiles: "images",
   magicWords: true,
   richText: "markdown",
   jqlFilter: false,
@@ -121,6 +129,12 @@ export type GitHubIssuesAdapterOptions = {
   readonly appBotUserId: string | null;
   /** The probe's answer (`probeSubIssues`): `false` on a GHES without sub-issues. Default `true`. */
   readonly subIssues?: boolean;
+  /**
+   * Where an issue's images live (F-154/c6, Q369): github.com's on github.com's API. On any other
+   * API URL (a GHES, where no run has shown them) `null`, and `ticketFiles` is `none`. A test
+   * names its fake's.
+   */
+  readonly fileHosts?: IssueImageHosts | null;
 };
 
 /** What a 403 names when the App's token lacks the organization's Projects permission (`isProjectsAccessLost`). */
@@ -144,6 +158,14 @@ const MAX_SEARCH_PAGES = 10;
 /** The color of a step label ostra makes: the panel's graphite. */
 const STEP_LABEL_COLOR = "4b5563";
 const GITHUB_ID = /^[1-9]\d{0,19}$/;
+/** An issue or comment with its markdown and its rendered body (`body_html`). */
+const FULL_MEDIA = "application/vnd.github.full+json";
+/** An issue or comment with its rendered body alone. */
+const HTML_MEDIA = "application/vnd.github.html+json";
+/** At most this many images' places are kept; the oldest goes first. */
+const MAX_IMAGE_PLACES = 2000;
+/** How long an image's download may take. */
+const IMAGE_TIMEOUT_MS = 30_000;
 
 /** A repo of the installation: a board. */
 type RepoInfo = {
@@ -160,6 +182,15 @@ type OrgCall = { readonly octokit: Octokit; readonly org: string };
 
 /** A call's repo, and a client with a token for it alone. */
 type RepoCall = { readonly octokit: Octokit; readonly repo: RepoInfo; readonly owner: string; readonly name: string };
+
+/** How an issue or comment is read: as JSON, with its rendered body too, or with that alone. */
+type IssueMedia = "json" | "full" | "html";
+
+const mediaHeaders = (media: IssueMedia): { readonly headers?: { readonly accept: string } } =>
+  media === "full" ? { headers: { accept: FULL_MEDIA } } : media === "html" ? { headers: { accept: HTML_MEDIA } } : {};
+
+/** Where an image was shown, when the adapter last read it: the issue's description, or a comment of it. */
+type ImagePlace = { readonly repoId: string; readonly issueNumber: number; readonly commentId: number | null };
 
 /** An issue read by its number: there, moved away by a transfer, or none (missing, or a pull request). */
 type IssueRead = { readonly kind: "issue"; readonly issue: GitHubIssue } | { readonly kind: "moved" } | { readonly kind: "none" };
@@ -232,6 +263,8 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   readonly #app: CodeHostAppCredentials;
   readonly #installationId: string;
   readonly #appBotUserId: string | null;
+  readonly #userAgent: string;
+  readonly #imageHosts: IssueImageHosts | null;
   readonly #client: GitHubAppClient;
   readonly #budgetKey: string;
   /** The installation's repos by ID, as last listed: re-read on a miss and after a not-found. */
@@ -242,16 +275,21 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   readonly #idsByKey = new Map<string, ExternalTicketId>();
   /** ostra's links comment on each issue, by the issue's stable ID. */
   readonly #linkComments = new Map<string, number>();
+  /** Where each image was last shown, by its upload's ID: `downloadFile` reads it again there. */
+  readonly #imagesAt = new Map<string, ImagePlace>();
 
   constructor(options: GitHubIssuesAdapterOptions, context?: AdapterContext) {
     super(context);
     this.#app = options.app;
     this.#installationId = options.installationId;
     this.#appBotUserId = options.appBotUserId;
-    this.capabilities = { ...GITHUB_ISSUES_CAPABILITIES, subIssues: options.subIssues ?? true };
+    const apiUrl = (options.apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, "");
+    this.#userAgent = options.userAgent ?? DEFAULT_USER_AGENT;
+    this.#imageHosts = options.fileHosts === undefined ? (apiUrl === DEFAULT_API_URL ? GITHUB_COM_IMAGE_HOSTS : null) : options.fileHosts;
+    this.capabilities = { ...GITHUB_ISSUES_CAPABILITIES, subIssues: options.subIssues ?? true, ticketFiles: this.#imageHosts === null ? "none" : "images" };
     this.#client = createGitHubAppClient({
-      apiUrl: (options.apiUrl ?? DEFAULT_API_URL).replace(/\/+$/, ""),
-      userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
+      apiUrl,
+      userAgent: this.#userAgent,
       plumbing: () => this.plumbing,
     });
     this.#budgetKey = installationBudgetKey(options.app.appId, options.installationId);
@@ -395,13 +433,14 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   }
 
   /** An issue of the call's repo by its number, read without following a transfer's redirect. */
-  async #readIssue(on: RepoCall, number: number): Promise<AdapterResult<IssueRead>> {
+  async #readIssue(on: RepoCall, number: number, media: IssueMedia = "json"): Promise<AdapterResult<IssueRead>> {
     try {
       const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
         owner: on.owner,
         repo: on.name,
         issue_number: number,
         request: { redirect: "manual" },
+        ...mediaHeaders(media),
       });
       // "301 Moved Permanently if the issue was transferred to another repository": it has left the board.
       const status: number = response.status;
@@ -432,16 +471,17 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   /**
    * The board's issue a ref names: by key, this repo's `owner/repo#N`; by stable ID, where it was
    * last seen, else found in the repo's list. A key of another repo, a pull request, an issue
-   * without the label filter or one transferred away is `not-found`.
+   * without the label filter or one transferred away is `not-found`. `media` asks for the
+   * rendered body too.
    */
-  async #find(on: RepoCall, board: BoardRef, ref: TicketRef): Promise<AdapterResult<GitHubIssue>> {
+  async #find(on: RepoCall, board: BoardRef, ref: TicketRef, media: IssueMedia = "json"): Promise<AdapterResult<GitHubIssue>> {
     const missing = adapterError("not-found", "the board has no such issue");
     if ("key" in ref) {
       const match = /^([^#\s]+\/[^#\s]+)#([1-9]\d{0,9})$/.exec(ref.key);
       if (match?.[1] === undefined || match[2] === undefined || match[1].toLowerCase() !== on.repo.fullName.toLowerCase()) {
         return missing;
       }
-      const read = await this.#readIssue(on, Number(match[2]));
+      const read = await this.#readIssue(on, Number(match[2]), media);
       if (!read.ok) {
         return read;
       }
@@ -453,7 +493,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     }
     const at = this.#issuesAt.get(id);
     if (at?.repoId === on.repo.id) {
-      const read = await this.#readIssue(on, at.number);
+      const read = await this.#readIssue(on, at.number, media);
       if (!read.ok) {
         return read;
       }
@@ -476,6 +516,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
         direction: "desc",
         per_page: 100,
         page,
+        ...mediaHeaders(media),
       });
       const parsed = parseVendor(issueListSchema, response.data, "GitHub's issues");
       if (!parsed.ok) {
@@ -572,10 +613,17 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return (this.#appBotUserId !== null && comment.user !== null && comment.user !== undefined && String(comment.user.id) === this.#appBotUserId) || String(comment.performed_via_github_app?.id) === this.#app.appId;
   }
 
-  async #comments(on: RepoCall, number: number): Promise<AdapterResult<readonly GitHubIssueComment[]>> {
+  async #comments(on: RepoCall, number: number, media: IssueMedia = "json"): Promise<AdapterResult<readonly GitHubIssueComment[]>> {
     const comments: GitHubIssueComment[] = [];
     for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/comments", { owner: on.owner, repo: on.name, issue_number: number, per_page: 100, page });
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/comments", {
+        owner: on.owner,
+        repo: on.name,
+        issue_number: number,
+        per_page: 100,
+        page,
+        ...mediaHeaders(media),
+      });
       const parsed = parseVendor(issueCommentListSchema, response.data, "GitHub's issue comments");
       if (!parsed.ok) {
         return parsed;
@@ -1063,12 +1111,14 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
 
   /**
    * The issue with its comments (oldest first, unthreaded, each author's access), its parent and
-   * sub-issues, and the issues it's blocked by and blocks. No attachments, and no files while
-   * `ticketFiles` is `none`.
+   * sub-issues, and the issues it's blocked by and blocks. No attachments. With `ticketFiles:
+   * "images"`, the issue and its comments are read with their rendered body, and each image it
+   * shows on the signed host is a file (`#imagesOf`); with `none`, no file.
    */
-  async getTicketContext(board: BoardRef, ref: TicketRef): Promise<AdapterResult<TicketContext>> {
+  async getTicketContext(board: BoardRef, ref: TicketRef, options?: TicketContextOptions): Promise<AdapterResult<TicketContext>> {
+    const media: IssueMedia = this.#imageHosts === null ? "json" : "full";
     return this.#onRepo(board, "reading an issue's context", "read", async (on) => {
-      const found = await this.#find(on, board, ref);
+      const found = await this.#find(on, board, ref, media);
       if (!found.ok) {
         return found;
       }
@@ -1094,10 +1144,11 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
         }
         linked.push(...related.value.map((other) => ({ kind, ticket: this.#summaryOf(other, on.repo, board) })));
       }
-      const comments = await this.#comments(on, issue.number);
+      const comments = await this.#comments(on, issue.number, media);
       if (!comments.ok) {
         return comments;
       }
+      const shown = this.#imagesOf(on, issue, comments.value, options);
       // ostra's one comment reads as the text it wrote: the marker that finds it again isn't the text.
       const marker = linksMarker(String(issue.id));
       const textOf = (comment: GitHubIssueComment): string => {
@@ -1117,13 +1168,70 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
           }),
         ),
         attachments: [],
-        images: [],
-        files: [],
+        images: shown.images,
+        files: shown.files,
         parent,
         children,
         linked,
       });
     });
+  }
+
+  /**
+   * Milestone 13 (F-154/c6, Q369): the images the issue's rendered body shows on the signed host,
+   * then each comment's (oldest first), each upload once, the first place it's shown winning; each
+   * a file under its stable URL, its place kept for `downloadFile`. An image in a comment ostra
+   * wrote (`OwnWrites`) is `byOstra`. Nothing else is a file: a non-media upload, and an image
+   * anywhere else, stays a link in the text.
+   */
+  #imagesOf(
+    on: RepoCall,
+    issue: GitHubIssue,
+    comments: readonly GitHubIssueComment[],
+    options: TicketContextOptions | undefined,
+  ): { readonly files: readonly TicketContextFile[]; readonly images: readonly TicketImage[] } {
+    const hosts = this.#imageHosts;
+    if (hosts === null) {
+      return { files: [], images: [] };
+    }
+    const files: TicketContextFile[] = [];
+    const seen = new Set<string>();
+    const add = (html: string | null | undefined, where: TicketFileWhere, comment: GitHubIssueComment | null, byOstra: boolean): void => {
+      for (const image of shownImagesIn(html ?? "", hosts)) {
+        if (seen.has(image.asset)) {
+          continue;
+        }
+        seen.add(image.asset);
+        this.#placeImage(image.asset, { repoId: on.repo.id, issueNumber: issue.number, commentId: comment === null ? null : comment.id });
+        files.push({
+          url: stableImageUrl(hosts, image.asset),
+          name: imageFileName(image.alt, image.asset, image.extension),
+          contentType: null,
+          size: null,
+          where,
+          commentId: comment === null ? null : String(comment.id),
+          byOstra,
+        });
+      }
+    };
+    add(issue.body_html, "description", null, false);
+    for (const comment of comments) {
+      const author = comment.user === null || comment.user === undefined ? null : { id: String(comment.user.id) };
+      add(comment.body_html, "comment", comment, isOwnComment(options?.own, { body: comment.body ?? "", author }));
+    }
+    return { files, images: files.map((file) => ({ url: file.url, name: file.name, contentType: file.contentType })) };
+  }
+
+  /** Keeps where an image was shown, the latest place winning; past the cap the oldest is forgotten. */
+  #placeImage(asset: string, place: ImagePlace): void {
+    this.#imagesAt.delete(asset);
+    this.#imagesAt.set(asset, place);
+    if (this.#imagesAt.size > MAX_IMAGE_PLACES) {
+      const oldest = this.#imagesAt.keys().next();
+      if (oldest.done !== true) {
+        this.#imagesAt.delete(oldest.value);
+      }
+    }
   }
 
   /** The parent's summary through `…/parent`, or `null` when the token can't read it. */
@@ -1338,9 +1446,141 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return Promise.resolve(ok({ installed: false, name: null }));
   }
 
-  /** `ticketFiles` is `none` until ticket 13: nothing is fetched. */
-  downloadFile(): Promise<AdapterResult<DownloadedFile>> {
-    return Promise.resolve(adapterError("unsupported", "GitHub Issues' files aren't read yet"));
+  /**
+   * Milestone 13 (F-154/c6, Q369): one of the images `getTicketContext` listed, by its stable URL.
+   * GitHub has no API that fetches an upload, and its URL answers no installation token (research
+   * §12), so the issue or comment that showed it is read again, with the token, from the API alone,
+   * for its fresh signed URL (5 minutes); that is fetched with no credential and no redirect
+   * followed, reading at most `maxBytes`. A URL the adapter didn't list (another host, a link in
+   * the text, an image it hasn't read yet) is `not-found`, and nothing is fetched.
+   */
+  async downloadFile(url: string, maxBytes: number): Promise<AdapterResult<DownloadedFile>> {
+    const hosts = this.#imageHosts;
+    if (hosts === null) {
+      return adapterError("unsupported", "this GitHub's issue files aren't read");
+    }
+    const asset = assetOf(url, hosts);
+    const place = asset === null ? undefined : this.#imagesAt.get(asset);
+    if (asset === null || place === undefined) {
+      return adapterError("not-found", "downloading an issue's image failed: it isn't an image this connection listed");
+    }
+    const signed = await this.#onRepo({ externalId: place.repoId }, "reading an issue's image", "read", async (on): Promise<AdapterResult<URL | null>> => {
+      const html = await this.#renderedBody(on, place);
+      if (!html.ok) {
+        return html;
+      }
+      return ok(shownImagesIn(html.value ?? "", hosts).find((image) => image.asset === asset)?.fetchUrl ?? null);
+    });
+    if (!signed.ok) {
+      return signed;
+    }
+    if (signed.value === null) {
+      this.#imagesAt.delete(asset);
+      return adapterError("not-found", "downloading an issue's image failed: the issue no longer shows it");
+    }
+    return this.#fetchImage(signed.value, maxBytes);
+  }
+
+  /** The rendered body of the issue or comment an image was shown in, or `null` when it's gone (deleted, transferred). */
+  async #renderedBody(on: RepoCall, place: ImagePlace): Promise<AdapterResult<string | null>> {
+    if (place.commentId === null) {
+      const read = await this.#readIssue(on, place.issueNumber, "html");
+      if (!read.ok) {
+        return read;
+      }
+      return ok(read.value.kind === "issue" ? (read.value.issue.body_html ?? null) : null);
+    }
+    try {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: place.commentId, ...mediaHeaders("html") });
+      const parsed = parseVendor(issueCommentSchema, response.data, "GitHub's comment");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      const onIssue = parsed.value.issue_url === undefined || issueUrlParts(parsed.value.issue_url)?.number === place.issueNumber;
+      return ok(onIssue ? (parsed.value.body_html ?? null) : null);
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        return ok(null);
+      }
+      throw error;
+    }
+  }
+
+  /** A signed image, fetched with no credential and no redirect followed, at most `maxBytes` read. */
+  async #fetchImage(url: URL, maxBytes: number): Promise<AdapterResult<DownloadedFile>> {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        // No `authorization`, no cookie: the signed URL is the only grant, and the token stays on the API.
+        headers: { "user-agent": this.#userAgent, accept: "*/*" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+      });
+    } catch {
+      return adapterError("unavailable", "downloading an issue's image failed: GitHub could not be reached");
+    }
+    const where = `downloading an issue's image failed (HTTP ${String(response.status)})`;
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status >= 300 && response.status < 400) return adapterError("invalid-response", `${where}: a redirect isn't followed`);
+      if (response.status === 403 || response.status === 404) return adapterError("not-found", `${where}: its signed link expired or the image is gone`);
+      return response.status >= 500 || response.status === 429 ? adapterError("unavailable", `${where}: GitHub is failing`) : adapterError("invalid-response", where);
+    }
+    const tooBig = adapterError("invalid-input", `downloading an issue's image failed: it's larger than ${String(maxBytes)} bytes`);
+    const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel();
+      return tooBig;
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    if (response.body !== null) {
+      const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader();
+      for (;;) {
+        let read: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
+        try {
+          read = await reader.read();
+        } catch {
+          return adapterError("unavailable", "downloading an issue's image failed: the download broke off");
+        }
+        if (read.done) break;
+        size += read.value.byteLength;
+        if (size > maxBytes) {
+          await reader.cancel();
+          return tooBig;
+        }
+        chunks.push(read.value);
+      }
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return ok({ bytes, contentType: response.headers.get("content-type") });
+  }
+
+  /**
+   * Milestone 13 (F-154/c6): the images a piece of markdown shows by their stable URL, as a
+   * comment's are listed: its markdown carries no signed URL, so these are named, and fetched only
+   * once a context read has shown where they are. GitHub Issues has no follow-ups (no agent
+   * sessions), so nothing reads these today.
+   */
+  override filesInText(markdown: string): readonly TicketContextFile[] {
+    const hosts = this.#imageHosts;
+    if (hosts === null) {
+      return [];
+    }
+    return uploadedImagesIn(markdown, hosts).map(({ asset, alt }) => ({
+      url: stableImageUrl(hosts, asset),
+      name: imageFileName(alt, asset, null),
+      contentType: null,
+      size: null,
+      where: "comment",
+      commentId: null,
+      byOstra: false,
+    }));
   }
 
   /**
