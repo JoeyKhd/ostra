@@ -82,6 +82,7 @@ test("F-152/c7: connecting Jira through Trackers' steps ticks Home's step 4", { 
   await expect(page.getByRole("heading", { level: 3, name: "Events: polling" })).toBeVisible();
   await page.getByRole("button", { name: "Finish" }).click();
   await expect(page.getByTestId("jira-connection")).toBeVisible({ timeout: 15_000 });
+  const connectionPage = new URL(page.url()).pathname;
 
   // Home's step 4: done, naming the connection, with nothing left to press.
   await page.goto("/");
@@ -93,6 +94,18 @@ test("F-152/c7: connecting Jira through Trackers' steps ticks Home's step 4", { 
   await expect(step.getByRole("button", { name: "Skip for now" })).toHaveCount(0);
   // The docs link is still there (`Docs: Connect a tracker`); the step's own action isn't.
   await expect(step.getByRole("link", { name: "Connect a tracker", exact: true })).toHaveCount(0);
+
+  // Done only while a connection is active: disconnected, the step is open again. This also leaves
+  // the organization as a first run without a tracker, which `03-first-run` finishes setup in.
+  await page.goto(connectionPage);
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Disconnect Globex Jira?");
+  await dialog.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await page.waitForURL((url) => url.pathname === "/organization/trackers");
+  await page.goto("/");
+  await expect(step).toHaveAttribute("data-done", "false");
+  await expect(step.getByRole("link", { name: "Connect a tracker", exact: true })).toBeVisible();
 });
 
 test("Add a model provider: a wrong token is refused in words, the right one lists the models", async ({ page }) => {
