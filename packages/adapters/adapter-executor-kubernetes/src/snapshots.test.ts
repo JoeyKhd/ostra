@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { buildEgressPolicy, BUILD_ROLE } from "./egress.ts";
 import { KubernetesExecutor } from "./kubernetes-executor.ts";
+import { normalizeImageRef, resolveImageDigest } from "./oci.ts";
 import { BUILDKIT_SWITCHES_OFF, buildObjects } from "./snapshots.ts";
 import type { BuildSettings } from "./snapshots.ts";
 import { startFakeCluster } from "./testing/cluster.ts";
@@ -245,6 +246,101 @@ describe("snapshots on kubernetes (ticket 08)", () => {
     // No rule allows everything, and none reaches a private range.
     expect(egress.every((rule) => arrayOf(rule["to"]).length > 0)).toBe(true);
     expect(JSON.stringify(policy)).not.toContain("0.0.0.0/0");
+  });
+
+  it("F-018/c3: an agent image's build pod clones nothing and mounts no setup secret, takes its build arguments, and is named and labelled by the image", () => {
+    const objects = buildObjects(
+      {
+        agentImage: "claude-code-0-116-0-0123456789ab",
+        plan: { repos: [], dockerfile: "FROM ghcr.io/ostra/base:1.0.0@sha256:0123\n", contextFiles: [] },
+        buildArgs: { OSTRA_NPM_REGISTRY: "https://registry.npmjs.org/" },
+        secrets: [],
+        scanFor: [],
+        push: { ref: "registry.example/ostra/agents/claude-code:0.116.0-0123456789ab", credential: { username: "pusher", token: "push-token-k8s" } },
+      },
+      settings,
+    );
+    expect(objects.names).toEqual({ pod: "ostra-build-agent-claude-code-0-116-0-0123456789ab", secret: "ostra-build-agent-claude-code-0-116-0-0123456789ab", pushSecret: "ostra-build-agent-claude-code-0-116-0-0123456789ab-push" });
+    expect(objects.pod.metadata?.labels).toEqual({ "app.kubernetes.io/part-of": "ostra", "ostra.dev/role": BUILD_ROLE, "ostra.dev/agent-image": "claude-code-0-116-0-0123456789ab" });
+    expect(objects.selector).toBe(`ostra.dev/role=${BUILD_ROLE},ostra.dev/agent-image=claude-code-0-116-0-0123456789ab`);
+    const build = objects.pod.spec?.initContainers?.[1];
+    expect(build?.args).toEqual([
+      "build",
+      "--frontend=dockerfile.v0",
+      "--local=context=/context",
+      "--local=dockerfile=/context",
+      "--opt",
+      "build-arg:OSTRA_NPM_REGISTRY=https://registry.npmjs.org/",
+      "--output",
+      "type=oci,dest=/out/image.tar",
+    ]);
+    expect((objects.pod.spec?.volumes ?? []).map((volume) => volume.name)).not.toContain("setup-secrets");
+    const plan: unknown = JSON.parse(Buffer.from(objects.secret.data?.["plan.json"] ?? "", "base64").toString("utf8"));
+    expect(plan).toEqual({ repos: [], dockerfile: "FROM ghcr.io/ostra/base:1.0.0@sha256:0123\n", contextFiles: [] });
+  });
+
+  it("F-018/c3: an agent image builds from its Dockerfile alone in the build namespace, is pushed with the push credential, and its digest comes back; nothing of the build is left", async () => {
+    const { cluster, registry, executor } = await rig();
+    const before = cluster.fake.requests().length;
+    const ref = `${registry.host}/ostra/agents/claude-code:0.116.0-0123456789ab`;
+    const output: string[] = [];
+    const built = await executor.buildImage({
+      name: "claude-code-0-116-0-0123456789ab",
+      dockerfile: "FROM ghcr.io/ostra/base:1.0.0\nRUN true\n",
+      buildArgs: { OSTRA_NPM_REGISTRY: "https://registry.npmjs.org/" },
+      push: { ref, credential: { username: registry.push.username, token: registry.push.password } },
+      onOutput: (_stream, text) => output.push(text),
+    });
+    if (!built.ok) throw new Error(built.error.message);
+    const held = registry.manifest("ostra/agents/claude-code", "0.116.0-0123456789ab");
+    expect(held).toBeDefined();
+    expect(built.value).toMatchObject({ outcome: "built", digest: held?.digest });
+    const pushes = registry.requests().filter((request) => request.action === "push");
+    expect(pushes.length).toBeGreaterThan(0);
+    expect(new Set(pushes.map((request) => request.user))).toEqual(new Set([registry.push.username]));
+    expect(output.join("").includes(registry.push.password)).toBe(false);
+    expect(cluster.fake.requests().slice(before).every((request) => request.namespace === BUILDS || request.namespace === null)).toBe(true);
+    expect(cluster.fake.list("pods", BUILDS)).toEqual([]);
+    expect(cluster.fake.list("secrets", BUILDS)).toEqual([]);
+    // A name that isn't a short DNS label is refused before anything is made.
+    expect(await executor.buildImage({ name: "../Claude Code", dockerfile: "FROM x\n", buildArgs: {}, push: { ref, credential: { username: "u", token: "t" } }, onOutput: () => undefined })).toMatchObject({
+      ok: false,
+      error: { code: "invalid-input" },
+    });
+  });
+
+  it("F-018/c3: without the build namespace's egress policy, no agent image is built", async () => {
+    const { registry, executor, cluster } = await rig({ buildPolicy: false });
+    const refused = await executor.buildImage({
+      name: "claude-code-0-116-0-0123456789ab",
+      dockerfile: "FROM ghcr.io/ostra/base:1.0.0\n",
+      buildArgs: {},
+      push: { ref: `${registry.host}/ostra/agents/claude-code:x`, credential: { username: registry.push.username, token: registry.push.password } },
+      onOutput: () => undefined,
+    });
+    expect(refused.ok ? "" : refused.error.message).toContain("no NetworkPolicy restricting the egress of its agent image builds");
+    expect(cluster.fake.list("pods", BUILDS)).toEqual([]);
+  });
+
+  it("F-018/c3: the base image's digest is its reference's own, or the registry's for its tag; a name without a registry host is Docker Hub's", async () => {
+    expect(normalizeImageRef("ostra/base:1.2.0")).toEqual({ host: "registry-1.docker.io", name: "ostra/base", tag: "1.2.0", digest: null });
+    expect(normalizeImageRef("node:24")).toEqual({ host: "registry-1.docker.io", name: "library/node", tag: "24", digest: null });
+    expect(normalizeImageRef("docker.io/ostra/base")).toEqual({ host: "registry-1.docker.io", name: "ostra/base", tag: "latest", digest: null });
+    expect(normalizeImageRef("ghcr.io/acme/base:2")).toEqual({ host: "ghcr.io", name: "acme/base", tag: "2", digest: null });
+    expect(normalizeImageRef("ostra/base:1@sha256:nothex")).toBeNull();
+    const registry = await startFakeOciRegistry();
+    cleanups.push(() => registry.close());
+    const pinned = `sha256:${"a".repeat(64)}`;
+    // A reference with its digest is answered without asking the registry.
+    expect(await resolveImageDigest(`${registry.host}/ostra/base:seed@${pinned}`)).toEqual({ ok: true, digest: pinned });
+    expect(registry.requests()).toEqual([]);
+    const pull = { username: registry.pull.username, token: registry.pull.password };
+    expect(await resolveImageDigest(`${registry.host}/${registry.seeded.name}:${registry.seeded.tag}`, pull)).toEqual({ ok: true, digest: registry.seeded.digest });
+    expect(await resolveImageDigest(`${registry.host}/${registry.seeded.name}:missing`, pull)).toMatchObject({ ok: false, status: 404 });
+    // Anonymous, against a registry that wants a credential: refused, with the status only.
+    const anonymous = await resolveImageDigest(`${registry.host}/${registry.seeded.name}:${registry.seeded.tag}`);
+    expect(anonymous.ok).toBe(false);
+    expect(JSON.stringify(registry.requests())).not.toContain(registry.pull.password);
   });
 
   it("F-116: with no registry address and no hosts, the build policy allows DNS only: an empty peer list would allow every destination", () => {

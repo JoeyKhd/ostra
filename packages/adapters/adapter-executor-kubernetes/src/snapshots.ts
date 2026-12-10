@@ -64,10 +64,18 @@ export type ContextPlan = {
   readonly contextFiles: readonly { readonly path: string; readonly content: string }[];
 };
 
-export type BuildPodInput = {
-  readonly snapshotId: SnapshotId;
-  readonly projectId: ProjectId;
+/**
+ * What a build makes: a project's snapshot, or (milestone 12, F-018) an agent's image, built from its
+ * Dockerfile alone, with nothing cloned and no secret. An agent image's name is a DNS label part the
+ * runner makes from constants (its agent, version and base digest), never from what a task says.
+ */
+export type BuildPodInput = (
+  | { readonly snapshotId: SnapshotId; readonly projectId: ProjectId; readonly agentImage?: undefined }
+  | { readonly agentImage: string; readonly snapshotId?: undefined; readonly projectId?: undefined }
+) & {
   readonly plan: ContextPlan;
+  /** BuildKit's build arguments, `--opt build-arg:<name>=<value>`: constants only. */
+  readonly buildArgs?: Readonly<Record<string, string>>;
   /** BuildKit's secrets: the setup secrets, by their id in the Dockerfile. */
   readonly secrets: readonly { readonly id: string; readonly value: string }[];
   /** What the scan looks for: each setup secret and each git token, by name. */
@@ -104,10 +112,21 @@ export const buildNames = (snapshotId: SnapshotId): BuildObjects["names"] => {
 
 export const buildSelector = (snapshotId: SnapshotId): string => `${LABELS.role}=${BUILD_ROLE},ostra.dev/snapshot=${labelValue(snapshotId)}`;
 
+/** An agent image's build: its pod and secrets, by the image's name. */
+export const agentImageBuildNames = (name: string): BuildObjects["names"] => {
+  const base = `ostra-build-agent-${dnsPart(name)}`;
+  return { pod: base, secret: base, pushSecret: `${base}-push` };
+};
+
+export const agentImageBuildSelector = (name: string): string => `${LABELS.role}=${BUILD_ROLE},ostra.dev/agent-image=${labelValue(name)}`;
+
 /** The build's pod and its two secrets, as typed values. Pure: the unit tests read them. */
 export const buildObjects = (input: BuildPodInput, settings: BuildSettings): BuildObjects => {
-  const names = buildNames(input.snapshotId);
-  const labels = { [LABELS.partOf]: "ostra", [LABELS.role]: BUILD_ROLE, "ostra.dev/snapshot": labelValue(input.snapshotId), "ostra.dev/project": labelValue(input.projectId) };
+  const names = input.agentImage === undefined ? buildNames(input.snapshotId) : agentImageBuildNames(input.agentImage);
+  const labels =
+    input.agentImage === undefined
+      ? { [LABELS.partOf]: "ostra", [LABELS.role]: BUILD_ROLE, "ostra.dev/snapshot": labelValue(input.snapshotId), "ostra.dev/project": labelValue(input.projectId) }
+      : { [LABELS.partOf]: "ostra", [LABELS.role]: BUILD_ROLE, "ostra.dev/agent-image": labelValue(input.agentImage) };
   const secretKeys = input.secrets.map((secret) => secret.id);
   const secret: V1Secret = {
     apiVersion: "v1",
@@ -147,6 +166,7 @@ export const buildObjects = (input: BuildPodInput, settings: BuildSettings): Bui
       `--local=context=${CONTEXT_DIR}`,
       `--local=dockerfile=${CONTEXT_DIR}`,
       ...secretKeys.flatMap((id) => ["--secret", `id=${id},src=${STEP_FILES.secrets}/${id}`]),
+      ...Object.entries(input.buildArgs ?? {}).flatMap(([name, value]) => ["--opt", `build-arg:${name}=${value}`]),
       // An OCI tarball on the pod's volume: the scan reads it before anything is pushed.
       "--output",
       `type=oci,dest=${IMAGE_ARCHIVE}`,
@@ -214,5 +234,5 @@ export const buildObjects = (input: BuildPodInput, settings: BuildSettings): Bui
       volumes,
     },
   };
-  return { names, labels, selector: buildSelector(input.snapshotId), secret, pushSecret, pod };
+  return { names, labels, selector: input.agentImage === undefined ? buildSelector(input.snapshotId) : agentImageBuildSelector(input.agentImage), secret, pushSecret, pod };
 };

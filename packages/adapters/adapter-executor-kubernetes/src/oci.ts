@@ -209,3 +209,76 @@ export const pushOciLayout = async (layout: string, ref: ImageRef, credential: R
   if (answered !== null && answered !== digest) return { ok: false, status: put.status, message: "the registry answered another digest for the manifest" };
   return { ok: true, digest, blobs };
 };
+
+// ---------- an image's digest (milestone 12, F-018) ----------
+
+/** Docker Hub, as an image reference without a registry host means it, and where its API answers. */
+const DOCKER_HUB_NAMES: readonly string[] = ["docker.io", "index.docker.io", "registry-1.docker.io"];
+const DOCKER_HUB_API = "registry-1.docker.io";
+
+/**
+ * Any image reference as the distribution API reads it: a name without a registry host is Docker
+ * Hub's (`ostra/base:1.0` is `registry-1.docker.io/ostra/base:1.0`, `node:24` is
+ * `library/node:24`), as Docker's client reads it. `digest` is the reference's own, when it names one.
+ */
+export const normalizeImageRef = (ref: string): (ImageRef & { readonly digest: string | null }) | null => {
+  const at = ref.indexOf("@");
+  const digest = at === -1 ? null : ref.slice(at + 1);
+  if (digest !== null && !/^sha256:[a-f0-9]{64}$/.test(digest)) return null;
+  const plain = at === -1 ? ref : ref.slice(0, at);
+  const slash = plain.indexOf("/");
+  const first = slash === -1 ? "" : plain.slice(0, slash);
+  const hosted = first.includes(".") || first.includes(":") || first === "localhost";
+  const onHub = !hosted || DOCKER_HUB_NAMES.includes(first);
+  const rest = hosted ? plain.slice(slash + 1) : plain;
+  const named = onHub && !rest.includes("/") ? `library/${rest}` : rest;
+  const parsed = parseImageRef(`${onHub ? DOCKER_HUB_API : first}/${named}`);
+  return parsed === null ? null : { ...parsed, digest };
+};
+
+/** What a manifest's `HEAD` accepts: an index or a list (a multi-platform image) before one manifest. */
+const MANIFEST_ACCEPT = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(", ");
+
+export type ImageDigestResult = { readonly ok: true; readonly digest: string } | { readonly ok: false; readonly status: number; readonly message: string };
+
+/**
+ * An image's digest by its reference: the reference's own when it names one, else the registry's
+ * for its tag, from a `HEAD` on its manifest (anonymous, or with a pull credential), as a kubelet
+ * pulling it would resolve it. A multi-platform image's digest is its index's. The credential is in
+ * a header only, never logged.
+ */
+export const resolveImageDigest = async (ref: string, credential: RegistryCredential | null = null, registryUrl?: string): Promise<ImageDigestResult> => {
+  const image = normalizeImageRef(ref);
+  if (image === null) return { ok: false, status: 0, message: "the image's reference doesn't parse" };
+  if (image.digest !== null) return { ok: true, digest: image.digest };
+  const base = registryUrl ?? registryUrlOf(image.host);
+  const basic = credential === null ? null : `Basic ${Buffer.from(`${credential.username}:${credential.token}`).toString("base64")}`;
+  const head = (authorization: string | null): Promise<Response> =>
+    fetch(new URL(`/v2/${image.name}/manifests/${image.tag}`, base), {
+      method: "HEAD",
+      headers: { accept: MANIFEST_ACCEPT, ...(authorization === null ? {} : { authorization }) },
+      redirect: "follow",
+      signal: AbortSignal.timeout(30_000),
+    });
+  let response = await head(basic);
+  const challenge = response.headers.get("www-authenticate") ?? "";
+  if (response.status === 401 && challenge.startsWith("Bearer ")) {
+    const params = challengeParams(challenge);
+    const realm = new URL(params["realm"] ?? `${base}/token`);
+    if (params["service"] !== undefined) realm.searchParams.set("service", params["service"]);
+    realm.searchParams.set("scope", `repository:${image.name}:pull`);
+    const issued = await fetch(realm, { headers: basic === null ? {} : { authorization: basic }, signal: AbortSignal.timeout(30_000) });
+    if (!issued.ok) return { ok: false, status: issued.status, message: `the registry's token service answered ${String(issued.status)}` };
+    const body = tokenSchema.safeParse(await issued.json());
+    const token = body.success ? (body.data.token ?? body.data.access_token ?? "") : "";
+    response = await head(`Bearer ${token}`);
+  }
+  if (response.status !== 200) return { ok: false, status: response.status, message: `the registry answered ${String(response.status)} for the image's manifest` };
+  const digest = response.headers.get("docker-content-digest") ?? "";
+  return /^sha256:[a-f0-9]{64}$/.test(digest) ? { ok: true, digest } : { ok: false, status: response.status, message: "the registry named no digest for the image" };
+};

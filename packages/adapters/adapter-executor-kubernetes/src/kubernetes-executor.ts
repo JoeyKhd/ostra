@@ -29,6 +29,7 @@ import type {
   KeptSnapshot,
   PrepareInput,
   PrepareResult,
+  RegistryCredential,
   RepoPushResult,
   RestoredRepoWork,
   RestoreWorkInProgressInput,
@@ -51,7 +52,7 @@ import { boxNames, boxObjects, boxSelector, BRIDGE_PORT, LABELS, BOX_ROLE, servi
 import type { BoxObjects, PodImages } from "./pod.ts";
 import { cpuMillisOf, memoryMiBOf } from "./quantity.ts";
 import { BUILDKIT_IMAGE, BUILDKIT_SWITCHES_OFF, buildObjects } from "./snapshots.ts";
-import type { BuildkitSwitches, ContextPlan } from "./snapshots.ts";
+import type { BuildkitSwitches, BuildObjects, BuildSettings, ContextPlan } from "./snapshots.ts";
 
 // The `kubernetes` executor (ticket 07, ADR 0060, ADR 0029): a box is one pod in the runner's
 // namespace. It runs in the pool runner, which holds a service account with a role in that
@@ -97,6 +98,35 @@ export type InBox = {
 };
 
 export type Clock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> };
+
+/** Milestone 12 (F-018): an image built from a Dockerfile alone and pushed (`buildImage`). */
+export type BuildImageInput = {
+  /** The build's name, a short DNS label the caller makes from constants: its pod and secrets are named by it. */
+  readonly name: string;
+  /** Constants only: nothing a task says reaches it. */
+  readonly dockerfile: string;
+  /** BuildKit's build arguments: constants only. */
+  readonly buildArgs: Readonly<Record<string, string>>;
+  readonly push: { readonly ref: string; readonly credential: RegistryCredential };
+  /** The build's own words, the push credential redacted. */
+  readonly onOutput: (stream: "stdout" | "stderr", text: string) => void;
+  readonly signal?: AbortSignal;
+};
+
+/** How an image build ended: pushed, with the digest a kubelet pulls by, or why not. */
+export type ImageBuildResult = { readonly outcome: "built"; readonly digest: string; readonly durationMs: number } | { readonly outcome: "failed"; readonly detail: string };
+
+/** How a build pod went, as `#runBuildPod` hands it over before it's deleted. */
+type BuildPodRun =
+  | {
+      readonly kind: "ended";
+      /** A step's log, every secret value redacted. */
+      readonly logOf: (container: string) => Promise<string>;
+      /** A step's exit code, or `null` when it never ended. */
+      readonly exited: (name: string) => number | null;
+    }
+  | { readonly kind: "timeout" }
+  | { readonly kind: "gone" };
 
 const realClock: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
 
@@ -753,6 +783,96 @@ export class KubernetesExecutor extends ExecutorAdapter {
 
   // `reachAppPort` is the base class's: `loopback`, the pod's `localhost`, which every container shares.
 
+
+  /** The build namespace's baseline egress policy, without which nothing is built there. */
+  async #buildNamespaceProblem(what: string): Promise<AdapterResult<void>> {
+    const policies = await this.#kube.networkPolicies(this.#buildNamespace);
+    if (!policies.ok) {
+      return adapterError("unavailable", `the build namespace's network policies can't be read: ${policies.message}`);
+    }
+    const problem = baselineProblem(policies.value, this.#buildNamespace, { [LABELS.partOf]: "ostra", [LABELS.role]: BUILD_ROLE }, what);
+    return problem === null ? ok(undefined) : adapterError("unavailable", problem);
+  }
+
+  /** The settings every build pod is made with. */
+  #buildSettings(): BuildSettings {
+    return {
+      namespace: this.#buildNamespace,
+      runnerImage: this.#images.runner,
+      buildkitImage: this.#buildkitImage,
+      switches: this.#buildkitSwitches,
+      limits: this.#buildLimits,
+      stepCommand: this.#buildStepCommand,
+      buildkitCommand: this.#buildkitCommand,
+    };
+  }
+
+  /**
+   * A build's two secrets and its pod, made in the build namespace and watched until the pod ends
+   * (`Succeeded` after a push, or `Failed` at the first step that fails); `read` sees how it went
+   * before the pod and its secrets are deleted. `secretValues` are redacted from every log read.
+   */
+  async #runBuildPod<T>(objects: BuildObjects, secretValues: readonly string[], signal: AbortSignal | undefined, read: (run: BuildPodRun) => Promise<AdapterResult<T>>): Promise<AdapterResult<T>> {
+    const started = this.#clock.now();
+    const values = secretValues.filter((value) => value.length >= 4);
+    const redact = (text: string): string => values.reduce((out, value) => out.replaceAll(value, "[a secret]"), text);
+    const cleanUp = async (): Promise<void> => {
+      await this.#kube.deletePod(this.#buildNamespace, objects.names.pod, 0);
+      for (const name of [objects.names.secret, objects.names.pushSecret]) await this.#kube.deleteSecret(this.#buildNamespace, name);
+      // A pod's deletion is graceful: the build answers once its pod is gone.
+      const deadline = this.#clock.now() + RELEASE_WAIT_MS;
+      for (;;) {
+        const gone = await this.#kube.readPod(this.#buildNamespace, objects.names.pod);
+        if (!gone.ok || gone.value === null || this.#clock.now() >= deadline) return;
+        await this.#clock.sleep(this.#pollMs);
+      }
+    };
+    try {
+      for (const secret of [objects.secret, objects.pushSecret]) {
+        const made = await this.#kube.createSecret(this.#buildNamespace, secret);
+        if (!made.ok) return adapterError(made.status === 403 ? "forbidden" : "unavailable", `creating the build's secret failed: ${made.message}`);
+      }
+      const pod = await this.#kube.createPod(this.#buildNamespace, objects.pod);
+      if (!pod.ok) return adapterError(pod.status === 403 ? "forbidden" : "unavailable", `creating the build's pod failed: ${pod.message}`);
+      for (const name of [objects.names.secret, objects.names.pushSecret]) {
+        await this.#kube.ownSecret(this.#buildNamespace, name, { name: pod.value.name, uid: pod.value.uid });
+      }
+      let ended: PodView | null = null;
+      while (ended === null) {
+        if (signal?.aborted === true) return adapterError("aborted", "the build was cancelled");
+        if (this.#clock.now() - started >= this.#buildTimeoutMs) return await read({ kind: "timeout" });
+        const seen = await this.#kube.readPod(this.#buildNamespace, objects.names.pod);
+        if (!seen.ok) return adapterError("unavailable", `reading the build's pod failed: ${seen.message}`);
+        if (seen.value === null) return await read({ kind: "gone" });
+        if (seen.value.phase === "Succeeded" || seen.value.phase === "Failed") ended = seen.value;
+        else await this.#clock.sleep(this.#pollMs);
+      }
+      const view = ended;
+      const step = (name: string) => view.initContainers.find((container) => container.name === name) ?? view.containers.find((container) => container.name === name);
+      return await read({
+        kind: "ended",
+        logOf: async (container) => {
+          const log = await this.#kube.podLog(this.#buildNamespace, objects.names.pod, container);
+          return log.ok ? redact(log.value) : "";
+        },
+        exited: (name) => {
+          const status = step(name);
+          return status?.state === "terminated" ? status.exitCode : null;
+        },
+      });
+    } finally {
+      await cleanUp();
+    }
+  }
+
+  /** The digest the push step printed, when it pushed. */
+  static async #pushedDigest(run: Extract<BuildPodRun, { kind: "ended" }>): Promise<{ readonly digest: string; readonly blobs: number } | null> {
+    const pushLog = await run.logOf("push");
+    const resultLine = pushLog.split("\n").reverse().find((each) => each.startsWith(PUSH_RESULT_PREFIX));
+    const result = resultLine === undefined ? null : parsePushResult(resultLine.slice(PUSH_RESULT_PREFIX.length));
+    return run.exited("push") !== 0 ? null : result;
+  }
+
   /**
    * A snapshot on `kubernetes` (ticket 08, F-120): a rootless BuildKit pod in the build namespace
    * (`snapshots.ts`), which exports an OCI tarball, scans it, and pushes only a clean image, with the
@@ -768,13 +888,9 @@ export class KubernetesExecutor extends ExecutorAdapter {
     const started = this.#clock.now();
     const failed = (reason: "setup-failed" | "secret-found" | "build-failed", detail: string): AdapterResult<SnapshotBuildResult> =>
       ok({ outcome: "failed", reason, detail: detail.slice(0, 2000) });
-    const policies = await this.#kube.networkPolicies(this.#buildNamespace);
-    if (!policies.ok) {
-      return adapterError("unavailable", `the build namespace's network policies can't be read: ${policies.message}`);
-    }
-    const problem = baselineProblem(policies.value, this.#buildNamespace, { [LABELS.partOf]: "ostra", [LABELS.role]: BUILD_ROLE }, "snapshot builds");
-    if (problem !== null) {
-      return adapterError("unavailable", problem);
+    const namespace = await this.#buildNamespaceProblem("snapshot builds");
+    if (!namespace.ok) {
+      return namespace;
     }
     const planned = planSnapshotBuild({
       snapshotId: input.snapshotId,
@@ -799,83 +915,93 @@ export class KubernetesExecutor extends ExecutorAdapter {
     };
     const objects = buildObjects(
       { snapshotId: input.snapshotId, projectId: input.projectId, plan, secrets: planned.plan.secrets, scanFor: planned.plan.scanFor, push },
-      {
-        namespace: this.#buildNamespace,
-        runnerImage: this.#images.runner,
-        buildkitImage: this.#buildkitImage,
-        switches: this.#buildkitSwitches,
-        limits: this.#buildLimits,
-        stepCommand: this.#buildStepCommand,
-        buildkitCommand: this.#buildkitCommand,
-      },
+      this.#buildSettings(),
     );
-    const values = [...planned.plan.secrets.map((secret) => secret.value), ...input.credentials.repos.map((repo) => repo.gitToken), push.credential.token].filter((value) => value.length >= 4);
-    const redact = (text: string): string => values.reduce((out, value) => out.replaceAll(value, "[a secret]"), text);
-    const cleanUp = async (): Promise<void> => {
-      await this.#kube.deletePod(this.#buildNamespace, objects.names.pod, 0);
-      for (const name of [objects.names.secret, objects.names.pushSecret]) await this.#kube.deleteSecret(this.#buildNamespace, name);
-      // A pod's deletion is graceful: the build answers once its pod is gone.
-      const deadline = this.#clock.now() + RELEASE_WAIT_MS;
-      for (;;) {
-        const read = await this.#kube.readPod(this.#buildNamespace, objects.names.pod);
-        if (!read.ok || read.value === null || this.#clock.now() >= deadline) return;
-        await this.#clock.sleep(this.#pollMs);
+    const secretValues = [...planned.plan.secrets.map((secret) => secret.value), ...input.credentials.repos.map((repo) => repo.gitToken), push.credential.token];
+    log.info("snapshot build started", { namespace: this.#buildNamespace });
+    return this.#runBuildPod(objects, secretValues, input.signal, async (run) => {
+      switch (run.kind) {
+        case "timeout":
+          return failed("build-failed", "the build ran past its deadline");
+        case "gone":
+          return failed("build-failed", "the build's pod is gone");
+        case "ended":
+          break;
+        default:
+          return run satisfies never;
       }
-    };
-    try {
-      for (const secret of [objects.secret, objects.pushSecret]) {
-        const made = await this.#kube.createSecret(this.#buildNamespace, secret);
-        if (!made.ok) return adapterError(made.status === 403 ? "forbidden" : "unavailable", `creating the build's secret failed: ${made.message}`);
-      }
-      const pod = await this.#kube.createPod(this.#buildNamespace, objects.pod);
-      if (!pod.ok) return adapterError(pod.status === 403 ? "forbidden" : "unavailable", `creating the build's pod failed: ${pod.message}`);
-      for (const name of [objects.names.secret, objects.names.pushSecret]) {
-        await this.#kube.ownSecret(this.#buildNamespace, name, { name: pod.value.name, uid: pod.value.uid });
-      }
-      log.info("snapshot build started", { namespace: this.#buildNamespace });
-      // The pod runs its steps in order; it ends Succeeded after a push, or Failed at the first step that fails.
-      let ended: PodView | null = null;
-      while (ended === null) {
-        if (input.signal?.aborted === true) return adapterError("aborted", "the build was cancelled");
-        if (this.#clock.now() - started >= this.#buildTimeoutMs) return failed("build-failed", "the build ran past its deadline");
-        const read = await this.#kube.readPod(this.#buildNamespace, objects.names.pod);
-        if (!read.ok) return adapterError("unavailable", `reading the build's pod failed: ${read.message}`);
-        if (read.value === null) return failed("build-failed", "the build's pod is gone");
-        if (read.value.phase === "Succeeded" || read.value.phase === "Failed") ended = read.value;
-        else await this.#clock.sleep(this.#pollMs);
-      }
-      const logOf = async (container: string): Promise<string> => {
-        const read = await this.#kube.podLog(this.#buildNamespace, objects.names.pod, container);
-        return read.ok ? redact(read.value) : "";
-      };
-      const buildLog = await logOf("build");
+      const buildLog = await run.logOf("build");
       if (buildLog !== "") input.onOutput("stdout", buildLog);
-      const step = (name: string) => ended.initContainers.find((container) => container.name === name) ?? ended.containers.find((container) => container.name === name);
-      const exited = (name: string): number | null => {
-        const status = step(name);
-        return status?.state === "terminated" ? status.exitCode : null;
-      };
-      if (exited("context") !== 0) return failed("build-failed", "staging the build's context failed (a repo's clone)");
-      if (exited("build") !== 0) {
+      if (run.exited("context") !== 0) return failed("build-failed", "staging the build's context failed (a repo's clone)");
+      if (run.exited("build") !== 0) {
         const setupFailed = buildLog.includes(SETUP_FAILED_MARKER);
-        return failed(setupFailed ? "setup-failed" : "build-failed", setupFailed ? "the setup script failed in the snapshot build" : `the image build failed (exit ${String(exited("build"))})`);
+        return failed(setupFailed ? "setup-failed" : "build-failed", setupFailed ? "the setup script failed in the snapshot build" : `the image build failed (exit ${String(run.exited("build"))})`);
       }
-      if (exited("scan") === SCAN_HIT_EXIT) {
-        const line = (await logOf("scan")).split("\n").find((each) => each.startsWith(SCAN_HIT_PREFIX)) ?? "";
+      if (run.exited("scan") === SCAN_HIT_EXIT) {
+        const line = (await run.logOf("scan")).split("\n").find((each) => each.startsWith(SCAN_HIT_PREFIX)) ?? "";
         const names = line.slice(SCAN_HIT_PREFIX.length).trim();
         log.warn("a setup secret was found in the snapshot image: nothing was pushed", {});
         return failed("secret-found", `The setup secrets ${names === "" ? "" : `${names} `}were found in the image, so nothing was pushed. A setup script must not write a secret's value into a file.`);
       }
-      if (exited("scan") !== 0) return failed("build-failed", "the image couldn't be scanned");
-      const pushLog = await logOf("push");
-      const resultLine = pushLog.split("\n").reverse().find((each) => each.startsWith(PUSH_RESULT_PREFIX));
-      const result = resultLine === undefined ? null : parsePushResult(resultLine.slice(PUSH_RESULT_PREFIX.length));
-      if (exited("push") !== 0 || result === null) return failed("build-failed", "the push to the registry failed");
+      if (run.exited("scan") !== 0) return failed("build-failed", "the image couldn't be scanned");
+      const result = await KubernetesExecutor.#pushedDigest(run);
+      if (result === null) return failed("build-failed", "the push to the registry failed");
       log.info("snapshot built and pushed", { blobs: result.blobs, durationMs: this.#clock.now() - started });
       return ok({ outcome: "built", imageRef: push.ref, imageDigest: result.digest, digest: result.digest, durationMs: Math.max(0, this.#clock.now() - started) });
-    } finally {
-      await cleanUp();
+    });
+  }
+
+  /**
+   * Milestone 12 (F-018, ADR 0062): an image from a Dockerfile alone (an agent's image, `FROM` the
+   * base image by digest), built by the same rootless BuildKit pod as a snapshot, with nothing
+   * cloned and no secret, and pushed to the organization's registry with the push credential, which
+   * only the push step mounts. The build's own words go to `onOutput`, redacted; the answer is the
+   * digest boxes pull by. Without the build namespace's egress policy, nothing is built.
+   */
+  async buildImage(input: BuildImageInput): Promise<AdapterResult<ImageBuildResult>> {
+    if (!/^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$/.test(input.name)) {
+      return adapterError("invalid-input", "an image build's name is a short DNS label");
     }
+    const log = this.plumbing.logger.child({ build: input.name });
+    const started = this.#clock.now();
+    const failed = (detail: string): AdapterResult<ImageBuildResult> => ok({ outcome: "failed", detail: detail.slice(0, 2000) });
+    const namespace = await this.#buildNamespaceProblem("agent image builds");
+    if (!namespace.ok) {
+      return namespace;
+    }
+    const objects = buildObjects(
+      {
+        agentImage: input.name,
+        plan: { repos: [], dockerfile: input.dockerfile, contextFiles: [] },
+        buildArgs: input.buildArgs,
+        secrets: [],
+        scanFor: [],
+        push: input.push,
+      },
+      this.#buildSettings(),
+    );
+    log.info("image build started", { namespace: this.#buildNamespace });
+    return this.#runBuildPod(objects, [input.push.credential.token], input.signal, async (run) => {
+      switch (run.kind) {
+        case "timeout":
+          return failed("the build ran past its deadline");
+        case "gone":
+          return failed("the build's pod is gone");
+        case "ended":
+          break;
+        default:
+          return run satisfies never;
+      }
+      const buildLog = await run.logOf("build");
+      if (buildLog !== "") input.onOutput("stdout", buildLog);
+      if (run.exited("context") !== 0) return failed("staging the build's Dockerfile failed");
+      if (run.exited("build") !== 0) return failed(`the image build failed (exit ${String(run.exited("build"))})`);
+      if (run.exited("scan") !== 0) return failed("the image couldn't be read before its push");
+      const result = await KubernetesExecutor.#pushedDigest(run);
+      if (result === null) return failed("the push to the registry failed");
+      log.info("image built and pushed", { blobs: result.blobs, durationMs: this.#clock.now() - started });
+      return ok({ outcome: "built", digest: result.digest, durationMs: Math.max(0, this.#clock.now() - started) });
+    });
   }
 
   /** A box's snapshot comes from the registry, by digest: this runner keeps none. */
