@@ -24,7 +24,7 @@ The mapping's optional Project section on a repo board, to the target: choose th
 
 ## Comments
 
-**2026-12-10, the builder (web):** built in `ec2864f0` (`src/components/boards/github-project.tsx`, through ticket 11's `boards.projects` and the mapping's `project`), with `ui-taste` loaded. The side-by-side's fixes are in `39ddb62b`.
+**2026-12-10, the builder (web):** built in `ec2864f0` (`src/components/boards/github-project.tsx`, through ticket 11's `boards.projects` and the mapping's `project`), with `ui-taste` loaded. The side-by-side's fixes are in `95180a98`.
 - `F-154/c11` in `src/components/boards/github-board.test.tsx`:
   - choosing a project, its Status field and an option per step saves their IDs in the mapping;
   - a personal account's board shows the line and no picker;

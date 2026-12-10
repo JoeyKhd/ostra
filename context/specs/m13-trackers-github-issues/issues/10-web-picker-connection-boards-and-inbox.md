@@ -33,7 +33,7 @@ Built to the approved targets (section 13), in both themes, at 1440 and 390 px:
 
 ## Comments
 
-**2026-12-10, the builder (web):** built to the targets as revised for product people (`244770df`), with `ui-taste` loaded (its craft, polish and distill playbooks), in `f1ba6239` (the picker, connecting, the connection's page in its three states, attaching a repo, the mapping, the Inbox and the words), `d0be28ee` (Needs approval names a GitHub outsider) and `39ddb62b` (the side-by-side's fixes and the browser spec).
+**2026-12-10, the builder (web):** built to the targets as revised for product people (`244770df`), with `ui-taste` loaded (its craft, polish and distill playbooks), in `f1ba6239` (the picker, connecting, the connection's page in its three states, attaching a repo, the mapping, the Inbox and the words), `d0be28ee` (Needs approval names a GitHub outsider) and `95180a98` (the side-by-side's fixes and the browser spec).
 - The tests in CI, by key. `F-154/c10`:
   - `src/components/trackers/github/github-issues.test.tsx`: the picker's tile, connecting, ready, Needs Issues access with the phone's pinned actions, a failure, and no GitHub;
   - `src/components/boards/github-board.test.tsx`: the attach picker, the label filter and public line, the mapping with step labels and Create step labels, and the board's row and panel;
