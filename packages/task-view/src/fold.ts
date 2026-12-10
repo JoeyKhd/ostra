@@ -1661,8 +1661,9 @@ export const foldTaskEvents = (
         break;
       case "subscription.usage":
       case "subscription.refused":
+      case "subscription.moved":
         // Protocol minor 11 (F-018): the payer's figures, and a token refused, are core's to act on;
-        // the thread draws core's own lines about them.
+        // the thread draws core's own lines (`subscription.moved`), which the API names for the payer.
         break;
       case "subagent.started": {
         // F-138: placed in the tree of its parent's turn, or of the turn of the call that started it.

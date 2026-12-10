@@ -1,4 +1,4 @@
-import type { BudgetId, BudgetScope, TurnOrigin } from "@ostra/protocol";
+import type { BudgetId, BudgetScope, SubscriptionWindow, TurnOrigin } from "@ostra/protocol";
 import { turnOriginSchema } from "@ostra/protocol";
 
 // The budget gate (F-037, ADR 0055): one pure function every turn start calls, over a closed
@@ -75,23 +75,48 @@ export type GateSpend = {
   readonly modelPriced: boolean;
 };
 
+/** A turn paid by a provider's key: open, or held by a budget. */
+export type KeyGateResult = { readonly kind: "open" } | BudgetHeld;
+
 export type GateResult =
-  | { readonly kind: "open" }
+  | KeyGateResult
+  /**
+   * Milestone 12 (F-018, spec section 5.6): a task paid by a member's subscription is never held by
+   * a budget (Q365). Its turn is held while the task waits at its subscriptions' limits (until
+   * `resetAt`), or while none of its payer's can pay (`unavailable`); `claude.continue` sends it then.
+   */
   | {
       readonly kind: "held";
-      readonly budgetId: BudgetId;
-      readonly scope: BudgetScope;
-      readonly reason: "reached" | "unpriced";
-      /** What wanted the turn, for the `HeldTurn` row and the `turn.held` event. */
+      readonly reason: "usage-limit";
+      readonly resetAt: number;
+      readonly window: SubscriptionWindow;
       readonly origin: TurnOrigin;
+      readonly budgetId?: never;
+    }
+  | {
+      readonly kind: "held";
+      readonly reason: "subscription-unavailable";
+      readonly unavailable: "switch-off" | "no-payer" | "none-connected" | "all-ended" | "none-for-project";
+      readonly origin: TurnOrigin;
+      readonly budgetId?: never;
     };
+
+/** A turn a budget holds. */
+export type BudgetHeld = {
+  readonly kind: "held";
+  readonly budgetId: BudgetId;
+  readonly scope: BudgetScope;
+  readonly reason: "reached" | "unpriced";
+  /** What wanted the turn, for the `HeldTurn` row and the `turn.held` event. */
+  readonly origin: TurnOrigin;
+};
 
 /**
  * Whether a turn of `origin` may start now. The origin never changes the answer: it's an input so
  * every caller names itself and the hold records it, and the closed list means a new origin is a
  * type error until its test has it. The project's budget is checked before the organization's.
  */
-export const budgetGate = (budgets: GateBudgets, spend: GateSpend, origin: TurnOrigin, now: number): GateResult => {
+export const budgetGate = (budgets: GateBudgets, spend: GateSpend, origin: TurnOrigin, now: number): KeyGateResult => {
   const current = budgetMonthOf(now) === spend.month;
   const checks: readonly { readonly budget: GateBudget | null; readonly scope: BudgetScope; readonly spent: bigint }[] = [
     { budget: budgets.project, scope: "project", spent: current ? spend.projectMicroUsd : 0n },

@@ -12,6 +12,7 @@ import type { AgentEffortLevels } from "../effort/levels.ts";
 import { runnerStartsServices } from "../environment/services.ts";
 import { boxOutlivesItsSession } from "../lifecycles/box.ts";
 import type { DispatchWait } from "../dispatch-wait.ts";
+import { useChosenSubscriptionInTx } from "../claude/gate.ts";
 import { budgetWaitOf, checkBudget } from "./budgets.ts";
 import type { UseCaseResult } from "./common.ts";
 import { chooseReopenStep } from "./reopen.ts";
@@ -132,10 +133,20 @@ export const reopenPlanInTx = async (
   const previous = await tx.session.findFirst({
     where: { taskId: task.id, id: { not: session.id } },
     orderBy: [{ startedAt: "desc" }, { id: "desc" }],
-    select: { boxId: true },
+    select: { boxId: true, agentProfileId: true },
   });
   if (previous === null) {
     return { step: "new" };
+  }
+  // F-033 (milestone 12): a reopen on another agent never resumes the other agent's box, nor loads
+  // its archive: a fresh box from the rebuild template, on the same branches and PRs.
+  const previousAdapter =
+    previous.agentProfileId === null || previous.agentProfileId === session.agentProfileId
+      ? adapter
+      : ((await tx.agentProfile.findFirst({ where: { id: previous.agentProfileId, organizationId: task.organizationId }, select: { adapter: true } }))?.adapter ?? adapter);
+  const otherAgent = previousAdapter !== adapter;
+  if (otherAgent) {
+    return { step: "rebuilt", reason: "other-agent" };
   }
   let keptBox: Parameters<typeof chooseReopenStep>[0]["keptBox"] = null;
   let keptRunnerId: RunnerId | undefined;
@@ -358,7 +369,12 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
     const now = await resolveProfileModelInTx(tx, { organizationId: organization, projectId: project, profileId: profile.id });
     return now.ok || now.modelName === null || now.provider === null ? null : noProvider(now.modelName, now.provider);
   };
-  if (providerId === null || modelId === null) {
+  // Milestone 12 (F-018, spec section 5.6): a session a member's Claude subscription pays has no
+  // provider and no model row: the subscription gate (in `checkBudget`) decides, never a budget.
+  const bySubscription = session.paidByMemberId !== null;
+  if (bySubscription) {
+    // Nothing to resolve: its token is the payer's subscription in use, issued at the lease.
+  } else if (providerId === null || modelId === null) {
     const resolved = await resolveProfileModelInTx(tx, { organizationId: organization, projectId: project, profileId: profile.id });
     if (!resolved.ok) {
       return resolved.modelName === null ? noRunner({ code: "no-model" }) : noProvider(resolved.modelName, resolved.provider);
@@ -386,24 +402,34 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
       await tx.session.update({ where: { id: session.id }, data: { providerId, modelId } });
     }
   }
-  const provider = await tx.modelProvider.findFirst({ where: { id: providerId, organizationId: task.organizationId } });
-  if (provider === null) {
+  const provider = bySubscription || providerId === null ? null : await tx.modelProvider.findFirst({ where: { id: providerId, organizationId: task.organizationId } });
+  if (!bySubscription && provider === null) {
     return noRunner({ code: "provider-not-allowed" });
   }
-  await clearNoProviderInTx(deps, tx, task, now);
+  if (!bySubscription) {
+    await clearNoProviderInTx(deps, tx, task, now);
+  }
   // Milestone 4 (F-037, ADR 0055): the budget gate, in the task's lock, on the session's own model
   // row. A closed one leaves the task queued with its reason; the release (or the requeue sweep)
   // offers it again.
   // Milestone 8 (Q300): the app alone makes no model call, so neither gate applies to it; a message
   // that later starts a turn in its box passes the budget gate as any turn does.
-  const budget = app === undefined ? await checkBudget(tx, { organizationId: organization, projectId: project, modelId: modelIdSchema.parse(modelId), origin: "dispatch", now }) : null;
+  // Milestone 12 (F-018): a subscription session's gate is its choice: its payer's subscriptions at
+  // their limits leave it queued until the earliest reset, none that can pay with why.
+  const budget =
+    app === undefined
+      ? await checkBudget(tx, { organizationId: organization, projectId: project, modelId: modelId === null ? null : modelIdSchema.parse(modelId), origin: "dispatch", now, payment: { taskId: task.id } })
+      : null;
   if (budget?.kind === "held") {
     return noRunner(budgetWaitOf(budget));
   }
-  if (app === undefined && provider.dispatchHeldUntil !== null && provider.dispatchHeldUntil.getTime() > now) {
+  if (bySubscription && app === undefined) {
+    await useChosenSubscriptionInTx(tx, { organizationId: organization, taskId: task.id, sessionId: session.id, now });
+  }
+  if (app === undefined && provider !== null && provider.dispatchHeldUntil !== null && provider.dispatchHeldUntil.getTime() > now) {
     return noRunner({ code: "provider-held", until: provider.dispatchHeldUntil.getTime() });
   }
-  if (app === undefined && provider.sessionsAtOnce !== null) {
+  if (app === undefined && provider !== null && provider.sessionsAtOnce !== null) {
     // The cap is the provider's, whichever project its sessions run in (F-088, F-135).
     const sameProvider = await tx.session.count({
       where: {
@@ -447,11 +473,12 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
   // Milestone 4 (F-137, ADR 0066): a task that runs at a level other than `default` goes only to a
   // runner at minor 3, the first that reads `agent.effort`. The level is the one the spec carries,
   // clamped to the model's levels, so a level the model lacks entirely doesn't hold the task.
-  const effortModel = task.effort === "default" || deps.effortLevels === undefined ? null : await tx.model.findFirst({ where: { id: modelId, organizationId: task.organizationId } });
+  const effortModel = task.effort === "default" || deps.effortLevels === undefined || modelId === null ? null : await tx.model.findFirst({ where: { id: modelId, organizationId: task.organizationId } });
   const runsAtLevel =
     task.effort !== "default" &&
     (deps.effortLevels === undefined ||
       effortModel === null ||
+      provider === null ||
       modelEffort(deps.effortLevels, {
         adapter: profile.adapter,
         apiFormat: apiFormatFromDb[provider.apiFormat],
@@ -577,7 +604,8 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
     if (chosen === null) {
       return noRunner({ code: "personal-runner-unavailable" });
     }
-    if (!provider.allowOnPersonalRunners) {
+    // Milestone 12: a member's own subscription goes to their own personal runner; a provider's key only when allowed.
+    if (provider !== null && !provider.allowOnPersonalRunners) {
       return noRunner({ code: "personal-runner-not-allowed" });
     }
     // A reopen goes anywhere (F-033): the owner's other personal runners, when the one picked is gone.
@@ -672,7 +700,7 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
     const followUpRunners = runner === null ? await followUpRunnersInTx(tx, task) : [];
     let followUpWait: DispatchWait | null = null;
     const [first] = followUpRunners;
-    if (first !== undefined && !provider.allowOnPersonalRunners) {
+    if (first !== undefined && provider !== null && !provider.allowOnPersonalRunners) {
       // Only the pools may take it: the session's provider never goes to a personal runner.
       followUpWait = { code: "follow-up-waits", runner: first, personal: "not-allowed" };
     } else {

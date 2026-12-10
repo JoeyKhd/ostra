@@ -309,6 +309,7 @@ export const deriveTaskState = (
         break;
       case "subscription.usage":
       case "subscription.refused":
+      case "subscription.moved":
         // Milestone 12 (F-018): the payer's figures and a refused token are core's; no state here.
         break;
       default:

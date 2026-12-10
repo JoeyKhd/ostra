@@ -384,6 +384,11 @@ const saveCodes = {
   "built-in-is-everyones": "BAD_REQUEST",
   archived: "CONFLICT",
   "invalid-input": "BAD_REQUEST",
+  // Milestone 12 (F-018/c5): Paid by on an agent without it, a key in a format the agent doesn't
+  // take, a subscription model the agent doesn't offer. Each message names what to change.
+  "paid-by-unsupported": "BAD_REQUEST",
+  "model-format": "BAD_REQUEST",
+  "model-not-offered": "BAD_REQUEST",
 } as const;
 
 // ---------- the editor's coverage line ----------

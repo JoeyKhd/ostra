@@ -1,16 +1,17 @@
-import { agentProfileIdSchema, approvalRulesSchema, projectIdSchema, providerIdSchema, runnerLimits } from "@ostra/protocol";
+import { agentProfileIdSchema, apiFormatSchema, approvalRulesSchema, projectIdSchema, providerIdSchema, runnerLimits } from "@ostra/protocol";
 import type { AgentProfileId, TaskKind } from "@ostra/protocol";
 import { z } from "zod";
 
 import type { DbOrTx } from "@ostra/db";
-import { effortLevelFromDb, effortLevelToDb } from "@ostra/db";
+import { agentPaidByToDb, apiFormatFromDb, effortLevelFromDb, effortLevelToDb } from "@ostra/db";
 
 import { requireProjectAccess } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import { modelNameColumns, modelNameOfColumns, modelNameOfModel, modelNameText } from "../providers/model-name.ts";
 import { loadListedModelsInTx, loadProviderList } from "../providers/provider-lists.ts";
 import { resolveProfileModel, resolveProjectModel } from "../providers/resolve.ts";
-import { BUILT_IN_PROFILE_ADAPTER, ensureBuiltInAgentProfile } from "./agent-profiles.ts";
+import { agentAcceptsFormat, catalogEntry, offeredSubscriptionModel, shippedAgentCatalog } from "../agents/catalog.ts";
+import { ensureBuiltInAgentProfile } from "./agent-profiles.ts";
 import type { UseCaseResult } from "./common.ts";
 import type { ArchiveAgentProfile, ProfilesForMember, SaveAgentProfile, SetProjectDefaultProfile } from "./m3-signatures.ts";
 
@@ -23,7 +24,7 @@ import type { ArchiveAgentProfile, ProfilesForMember, SaveAgentProfile, SetProje
  * joins when its adapter does (milestone 7): a profile naming an agent nobody can launch would only
  * fail a task later.
  */
-export const SELECTABLE_AGENT_ADAPTERS: readonly string[] = [BUILT_IN_PROFILE_ADAPTER];
+export const SELECTABLE_AGENT_ADAPTERS: readonly string[] = [...shippedAgentCatalog.keys()];
 
 /** The limits of a profile's text and lists (working values, ADR 0049). */
 export const profileLimits = {
@@ -93,10 +94,13 @@ export const skillFilePathValid = (path: string): boolean => {
   return path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 };
 
-type SaveError = "forbidden" | "not-found" | "name-taken" | "built-in-is-everyones" | "archived" | "invalid-input";
+type SaveError = "forbidden" | "not-found" | "name-taken" | "built-in-is-everyones" | "archived" | "invalid-input" | "paid-by-unsupported" | "model-format" | "model-not-offered";
 type SaveResult = UseCaseResult<{ readonly profileId: AgentProfileId }, SaveError>;
 
 const refuseSave = (error: SaveError, message: string): SaveResult => ({ ok: false, error, message });
+
+/** An agent's options as the profile's JSON column keeps them (milestone 12). */
+const agentOptionsJsonSchema = z.record(z.string(), z.json());
 
 /** The names of the fields a save changed, for the audit entry: never a value. */
 const changedFields = (before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): string[] =>
@@ -118,8 +122,14 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
   if (name === "" || name.length > profileLimits.nameMax) {
     return refuseSave("invalid-input", `A profile's name is 1 to ${String(profileLimits.nameMax)} characters`);
   }
-  if (!SELECTABLE_AGENT_ADAPTERS.includes(input.adapter)) {
+  // Milestone 12 (F-021, F-018): the agent from the catalog, with what it takes.
+  const catalog = deps.agentCatalog ?? shippedAgentCatalog;
+  const agent = catalogEntry(input.adapter, catalog);
+  if (agent === null) {
     return refuseSave("invalid-input", `No agent named ${input.adapter} is installed`);
+  }
+  if (input.paidBy === "member-subscription" && !agent.capabilities.memberSubscription) {
+    return refuseSave("paid-by-unsupported", `${agent.displayName} is paid by a provider's key only.`);
   }
   if (input.instructions !== null && input.instructions.length > profileLimits.instructionsMax) {
     return refuseSave("invalid-input", "The instructions are too long");
@@ -190,6 +200,27 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
     if (clash !== null) {
       return refuseSave("name-taken", "Another profile already has that name");
     }
+    // Milestone 12 (F-018, F-021): Paid by, kept when the save leaves it out, and the agent's own
+    // options through its schema. A profile paid by members' subscriptions names no provider and no
+    // model row: only a model its agent offers on a subscription.
+    const paidBy = input.paidBy === undefined ? (existing?.paidBy ?? "key") : agentPaidByToDb[input.paidBy];
+    if (paidBy === "member_subscription" && !agent.capabilities.memberSubscription) {
+      return refuseSave("paid-by-unsupported", `${agent.displayName} is paid by a provider's key only.`);
+    }
+    const options = agent.optionsSchema.safeParse(input.agentOptions ?? existing?.agentOptions ?? {});
+    if (!options.success) {
+      return refuseSave("invalid-input", `${agent.displayName}'s options aren't valid`);
+    }
+    if (paidBy === "member_subscription") {
+      if (input.modelId !== null || (input.providerId === undefined ? (existing?.providerId ?? null) !== null : input.providerId !== null)) {
+        return refuseSave("invalid-input", "A profile paid by members' Claude subscriptions uses no provider's key: leave the provider empty.");
+      }
+      const offered = input.modelName ?? null;
+      if (offeredSubscriptionModel(agent, offered) === null) {
+        const names = agent.subscriptionModels.map((model) => model.displayName).join(", ");
+        return refuseSave("model-not-offered", names === "" ? `${agent.displayName} offers no model on a subscription.` : `On a subscription, ${agent.displayName} offers ${names}.`);
+      }
+    }
     // The provider (F-135, F-021; ADR 0065 amended 2026-11-20): absent keeps the stored one, and a
     // model given as one provider's row (`modelId`) names that provider, unless the profile had none.
     const byRow =
@@ -201,9 +232,17 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
     if (byRow !== null && providerId !== null && providerId !== byRow.providerId) {
       return refuseSave("invalid-input", "The model is another provider's");
     }
-    const provider = providerId === null ? null : await tx.modelProvider.findFirst({ where: { id: providerId, organizationId }, select: { id: true, name: true } });
+    const provider = providerId === null ? null : await tx.modelProvider.findFirst({ where: { id: providerId, organizationId }, select: { id: true, name: true, apiFormat: true } });
     if (providerId !== null && provider === null) {
       return refuseSave("invalid-input", "No such provider");
+    }
+    // F-021 (milestone 12): an agent takes only the API formats it speaks; one that doesn't take
+    // every format needs a provider that speaks one of its own, named on the profile.
+    if (paidBy === "key" && provider !== null && !agentAcceptsFormat(input.adapter, apiFormatFromDb[provider.apiFormat], catalog)) {
+      return refuseSave("model-format", `${provider.name} speaks another API than ${agent.displayName}, which needs ${agent.requires.apiFormats.join(" or ")}.`);
+    }
+    if (paidBy === "key" && provider === null && !apiFormatSchema.options.every((format) => agent.requires.apiFormats.includes(format))) {
+      return refuseSave("model-format", `${agent.displayName} needs a provider that speaks ${agent.requires.apiFormats.join(" or ")}: pick one for the profile.`);
     }
     // The model by name (F-135): the name is what the profile means; `modelId` is still written,
     // as its provider's row for it (or, with no provider, the default list's), so the previous
@@ -260,7 +299,10 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
     const data = {
       name,
       adapter: input.adapter,
-      modelId,
+      // Milestone 12: a subscription profile has no model row; its name is the model.
+      modelId: paidBy === "member_subscription" ? null : modelId,
+      paidBy,
+      agentOptions: agentOptionsJsonSchema.parse(options.data),
       providerId,
       instructions: input.instructions === null || input.instructions.trim() === "" ? null : input.instructions,
       approvalRules: rules.data,
@@ -306,6 +348,8 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
               name: existing.name,
               adapter: existing.adapter,
               modelId: existing.modelId,
+              paidBy: existing.paidBy,
+              agentOptions: existing.agentOptions,
               providerId: existing.providerId,
               instructions: existing.instructions,
               approvalRules: existing.approvalRules,

@@ -379,6 +379,7 @@ const saveCodes = {
   "invalid-input": "BAD_REQUEST",
   "schedule-too-often": "BAD_REQUEST",
   "name-taken": "CONFLICT",
+  "subscription-profile": "BAD_REQUEST",
 } as const;
 
 /** Checks a rule's profile, then saves it through the domain (its audit entry and change notice). */

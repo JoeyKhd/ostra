@@ -485,6 +485,7 @@ export const startRoundInTx = async (deps: StartRoundDeps, tx: Tx, input: StartR
     modelId: latest === null ? null : await sessionModelIdInTx(tx, organizationId, { agentProfileId: latest.agentProfileId, modelId: latest.modelId }),
     origin: "automatic-round",
     now,
+    payment: { taskId: task.id },
   });
   if (gate.kind === "held" && latest !== null) {
     const sessionId = sessionIdSchema.parse(latest.id);

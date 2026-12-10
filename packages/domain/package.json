@@ -26,6 +26,8 @@
     "test": "vitest run --maxWorkers=4"
   },
   "dependencies": {
+    "@ostra/adapter-claude-code": "workspace:*",
+    "@ostra/adapter-opencode": "workspace:*",
     "@ostra/adapter-sdk": "workspace:*",
     "@ostra/db": "workspace:*",
     "@ostra/protocol": "workspace:*",

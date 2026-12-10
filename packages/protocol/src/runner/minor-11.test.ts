@@ -228,7 +228,9 @@ describe("the credentials at minor 11 (F-018/c8)", () => {
 
 describe("the subscription's task events (F-018)", () => {
   it("F-018: subscription.usage, turn.limited and subscription.refused round-trip, are the runner's, and are minor 11's alone", () => {
-    expect([...minor11EventKinds].sort()).toEqual(["subscription.refused", "subscription.usage", "turn.limited"]);
+    expect([...minor11EventKinds].sort()).toEqual(["subscription.moved", "subscription.refused", "subscription.usage", "turn.limited"]);
+    // Core's thread line when the paying subscription changes: minor 11's too, and never the runner's.
+    expect(serverOnlyKinds.has("subscription.moved")).toBe(true);
     for (const event of subscriptionEvents) {
       expect(taskEventSchema.parse(roundTrip(event)), event.kind).toEqual(event);
       expect(serverOnlyKinds.has(event.kind), event.kind).toBe(false);

@@ -21,7 +21,8 @@ export type SetupTimelineStep = (typeof setupTimelineSteps)[number];
  */
 export const setupStepMarks = {
   password: ["password.changed"],
-  "model-provider": ["provider.added"],
+  // Milestone 12 (F-018/c18): a connected Claude subscription does the model step too.
+  "model-provider": ["provider.added", "claude.connected"],
   github: ["github.connected", "installation.linked"],
   // Any tracker connection that became active: `linear.connected` is what milestones 2 to 10 wrote.
   tracker: ["tracker.connected", "linear.connected"],

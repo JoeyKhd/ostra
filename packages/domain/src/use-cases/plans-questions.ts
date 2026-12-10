@@ -321,6 +321,7 @@ export const answerPlan = async (
           modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: going.session.agentProfileId, modelId: going.session.modelId }),
           origin: "message",
           now,
+          payment: { taskId: task.id },
         });
         if (gate.kind === "held") {
           await holdTurnInTx(deps, tx, { organizationId: organizationIdSchema.parse(organizationId), projectId, taskId: task.id, sessionId, held: gate, pendingMessageSeq: answeredSeq, now, queued: false });

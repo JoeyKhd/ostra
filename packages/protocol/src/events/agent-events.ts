@@ -1300,6 +1300,25 @@ const minor11NewEventOptions = [
       status: subscriptionRefusalStatusSchema,
     })
     .describe(`The vendor refused a subscription's token. ${NO_TOKEN_NO_CONTENT}`),
+  /**
+   * Core's, server-only (F-018, spec section 5.6): the thread's line when the subscription paying a
+   * task changes. `moved-on`: from one at its limit (`window`) to the payer's next; `waiting`: every
+   * allowed one (or the pinned one) is at its limit until `resetAt`; `continued`: the reset came and
+   * the next turn starts on `toSubscriptionId`; `pin-cleared`: the pinned one is gone, so the task is
+   * Automatic (Q379); `unavailable`: none is left (`unavailable` says why), and the task waits. IDs
+   * only: the API names them, to the payer alone.
+   */
+  z
+    .strictObject({
+      kind: z.literal("subscription.moved"),
+      change: z.enum(["moved-on", "waiting", "continued", "pin-cleared", "unavailable"]),
+      fromSubscriptionId: claudeSubscriptionIdSchema.nullable(),
+      toSubscriptionId: claudeSubscriptionIdSchema.nullable(),
+      window: subscriptionWindowSchema.nullable(),
+      resetAt: epochMsSchema.nullable(),
+      unavailable: z.enum(["switch-off", "no-payer", "none-connected", "all-ended", "none-for-project"]).nullable(),
+    })
+    .describe(`The subscription paying a task changed, or none can. ${NO_TOKEN_NO_CONTENT}`),
 ] as const;
 
 // ---------- the events every minor shares ----------
@@ -2052,6 +2071,8 @@ export const serverOnlyKinds: ReadonlySet<TaskEventKind> = new Set<TaskEventKind
   "app.started_by",
   // Minor 8 (milestone 9):
   "ticket.context_read",
+  // Minor 11 (milestone 12): core's line when the subscription paying a task changes.
+  "subscription.moved",
 ]);
 
 // ---------- the read side ----------

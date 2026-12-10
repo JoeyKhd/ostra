@@ -404,6 +404,43 @@ An organization holds one connection per workspace or site among those not revok
 | **paused** | Its connection isn't active: `pausedBy` is `failed`, or `disconnected` (revoked, or not connected yet). It stays the project's board with its mapping, tickets and tasks, read-only: nothing moves on the tracker, it isn't polled, and no rule, schedule, prompt ticket or start begins a task from it | Its connection is active again, or the same site connects again and takes it (→ attached), or a project admin detaches it (→ detached) |
 | **detached** | A project admin detached it: no polling, no new task; its tickets stay cached and its tasks keep their links and their ticket sync | Its team or project is attached again, through its active connection (→ attached) |
 
+## A member's Claude subscription
+
+*Added 2026-12-10 for milestone 12 (ADR 0062, "Several subscriptions per member"; F-018). The code: `packages/domain/src/lifecycles/m12-claude.ts` and `packages/domain/src/claude/`.*
+
+A member connects any number of their own Claude subscriptions in Account › Claude, by Sign in with Claude or a pasted `claude setup-token` token. Each is the member's alone: its name (the account's email, or "Pasted token", until renamed), its place in their order, what it's used for (all the projects they can open, or chosen ones), its figures and its limit are never shown to anyone else, and no admin can change them. A new one is added last. A known account twice for one member is refused; two members may each connect the same account (Q378).
+
+```
+ connected ──▶ ending ──▶ ended (expired | refused)
+     │                      ▲
+     └──────────────────────┘ refused (a 401 or 403 from Claude)
+
+ Renew (the same account when it's known) brings ending or ended back to connected, in place.
+ Disconnect, or the member's removal, deletes it.
+```
+
+| State | Means | Leaves when |
+|---|---|---|
+| **connected** | Its token works, and its end is more than 14 days away | Its end comes within 14 days (→ ending), or Claude refuses it (→ ended, refused) |
+| **ending** | Its token works and ends within 14 days: its member is told once, and offered Renew | Renewed (→ connected), its end passes (→ ended, expired), or Claude refuses it (→ ended, refused) |
+| **ended** | Its token stopped working | Renewed (→ connected), or disconnected |
+
+At a limit, a subscription keeps its state: its `limitedUntil` and `limitWindow` are a property, and past the reset it's usable again.
+
+**Who pays, and which one.** A task on a profile paid by members' subscriptions is paid by its starting member (the task's `creatorMemberId`), for its whole life, whoever steers or reopens it. A task an automation started has no payer and can't use such a profile (Q366). Before every turn the choice runs: a pinned subscription, if it's still allowed, else **Automatic**, the payer's first in their order that the task's project may use, not ended, and not at a limit. All the allowed ones at their limits, or the pinned one at its own: the task waits until the earliest reset and continues on that one. None allowed (the organization's switch off, none connected, all ended, none for the project): the task can't start, or waits after its turn with a `subscription_unavailable` needs-you for the payer, or for the project's members when the payer left (Q375). A task never moves to another member's subscription, or to a key, on its own.
+
+**At a limit.** A turn that reaches a limit records it on the subscription, then chooses again: another allowed one moves the session to it (`credentials.changed`), the thread says "{name} reached its {window} limit; continuing on {next}", and the next turn starts at once. With none left that isn't at a limit, or with the task pinned, the task waits: `Task.limitResetAt` and `limitWindow` hold the earliest reset, a message sent meanwhile is held, and the continuation at the reset chooses again and starts the next turn with the held messages, or ostra's continue line. Stop clears the wait. A task queued behind it waits only when its own choice does.
+
+**A subscription gone.** Disconnected, or its member removed: the sessions using it move on at once. Ended, refused, or the project taken out of its Use for: at their next turn. A pin on it is cleared and the task goes Automatic, the thread saying so (Q379). Connecting one again continues the tasks that waited.
+
+**Spend.** A subscription's turn records its tokens and the subscription that paid it, costs nothing, and counts toward no budget (Q365); the task's spend cap counts its tokens (Q377).
+
+## An agent on a runner, and an agent image
+
+*Added 2026-12-10 for milestone 12 (ADR 0062, ADR 0046 amended; F-018, F-014, F-015).*
+
+A runner on protocol minor 11 reports its agents. Each is **available** (the runner can prepare it), **preparing** (installing it at its pin on `host`, or building its agent image on `docker` and `kubernetes`), **ready**, or **failed** with a reason; a failed or ready one may be prepared again. A runner below minor 11 runs OpenCode only. Core offers a task only to a runner whose agent for it is ready, or that can prepare it: a task waits as `agent-preparing` while one prepares it, and as `agent-missing` when no runner of its project's pools can. An agent image is **building**, then **ready** with its digest, or **failed**; a rebuild starts it again.
+
 ## The library's lifecycles
 
 *Added 2026-11-21 for milestone 8 (ADR 0069, F-145). The code: `packages/domain/src/lifecycles/m8-library.ts`.*

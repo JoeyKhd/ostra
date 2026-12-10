@@ -134,6 +134,8 @@ describe("every write of a needs-you item enqueues its fan-out", () => {
       "packages/domain/src/review-loop/review.ts",
       // 2026-12-09 (F-100/c7): a member's ask for an AI review, past the round limit, answers its "round cap reached" item.
       "packages/domain/src/review-loop/request-review.ts",
+      // Milestone 12 (F-018, ticket 11): a task waiting at its payer's Claude limits, or with none left, for its starter.
+      "packages/domain/src/claude/moves.ts",
     ];
     const unknown = callers.filter((caller) => !known.includes(caller));
     expect(unknown).toEqual([]);

@@ -25,6 +25,7 @@ import { closeDroppedViewInTx } from "../previews/views.ts";
 import { sendClosingTurnInTx } from "../memory/closing-turn.ts";
 import type { ReviewLoopCapabilities } from "../review-loop/loop.ts";
 import { cancelBoxIdleTimerInTx, endSessionTimersInTx, markBoxBusyInTx, recordLimitReached, recordWorkSaved, startSessionTimersInTx } from "./sessions-m2.ts";
+import { afterSubscriptionTurnInTx, recordSubscriptionRefusedInTx, recordSubscriptionUsageInTx, recordTurnLimitedInTx } from "../claude/moves.ts";
 import { recordSpendInTx } from "./budgets.ts";
 import { modelTokenPrices, priceTokens } from "./spend.ts";
 import type { SessionTimers } from "./sessions-m2.ts";
@@ -67,7 +68,7 @@ export type SessionIngestOutcome =
 
 export type IngestEventsResult = { readonly outcomes: readonly SessionIngestOutcome[] };
 
-export type IngestEventsDeps = Pick<Ports, "jobs" | "notices" | "clock"> & Partial<Pick<Ports, "outbox">> & {
+export type IngestEventsDeps = Pick<Ports, "jobs" | "notices" | "clock"> & Partial<Pick<Ports, "outbox" | "audit">> & {
   readonly tx: Tx;
   /** Where refused transitions are logged, with IDs only. */
   readonly logger?: Logger;
@@ -282,6 +283,11 @@ const applyEffects = async (
     switch (event.kind) {
       case "turn.started": {
         const ordinal = (await tx.turn.count({ where: { sessionId: session.id } })) + 1;
+        // Milestone 12 (F-018/c14): the subscription that pays the turn, and its name for its member.
+        const paidBy =
+          current.claudeSubscriptionId === null
+            ? null
+            : await tx.claudeSubscription.findFirst({ where: { id: current.claudeSubscriptionId, organizationId: task.organizationId }, select: { id: true, name: true } });
         await tx.turn.create({
           data: {
             organizationId: task.organizationId,
@@ -294,6 +300,7 @@ const applyEffects = async (
             // F-137 (ADR 0066): the level the turn ran at, and the one asked for when it was clamped.
             ...(event.effort === undefined ? {} : { effort: effortLevelToDb[event.effort] }),
             ...(event.adjustedFrom === undefined ? {} : { effortAdjustedFrom: effortLevelToDb[event.adjustedFrom] }),
+            ...(paidBy === null ? {} : { claudeSubscriptionId: paidBy.id, claudeSubscriptionName: paidBy.name }),
           },
         });
         if (current.state === "starting" || current.state === "idle") {
@@ -340,6 +347,17 @@ const applyEffects = async (
         }
         await moveSessionInTx(moveDeps, current, { type: "turn_ended" });
         await reloadSession();
+        // Milestone 12 (F-018, ticket 11): a subscription session's next turn is chosen now: at a
+        // limit, the next subscription or the wait; after any other turn, the choice again (a pin
+        // changed, one gone, the switch turned off).
+        if (current.paidByMemberId !== null && deps.outbox !== undefined && deps.audit !== undefined) {
+          const movesDeps = { outbox: deps.outbox, audit: deps.audit, jobs: deps.jobs, notices: deps.notices, clock: deps.clock };
+          if (event.kind === "turn.limited") {
+            await recordTurnLimitedInTx(movesDeps, tx, { organizationId, taskId: task.id, subscriptionId: event.subscriptionId, window: event.window, resetAt: event.resetAt });
+          } else {
+            await afterSubscriptionTurnInTx(movesDeps, tx, { organizationId, taskId: task.id });
+          }
+        }
         break;
       }
       case "agent.message":
@@ -765,11 +783,23 @@ const applyEffects = async (
       // Post-v1 (F-052): a refused destination is stored for the task's Event log; nothing else
       // moves (the proxy already refused the request).
       case "egress.blocked":
-      // Protocol minor 11 (F-018): a subscription's figures and a refused token are stored; what
-      // they move (its figures, its end, the task moving on) is core's (milestone 12, tickets 09, 11).
-      case "subscription.usage":
-      case "subscription.refused":
+      case "subscription.moved":
         // Stored for the task page; nothing else moves.
+        break;
+      // Protocol minor 11 (F-018, tickets 09, 11): the payer's figures (the latest by time), and a
+      // refused token (the subscription ended, its tasks moved on at their next turn). Only the
+      // session's payer's own subscription is ever touched.
+      case "subscription.usage":
+        await recordSubscriptionUsageInTx(tx, { organizationId, payer: current.paidByMemberId, event, at: item.at });
+        break;
+      case "subscription.refused":
+        if (deps.outbox !== undefined && deps.audit !== undefined) {
+          await recordSubscriptionRefusedInTx(
+            { outbox: deps.outbox, audit: deps.audit, jobs: deps.jobs, notices: deps.notices, clock: deps.clock },
+            tx,
+            { organizationId, payer: current.paidByMemberId, subscriptionId: event.subscriptionId, status: event.status },
+          );
+        }
         break;
       default:
         event satisfies never;

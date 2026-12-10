@@ -1,6 +1,6 @@
 import {
   budgetMonthOf,
-  checkBudget,
+  checkKeyBudget,
   modelNameText,
   noProviderMessage,
   resolveProfileModelInTx,
@@ -118,7 +118,7 @@ export const startCheckInTx = async (
       message: noProviderMessage(model.modelName, model.provider),
     };
   }
-  const gate = await checkBudget(tx, {
+  const gate = await checkKeyBudget(tx, {
     organizationId,
     projectId: input.projectId,
     modelId: model.modelId,

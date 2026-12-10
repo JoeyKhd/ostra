@@ -140,4 +140,5 @@ export const foldCoverage = {
   "subscription.usage": eventLog("the payer's figures, which Account › Claude and Insights read (milestone 12)"),
   "turn.limited": turn("limit", "with `turnState` ended and `endedAt`: never failed (milestone 12)"),
   "subscription.refused": eventLog("core ends that subscription and moves its tasks on (milestone 12)"),
+  "subscription.moved": eventLog("the task's move, wait and continue lines, named for the payer by the API (milestone 12)"),
 } as const satisfies Record<TaskEventKind, FoldPlace>;

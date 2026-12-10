@@ -143,6 +143,7 @@ const turnOnAppLeaseInTx = async (
     modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: session.agentProfileId, modelId: session.modelId }),
     origin: turnOriginOfIntent(input.intent),
     now,
+    payment: { taskId: task.id },
   });
   if (gate.kind === "held") {
     const { seq: heldSeq } = await appendMemberMessageInTx(tx, { organizationId, projectId, taskId: task.id, sessionId, at: now }, message, files);
@@ -313,6 +314,7 @@ export const sendMemberMessageInTx = async (
       modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: session.agentProfileId, modelId: session.modelId }),
       origin,
       now,
+      payment: { taskId: task.id },
     });
     if (gate.kind === "held") {
       const { seq: heldSeq } = await appendMemberMessageInTx(

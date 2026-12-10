@@ -606,6 +606,15 @@ export const eventFixtures: { readonly [K in TaskEventKind]: TaskEventOf<K> } = 
     resetAt: 1_900_000_000_000,
   },
   "subscription.refused": { kind: "subscription.refused", subscriptionId: ids.claudeSubscription, status: 401 },
+  "subscription.moved": {
+    kind: "subscription.moved",
+    change: "moved-on",
+    fromSubscriptionId: ids.claudeSubscription,
+    toSubscriptionId: ids.otherClaudeSubscription,
+    window: "five_hour",
+    resetAt: 1_900_000_000_000,
+    unavailable: null,
+  },
 };
 
 /**

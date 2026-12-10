@@ -46,7 +46,13 @@ export const followUpWaitWords = (reason: Reason, context: WaitContext): string 
     case "personal-runner-unavailable":
     case "offer-declined":
     case "offer-timed-out":
+    case "agent-preparing":
+    case "agent-missing":
       return `${pools} ${waitReasonText(reason, context)}`;
+    // Milestone 12 (F-018): a review its starter's Claude subscription pays for waits for it.
+    case "subscription-limit":
+    case "subscription-unavailable":
+      return waitReasonText(reason, context);
     case "no-model":
     case "provider-held":
     case "provider-cap":
@@ -98,7 +104,12 @@ const aiReviewWaitingWords = (waits: AiReview["waits"]): string => {
     case "pool-full":
     case "queued":
     case "follow-up-waits":
+    case "agent-preparing":
+    case "agent-missing":
       return t("review.followUp.lineWaiting");
+    case "subscription-limit":
+    case "subscription-unavailable":
+      return t("review.followUp.lineWaitingSubscription");
     default:
       return waits satisfies never;
   }

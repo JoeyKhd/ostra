@@ -1,5 +1,7 @@
 import type { DispatchWait } from "@ostra/domain";
 
+import { subscriptionUnavailableText } from "@/components/tasks/task-waiting-words";
+import { formatClock } from "@/lib/format";
 import { t } from "@/lib/messages";
 
 // F-092, F-067, F-061 (tickets 30 and 31): the fleet's facts in the panel's words (pool.md,
@@ -188,6 +190,15 @@ export const queueReason = (wait: DispatchWait | null, pool: QueuePool, project:
       return wait.personal === "not-allowed"
         ? { short: t("runners.queue.why.followUpPools"), full: t("runners.queue.why.followUpPoolsFull", { runner: wait.runner.name }) }
         : { short: t("runners.queue.why.followUp"), full: t("runners.queue.why.followUpFull", { runner: wait.runner.name }) };
+    // Milestone 12 (F-018): the task's agent on a runner, and the Claude subscriptions that pay for it.
+    case "agent-preparing":
+      return { short: t("runners.queue.why.agentPreparing", { agent: wait.agent }), full: t("runners.queue.why.agentPreparingFull", { pool: pool.name, agent: wait.agent }) };
+    case "agent-missing":
+      return { short: t("runners.queue.why.agentMissing", { agent: wait.agent }), full: t("runners.queue.why.agentMissingFull", { pool: pool.name, agent: wait.agent }) };
+    case "subscription-limit":
+      return { short: t("runners.queue.why.subscriptionLimit", { time: formatClock(wait.resetAt) }), full: t("runners.queue.why.subscriptionLimitFull", { time: formatClock(wait.resetAt) }) };
+    case "subscription-unavailable":
+      return { short: t("runners.queue.why.subscription"), full: subscriptionUnavailableText(wait.reason, project) };
     default:
       return wait satisfies never;
   }

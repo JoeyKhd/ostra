@@ -1,5 +1,6 @@
 import type { Db, Tx } from "@ostra/db";
 import type {
+  AgentPaidBy,
   AgentProfileId,
   EffortLevel,
   ApprovalDecision,
@@ -36,6 +37,7 @@ import type {
 } from "@ostra/protocol";
 
 import type { MemberScope } from "../access.ts";
+import type { AgentCatalog } from "../agents/catalog.ts";
 import type { ModelName } from "../providers/model-name.ts";
 import type { NotificationChannel, NotificationChoice, NotificationKind } from "../notifications/choices.ts";
 import type { Ports } from "../ports.ts";
@@ -120,12 +122,19 @@ export type SaveAgentProfileInput = {
    * the task learned. Absent keeps the profile's (off for a new one).
    */
   readonly closingTurn?: boolean;
+  /**
+   * Milestone 12 (F-018, F-021): what pays its tasks: a provider's `key`, or each starting member's
+   * own Claude subscription. Absent keeps the profile's (`key` for a new one).
+   */
+  readonly paidBy?: AgentPaidBy;
+  /** The agent's own options, checked by its adapter's schema. Absent keeps the profile's. */
+  readonly agentOptions?: Readonly<Record<string, unknown>>;
 };
 export type SaveAgentProfile = (
-  deps: M3Deps,
+  deps: M3Deps & { readonly agentCatalog?: AgentCatalog },
   scope: MemberScope,
   input: SaveAgentProfileInput,
-) => Promise<UseCaseResult<{ readonly profileId: AgentProfileId }, "forbidden" | "not-found" | "name-taken" | "built-in-is-everyones" | "archived" | "invalid-input">>;
+) => Promise<UseCaseResult<{ readonly profileId: AgentProfileId }, "forbidden" | "not-found" | "name-taken" | "built-in-is-everyones" | "archived" | "invalid-input" | "paid-by-unsupported" | "model-format" | "model-not-offered">>;
 
 /**
  * Archives a profile (Q189): any but the built-in one. In the same transaction every project

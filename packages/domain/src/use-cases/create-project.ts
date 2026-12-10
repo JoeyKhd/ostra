@@ -12,6 +12,7 @@ import type { DetectedEnvironment } from "../environment/detect.ts";
 import { draftFromRepos } from "../environment/repo-drafts.ts";
 import type { Ports } from "../ports.ts";
 import { ensureBuiltInAgentProfile } from "./agent-profiles.ts";
+import { newProjectCodeProfileInTx } from "../claude/setup.ts";
 import { builtInProfileOfKindInTx } from "./refine-drafts.ts";
 import type { UseCaseResult } from "./common.ts";
 import { ensureDefaultPool } from "./pools.ts";
@@ -226,7 +227,8 @@ export const createProject: CreateProject = async (deps, input) => {
       access: input.access,
       // Milestone 6 (F-099, F-100): the built-in Refine and Review profiles, where the organization has them.
       defaultRefineProfileId: (await builtInProfileOfKindInTx(tx, organizationId, "refine")) ?? profileId,
-      defaultCodeProfileId: profileId,
+      // Milestone 12 (F-018/c18): with no provider, the built-in "Claude Code" profile a connected subscription made.
+      defaultCodeProfileId: await newProjectCodeProfileInTx(tx, organizationId, profileId),
       defaultReviewProfileId: (await builtInProfileOfKindInTx(tx, organizationId, "review")) ?? profileId,
     },
     select: { id: true },

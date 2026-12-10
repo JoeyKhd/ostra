@@ -116,6 +116,9 @@ export const queueSettings: Readonly<Record<JobName, QueueSettings>> = {
   "ticket.read-changes": { ...base, retryLimit: 5, expireInSeconds: 600 },
   // Milestone 11: a daily pass over the Jira tokens' dates; what it misses is tomorrow's.
   "tracker.token-expiry": { ...base, retryLimit: 2, expireInSeconds: 600 },
+  // Milestone 12: a waiting task's continuation at its reset, and the daily pass over the Claude tokens' ends.
+  "claude.continue": { ...base, retryLimit: 5 },
+  "claude.token-expiry": { ...base, retryLimit: 2, expireInSeconds: 600 },
 };
 
 /**

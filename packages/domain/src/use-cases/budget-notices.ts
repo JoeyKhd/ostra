@@ -27,7 +27,7 @@ import { renderBudgetReachedMail, renderBudgetWarningMail } from "../mail/accoun
 import { EMAIL_DELAY_SECONDS_DEFAULT, emailDueAt } from "../notifications/choices.ts";
 import type { NotificationChannel } from "../notifications/choices.ts";
 import type { Ports } from "../ports.ts";
-import { BUDGET_WARN_PERCENT_DEFAULT, budgetsForProjectInTx, checkBudget, monthSpendInTx, sessionModelIdInTx } from "./budgets.ts";
+import { BUDGET_WARN_PERCENT_DEFAULT, budgetsForProjectInTx, checkKeyBudget, monthSpendInTx, sessionModelIdInTx } from "./budgets.ts";
 import { taskCoAuthorsInTx } from "./co-authors.ts";
 import type { M4Deps, SetBudget } from "./m4-signatures.ts";
 import { planAnswerCommandInTx } from "./plans-questions.ts";
@@ -445,20 +445,20 @@ export const releaseHeldTurnsInTx = async (
   return { released, stillHeld, reoffered };
 };
 
-/** The gate as `checkBudget` runs it, with one budget left out (a removal's), for the release. */
+/** The gate as `checkKeyBudget` runs it, with one budget left out (a removal's), for the release. */
 const gateIgnoring = async (
   tx: Tx,
-  input: { readonly organizationId: OrganizationId; readonly projectId: ProjectId; readonly modelId: Parameters<typeof checkBudget>[1]["modelId"]; readonly now: number; readonly ignoreBudgetId: BudgetId | null },
+  input: { readonly organizationId: OrganizationId; readonly projectId: ProjectId; readonly modelId: Parameters<typeof checkKeyBudget>[1]["modelId"]; readonly now: number; readonly ignoreBudgetId: BudgetId | null },
 ) => {
   if (input.ignoreBudgetId === null) {
-    return checkBudget(tx, { organizationId: input.organizationId, projectId: input.projectId, modelId: input.modelId, origin: "reopen", now: input.now });
+    return checkKeyBudget(tx, { organizationId: input.organizationId, projectId: input.projectId, modelId: input.modelId, origin: "reopen", now: input.now });
   }
   const budgets = await budgetsForProjectInTx(tx, input.organizationId, input.projectId);
   const ignored = (budget: (typeof budgets)["project"]) => (budget?.budgetId === input.ignoreBudgetId ? null : budget);
   if (ignored(budgets.project) === null && ignored(budgets.organization) === null) {
     return { kind: "open" } as const;
   }
-  const result = await checkBudget(tx, { organizationId: input.organizationId, projectId: input.projectId, modelId: input.modelId, origin: "reopen", now: input.now });
+  const result = await checkKeyBudget(tx, { organizationId: input.organizationId, projectId: input.projectId, modelId: input.modelId, origin: "reopen", now: input.now });
   return result.kind === "held" && result.budgetId === input.ignoreBudgetId ? ({ kind: "open" } as const) : result;
 };
 

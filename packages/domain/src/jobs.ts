@@ -122,6 +122,9 @@ export const jobNames = [
   "ticket.read-changes",
   // ---- milestone 11 (spec section 4, "The token's date") ----
   "tracker.token-expiry",
+  // ---- milestone 12 (F-018, spec sections 4 and 5.6) ----
+  "claude.continue",
+  "claude.token-expiry",
 ] as const;
 
 export type JobName = (typeof jobNames)[number];
@@ -349,6 +352,10 @@ export const jobPayloadSchemas = {
    * and date from 14 days before, and the connection failed on the day.
    */
   "tracker.token-expiry": z.strictObject({}),
+  /** A task waiting at its subscriptions' limits reached its reset, or one of its payer's became usable again: the choice runs again (F-018). `at` keys one per reset. */
+  "claude.continue": z.strictObject({ organizationId: organizationIdSchema, taskId: taskIdSchema, at: epochMsSchema }),
+  /** Daily: each subscription 14 days from its end is `ending` (its member told once), and at its end `ended: expired` (F-018, Q374). */
+  "claude.token-expiry": z.strictObject({}),
 } as const satisfies Record<JobName, z.ZodType>;
 
 export type JobPayload<N extends JobName> = z.infer<(typeof jobPayloadSchemas)[N]>;
@@ -424,6 +431,8 @@ const jobKeys: { readonly [N in JobName]: (payload: JobPayload<N>) => string } =
   "files.sweep-unsent": () => "files:sweep-unsent",
   "ticket.read-changes": (payload) => `task:${payload.taskId}:read-changes:${payload.requestId}`,
   "tracker.token-expiry": () => "trackers:token-expiry",
+  "claude.continue": (payload) => `task:${payload.taskId}:claude-continue:${String(payload.at)}`,
+  "claude.token-expiry": () => "claude:token-expiry",
 };
 
 /** How a job is sent (ADR 0037, as amended after spike 8). */
@@ -516,10 +525,15 @@ export const jobSending: Readonly<Record<JobName, JobSending>> = {
   // Sent by a reopen, a member's press or a Retry, in its transaction.
   "ticket.read-changes": { kind: "event" },
   "tracker.token-expiry": { kind: "schedule" },
+  "claude.continue": { kind: "timer" },
+  "claude.token-expiry": { kind: "schedule" },
 };
 
 /** `tracker.token-expiry`'s pg-boss schedule: once a day, early in the morning (UTC). */
 export const TOKEN_EXPIRY_CRON = "15 3 * * *";
+
+/** `claude.token-expiry`'s pg-boss schedule: once a day, after the trackers' (UTC). */
+export const CLAUDE_TOKEN_EXPIRY_CRON = "25 3 * * *";
 
 /** `files.sweep-unsent`'s pg-boss schedule: at the top of every hour. */
 export const FILES_SWEEP_CRON = "0 * * * *";

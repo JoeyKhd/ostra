@@ -298,3 +298,16 @@ export * from "./use-cases/github-issues-connection.ts";
 export * from "./tickets/board-ref.ts";
 export * from "./tickets/authors.ts";
 export * from "./tickets/context-comments.ts";
+// Milestone 12 (F-018, ADR 0062): the agent catalog, members' Claude subscriptions, the choice of
+// which one pays, moving on at a limit, the wait and its continuation, and the lifecycles.
+export * from "./agents/catalog.ts";
+export * from "./lifecycles/m12-claude.ts";
+export * from "./claude/account-kit.ts";
+export * from "./claude/choice.ts";
+export * from "./claude/gate.ts";
+export * from "./claude/insights.ts";
+export * from "./claude/moves.ts";
+export * from "./claude/pin.ts";
+export * from "./claude/setup.ts";
+export * from "./claude/start.ts";
+export * from "./claude/subscriptions.ts";

@@ -325,6 +325,7 @@
       "lineHeldBudget": "AI review: held by the budget",
       "lineWaitingModel": "AI review: waiting for its model's provider",
       "lineWaitingSetup": "AI review: waiting for the project's setup",
+      "lineWaitingSubscription": "AI review: waiting for a Claude subscription",
       "lineRunning": "AI review: running",
       "lineNeedsYou": "AI review: needs you",
       "lineStopped": "AI review: stopped",
@@ -1871,7 +1872,14 @@
         "followUp": "Or its task's runner",
         "followUpFull": "No runner here is free, nor {runner}, the personal runner its task ran on: it takes whichever frees first.",
         "followUpPools": "Waiting for a runner here",
-        "followUpPoolsFull": "No runner here is free. Its model provider isn't allowed on personal runners, so it can't use {runner}."
+        "followUpPoolsFull": "No runner here is free. Its model provider isn't allowed on personal runners, so it can't use {runner}.",
+        "agentPreparing": "Preparing {agent}",
+        "agentPreparingFull": "A runner of {pool} is preparing {agent}.",
+        "agentMissing": "No runner has {agent}",
+        "agentMissingFull": "No runner of {pool} can run {agent}.",
+        "subscriptionLimit": "Claude limit until {time}",
+        "subscriptionLimitFull": "Starts at {time}, when the Claude session resets.",
+        "subscription": "No Claude subscription can pay"
       }
     }
   },
@@ -4456,6 +4464,14 @@
     "followUpOffline": "Waiting for {runner}, where its task ran, to connect, or for a runner of {project}'s pools to free up.",
     "followUpOutdated": "{runner}, where its task ran, needs an update to run it, and no runner of {project}'s pools is free.",
     "followUpNotAllowed": "Waiting for a runner of {project}'s pools: its model provider isn't allowed on personal runners, so it can't use {runner}.",
+    "agentPreparing": "Preparing {agent} on a runner of {pools}.",
+    "agentMissing": "No runner of {pools} can run {agent}.",
+    "subscriptionLimit": "Starts at {time}, when the Claude session resets.",
+    "subscriptionSwitchOff": "Members' Claude subscriptions are turned off for this organization.",
+    "subscriptionNoPayer": "No member started this task, so no Claude subscription can pay for it.",
+    "subscriptionNoneConnected": "The member who started it has no Claude subscription connected.",
+    "subscriptionAllEnded": "The Claude tokens of the member who started it have ended: they sign in with Claude again.",
+    "subscriptionNoneForProject": "None of the Claude subscriptions of the member who started it is used for {project}.",
     "waitingForNode": "Waiting for a node",
     "pullingImage": "Pulling the snapshot image",
     "cancelledBy": "Cancelled by {name}",

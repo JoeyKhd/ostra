@@ -651,6 +651,12 @@ const kindCases: Readonly<Record<TaskEventKind, KindCase>> = {
       expect(m).toEqual([]);
     },
   },
+  "subscription.moved": {
+    prefix: [],
+    check: (m) => {
+      expect(m).toEqual([]);
+    },
+  },
   "pr.opened": {
     prefix: [f["pr.text_set"]],
     check: (m) => {

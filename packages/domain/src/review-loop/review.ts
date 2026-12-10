@@ -413,6 +413,7 @@ const startReviewInTx = async (
     modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: review.agentProfileId }),
     origin: "automatic-round",
     now,
+    payment: { taskId: reviewTaskId, profileId: review.agentProfileId },
   });
   const leaseEpoch = leaseEpochSchema.parse(review.leaseEpoch + 1);
   if (gate.kind === "held") {

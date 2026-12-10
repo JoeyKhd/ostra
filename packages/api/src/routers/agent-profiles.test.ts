@@ -404,7 +404,11 @@ describe("the editor's helpers (F-026)", () => {
   });
 
   it("F-021: the agents on offer are the installed ones", async () => {
-    expect(await (await member()).agentProfiles.agents()).toEqual([{ adapter: "opencode", name: "OpenCode" }]);
+    // Milestone 12 (F-018/c5): this build ships OpenCode and Claude Code.
+    expect(await (await member()).agentProfiles.agents()).toEqual([
+      { adapter: "opencode", name: "OpenCode" },
+      { adapter: "claude-code", name: "Claude Code" },
+    ]);
   });
 });
 

@@ -1,6 +1,6 @@
 # 08: Domain: the catalog, Paid by, subscriptions, the choice, the limit, spend, reopen, setup
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 01, 02, 03
 Features: F-018 (c4, c5, c6, c7, c9, c10, c12, c13, c14, c15, c17, c18), F-021, F-037, F-084, F-033, F-076
@@ -44,3 +44,28 @@ Spec: `../spec.md`, sections 4, 5.6, 5.9 and 15; milestone 7's tickets 02, 05, 0
 - [ ] Committed as `✨ add Claude subscriptions to the domain` (it may land in a few commits, one per part).
 
 ## Comments
+
+- **Done 2026-12-10.** The tests, by key:
+  - `apps/core/src/claude/subscriptions.test.ts` runs the domain's use cases on Postgres. Each scenario has members of its own.
+    - `F-018/c5`: every `saveAgentProfile` refusal, and a subscription profile that saves.
+    - `F-018/c6`: the order, the duplicate account, two unknown pasted tokens, the same account for two members, Sign in with Claude's refusals and Q376's paste outcomes.
+    - `F-018/c7`: rename, reorder and Use for, refused to another member and to an admin.
+    - `F-018/c9`: the payer across another member's steer, the start's reasons, and the three automation kinds.
+    - `F-018/c10`: the switch.
+    - `F-018/c12`: moving on, the wait, a held message, a queued task's own choice, back on Work, and Stop.
+    - `F-018/c13`: pins.
+    - `F-018/c15`: disconnected, refused, ended and descoped; the pins; none left for the payer, then for the project's members.
+    - `F-018/c17`: a reopen's plan both ways.
+    - `F-018/c18`: setup in organization B, which has no provider.
+    - Isolation across organizations and members.
+  - `packages/domain/src/milestone-12.test.ts`: the catalog, the three lifecycles' whole tables, the payer, the choice, a limit's reset, and the queue's new waits.
+- **Left for later tickets:**
+  - `F-018/c4`, the runner choice by agent, is core's dispatch: ticket 10.
+  - `F-018/c14`, a subscription turn's tokens through ingest with no `SpendDaily` row, is ticket 11's test. Ingest already writes the turn's `claudeSubscriptionId` and name.
+  - The spend cap's tokens for a subscription session (Q377) come with the task spec, ticket 10. `spendCapFor` already counts tokens when the session has no priced model row.
+  - Insights' `subscriptionUseByMember` and `ostraShareOfWindow` are in `claude/insights.ts`. Ticket 13's API and ticket 11's figures test them.
+- **Changes from the ticket:**
+  - **The thread's lines** are one server-only event, `subscription.moved` (minor 11's new event options). It carries IDs only (moved-on, waiting, continued, pin-cleared, unavailable). The API names the subscriptions for their member alone, so a name never sits in the task's events, which every member of the project reads.
+  - **The `subscription_unavailable` needs-you** is for the payer as the `driver` audience while they're active, and for `project_members` once they've left. There is no "payer" audience, and the starter is the driver unless someone took over.
+  - **The new waits name the agent** as the panel shows it ("Claude Code"), so the web's words need no catalog.
+  - **The `agent-*` and `subscription-*` waits' words** are in `apps/web/messages/en.json`, from the targets' copy.

@@ -3,10 +3,13 @@ import { budgetIdSchema, modelIdSchema, organizationIdSchema, projectIdSchema } 
 import type { BudgetId, MessageIntent, ModelId, OrganizationId, ProjectId, SessionId, TaskId, TaskSeq, TurnOrigin } from "@ostra/protocol";
 
 import { budgetGate, budgetLevel, budgetMonthBounds, budgetMonthOf, budgetOvershoot } from "../budget/gate.ts";
-import type { BudgetLevel, BudgetMonth, GateBudgets, GateResult } from "../budget/gate.ts";
+import type { BudgetLevel, BudgetMonth, GateBudgets, GateResult, KeyGateResult } from "../budget/gate.ts";
 import { dispatchWaitColumns } from "../dispatch-wait.ts";
 import type { DispatchWait } from "../dispatch-wait.ts";
 import type { Ports } from "../ports.ts";
+import { subscriptionGateInTx } from "../claude/gate.ts";
+import type { TurnPayment } from "../claude/gate.ts";
+import { holdForUsageLimitInTx } from "../claude/moves.ts";
 import type { CheckBudget, RecordSpend } from "./m4-signatures.ts";
 import { appendServerEvent } from "./server-events.ts";
 import { modelTokenPrices } from "./spend.ts";
@@ -172,11 +175,25 @@ export const budgetMonthStatusInTx = async (
  * The one gate every turn start calls: the budgets that apply to the task's project, their month's
  * spend at `now`, and whether the model has a price (an unpriced model holds only where a budget
  * applies). `modelId` `null` (no model yet) counts as priced: the dispatch says "no model" itself.
+ * Milestone 12 (F-018, Q365): `payment` names the task (and the profile, for a reopen on another
+ * one); a turn a member's subscription pays never meets a budget, and is held only at its
+ * subscriptions' limits or when none can pay (`subscriptionGateInTx`).
  */
 export const checkBudget = async (
   tx: Tx,
-  input: Parameters<CheckBudget>[1] & { readonly now: number },
+  input: Parameters<CheckBudget>[1] & { readonly now: number; readonly payment: TurnPayment | null },
 ): Promise<GateResult> => {
+  if (input.payment !== null) {
+    const subscription = await subscriptionGateInTx(tx, { organizationId: input.organizationId, payment: input.payment, origin: input.origin, now: input.now });
+    if (subscription !== null) {
+      return subscription;
+    }
+  }
+  return checkKeyBudget(tx, input);
+};
+
+/** The budgets' gate alone, for a turn a provider's key pays (or a check before any task exists). */
+export const checkKeyBudget = async (tx: Tx, input: Parameters<CheckBudget>[1] & { readonly now: number }): Promise<KeyGateResult> => {
   const budgets = await budgetsForProjectInTx(tx, input.organizationId, input.projectId);
   if (budgets.organization === null && budgets.project === null) {
     return { kind: "open" };
@@ -277,8 +294,20 @@ const HELD_ORIGIN: Readonly<Record<TurnOrigin, DbEnum.HeldTurnOrigin>> = {
 export const heldTurnOriginToDb = (origin: TurnOrigin): DbEnum.HeldTurnOrigin => HELD_ORIGIN[origin];
 
 /** Why a task waits on a closed gate, as the dispatch note says it. */
-export const budgetWaitOf = (held: Extract<GateResult, { readonly kind: "held" }>): DispatchWait =>
-  held.reason === "unpriced" ? { code: "model-unpriced" } : { code: "budget-reached", scope: held.scope };
+export const budgetWaitOf = (held: Extract<GateResult, { readonly kind: "held" }>): DispatchWait => {
+  switch (held.reason) {
+    case "unpriced":
+      return { code: "model-unpriced" };
+    case "reached":
+      return { code: "budget-reached", scope: held.scope };
+    case "usage-limit":
+      return { code: "subscription-limit", resetAt: held.resetAt, window: held.window };
+    case "subscription-unavailable":
+      return { code: "subscription-unavailable", reason: held.unavailable };
+    default:
+      return held satisfies never;
+  }
+};
 
 /**
  * A turn the gate held (any origin but a new task's dispatch): the `HeldTurn` row and the
@@ -300,25 +329,39 @@ export const holdTurnInTx = async (
     readonly queued: boolean;
   },
 ): Promise<void> => {
-  await tx.heldTurn.create({
-    data: {
+  const held = input.held;
+  if (held.reason === "usage-limit" || held.reason === "subscription-unavailable") {
+    // Milestone 12 (F-018): `heldForUsageLimit`, sent by the continuation; the thread's line about
+    // the wait is core's own `subscription.moved`.
+    await holdForUsageLimitInTx(tx, {
       organizationId: input.organizationId,
       projectId: input.projectId,
       taskId: input.taskId,
-      origin: heldTurnOriginToDb(input.held.origin),
-      budgetId: input.held.budgetId,
+      origin: heldTurnOriginToDb(held.origin),
       pendingMessageSeq: input.pendingMessageSeq,
-      heldAt: new Date(input.now),
-    },
-  });
-  await appendServerEvent(tx, {
-    organizationId: input.organizationId,
-    projectId: input.projectId,
-    taskId: input.taskId,
-    sessionId: input.sessionId,
-    at: input.now,
-    event: { kind: "turn.held", origin: input.held.origin, budgetId: input.held.budgetId, scope: input.held.scope },
-  });
+      now: input.now,
+    });
+  } else {
+    await tx.heldTurn.create({
+      data: {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        taskId: input.taskId,
+        origin: heldTurnOriginToDb(held.origin),
+        budgetId: held.budgetId,
+        pendingMessageSeq: input.pendingMessageSeq,
+        heldAt: new Date(input.now),
+      },
+    });
+    await appendServerEvent(tx, {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      taskId: input.taskId,
+      sessionId: input.sessionId,
+      at: input.now,
+      event: { kind: "turn.held", origin: held.origin, budgetId: held.budgetId, scope: held.scope },
+    });
+  }
   if (input.queued) {
     await tx.task.update({ where: { id: input.taskId }, data: dispatchWaitColumns(budgetWaitOf(input.held)) });
   }

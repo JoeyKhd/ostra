@@ -1,4 +1,4 @@
-import { defaultConnectionName, isTrackerKind, recordSetupComplete, setupStepMarks, setupTimeline, skipSetupStep, skipSetupStepInputSchema, trackerKinds, trackerSetupStepInTx } from "@ostra/domain";
+import { defaultConnectionName, isTrackerKind, modelStepDoneInTx, recordSetupComplete, setupStepMarks, setupTimeline, skipSetupStep, skipSetupStepInputSchema, trackerKinds, trackerSetupStepInTx } from "@ostra/domain";
 import type { AuditAction } from "@ostra/domain";
 import { connectionIdSchema, organizationIdSchema } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
@@ -83,7 +83,7 @@ export const setupRouter = router({
     const { db, settings, ports } = ctx.deps;
     const organizationId = ctx.scope.organizationId;
     const [providers, github, tracker, trackers, setting, projects, runners, tasks] = await Promise.all([
-      db.modelProvider.count({ where: { organizationId } }),
+      modelStepDoneInTx(db, organizationId),
       db.connection.count({ where: { organizationId, kind: "github" } }),
       trackerSetupStepInTx(db, organizationId),
       db.connection.findMany({
@@ -107,7 +107,8 @@ export const setupRouter = router({
     const states: Record<SetupStepId, SetupStepState> = {
       // Reaching a member procedure means an admin exists.
       admin: "done",
-      "model-provider": settled(providers > 0),
+      // Milestone 12 (F-018/c18): a provider, or a connected Claude subscription while the switch is on.
+      "model-provider": settled(providers),
       github: settled(github > 0),
       tracker,
       project: settled(projects > 0),

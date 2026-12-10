@@ -179,6 +179,8 @@ export const onboardingProcedures = {
       "repo-unsupported": "PRECONDITION_FAILED",
       "prompt-required": "BAD_REQUEST",
       "file-not-found": "BAD_REQUEST",
+      "subscription-unavailable": "PRECONDITION_FAILED",
+      "subscription-not-allowed": "BAD_REQUEST",
     });
     return { taskId: made.taskId };
   }),

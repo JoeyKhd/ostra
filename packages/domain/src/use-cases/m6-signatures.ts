@@ -4,6 +4,7 @@ import type {
   AgentActivityId,
   AgentProfileId,
   AgentSessionId,
+  ClaudeSubscriptionId,
   AutomationId,
   BoardId,
   BulkStartId,
@@ -105,7 +106,7 @@ export type SaveAutomation = (
       /** A new webhook's signing secret, shown once: the create's answer is the only place it's read. `null` otherwise. */
       readonly secret: string | null;
     },
-    "forbidden" | "not-found" | "invalid-input" | "schedule-too-often" | "name-taken"
+    "forbidden" | "not-found" | "invalid-input" | "schedule-too-often" | "name-taken" | "subscription-profile"
   >
 >;
 
@@ -200,6 +201,8 @@ export type StartTaskInput = {
    * The caller checked they're the member's unsent uploads of the project (`uploadsOfInTx`).
    */
   readonly fileIds?: readonly MessageFileId[];
+  /** Milestone 12 (F-018): the starter's pinned Claude subscription for a subscription profile; unset or `null` is Automatic. */
+  readonly claudeSubscriptionPinId?: ClaudeSubscriptionId | null;
 };
 
 export type StartTaskError =
@@ -216,7 +219,13 @@ export type StartTaskError =
   | "no-provider-for-model"
   | "repo-unsupported"
   // Ticket 12 (F-077): a code start on a ticket with open sub-issues; its leaves start instead (`startSubIssues`).
-  | "has-sub-issues";
+  | "has-sub-issues"
+  // Milestone 12 (F-018, Q366): a profile paid by members' subscriptions, started by no member (an
+  // automation); none of the starter's subscriptions can pay (the switch off, none connected, all
+  // ended, none for the project); or a pin to one not allowed for the project.
+  | "subscription-profile"
+  | "subscription-unavailable"
+  | "subscription-not-allowed";
 
 /** What a start may add to its ports (ticket 11): each optional, so a caller with only the ports starts a task. */
 export type StartTaskOptions = {

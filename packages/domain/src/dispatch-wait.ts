@@ -1,5 +1,5 @@
 import { Prisma } from "@ostra/db";
-import { boxSizeNameSchema, executorKindSchema, poolIdSchema, runnerIdSchema, runnerLabelSchema, taskNotOfferableReasonSchema, taskNotOfferableWords } from "@ostra/protocol";
+import { boxSizeNameSchema, executorKindSchema, poolIdSchema, runnerIdSchema, runnerLabelSchema, subscriptionWindowSchema, taskNotOfferableReasonSchema, taskNotOfferableWords } from "@ostra/protocol";
 import type { RunnerId } from "@ostra/protocol";
 import { z } from "zod";
 
@@ -98,6 +98,15 @@ export const dispatchWaitSchema = z.discriminatedUnion("code", [
     runner: z.strictObject({ id: runnerIdSchema, name: z.string().min(1).max(200) }),
     personal: z.enum(["busy", "offline", "outdated", "not-allowed"]),
   }),
+  // ---- milestone 12 (F-018, spec section 5.6) ----
+  /** A runner that can take it is preparing the task's agent (installing it, or building its image). `agent` is its name as the panel shows it ("Claude Code"). */
+  z.strictObject({ code: z.literal("agent-preparing"), agent: z.string().min(1).max(64) }),
+  /** No runner of the project's pools has the task's agent, nor can prepare it. `agent` as above. */
+  z.strictObject({ code: z.literal("agent-missing"), agent: z.string().min(1).max(64) }),
+  /** The payer's subscriptions it may use are at their limits (or its pinned one is): offered at `resetAt`. */
+  z.strictObject({ code: z.literal("subscription-limit"), resetAt: z.number().int().nonnegative(), window: subscriptionWindowSchema }),
+  /** No subscription of the payer can pay for it (`reason`): the switch off, none connected, all ended, none for the project. */
+  z.strictObject({ code: z.literal("subscription-unavailable"), reason: z.enum(["switch-off", "no-payer", "none-connected", "all-ended", "none-for-project"]) }),
 ]);
 export type DispatchWait = z.infer<typeof dispatchWaitSchema>;
 export type DispatchWaitCode = DispatchWait["code"];
@@ -175,6 +184,14 @@ export const dispatchNoteFor = (wait: DispatchWait): string => {
       return wait.personal === "not-allowed"
         ? "Waiting for a runner of the project's pools: the model provider isn't allowed on personal runners."
         : "Waiting for a runner: the one its task ran on, or one of the project's pools.";
+    case "agent-preparing":
+      return `Preparing ${wait.agent} on a runner.`;
+    case "agent-missing":
+      return `No runner of the project's pools has ${wait.agent}, nor can prepare it.`;
+    case "subscription-limit":
+      return `The Claude subscriptions this task may use are at their limits until ${new Date(wait.resetAt).toISOString()}.`;
+    case "subscription-unavailable":
+      return `No Claude subscription can pay for this task (${wait.reason}).`;
     default:
       return wait satisfies never;
   }

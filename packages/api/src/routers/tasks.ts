@@ -257,6 +257,9 @@ export const tasksRouter = router({
       "repo-unsupported": "PRECONDITION_FAILED",
       "prompt-required": "BAD_REQUEST",
       "file-not-found": "BAD_REQUEST",
+      // Milestone 12 (F-018/c9, c13): no allowed, usable subscription, or a pin to one not allowed.
+      "subscription-unavailable": "PRECONDITION_FAILED",
+      "subscription-not-allowed": "BAD_REQUEST",
     });
     return { taskId: created.taskId, sessionId: created.sessionId, branchName: created.branchName };
   }),
@@ -284,6 +287,7 @@ export const tasksRouter = router({
       "ticket-has-task": "CONFLICT",
       // Milestone 6 (F-077): the panel offers "Start sub-issues" for a parent (ticket 25).
       "has-sub-issues": "PRECONDITION_FAILED",
+      "subscription-unavailable": "PRECONDITION_FAILED",
     });
     return { taskId: created.taskId, sessionId: created.sessionId, branchName: created.branchName };
   }),
@@ -982,7 +986,7 @@ export const tasksRouter = router({
           });
           return { seq: restarted.seq, duplicate: false as const };
         }
-        const gate = await checkBudget(tx, { organizationId, projectId, modelId, origin: turnOriginOfIntent(input.intent), now });
+        const gate = await checkBudget(tx, { organizationId, projectId, modelId, origin: turnOriginOfIntent(input.intent), now, payment: { taskId: input.taskId } });
         if (gate.kind === "held") {
           const { seq: heldSeq } = await appendMemberMessageInTx(
             tx,

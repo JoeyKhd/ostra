@@ -104,6 +104,8 @@ export type StartTicketTaskResult =
       | "repo-unsupported"
       /** Milestone 6 (F-077): the ticket has open sub-issues; `startSubIssues` starts its leaves instead. */
       | "has-sub-issues"
+      // Milestone 12 (F-018): none of the member's Claude subscriptions can pay.
+      | "subscription-unavailable"
     >
   /** One active code task per ticket per project: the one there is (spec section 11, item 12). */
   | { readonly ok: false; readonly error: "ticket-has-task"; readonly message: string; readonly taskId: TaskId };
@@ -181,10 +183,14 @@ export const startTicketTask: StartTicketTask = async (deps, input) => {
     case "no-repo":
     case "repo-unsupported":
     case "has-sub-issues":
+    case "subscription-unavailable":
       return refuseStart(started.error, started.message);
-    // A member's ticket start has its ticket and its own profile choice: neither comes back for it.
+    // A member's ticket start has its ticket and its own profile choice: neither comes back for it;
+    // it has a payer, and pins nothing.
     case "invalid-input":
     case "no-default-profile":
+    case "subscription-profile":
+    case "subscription-not-allowed":
       return refuseStart("not-found", started.message);
     default:
       return started satisfies never;

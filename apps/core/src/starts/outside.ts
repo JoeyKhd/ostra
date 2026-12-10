@@ -61,8 +61,8 @@ export type TrackerStartResult =
   | { readonly ok: false; readonly error: "ticket-has-task"; readonly message: string; readonly taskId: TaskId }
   | {
       readonly ok: false;
-      /** `has-sub-issues` (F-077, ticket 12): a parent ticket, whose leaves start instead; the parent never runs code. */
-      readonly error: "not-found" | "no-agent-profile" | "no-repo" | "no-provider-for-model" | "repo-unsupported" | "forbidden" | "has-sub-issues";
+      /** `has-sub-issues` (F-077, ticket 12): a parent ticket, whose leaves start instead; the parent never runs code. `subscription-unavailable` (milestone 12): the matched member has no Claude subscription the project may use. */
+      readonly error: "not-found" | "no-agent-profile" | "no-repo" | "no-provider-for-model" | "repo-unsupported" | "forbidden" | "has-sub-issues" | "subscription-unavailable";
       readonly message: string;
     };
 

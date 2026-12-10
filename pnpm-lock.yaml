@@ -1164,6 +1164,12 @@ importers:
 
   packages/domain:
     dependencies:
+      '@ostra/adapter-claude-code':
+        specifier: workspace:*
+        version: link:../adapters/adapter-claude-code
+      '@ostra/adapter-opencode':
+        specifier: workspace:*
+        version: link:../adapters/adapter-opencode
       '@ostra/adapter-sdk':
         specifier: workspace:*
         version: link:../adapter-sdk

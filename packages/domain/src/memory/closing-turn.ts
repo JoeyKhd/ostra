@@ -113,6 +113,7 @@ export const sendClosingTurnInTx = async (
     projectId,
     modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: session.agentProfileId, modelId: session.modelId }),
     origin: "closing-turn",
+    payment: { taskId: input.taskId },
     now,
   });
   if (gate.kind === "held") {

@@ -125,6 +125,9 @@ describe("the job catalogue (ADR 0037)", () => {
         "ticket.read-changes",
         // Milestone 11.
         "tracker.token-expiry",
+        // Milestone 12 (F-018): the continuation after a Claude limit, and the daily token-expiry pass.
+        "claude.continue",
+        "claude.token-expiry",
       ].sort(),
     );
   });

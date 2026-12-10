@@ -5,6 +5,7 @@ import type {
   ApprovalId,
   AutomationId,
   BulkStartId,
+  ClaudeSubscriptionId,
   ChangeEntity,
   CommandBody,
   CommandId,
@@ -115,7 +116,9 @@ export type EntityId =
   // Milestone 8 (F-145, ADR 0069): the library's items, sources and suggestions, in their audit entries.
   | LibraryItemId
   | LibrarySourceId
-  | LibrarySuggestionId;
+  | LibrarySuggestionId
+  // Milestone 12 (F-018): a member's Claude subscription, in its audit entries (IDs only, never its name).
+  | ClaudeSubscriptionId;
 
 /** A change to tell the panel's live views about: IDs only (ADR 0035). */
 export type ChangeNoticeInput = {

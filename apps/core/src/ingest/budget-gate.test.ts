@@ -149,7 +149,7 @@ const seedSpend = async (target: ProjectId, micro: bigint): Promise<void> => {
 };
 
 const gate = (origin: (typeof turnOrigins)[number], target: ProjectId = projectId) =>
-  test.db.$transaction((tx) => checkBudget(tx, { organizationId: organizationId(), projectId: target, modelId, origin, now: Date.now() }));
+  test.db.$transaction((tx) => checkBudget(tx, { organizationId: organizationId(), projectId: target, modelId, origin, now: Date.now(), payment: null }));
 
 const budgetChecks = async (budgetId: BudgetId) =>
   z

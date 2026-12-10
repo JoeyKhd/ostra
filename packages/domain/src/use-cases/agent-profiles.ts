@@ -2,6 +2,9 @@ import type { Tx } from "@ostra/db";
 import { agentProfileIdSchema } from "@ostra/protocol";
 import type { AgentProfileId, OrganizationId } from "@ostra/protocol";
 
+import { catalogEntry, shippedAgentCatalog } from "../agents/catalog.ts";
+import type { AgentCatalog } from "../agents/catalog.ts";
+
 // The built-in OpenCode profile (Q28, ADR 0032): every organization has one, and a project's
 // default code profile points at it (F-086). Its model is the admin's pick among the providers'
 // models (`agentProfiles.setDefaultModel`, F-088); until they pick, the profile has none.
@@ -9,19 +12,16 @@ import type { AgentProfileId, OrganizationId } from "@ostra/protocol";
 export const BUILT_IN_PROFILE_NAME = "OpenCode";
 export const BUILT_IN_PROFILE_ADAPTER = "opencode";
 
-/** The agents' names as the panel shows them, by their `AgentAdapter`'s registered name. */
-const agentDisplayNames: Readonly<Record<string, string>> = { opencode: "OpenCode", "claude-code": "Claude Code" };
-
-/** An agent adapter's display name: `opencode` is "OpenCode"; one this list lacks shows as registered. */
-export const agentDisplayName = (adapter: string): string => agentDisplayNames[adapter] ?? adapter;
+/** An agent adapter's display name, the catalog's (milestone 12): `opencode` is "OpenCode"; one it lacks shows as registered. */
+export const agentDisplayName = (adapter: string, catalog: AgentCatalog = shippedAgentCatalog): string => catalogEntry(adapter, catalog)?.displayName ?? adapter;
 
 /**
  * Whether an agent takes a member's message mid-turn without cancelling it (the adapter's
- * `steerMidTurn`, ADR 0032), by its registered name. The panel words "queued" or "sent" from it; an
- * agent this list lacks is taken not to, so a message waits for the turn's end.
+ * `steerMidTurn`, ADR 0032), read from the agent catalog (milestone 12). The panel words "queued" or
+ * "sent" from it; an agent the catalog lacks is taken not to, so a message waits for the turn's end.
  */
-const agentsSteeringMidTurn: ReadonlySet<string> = new Set([BUILT_IN_PROFILE_ADAPTER]);
-export const agentSteersMidTurn = (adapter: string): boolean => agentsSteeringMidTurn.has(adapter);
+export const agentSteersMidTurn = (adapter: string, catalog: AgentCatalog = shippedAgentCatalog): boolean =>
+  catalogEntry(adapter, catalog)?.capabilities.steerMidTurn === true;
 
 /** The organization's built-in OpenCode profile, created on first use. Idempotent. */
 export const ensureBuiltInAgentProfile = async (tx: Tx, organizationId: OrganizationId): Promise<AgentProfileId> => {

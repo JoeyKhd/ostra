@@ -221,6 +221,10 @@ export const startBulkItem = async (deps: StartPorts & BulkOptions, input: Param
       case "provider-not-allowed-on-personal-runners":
       case "no-provider-for-model":
       case "repo-unsupported":
+      // Milestone 12 (F-018): a bulk start's profile paid by members' subscriptions, refused as the automation's.
+      case "subscription-profile":
+      case "subscription-unavailable":
+      case "subscription-not-allowed":
         return decide({ state: "failed", taskId: null, reason: result.error });
       default:
         return result satisfies never;

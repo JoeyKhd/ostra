@@ -1,5 +1,5 @@
 import type { Tx } from "@ostra/db";
-import { agentProfileIdSchema, messageFileIdSchema, projectIdSchema, runnerIdSchema, runnerLimits } from "@ostra/protocol";
+import { agentProfileIdSchema, claudeSubscriptionIdSchema, messageFileIdSchema, projectIdSchema, runnerIdSchema, runnerLimits } from "@ostra/protocol";
 import type { SessionId, TaskId } from "@ostra/protocol";
 import { z } from "zod";
 
@@ -41,6 +41,8 @@ export const createPromptTaskInputSchema = z.strictObject({
   kind: z.enum(["code", "refine"]).optional(),
   /** Milestone 9 (F-148): the member's uploads sent with the prompt, in their order. */
   fileIds: z.array(messageFileIdSchema).max(runnerLimits.messageFilesMax).optional(),
+  /** Milestone 12 (F-018): the pinned Claude subscription for a subscription profile; unset is Automatic. */
+  claudeSubscriptionPinId: claudeSubscriptionIdSchema.optional(),
 });
 export type CreatePromptTaskInput = z.infer<typeof createPromptTaskInputSchema>;
 
@@ -58,6 +60,9 @@ export type CreatePromptTaskResult = UseCaseResult<
   | "repo-unsupported"
   /** No words: a new task needs a few, even with files (milestone 9's design choices, 4.2). */
   | "prompt-required"
+  // Milestone 12 (F-018): none of the member's Claude subscriptions can pay, or the pinned one isn't allowed.
+  | "subscription-unavailable"
+  | "subscription-not-allowed"
   /** Milestone 9: a file that isn't one of the member's unsent uploads in the project. */
   | "file-not-found"
 >;
@@ -131,6 +136,7 @@ export const createPromptTask: CreatePromptTask = async (deps, input) => {
       poolLabels: [],
       runnerId: input.runnerId ?? null,
       fileIds,
+      claudeSubscriptionPinId: input.claudeSubscriptionPinId ?? null,
     },
   );
   if (started.ok) {
@@ -157,12 +163,16 @@ export const createPromptTask: CreatePromptTask = async (deps, input) => {
     case "no-agent-profile":
     case "no-repo":
     case "repo-unsupported":
+    case "subscription-unavailable":
+    case "subscription-not-allowed":
       return refuse(started.error, started.message);
     // A prompt start names no ticket and has its prompt: neither comes back for it.
     case "invalid-input":
     case "no-default-profile":
     case "ticket-has-active-task":
     case "has-sub-issues":
+    // A member started it: it has a payer.
+    case "subscription-profile":
       return refuse("not-found", started.message);
     default:
       return started satisfies never;

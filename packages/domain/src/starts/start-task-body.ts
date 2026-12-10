@@ -19,6 +19,7 @@ import { isBoardAttached } from "../lifecycles/m11-trackers.ts";
 import { taskToColumns } from "../lifecycles/mapping.ts";
 import { newTask } from "../lifecycles/task.ts";
 import { dispatchWaitColumns } from "../dispatch-wait.ts";
+import { subscriptionStartInTx } from "../claude/start.ts";
 import { noProviderMessage, noProviderWait, raiseNoProviderInTx, resolveProfileModelInTx } from "../providers/session-model.ts";
 import { modelNameOfColumns } from "../providers/model-name.ts";
 import { writeTaskSearchEntries } from "../search/entries.ts";
@@ -269,19 +270,27 @@ export const startTask: StartTask = async (deps, input: StartTaskInput) => {
     return refuse(resolved.error, resolved.message);
   }
   const { profile } = resolved;
+  // Milestone 12 (F-018, spec section 5.6): a profile paid by members' Claude subscriptions. The
+  // starting member pays for the whole task; a start no member made is refused (Q366); a start whose
+  // payer has none allowed for the project is refused with why; a pin must be one of those allowed.
+  // A task whose allowed ones are all at their limits is made, and waits queued for the reset.
+  const subscription = await subscriptionStartInTx(tx, { organizationId, projectId, profileId: profile.id, payer: member, pinId: input.claudeSubscriptionPinId ?? null, now: deps.clock.now() });
+  if (!subscription.ok) {
+    return refuse(subscription.error, subscription.message);
+  }
   // Milestone 4 (F-135, ADR 0065): the provider the project's list serves the profile's model from,
   // checked before anything is made. The session records it; nothing falls back to another key.
-  const served = await resolveProfileModelInTx(tx, { organizationId, projectId, profileId: profile.id });
-  if (!served.ok && served.modelName === null) {
+  const served = subscription.paid === null ? await resolveProfileModelInTx(tx, { organizationId, projectId, profileId: profile.id }) : null;
+  if (served !== null && !served.ok && served.modelName === null) {
     return refuse("no-agent-profile", NO_MODEL);
   }
   // No provider serves it: a start someone pressed is refused with the reason; an automation's is
   // made and waits queued with it (`noProviderStartFor`), its session recording no provider yet.
-  const unserved = served.ok || served.modelName === null ? null : { modelName: served.modelName, provider: served.provider };
+  const unserved = served === null || served.ok || served.modelName === null ? null : { modelName: served.modelName, provider: served.provider };
   if (unserved !== null && noProviderStartFor(input.origin) === "refuse") {
     return refuse("no-provider-for-model", noProviderMessage(unserved.modelName, unserved.provider));
   }
-  const row = served.ok ? served : null;
+  const row = served?.ok === true ? served : null;
   const repos = await tx.repo.findMany({ where: { projectId: project.id, organizationId }, orderBy: { createdAt: "asc" } });
   if (repos.length === 0) {
     return refuse("no-repo", "The project has no repo");
@@ -306,7 +315,8 @@ export const startTask: StartTask = async (deps, input: StartTaskInput) => {
       return refuse("runner-not-yours", "That isn't one of your personal runners");
     }
     // A personal runner isn't isolated: a provider's token reaches it only when an admin allows it (Q47).
-    if (row?.allowOnPersonalRunners !== true) {
+    // The member's own Claude subscription is theirs to use on their own runner (milestone 12).
+    if (subscription.paid === null && row?.allowOnPersonalRunners !== true) {
       return refuse(
         "provider-not-allowed-on-personal-runners",
         "The project's model provider isn't allowed on personal runners: an admin turns it on under Models",
@@ -337,6 +347,8 @@ export const startTask: StartTask = async (deps, input: StartTaskInput) => {
       creatorMemberId: member,
       runnerId,
       agentProfileId: profile.id,
+      // Milestone 12 (F-018): the starter's pin, or Automatic.
+      claudeSubscriptionPinId: subscription.paid?.pinId ?? null,
       // F-137 (ADR 0066): the profile's level, copied once; a later edit of the profile changes new tasks only.
       effort: profile.effort,
       // Milestone 6: where it came from, and the labels its runner needs besides its profile's.
@@ -371,7 +383,18 @@ export const startTask: StartTask = async (deps, input: StartTaskInput) => {
   }
   const session = await tx.session.create({
     // With no provider serving the model, none yet: the dispatch resolves and records it once one does.
-    data: { organizationId, projectId: project.id, taskId, agentProfileId: profile.id, origin: "new", state: "starting", providerId: row?.providerId ?? null, modelId: row?.modelId ?? null },
+    data: {
+      organizationId,
+      projectId: project.id,
+      taskId,
+      agentProfileId: profile.id,
+      origin: "new",
+      state: "starting",
+      providerId: row?.providerId ?? null,
+      modelId: row?.modelId ?? null,
+      // Milestone 12 (F-018): the payer, the subscription the first turn uses, and the model.
+      ...(subscription.paid === null ? {} : { paidByMemberId: subscription.paid.payer, claudeSubscriptionId: subscription.paid.subscriptionId, subscriptionModel: subscription.paid.model }),
+    },
     select: { id: true },
   });
   const sessionId = sessionIdSchema.parse(session.id);

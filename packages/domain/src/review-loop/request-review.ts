@@ -181,7 +181,7 @@ export const requestAiReview = (deps: RequestAiReviewDeps, scope: MemberScope, i
       const now = deps.clock.now();
       const project = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { organizationId: true, defaultReviewProfileId: true } });
       const profileId = await reviewProfileInTx(tx, project, code.agentProfileId);
-      const gate = await checkBudget(tx, { organizationId, projectId, modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: profileId }), origin: "automatic-round", now });
+      const gate = await checkBudget(tx, { organizationId, projectId, modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: profileId }), origin: "automatic-round", now, payment: { taskId: taskIdSchema.parse(code.id), profileId } });
       if (gate.kind === "held") {
         return refuse("budget-reached");
       }

@@ -296,6 +296,7 @@ export const reopenTask: ReopenTask = async (deps, input) => {
     modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: reopenProfile.profileId }),
     origin: deps.origin ?? "reopen",
     now,
+    payment: { taskId: task.id, profileId: reopenProfile.profileId },
   });
 
   // The old session ends here: one active session per task. The dispatch decides whether the new

@@ -1,5 +1,6 @@
 import type { BoxWaitingReason } from "@ostra/protocol";
 
+import { formatClock } from "@/lib/format";
 import { plural, t } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 
@@ -105,6 +106,33 @@ export const waitReasonText = (reason: Reason, context: WaitContext): string => 
       return t("waitLine.queued", { pool: context.poolName(reason.poolId) || t("waitLine.aPool") });
     case "follow-up-waits":
       return followUpWaitText(reason, context.project);
+    // Milestone 12 (F-018): the task's agent on a runner, and the Claude subscriptions that pay for it.
+    case "agent-preparing":
+      return t("waitLine.agentPreparing", { agent: reason.agent, pools: context.poolNames.length === 0 ? t("waitLine.itsPools", { project: context.project }) : orList(context.poolNames) });
+    case "agent-missing":
+      return t("waitLine.agentMissing", { agent: reason.agent, pools: context.poolNames.length === 0 ? t("waitLine.itsPools", { project: context.project }) : orList(context.poolNames) });
+    case "subscription-limit":
+      return t("waitLine.subscriptionLimit", { time: formatClock(reason.resetAt) });
+    case "subscription-unavailable":
+      return subscriptionUnavailableText(reason.reason, context.project);
+    default:
+      return reason satisfies never;
+  }
+};
+
+/** Why no Claude subscription can pay for a task, as one sentence (milestone 12, F-018). */
+export const subscriptionUnavailableText = (reason: Extract<Reason, { readonly code: "subscription-unavailable" }>["reason"], project: string): string => {
+  switch (reason) {
+    case "switch-off":
+      return t("waitLine.subscriptionSwitchOff");
+    case "no-payer":
+      return t("waitLine.subscriptionNoPayer");
+    case "none-connected":
+      return t("waitLine.subscriptionNoneConnected");
+    case "all-ended":
+      return t("waitLine.subscriptionAllEnded");
+    case "none-for-project":
+      return t("waitLine.subscriptionNoneForProject", { project });
     default:
       return reason satisfies never;
   }
