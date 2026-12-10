@@ -14,7 +14,7 @@ import { e2eBaseUrl, e2eFakeControlUrl } from "./settings.ts";
 // no public address has no webhook and takes no events; the GitHub page says so and finishes it
 // later. On the stack's own App (connected with a webhook secret): the section line and the Events
 // row say it waits while GitHub lists only some of its events, `Which ones` lists the missing ones,
-// once the fake GitHub lists all ten the row reads On, and `New webhook secret` asks first and goes
+// once the fake GitHub lists every one the row reads On, and `New webhook secret` asks first and goes
 // to core, which refuses while the stack's address is loopback. An App made without a webhook is the
 // stack's App as `github.connections` answers with its webhook left out (`withoutWebhook`): the
 // row's states, core's refusal of `Turn on`, and its result shown once with the leave dialog. Core's
@@ -98,7 +98,7 @@ test.afterAll(async () => {
   await setAppEvents(FAKE_DEFAULT_EVENTS);
 });
 
-test("F-006/c4: an App that takes only some events waits for them: Which ones lists the missing ones, and once GitHub lists all ten it reads On", { tag: "@desktop-only" }, async ({ page }) => {
+test("F-006/c4: an App that takes only some events waits for them: Which ones lists the missing ones, and once GitHub lists every one it reads On", { tag: "@desktop-only" }, async ({ page }) => {
   await signIn(page);
   await ensureGitHub(page);
   await setAppEvents(FAKE_DEFAULT_EVENTS);
@@ -113,7 +113,7 @@ test("F-006/c4: an App that takes only some events waits for them: Which ones li
   const row = page.getByTestId("app-panel").getByTestId("events-row");
   await expect(row).toHaveAttribute("data-state", "waiting");
   await expect(row).toContainText("EventsWaiting for events");
-  await expect(row.getByTestId("events-line")).toContainText("Subscribe to 9 events in the App's settings on GitHub.");
+  await expect(row.getByTestId("events-line")).toContainText(`Subscribe to ${String(ALL_EVENTS.length - 1)} events in the App's settings on GitHub.`);
   await expect(row.getByRole("link", { name: "Permissions and events" })).toHaveAttribute("href", new RegExp(`/settings/apps/${slug}/permissions$`));
 
   // Which ones: the missing events, in ostra's order, and no secret.
@@ -121,17 +121,17 @@ test("F-006/c4: an App that takes only some events waits for them: Which ones li
   const shown = page.getByTestId("shown-once");
   await expect(shown).toHaveAttribute("data-kind", "which-ones");
   await expect(shown.getByTestId("events-to-tick").locator("li")).toHaveText(ALL_EVENTS.filter((event) => event !== "pull_request"));
-  await expect(shown).toContainText("Tick these 9 under Subscribe to events, then save.");
+  await expect(shown).toContainText(`Tick these ${String(ALL_EVENTS.length - 1)} under Subscribe to events, then save.`);
   await expect(shown.getByTestId("webhook-secret")).toHaveCount(0);
   await shown.getByRole("button", { name: "Done" }).click();
   await expect(row).toHaveAttribute("data-state", "waiting");
 
-  // GitHub lists all ten: the row reads On, and the section line no longer waits.
+  // GitHub lists every one: the row reads On, and the section line no longer waits.
   await setAppEvents(ALL_EVENTS);
   await page.reload();
   await section.getByRole("button", { name: new RegExp(slug) }).first().click();
   await expect(row).toHaveAttribute("data-state", "on");
-  await expect(row).toContainText("On· 10 events");
+  await expect(row).toContainText(`On· ${String(ALL_EVENTS.length)} events`);
   await expect(section.getByTestId("webhook-state")).toHaveAttribute("data-state", /^(receiving|failing)$/);
 
   // New webhook secret asks first; core refuses it while the stack's address is loopback, and says why.
@@ -229,9 +229,9 @@ test("F-006/c4: Turn on's result shows the App's webhook address, the secret onc
   await expect(general).toHaveAttribute("target", "_blank");
   await expect(general).toHaveAttribute("rel", "noreferrer");
   await expect(shown.getByRole("link", { name: "Permissions", exact: true })).toHaveAttribute("href", new RegExp(`/settings/apps/${slug}/permissions$`));
-  await expect(shown).toContainText("Tick these 10 under Subscribe to events, then save.");
+  await expect(shown).toContainText(`Tick these ${String(ALL_EVENTS.length)} under Subscribe to events, then save.`);
   await expect(shown.getByTestId("events-to-tick").locator("li")).toHaveText([...ALL_EVENTS]);
-  await expect(shown).toContainText("Events reads On once GitHub lists all 10.");
+  await expect(shown).toContainText(`Events reads On once GitHub lists all ${String(ALL_EVENTS.length)}.`);
 
   // Leaving it any other way asks first: another row, Esc, a link to another page, the shell's keys,
   // Back. Stay keeps it.
