@@ -266,6 +266,8 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   // Ticket 31: a member's own suggestions.
   "library.suggestions.mine": { input: none, about: "organization" },
   "library.searchState": { input: none, about: "organization" },
+  // F-145/c6 (ADR 0069, amended 2026-12-10): where the library installs from, an organization admin's.
+  "library.sourceRule": { input: none, about: "organization" },
   "linear.status": { input: none, about: "organization" },
   "me.get": { input: none, about: "organization" },
   "members.invitations": { input: none, about: "organization" },
@@ -357,7 +359,7 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
 const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   Member: ["organization.members", "me.get", "members.list"],
   Invitation: ["organization.members", "members.invitations", "invitations.preview"],
-  OrganizationSetting: ["setup.status", "organization.get", "organization.previews"],
+  OrganizationSetting: ["setup.status", "organization.get", "organization.previews", "library.sourceRule"],
   AuditEntry: ["environments.snapshot.get", "email.settings.get", "audit.list", "registryUse.get"],
   ChangeNotice: ["stream.subscribe"],
   Connection: ["github.connection", "linear.status", "setup.status", "trackers.list", "trackers.get", "trackers.linear.status", "trackers.jira.webhook", "boards.attachable", "boards.teams"],
@@ -810,6 +812,7 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "library.suggestions.list": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "library.suggestions.mine": ["ok", "ok", "ok", "ok", "ok"],
   "library.searchState": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
+  "library.sourceRule": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "linear.status": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "me.get": ["ok", "ok", "ok", "ok", "ok"],
   "members.invitations": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],

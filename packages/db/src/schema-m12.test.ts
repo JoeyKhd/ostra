@@ -241,7 +241,10 @@ describe("the milestone 12 migration (F-018)", () => {
     await withClient(url, async (client) => {
       const after = await snapshot(client);
       for (const table of tables) {
-        expect(narrowed(after[table], before[table]), table).toEqual(before[table]);
+        // A later migration, the library's of 2026-12-10, turns marketplace search on for every
+        // organization (ADR 0069, amended; its own test holds it): the one column that doesn't read back.
+        const kept = table === "organization_setting" ? before[table].map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "marketplaceSearch"))) : before[table];
+        expect(narrowed(after[table], kept), table).toEqual(kept);
       }
       expect(await rowsOf(client, `SELECT "paidBy"::text AS "paidBy", "agentOptions" FROM "agent_profile"`)).toEqual([{ paidBy: "key", agentOptions: {} }]);
       expect(await rowsOf(client, `SELECT "memberClaudeSubscriptions" FROM "organization_setting"`)).toEqual([{ memberClaudeSubscriptions: true }]);
