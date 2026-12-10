@@ -190,7 +190,11 @@ const ownerOf = (url: string): string | null => {
   }
 };
 
-const ReviewerRow = ({ pr, reviewer, meId }: { readonly pr: PrBarPr; readonly reviewer: PrBarReviewer; readonly meId: string | null }) => {
+/** A reviewer's row: 32px under the bar, 44px with 15px words in the phone's sheet (the target's `.bsheet .rr`). */
+const rowClass = (sheet: boolean): string => cn("flex items-center gap-2.5 text-text-2", sheet ? "min-h-11 text-[15px]" : "min-h-8 text-[14px]");
+const rowStateClass = (sheet: boolean): string => (sheet ? "text-[14px]" : "text-[13px]");
+
+const ReviewerRow = ({ pr, reviewer, meId, sheet }: { readonly pr: PrBarPr; readonly reviewer: PrBarReviewer; readonly meId: string | null; readonly sheet: boolean }) => {
   const owner = ownerOf(pr.url);
   const note =
     reviewer.kind === "team"
@@ -202,15 +206,16 @@ const ReviewerRow = ({ pr, reviewer, meId }: { readonly pr: PrBarPr; readonly re
           : null;
   const you = reviewer.state === "waiting" && reviewer.kind === "person" && reviewer.memberId !== null && reviewer.memberId === meId;
   return (
-    <div data-reviewer={reviewerName(reviewer)} data-state={reviewer.state} className="flex min-h-8 items-center gap-2.5 text-[14px] text-text-2">
+    <div data-reviewer={reviewerName(reviewer)} data-state={reviewer.state} className={rowClass(sheet)}>
       <Avatar reviewer={reviewer} />
       <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
         <span className="truncate">{reviewerName(reviewer)}</span>
-        {note === null ? null : <span className="truncate text-[13px] text-faint">{note}</span>}
+        {note === null ? null : <span className={cn("truncate text-faint", rowStateClass(sheet))}>{note}</span>}
       </span>
       <span
         className={cn(
-          "ml-auto inline-flex shrink-0 items-center gap-1.5 text-[13px] text-muted [&_svg]:size-[14px] [&_svg]:stroke-[1.75]",
+          "ml-auto inline-flex shrink-0 items-center gap-1.5 text-muted [&_svg]:size-[14px] [&_svg]:stroke-[1.75]",
+          rowStateClass(sheet),
           reviewer.state === "approved" && "text-green",
           reviewer.state === "changes_requested" && "text-red",
           you && "text-amber-text",
@@ -223,21 +228,25 @@ const ReviewerRow = ({ pr, reviewer, meId }: { readonly pr: PrBarPr; readonly re
   );
 };
 
-const AiRow = ({ ai, agent, aiAsk }: { readonly ai: AiReview | null; readonly agent: string; readonly aiAsk: PrBarAiAsk }) => {
+const AiRow = ({ ai, agent, aiAsk, sheet }: { readonly ai: AiReview | null; readonly agent: string; readonly aiAsk: PrBarAiAsk; readonly sheet: boolean }) => {
   const words = aiRowWords(ai, agent);
+  // In the phone's sheet, the row's link and button take its whole 44px height.
+  const target = sheet ? "inline-flex min-h-11 items-center" : "";
   return (
-    <div data-reviewer="ai" data-state={words.state} className="flex min-h-8 items-center gap-2.5 text-[14px] text-text-2">
+    <div data-reviewer="ai" data-state={words.state} className={rowClass(sheet)}>
       <span aria-hidden className="inline-grid size-[22px] shrink-0 place-items-center rounded-full border border-line-2 text-muted [&_svg]:size-3"><ScanSearchIcon /></span>
-      <span className="truncate">{t("task.prBar.ai.name")}</span>
+      {/* The row's link (F-100/c6): its name opens the review task, whatever its state. */}
+      {ai?.taskId === null || ai?.taskId === undefined ? <span className="truncate">{t("task.prBar.ai.name")}</span> : (
+        <Link href={`/tasks/${ai.taskId}`} title={t("task.system.aiReview.open")} className={cn("truncate rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal", target)} data-action="open-ai-review">
+          {t("task.prBar.ai.name")}
+        </Link>
+      )}
       {words.state === "done" && aiAsk !== null ? (
-        <button type="button" className="shrink-0 text-[13px] text-teal hover:underline disabled:opacity-50" disabled={aiAsk.pending} onClick={aiAsk.run} data-action="review-again" {...aiTipOf(ai, agent)}>
+        <button type="button" className={cn("shrink-0 text-teal hover:underline disabled:opacity-50", rowStateClass(sheet), target)} disabled={aiAsk.pending} onClick={aiAsk.run} data-action="review-again" {...aiTipOf(ai, agent)}>
           {t("task.prBar.ai.again")}
         </button>
       ) : null}
-      {words.state === "done" && ai?.taskId !== null && ai?.taskId !== undefined ? (
-        <Link href={`/tasks/${ai.taskId}`} className="sr-only focus:not-sr-only focus:text-[13px] focus:text-teal">{t("task.system.aiReview.open")}</Link>
-      ) : null}
-      <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-[13px] text-muted">
+      <span className={cn("ml-auto inline-flex shrink-0 items-center gap-1.5 text-muted", rowStateClass(sheet))}>
         {words.state === "running" ? <Spin size={11} /> : null}
         {words.words}
         {words.tail === null ? null : <span className="text-faint">· {words.tail}</span>}
@@ -306,9 +315,9 @@ const Summary = ({ props, onAsk, sheet = false }: { readonly props: PrBarProps; 
                 )}
               </div>
               {pr.reviewers.map((reviewer) => (
-                <ReviewerRow key={`${reviewer.kind}:${reviewer.memberId ?? reviewer.login ?? reviewer.teamSlug ?? ""}`} pr={pr} reviewer={reviewer} meId={meId} />
+                <ReviewerRow key={`${reviewer.kind}:${reviewer.memberId ?? reviewer.login ?? reviewer.teamSlug ?? ""}`} pr={pr} reviewer={reviewer} meId={meId} sheet={sheet} />
               ))}
-              {bar.aiRow ? <AiRow ai={ai} agent={context.agent} aiAsk={aiAsk} /> : null}
+              {bar.aiRow ? <AiRow ai={ai} agent={context.agent} aiAsk={aiAsk} sheet={sheet} /> : null}
             </div>
           )}
         </>

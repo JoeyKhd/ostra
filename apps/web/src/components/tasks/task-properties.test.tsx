@@ -397,7 +397,7 @@ describe("the properties panel's groups (F-151/c3)", () => {
     const { task, turns } = sceneTask(s2, calc192Spend.pr, { state: "in_review", group: "in-review", repos: [repo({ pr: { number: calc192.pr.number, url: calc192.pr.url, state: "open" } })] });
     const html = renderPanel(task, s2.events, panelTurnsOf(s2.events, turns, false), null, false);
     expect(html).toContain('data-testid="task-details" data-open="false"');
-    expect(html).toMatch(/aria-expanded="false"[^>]*data-action="task-details"/);
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-action="details-fold"/);
     expect(html.slice(html.indexOf('data-testid="task-details"'))).toMatch(/<div id="[^"]+" hidden=""/);
     expect(textOf(html, "task-spend")).toBe(t("taskPage.spendOf", { spent: "$2.14", cap: "$25.00" }));
   });

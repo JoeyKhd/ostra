@@ -207,7 +207,7 @@ const Details = ({ open, onOpen, children }: { readonly open: boolean; readonly 
         aria-controls={id}
         onClick={() => { onOpen(!open); }}
         className="-ml-1.5 flex h-[30px] w-fit items-center gap-1.5 rounded-md px-1.5 text-[13.5px] font-medium text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal"
-        data-action="task-details"
+        data-action="details-fold"
       >
         <ChevronRightIcon aria-hidden className={cn("size-[15px] text-faint transition-transform motion-reduce:transition-none", open && "rotate-90")} />
         {t("taskPage.panel.details")}

@@ -1,8 +1,11 @@
+import { taskIdSchema } from "@ostra/protocol";
 import type { OrganizationId, ProjectId, RepoId } from "@ostra/protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { createApiHarness, seedConnectionAndModel, seedProject, seedTask } from "../testing/index.ts";
 import type { ApiHarness, SeededTask } from "../testing/index.ts";
+import type { AiReviewView } from "./task-follow-up.ts";
+import { prBarAiReviewOf } from "./task-pr-bar.ts";
 
 // F-155 and F-156 (2026-12-10, `brand/app-targets/task-review-simpler/`): what the pull request bar
 // reads from `tasks.get` through the real router: the bar's state with its reviewers by member
@@ -108,5 +111,26 @@ describe("the pull request bar on tasks.get", () => {
     const stranger = await harness.as(harness.fixture.b.admin);
     await expect(stranger.tasks.reviewerChoices({ taskId: task.taskId, taskRepoId })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(stranger.tasks.askForReview({ taskId: task.taskId, taskRepoId, memberId: harness.fixture.a.admin.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("the AI review as the bar reads it", () => {
+  const view = (state: AiReviewView["state"], run: AiReviewView["run"]): AiReviewView => ({
+    taskId: taskIdSchema.parse("01900000-0000-7000-8000-0000000000f9"),
+    state,
+    run,
+    waits: null,
+    prs: [483],
+    askedBy: null,
+    pushesSince: 0,
+    profile: null,
+  });
+
+  it("F-100/c6: the bar says its AI review's state, waiting, running or the round's result, and a posted round stays the result while its review task runs again", () => {
+    expect(prBarAiReviewOf(null)).toEqual({ state: "none", blocking: 0 });
+    expect(prBarAiReviewOf(view("queued", null))).toEqual({ state: "waiting", blocking: 0 });
+    expect(prBarAiReviewOf(view("running", { round: 1, state: "running", blocking: 0, nits: 0 }))).toEqual({ state: "running", blocking: 0 });
+    expect(prBarAiReviewOf(view("done", { round: 1, state: "posted", blocking: 2, nits: 1 }))).toEqual({ state: "done", blocking: 2 });
+    expect(prBarAiReviewOf(view("running", { round: 1, state: "posted", blocking: 0, nits: 1 }))).toEqual({ state: "done", blocking: 0 });
   });
 });

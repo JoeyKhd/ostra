@@ -751,8 +751,9 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             {data.source === "ticket" && tab !== "draft" && !contextInThread ? <AgentGot files={data.contextFiles} /> : null}
           </div>
           <PhoneTaskSections
-            // F-155/c9: with a pull request, the bar's row over the message box is the phone's PR section.
-            task={{ ticket: data.ticket, sync: data.sync, repos: data.prBar === null ? data.repos : [], contextFiles: data.contextFiles, kind: data.kind, canRetry: data.capabilities.retrySync }}
+            // The phone's Pull requests stay, as the desktop panel's Pull request row does: each repo's
+            // PR with its independent-review state (F-104/c7); the bar's row holds where review stands.
+            task={{ ticket: data.ticket, sync: data.sync, repos: data.repos, contextFiles: data.contextFiles, kind: data.kind, canRetry: data.capabilities.retrySync }}
             agentGotInThread={contextInThread}
             retry={{ run: () => { retrySync.mutate({ taskId }); }, pending: retrySync.isPending }}
             details={properties}

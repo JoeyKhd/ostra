@@ -64,10 +64,15 @@ const prStateOfRow = (state: DbEnum.PullRequestState): "open" | "merged" | "clos
   }
 };
 
-/** The AI review as the bar reads it: `none` before the task's first, else its review task's state. */
+/**
+ * The AI review as the bar reads it: `none` before the task's first, else its review task's state.
+ * A posted round is the result whatever its review task does after (F-100/c6, 2026-11-23), so the
+ * headline and the AI reviewer's row never disagree.
+ */
 export const prBarAiReviewOf = (view: AiReviewView | null): PrBarAiReview => {
   if (view === null) return { state: "none", blocking: 0 };
   if (view.taskId === null || view.state === null) return { state: "none", blocking: 0 };
+  if (view.run?.state === "posted") return { state: "done", blocking: view.run.blocking };
   switch (view.state) {
     case "awaiting_approval":
     case "queued":

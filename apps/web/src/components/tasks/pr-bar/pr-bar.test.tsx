@@ -302,6 +302,20 @@ describe("Review with AI on the pull request bar (F-100/c7)", () => {
     const talking = draw(ran, { summaryOpen: true, ai: reviewOf({ state: "running" }) });
     expect(elementAt(talking, 'data-reviewer="ai"')).toContain('data-state="done"');
   });
+
+  it("F-100/c6: the code task's bar says its AI review's state, waiting for a runner, running or the round's result, with a link to it", () => {
+    const waits = barOf(facts({ aiReviewOn: true, aiReview: { state: "waiting", blocking: 0 } }));
+    const waiting = draw(waits, { summaryOpen: true, ai: reviewOf({ state: "queued", run: null }) });
+    expect(textAt(waiting, 'data-part="pr-summary-head"')).toBe("AI review waiting to start");
+    expect(textAt(waiting, 'data-reviewer="ai"')).toBe("AI review Waiting to start");
+    expect(elementAt(waiting, 'data-reviewer="ai"')).toContain('href="/tasks/01900000-0000-7000-8000-0000000000f9"');
+    const running = draw(barOf(facts({ aiReviewOn: true, aiReview: { state: "running", blocking: 0 } })), { summaryOpen: true, ai: reviewOf({ state: "running", run: { round: 1, state: "running", blocking: 0, nits: 0 } }) });
+    expect(textAt(running, 'data-part="pr-summary-head"')).toBe("AI review running");
+    expect(textAt(running, 'data-reviewer="ai"')).toBe("AI review Running");
+    const result = draw(barOf(facts({ aiReview: { state: "done", blocking: 0 }, prs: [prFacts({ reviewers: [person(alex, "Alex Kim")] })] })), { summaryOpen: true, ai: reviewOf() });
+    expect(textAt(result, 'data-reviewer="ai"')).toBe("AI review Nothing to fix · 1 suggestion");
+    expect(elementAt(result, 'data-reviewer="ai"')).toContain('data-action="open-ai-review"');
+  });
 });
 
 describe("Ask for a review (F-156)", () => {
