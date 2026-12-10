@@ -72,15 +72,23 @@ beforeAll(async () => {
   url = `http://127.0.0.1:${String(core.port)}`;
 });
 
+/** Closes every peer and waits for each to be closed, so core has their close before what comes next. */
+const closePeers = async (): Promise<void> => {
+  const closing = peers.splice(0);
+  for (const peer of closing) peer.close();
+  await Promise.all(closing.map((peer) => peer.closed));
+};
+
 beforeEach(async () => {
   // Each case has its own pool: the project uses it alone, and nothing else is queued.
   await test.db.task.updateMany({ where: { organizationId: world.organizationId, state: "queued" }, data: { state: "stopped", stoppedReason: "requested" } });
   await test.db.projectPool.deleteMany({ where: { organizationId: world.organizationId } });
-  for (const peer of peers.splice(0)) peer.close();
+  await closePeers();
 });
 
 afterAll(async () => {
-  for (const peer of peers.splice(0)) peer.close();
+  // The peers close while core still runs, so nothing of theirs reaches the database after it stops.
+  await closePeers();
   await core.stop();
   await test.dispose();
   await rm(dataDir, { recursive: true, force: true });

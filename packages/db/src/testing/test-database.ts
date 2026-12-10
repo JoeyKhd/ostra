@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 
 import pg from "pg";
 import { inject } from "vitest";
+import { z } from "zod";
 
 import { createDb } from "../client.ts";
 import type { Db } from "../client.ts";
@@ -32,6 +33,29 @@ const withAdmin = async <T>(serverUrl: string, work: (client: pg.Client) => Prom
   }
 };
 
+/** How long a drop waits for the database's sessions to end by themselves. */
+const SESSIONS_GONE_MS = 2_000;
+
+const sessionCountSchema = z.array(z.object({ count: z.number() }));
+
+/**
+ * Waits, a moment at most, until no session is connected to the database. pg-pool ends a client
+ * whose query failed with no error listener left on it, and resolves its own `end` before such a
+ * client's socket has closed. A forced drop in that moment ends the session with an error (57P01)
+ * nothing listens for: an uncaught exception that fails a test file whose tests all passed. A pool
+ * still open after the wait has its listener, which takes the drop's error.
+ */
+const sessionsGone = async (client: pg.Client, name: string): Promise<void> => {
+  const until = Date.now() + SESSIONS_GONE_MS;
+  while (Date.now() < until) {
+    const result = await client.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1", [name]);
+    if ((sessionCountSchema.parse(result.rows)[0]?.count ?? 0) === 0) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+};
+
 export const createTestDatabase = async (): Promise<TestDatabase> => {
   const serverUrl = inject("ostraDbServerUrl");
   const template = inject("ostraDbTemplate");
@@ -59,9 +83,10 @@ export const createTestDatabase = async (): Promise<TestDatabase> => {
     db,
     dispose: async () => {
       await db.$disconnect();
-      await withAdmin(serverUrl, (client) =>
-        client.query(`DROP DATABASE IF EXISTS ${client.escapeIdentifier(name)} WITH (FORCE)`),
-      );
+      await withAdmin(serverUrl, async (client) => {
+        await sessionsGone(client, name);
+        await client.query(`DROP DATABASE IF EXISTS ${client.escapeIdentifier(name)} WITH (FORCE)`);
+      });
     },
   };
 };
