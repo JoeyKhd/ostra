@@ -20,6 +20,8 @@ export type SearchState = RouterOutputs["library"]["searchState"];
 export type SearchSource = RouterOutputs["library"]["search"]["sources"][number];
 export type SearchResult = Extract<SearchSource, { readonly state: "ok" }>["results"][number];
 export type SourceEntry = RouterOutputs["library"]["sources"]["list"][number];
+/** Where the library installs from: `any` source (the default) or only the list's (2026-12-10). */
+export type SourceRule = RouterOutputs["library"]["sourceRule"]["rule"];
 export type ProfileLibrary = RouterOutputs["agentProfiles"]["get"]["library"];
 export type ItemKind = LibraryItem["kind"];
 
@@ -222,12 +224,37 @@ export const searchSendsText = (sendsTo: SearchState["sendsTo"]): string =>
     ? t("library.search.sendsNoRegistry", { skills: sendsTo.skills })
     : t("library.search.sends", { skills: sendsTo.skills, registries: sendsTo.registries.map(hostOf).join(", ") });
 
-/** The hosts the server calls for this organization (library.md, Policy's `Calls out to`). */
-export const callsOutTo = (state: SearchState, sources: readonly SourceEntry[]): readonly string[] => {
+/**
+ * The hosts the server calls for this organization (library.md, Policy's `Calls out to`). Under
+ * `any` GitHub is among them whatever the list holds, and the policy adds "and any source you
+ * install from", since an install may call any host an admin names.
+ */
+export const callsOutTo = (state: SearchState, sources: readonly SourceEntry[], rule: SourceRule): readonly string[] => {
   const hosts = [state.sendsTo.skills, ...state.sendsTo.registries.map(hostOf), ...sources.filter((entry) => entry.kind === "well_known_host").map((entry) => entry.value)];
-  if (sources.some((entry) => entry.kind === "github_owner" || entry.kind === "github_repo")) hosts.push("github.com");
+  if (rule === "any" || sources.some((entry) => entry.kind === "github_owner" || entry.kind === "github_repo")) hosts.push("github.com");
   return [...new Set(hosts.map((host) => hostOf(host.includes("://") ? host : `https://${host}`)))];
 };
+
+// ---------- where the library installs from (2026-12-10) ----------
+
+/** Every rule, in the order the policy's choice lists them. */
+export const sourceRules = ["any", "listed"] as const satisfies readonly SourceRule[];
+
+/** The choice's words: its name, and the line under it in the open menu. */
+export const sourceRuleText = (rule: SourceRule): { readonly label: string; readonly help: string } => {
+  switch (rule) {
+    case "any":
+      return { label: t("library.props.anySource"), help: t("library.props.anySourceHelp") };
+    case "listed":
+      return { label: t("library.props.onlyList"), help: t("library.props.onlyListHelp") };
+    default:
+      return rule satisfies never;
+  }
+};
+
+/** What a switch to `listed` says when it marks installed items: they stay, and their updates wait. `null` when it marks none. */
+export const ruleMarkedText = (itemsMarked: number): string | null =>
+  itemsMarked === 0 ? null : plural(itemsMarked, "library.props.markedOne", "library.props.markedMany");
 
 /** One entry of the allowlist as the policy lists it: `github.com/acme/*`, `registry io.sentry/*`. */
 export const sourceEntryText = (entry: Pick<SourceEntry, "kind" | "value" | "namespace">): string => {

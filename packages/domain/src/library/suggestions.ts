@@ -6,15 +6,15 @@ import { requireOrganizationAdmin } from "../access.ts";
 import { librarySuggestionFromRow, transitionLibrarySuggestion } from "../lifecycles/m8-library.ts";
 import type { DecideSuggestion, LibraryCounts, SuggestItem } from "../use-cases/m8-library-signatures.ts";
 import { allowed } from "./allowed.ts";
-import type { AllowlistEntry } from "./allowed.ts";
+import type { SourcePolicy } from "./allowed.ts";
 import { parseLibraryReference } from "./reference.ts";
 import type { LibraryReference } from "./reference.ts";
 import { listedRegistries } from "./registry-source.ts";
-import { allowlistOf } from "./sources.ts";
+import { sourcePolicyOf } from "./sources.ts";
 
 // F-145 (ADR 0069, "Installing", Q322, ticket 28): members suggest, organization admins install.
-// A suggestion is a reference, matched against the allowlist so it can say when its source isn't
-// on it, and a note, which is never logged nor written into an audit entry. An admin installs it
+// A suggestion is a reference, matched against the source rule so it can say, under `listed`, when
+// its source isn't on the list, and a note, which is never logged nor written into an audit entry. An admin installs it
 // (ticket 27's install, then the suggestion linked to the item it made) or dismisses it, with its
 // audit entry. Admins see a quiet count: open suggestions, and items with an update waiting.
 
@@ -24,11 +24,16 @@ const refuse = <E extends string>(error: E, message: string): { readonly ok: fal
 export const SUGGESTION_NOTE_MAX = 2000;
 
 /**
- * Whether a reference's source is on the organization's list: a repo or a site by its own entry; a
- * registry server by its registry, or, when the reference names none, by any registry on the list.
+ * Whether the organization's rule allows a reference's source: any source under `any`; under
+ * `listed`, a repo or a site by its own entry, a registry server by its registry, or, when the
+ * reference names none, by any registry on the list.
  */
-export const referenceAllowed = async (db: Db | Tx, organizationId: OrganizationId, reference: LibraryReference, sources?: readonly AllowlistEntry[]): Promise<boolean> => {
-  const list = sources ?? (await allowlistOf(db, organizationId));
+export const referenceAllowed = async (db: Db | Tx, organizationId: OrganizationId, reference: LibraryReference, given?: SourcePolicy): Promise<boolean> => {
+  const policy = given ?? (await sourcePolicyOf(db, organizationId));
+  if (policy.rule === "any") {
+    return true;
+  }
+  const list = policy.list;
   switch (reference.kind) {
     case "github":
       return allowed({ kind: "github", owner: reference.owner, repo: reference.repo }, list).allowed;

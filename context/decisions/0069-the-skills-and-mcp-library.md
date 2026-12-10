@@ -2,6 +2,13 @@
 
 **Status:** accepted (2026-11-21). The maintainer approved the library on 2026-11-21 ("yes"), after asking on 2026-11-20: "who adds skills manually in 2026 lol, you just want the skills.sh marketplace or anything that can be installed using npx skills or something. is there a skills.sh equivalent for mcp's as well?" `research/skills-and-mcp-marketplaces.md` is the research. The lead settled its open questions by its recommendations on 2026-11-21: org admins install, members suggest, updates show a diff and wait for an admin, and the sources are GitHub's curated MCP registry plus any URL an admin names. Those and the rest under "Decided by the lead" are the lead's call, and the maintainer can still change them. Settles Q315 to Q324. Covers F-145 and F-146. **Amends** ADR 0021 (the server's new outbound calls), ADR 0025 (a code host reads a repo's files at a commit) and ADR 0049 (a profile's skills and MCP servers come from the library too).
 
+**Amended 2026-12-10: any source, and the marketplace, by default.** The maintainer: "on the skills tab, marketplace should be on by default, and one should be able to install whatever he wants. now it keeps saying SOURCE NOT ALLOWED." Two of the lead's calls change (Q316 and the allowlist half of Q322):
+- **Where the library installs from** is an organization setting with two values. **Any source**, the default, lets an admin install from any GitHub repo, well-known site or MCP registry. **Only your list** is today's default-deny list, which an admin opts into. "Sources, and the allowlist" below says how each works.
+- **Marketplace search is on by default.** An admin's switch turns it off, and `OSTRA_MARKETPLACE_SEARCH=false` still turns it off on the whole install. "The marketplace browser" below says so.
+- **Who installs doesn't change:** organization admins install, and members suggest. The maintainer is being asked about that separately.
+- **Why this is safe enough as a default.** What protects a team was never the list alone. Each install is still pinned to a commit or a registry version, with the `skills` CLI's hash. Its files and scripts are shown before an admin installs it. Nothing updates until an admin reads its diff and accepts it. The list stays for an organization that wants it.
+- **No team is affected.** v1 is unreleased, so the migration (`20261210300000_library_any_source`) sets every existing organization to any source and search on, and keeps each list as it was.
+
 **Not this ADR:** whether a task loads a repo's own `.agents/skills` and `.claude/skills`, and which skill wins when a profile's and a repo's share a name (research §1.4, §7.2, questions 2 and 3). That's being built separately (the `repo-skills` work, 2026-11-21) and lands as its own amendment to ADR 0049. The library follows whatever rule it sets for a library skill against a repo skill.
 
 ## Why
@@ -29,18 +36,26 @@ Delivery was already right. Core copies a profile's skills into the task's blobs
 **An item comes from one of:**
 - **A GitHub repo:** `owner/repo`, `owner/repo@skill`, `owner/repo/path`, a GitHub URL with `/tree/<ref>/<path>`, or any of them with `#ref`. With no `@skill`, ostra lists the repo's skills (each folder with a `SKILL.md`, at most four folders deep) for the admin to pick from. A public repo is read anonymously. A private one is read through the organization's GitHub App when an installation covers it (ADR 0040, ADR 0065).
 - **A well-known URL:** `https://<site>/.well-known/agent-skills/index.json`, falling back to `/.well-known/skills/index.json`. An entry's `digest` must match, and a mismatch is an error, never a fallback (research §2.2).
-- **An MCP registry:** a server's name in a registry that speaks the official registry's `v0.1` API. GitHub's curated registry, `https://api.mcp.github.com`, is on every organization's list from the start. An admin adds any other registry by its URL (Q324). The official registry itself asks host applications not to call it directly, so it isn't on the list by default (research §3.1).
+- **An MCP registry:** a server's name in a registry that speaks the official registry's `v0.1` API. GitHub's curated registry, `https://api.mcp.github.com`, is on every organization's list from the start. An admin adds any other registry by its URL (Q324): on the list, or, under any source, by its address in the install dialog. The official registry itself asks host applications not to call it directly, so it isn't on the list by default (research §3.1).
 
-**An allowlist of sources, matched by source, never by name** (Q322). Each entry is a GitHub owner, a GitHub repo, a well-known host, or a registry's URL, optionally narrowed to a namespace such as `io.github.github/*`. Claude Code's and Copilot's docs both say a name "is not a security control" (research §1, summary 8).
+**Where the library installs from: any source by default, or only the list** (amended 2026-12-10; Q322 before it). An organization setting, `librarySourceRule`, an organization admin's to change, with an audit entry:
+- **Any source** (`any`, the default). Every install, update and suggestion passes the source check. Nothing is added to the list, and no screen says "Source not allowed".
+- **Only your list** (`listed`). The allowlist below, exactly as before the amendment.
+- **Switching** keeps the list either way. A switch to the list marks each installed item whose source isn't on it, as a source taken off the list does, and says how many. A switch back to any source lifts the marks.
+- **Under both,** GitHub's curated registry and the registries on the list are the ones searched, and the ones a server's name alone is looked up in.
+
+**The allowlist, matched by source, never by name** (Q322). Each entry is a GitHub owner, a GitHub repo, a well-known host, or a registry's URL, optionally narrowed to a namespace such as `io.github.github/*`. Claude Code's and Copilot's docs both say a name "is not a security control" (research §1, summary 8). Under "Only your list":
 - Every install, every update and every suggestion is matched against it.
 - An install from a source that isn't listed asks the admin to add it in the same dialog, and the list says who added each one.
 - A source taken off the list leaves its items installed, marked, and refuses their updates.
+
+**Under both rules, the install's own checks protect a team:** the pin and the hash, the files and scripts shown before an install, and updates that wait for an admin with their diff.
 
 ## Installing
 
 **Organization admins install. Members suggest** (Q322).
 - A member's suggestion is a reference and a note. Admins see a count on the library, never in amber, and install or dismiss each one.
-- A suggestion from a source that isn't on the list says so.
+- Under "Only your list", a suggestion from a source that isn't on the list says so.
 - Devin's "Suggest MCP Integration" is the precedent (research §3.4).
 
 **A skill's install:**
@@ -115,9 +130,9 @@ Delivery was already right. Core copies a profile's skills into the task's blobs
 - skills on skills.sh, through `GET https://skills.sh/api/search?q=…` (`OSTRA_SKILLS_SEARCH_URL`), which answers with no token and returns each skill's source, name and install count. It isn't a documented public API: skills.sh's documented v1 API takes only a Vercel OIDC token, so an app has to run on Vercel to use it (research §2.6). The page says so. When the search fails, the page says it's unavailable, and installing by reference still works (Q317);
 - MCP servers in each registry on the organization's list, through `GET <registry>/v0.1/servers?search=…&version=latest`.
 
-**A result installs through the same flow,** with the same allowlist, the same checks and the same pin. It shows its source, its install count on skills.sh or its version in the registry, and whether its source is on the list.
+**A result installs through the same flow,** with the same source rule, the same checks and the same pin. It shows its source, its install count on skills.sh or its version in the registry, and whether its source is allowed: under any source, every one is.
 
-**It's off by default** (Q316). An organization admin turns it on, and `OSTRA_MARKETPLACE_SEARCH=false` keeps it off on the whole install. A search sends the admin's words to skills.sh or the registry, so the switch says so.
+**It's on by default** (amended 2026-12-10; Q316 had it off). An organization admin turns it off, and `OSTRA_MARKETPLACE_SEARCH=false` keeps it off on the whole install. A search sends the admin's words to skills.sh or the registry, so the switch says so. A member, who doesn't search, is pointed to a suggestion.
 
 **Which server makes the calls** (ticket 30, 2026-11-21). The library's bodies are the domain's, and the panel's procedures run them on the panel's server, as core's jobs run them on core. So the look, the install, the test call and the search leave from ostra's server, never from the browser, with the same `User-Agent` and redirect rules, and a skill's files reach core's blob service through its panel blob endpoint (purpose `library-file`). The panel sends a search's words in a request's body, never in a URL, so no access log holds them.
 
@@ -129,7 +144,7 @@ The server makes four kinds of outbound call it didn't before. None carries usag
 - **Fetching an item** from its source, when an admin installs it or checks for updates. This is a call the organization sets up itself, as its tracker and code host are.
 - **The daily update check** of each installed item, against the source the admin chose. An organization with no items makes none.
 - **The test call** to an MCP server an admin installs.
-- **The marketplace search,** only while an admin has it on, and only with the admin's own words.
+- **The marketplace search,** only while it's on (the default since 2026-12-10, and an admin can turn it off), and only with the admin's own words.
 
 The models.dev catalog is still the only fetch the server makes on its own with nothing set up.
 
@@ -145,13 +160,13 @@ The models.dev catalog is still the only fetch the server makes on its own with 
 
 On the research's recommendations, 2026-11-21, which the maintainer can change:
 - **An organization library attached to profiles,** with "every profile"; projects pick profiles; nothing per task (Q315).
-- **Installs and update checks** are calls the organization sets up; **the marketplace search** is off by default, an admin's switch, and an instance can disable it (Q316).
+- **Installs and update checks** are calls the organization sets up; **the marketplace search** is an admin's switch, and an instance can disable it (Q316). *It was off by default; the maintainer made it on by default on 2026-12-10 (the amendment at the top).*
 - **The skills search** is skills.sh's CLI endpoint, through core, with install by reference never depending on it (Q317).
 - **ostra's own code** for the fetch, the discovery and the CLI's documented hash (Q318).
 - **No third-party audits** shown in this milestone (Q319).
 - **Remote MCP servers only;** stdio servers in a container of their own come later (Q320).
 - **No OAuth sign-in yet;** a server that asks for it is marked and can't be attached (Q321).
-- **Org admins install, members suggest,** and sources are matched by source (Q322).
+- **Org admins install, members suggest,** and sources are matched by source (Q322). *The list was the default; since 2026-12-10 it's an admin's opt-in, and any source is the default (the amendment at the top).*
 - **Updates show a diff and wait for an admin,** and running tasks get them at their next session (Q323).
 - **Sources:** GitHub's curated MCP registry, plus any registry URL an admin names (Q324).
 
@@ -175,8 +190,8 @@ On the research's recommendations, 2026-11-21, which the maintainer can change:
 
 ## Consequences
 
-- The schema gains the library's items, their versions and updates, the profiles' attachments, the allowlist and the suggestions (milestone 8's migration). A profile's own skills and servers stay as they are.
+- The schema gains the library's items, their versions and updates, the profiles' attachments, the allowlist and the suggestions (milestone 8's migration). A profile's own skills and servers stay as they are. The 2026-12-10 amendment adds the organization's `librarySourceRule` (`any` by default) and makes `marketplaceSearch` default to on.
 - A profile's editor shows three kinds of skill and server: its own, attached, and inherited from every profile.
 - An item's removal detaches it everywhere, and tasks lose it at their next session.
-- The audit log records each install, attach, detach, every-profile switch, update accepted or dismissed, removal, allowlist edit, suggestion decided, and the search switch, with names and never content.
+- The audit log records each install, attach, detach, every-profile switch, update accepted or dismissed, removal, allowlist edit, suggestion decided, the search switch and the source rule's change (`organization.library_source_rule_changed`, with the rule and how many items it marked), with names and never content.
 - A library skill is untrusted text the agent reads. The box contains the agent (ADR 0031), and the library's pin, diff and admin step are what keep a changed skill from arriving unseen.

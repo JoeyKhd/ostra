@@ -39,6 +39,22 @@
   .prop.top { align-items: flex-start; padding-top: 4px; }
   .prop.top .v { flex-direction: column; align-items: flex-start; gap: 2px; }
   .props .note { font-size: 12.5px; color: var(--faint); margin-top: 8px; }
+  /* Revised 2026-12-10 (library.md): ?rule=any|listed draws "Install from" (any source by default);
+     without it, the page as approved on 2026-11-21. ?menu=rule opens the choice. */
+  .rule-row { display: none; }
+  body[data-rule] .rule-row { display: grid; }
+  body[data-rule="any"] .sources-row, body[data-rule="any"] h5 .edit, body[data-rule="listed"] .any-t, body[data-rule="any"] .listed-t, body:not([data-rule="any"]) .any-only { display: none; }
+  .rule-row .v { overflow: visible; }
+  .pick-wrap { position: relative; align-self: stretch; }
+  .pick { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px 0 10px; border: 1px solid var(--control-line); border-radius: 6px; color: var(--text); font-size: 14px; }
+  .pick svg.lucide { width: 15px; height: 15px; color: var(--muted); margin-left: auto; }
+  .rule-row .help { white-space: normal; font-size: 12.5px; line-height: 1.45; color: var(--faint); padding: 4px 0 6px; }
+  .rule-menu { display: none; top: 34px; right: 0; width: 290px; padding: 4px; }
+  body[data-menu="rule"] .rule-menu { display: block; }
+  .rule-menu .menu-item { align-items: flex-start; padding: 7px 30px 7px 10px; position: relative; flex-direction: column; gap: 1px; }
+  .rule-menu .menu-item b { font-weight: 400; color: var(--text); }
+  .rule-menu .menu-item span { font-size: 12.5px; line-height: 1.4; color: var(--faint); white-space: normal; }
+  .rule-menu .menu-item svg.lucide { position: absolute; right: 9px; top: 10px; width: 14px; height: 14px; color: var(--muted); }
 </style>
 </head>
 <body data-space="org" data-panel="org" data-active="skills">
@@ -125,12 +141,22 @@
           <div class="prop"><span class="k">Suggested</span><span class="v mono">1</span></div>
         </div>
         <div class="group">
-          <h5>Policy <span class="teal" style="font-size:12.5px">Edit</span></h5>
+          <h5>Policy <span class="teal edit" style="font-size:12.5px">Edit</span></h5>
           <div class="prop"><span class="k">Installs</span><span class="v">Org admins</span></div>
           <div class="prop"><span class="k">Members</span><span class="v">Suggest</span></div>
-          <div class="prop top"><span class="k">Sources</span><span class="v"><span class="srcs"><span>github.com/anthropics/*</span><span>github.com/acme/*</span><span>git.acme.dev/platform/*</span><span>registry io.sentry/*</span><span class="faint" style="font-family:var(--sans)">and 3 more</span></span></span></div>
+          <div class="prop top rule-row"><span class="k" style="padding-top:4px">Install from</span><span class="v">
+            <span class="pick-wrap">
+              <span class="pick"><span class="any-t">Any source</span><span class="listed-t">Only your list</span><i data-lucide="chevron-down"></i></span>
+              <span class="pop rule-menu">
+                <span class="menu-item on"><b>Any source</b><span>Any GitHub repo, site or MCP registry.</span><i data-lucide="check"></i></span>
+                <span class="menu-item"><b>Only your list</b><span>Only the sources an admin added to the list.</span></span>
+              </span>
+            </span>
+            <span class="help any-t">Each install is pinned, and updates wait for an admin.</span>
+          </span></div>
+          <div class="prop top sources-row"><span class="k">Sources</span><span class="v"><span class="srcs"><span>github.com/anthropics/*</span><span>github.com/acme/*</span><span>git.acme.dev/platform/*</span><span>registry io.sentry/*</span><span class="faint" style="font-family:var(--sans)">and 3 more</span></span></span></div>
           <div class="prop"><span class="k">Marketplace</span><span class="v"><span class="sw on"></span>Search on</span></div>
-          <div class="prop top"><span class="k">Calls out to</span><span class="v"><span class="srcs"><span>skills.sh</span><span>api.mcp.github.com</span><span>github.com</span></span></span></div>
+          <div class="prop top"><span class="k">Calls out to</span><span class="v"><span class="srcs"><span>skills.sh</span><span>api.mcp.github.com</span><span>github.com</span><span class="faint any-only" style="font-family:var(--sans)">and any source you install from</span></span></span></div>
         </div>
         <div class="group">
           <h5>Repo skills</h5>

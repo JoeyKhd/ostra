@@ -254,6 +254,11 @@ let updateEntry: (version: string, extra?: Readonly<Record<string, unknown>>) =>
 beforeAll(async () => {
   test = await createTestDatabase();
   fixture = await seedIsolationFixture(test.db);
+  // These tests prove the list: both organizations install only from it (ADR 0069, amended
+  // 2026-12-10: any source is the default, proven in library.test.ts).
+  for (const organizationId of [fixture.a.organization.id, fixture.b.organization.id]) {
+    await test.db.organizationSetting.upsert({ where: { organizationId }, create: { organizationId, librarySourceRule: "listed" }, update: { librarySourceRule: "listed" } });
+  }
   world = await seedWorld(test.db, { codeHost, secretStore }, fixture.a.organization.id, fixture.a.openProject.id);
   await seedWorld(test.db, { codeHost, secretStore }, fixture.b.organization.id, fixture.b.project.id, { fullName: "other-org/repo" });
   github = await createFakeGitHub({

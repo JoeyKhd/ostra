@@ -248,6 +248,8 @@ export const auditActions = {
   "library.suggestion_decided": "library-suggestion",
   // An organization admin's switches (F-146, F-142).
   "organization.marketplace_search_changed": "organization",
+  /** Where the library installs from: any source, or only the list's (2026-12-10). */
+  "organization.library_source_rule_changed": "organization",
   "organization.public_preview_links_changed": "organization",
   // ---- previews (milestone 8, F-141, F-142, ADR 0068): levels, links and starts, never a token ----
   /** "Start the app": a box for the app alone, with no agent turn. */

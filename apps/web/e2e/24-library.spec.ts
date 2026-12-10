@@ -13,9 +13,10 @@ import { e2eAdmin, e2eFakeControlUrl, e2eSkillsRepo } from "./settings.ts";
 // skills and MCP library through the panel, against the stack's fakes. A skill installed by
 // reference from the fake GitHub's public skills repo and attached to a profile; an MCP server from
 // the API's fake registry with a secret header that never shows again; an upstream push, core's
-// update check and its diff accepted; a member's suggestion installed by an admin; and the
-// marketplace, off by default, then searched and a result installed. The server's calls out reach
-// only the fakes (`library-fetch.ts`). The screens' rules alone are unit tests (`library-model.test.ts`).
+// update check and its diff accepted; a member's suggestion installed by an admin; the
+// marketplace, on by default, searched and a result installed; and the library switched to "Only
+// your list" and back (ADR 0069, amended 2026-12-10: any source by default). The server's calls out
+// reach only the fakes (`library-fetch.ts`). The screens' rules alone are unit tests (`library-model.test.ts`).
 
 const run = promisify(execFile);
 const worldSchema = z.object({ username: z.string(), memberUsername: z.string(), profileId: z.string(), profileName: z.string() });
@@ -64,13 +65,13 @@ test.describe("the skills and MCP library", { tag: "@desktop-only" }, () => {
     await expect(sheet(page).getByTestId("look-resolved")).toContainText("HEAD is");
     const commit = (await sheet(page).getByTestId("look-commit").textContent()) ?? "";
     expect(commit).toMatch(/^[0-9a-f]{7}$/);
-    // The files with their sizes, the script pointed out, and the source not on the allowlist yet.
+    // The files with their sizes and the script pointed out. The library installs from any source by
+    // default (ADR 0069, amended 2026-12-10): no list to pass, and Install is ready at once.
     await expect(sheet(page).locator("[data-file='SKILL.md']")).toBeVisible();
     await expect(sheet(page).locator("[data-file='scripts/extract.py']")).toContainText("script");
-    await expect(sheet(page).getByTestId("allowlist-note")).toContainText(`github.com/${e2eSkillsRepo.owner}/${e2eSkillsRepo.name}`);
-    await expect(sheet(page).locator("[data-action='install']")).toBeDisabled();
-    await sheet(page).locator("[data-action='allow-source']").click();
     await expect(sheet(page).getByTestId("allowlist-note")).toHaveCount(0);
+    await expect(sheet(page)).not.toContainText("allowlist");
+    await expect(sheet(page).locator("[data-action='install']")).toBeEnabled();
     await sheet(page).locator("[data-action='install']").click();
     await expect(toast(page)).toContainText(`pdf installed at ${commit}`);
     await expect(sheet(page)).toHaveCount(0);
@@ -97,21 +98,17 @@ test.describe("the skills and MCP library", { tag: "@desktop-only" }, () => {
 
   test("F-145/c4: an MCP server installs from a registry with its secret header, which the page never shows again, and its test call lists its tools", async ({ page }) => {
     await signIn(page, world.username);
-    // The API's fake registry joins the organization's list of sources, from the library's policy.
-    await page.goto("/organization/skills");
-    await hydrated(page.locator("[data-action='edit-policy']"));
-    await page.locator("[data-action='edit-policy']").click();
-    const sources = page.getByTestId("sources-sheet");
-    await sources.getByRole("combobox").click();
-    await page.getByRole("option", { name: "An MCP registry" }).click();
-    await sources.getByTestId("source-value").fill("https://registry.example.test");
-    await sources.locator("[data-action='add-source']").click();
-    await expect(sources.locator("[data-source-entry='registry registry.example.test']")).toBeVisible();
-    await page.keyboard.press("Escape");
-
+    // The API's fake registry is on no list: under any source an admin names it by its address.
     await openInstall(page, "mcp");
-    await sheet(page).getByTestId("install-registry").click();
-    await page.getByRole("option", { name: "registry.example.test" }).click();
+    const picker = sheet(page).getByTestId("install-registry");
+    const address = sheet(page).getByTestId("install-other-registry");
+    // With registries on the list, "Another registry…" opens the address; with none, it's open already.
+    await expect(picker.or(address)).toBeVisible();
+    if (!(await address.isVisible())) {
+      await picker.click();
+      await page.getByRole("option", { name: "Another registry…" }).click();
+    }
+    await address.fill("https://registry.example.test");
     await sheet(page).getByTestId("install-server-name").fill("io.example/notes");
     await sheet(page).getByTestId("install-server-name").press("Enter");
     await expect(sheet(page).getByTestId("look-resolved")).toContainText("v1.0.0");
@@ -162,7 +159,7 @@ test.describe("the skills and MCP library", { tag: "@desktop-only" }, () => {
     await member.getByTestId("suggest-reference").fill(`${e2eSkillsRepo.owner}/${e2eSkillsRepo.name}@writer`);
     await member.getByTestId("suggest-note").fill("We write release notes every Friday.");
     await member.locator("[data-action='send-suggestion']").click();
-    await expect(member.getByTestId("suggest-sent")).toContainText("on the allowlist");
+    await expect(member.getByTestId("suggest-sent")).toContainText("An admin can install it as it is");
     const mine = member.locator(`[data-my-suggestion='${e2eSkillsRepo.owner}/${e2eSkillsRepo.name}@writer']`);
     await expect(mine).toHaveAttribute("data-state", "open");
 
@@ -183,24 +180,29 @@ test.describe("the skills and MCP library", { tag: "@desktop-only" }, () => {
     await member.context().close();
   });
 
-  test("F-146/c3: the marketplace is off by default, for an admin and a member, and the policy's switch turns it on, saying what a search sends where", async ({ page, browser }) => {
+  test("F-146/c3: the marketplace is on by default for an admin, a member is pointed to a suggestion, and the policy's switch turns it off and on, saying what a search sends where", async ({ page, browser }) => {
     await signIn(page, world.username);
     await page.goto("/organization/skills/marketplace");
-    await expect(page.getByTestId("marketplace-off")).toBeVisible();
-    await expect(page.getByTestId("search-sends")).toContainText("skills.sh");
+    await expect(page.getByTestId("marketplace-search")).toBeVisible();
+    await expect(page.getByTestId("marketplace-off")).toHaveCount(0);
     const member = await asMember(browser);
     await member.goto("/organization/skills/marketplace");
-    await expect(member.getByTestId("marketplace-off")).toBeVisible();
+    await expect(member.getByTestId("marketplace-admins-only")).toContainText("Suggest");
     await member.context().close();
 
     await page.goto("/organization/skills");
     const toggle = page.getByTestId("marketplace-switch");
     await hydrated(toggle);
-    await expect(toggle).toHaveAttribute("data-state", "unchecked");
-    await toggle.click();
     await expect(toggle).toHaveAttribute("data-state", "checked");
     await expect(page.getByTestId("search-words")).toContainText("skills.sh");
     await expect(page.getByRole("link", { name: "Browse marketplace" })).toBeVisible();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-state", "unchecked");
+    await page.goto("/organization/skills/marketplace");
+    await expect(page.getByTestId("marketplace-off")).toBeVisible();
+    await expect(page.getByTestId("search-sends")).toContainText("skills.sh");
+    await page.locator("[data-action='turn-search-on']").click();
+    await expect(page.getByTestId("marketplace-search")).toBeVisible();
   });
 
   test("F-146/c1: an admin searches skills.sh through the server and installs a result through the same install", async ({ page }) => {
@@ -220,5 +222,38 @@ test.describe("the skills and MCP library", { tag: "@desktop-only" }, () => {
     await sheet(page).locator("[data-action='install']").click();
     await expect(toast(page)).toContainText("review installed at");
     await expect(page.locator("a[data-item='review']")).toBeVisible();
+  });
+
+  test("F-145/c6: an admin picks Only your list: items from sources off it keep working and say so, a look offers Allow it, and Any source lifts it again", async ({ page }) => {
+    await signIn(page, world.username);
+    await page.goto("/organization/skills");
+    const rule = page.getByTestId("source-rule");
+    await hydrated(page.getByTestId("source-rule-trigger"));
+    await expect(rule).toHaveAttribute("data-rule", "any");
+    await expect(page.getByTestId("any-source-note")).toBeVisible();
+    await expect(page.locator("[data-action='edit-policy']")).toHaveCount(0);
+    await expect(page.locator("a[data-item='pdf']")).not.toContainText("Source not allowed");
+
+    await page.getByTestId("source-rule-trigger").click();
+    await page.locator("[data-rule='listed'][role='option']").click();
+    await expect(rule).toHaveAttribute("data-rule", "listed");
+    // The fake GitHub's repo was never added to the list: its items stay, marked, their updates waiting.
+    await expect(toast(page)).toContainText(/not on the list\. (It keeps|They keep) working/);
+    await expect(page.locator("a[data-item='pdf']")).toContainText("Source not allowed");
+    await expect(page.locator("[data-action='edit-policy']")).toBeVisible();
+    await expect(page.getByTestId("policy-sources")).toBeVisible();
+
+    await openInstall(page, "skill");
+    await sheet(page).getByTestId("install-source").fill(`${e2eSkillsRepo.owner}/${e2eSkillsRepo.name}@pdf`);
+    await sheet(page).getByTestId("install-source").press("Enter");
+    await expect(sheet(page).getByTestId("allowlist-note")).toContainText(`github.com/${e2eSkillsRepo.owner}/${e2eSkillsRepo.name}`);
+    await expect(sheet(page).locator("[data-action='allow-source']")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("source-rule-trigger").click();
+    await page.locator("[data-rule='any'][role='option']").click();
+    await expect(rule).toHaveAttribute("data-rule", "any");
+    await expect(page.locator("a[data-item='pdf']")).not.toContainText("Source not allowed");
+    await expect(page.locator("[data-action='edit-policy']")).toHaveCount(0);
   });
 });

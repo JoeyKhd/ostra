@@ -194,7 +194,8 @@ describe("the milestone 8 migration", () => {
     );
     await apply(url, names.filter((name) => name >= m8Migration));
     await withClient(url, async (client) => {
-      expect(await rowsOf(client, `SELECT "publicPreviewLinks", "marketplaceSearch" FROM "organization_setting"`)).toEqual([{ publicPreviewLinks: false, marketplaceSearch: false }]);
+      // Search is on: 2026-12-10's migration, applied here with the rest, turned it on (schema-library-any-source.test.ts).
+      expect(await rowsOf(client, `SELECT "publicPreviewLinks", "marketplaceSearch" FROM "organization_setting"`)).toEqual([{ publicPreviewLinks: false, marketplaceSearch: true }]);
       expect(await rowsOf(client, `SELECT "screenshotsAfterTurn", "screenshotRoutes", "screenshotWidths" FROM "environment"`)).toEqual([
         { screenshotsAfterTurn: true, screenshotRoutes: ["/"], screenshotWidths: ["desktop"] },
       ]);

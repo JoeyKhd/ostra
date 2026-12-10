@@ -55,10 +55,10 @@ describe("the library's jobs", () => {
 });
 
 describe("the library's audit actions", () => {
-  it("F-145: names every library change and the two switches, each by its entity", () => {
+  it("F-145: names every library change and the three switches, each by its entity", () => {
     expect(
       Object.entries(auditActions)
-        .filter(([action]) => action.startsWith("library.") || action.startsWith("organization.marketplace") || action.startsWith("organization.public_preview"))
+        .filter(([action]) => action.startsWith("library.") || action.startsWith("organization.marketplace") || action.startsWith("organization.public_preview") || action.startsWith("organization.library_"))
         .sort(([a], [b]) => a.localeCompare(b)),
     ).toEqual([
       ["library.attached", "library-item"],
@@ -72,6 +72,7 @@ describe("the library's audit actions", () => {
       ["library.suggestion_decided", "library-suggestion"],
       ["library.update_accepted", "library-item"],
       ["library.update_dismissed", "library-item"],
+      ["organization.library_source_rule_changed", "organization"],
       ["organization.marketplace_search_changed", "organization"],
       ["organization.public_preview_links_changed", "organization"],
     ]);

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Chip } from "@/components/ui/status";
@@ -43,8 +43,10 @@ import { focusBack, HashText, Note, SheetSection } from "./library-parts";
 
 // "Add from a source" (F-145; app-targets/m8/library-install.md): the right sheet, 560 wide, that
 // looks a reference up through the server and installs what it found, pinned. A skill: the repo's
-// skills to pick, the commit, each file with its size, the scripts pointed out, the hash, and the
-// allowlist with "Allow this source". A server: the registry entry's version and remote, its
+// skills to pick, the commit, each file with its size, the scripts pointed out, the hash, and,
+// only while the library installs from "Only your list" (2026-12-10), the allowlist with "Allow this
+// source". A server: from one of the organization's registries or another named by its address, the
+// registry entry's version and remote, its
 // inputs (a secret one masked and never shown again), and after the install the test call's tools,
 // or the OAuth mark. Nothing is installed until Install, and nothing is attached to a profile.
 
@@ -70,6 +72,9 @@ export type AddFromSourceProps = {
 
 const label = "mb-1.5 block text-xs font-medium text-muted";
 const help = "mt-1.5 text-[12.5px] text-faint";
+
+/** The registry picker's choice that names another registry by its address. */
+const OTHER_REGISTRY = "other";
 
 /** The registry part of a server reference typed as `registry:name@url`, or `null`. */
 const registriesOf = (entries: readonly { readonly kind: string; readonly value: string }[]): readonly string[] => [...new Set(entries.filter((entry) => entry.kind === "registry").map((entry) => entry.value))];
@@ -104,6 +109,8 @@ const SheetBody = ({ kind, source, origin, organization, items, onKind, onClose,
   const [text, setText] = useState(initial.text);
   const [ref, setRef] = useState("");
   const [registry, setRegistry] = useState<string | null>(initial.registry);
+  // "Another registry…": an address typed in place of one of the organization's registries.
+  const [otherRegistry, setOtherRegistry] = useState("");
   const [look, setLook] = useState<Look | null>(null);
   const [lookedFor, setLookedFor] = useState<string | null>(null);
   const [allowedNow, setAllowedNow] = useState(false);
@@ -114,7 +121,8 @@ const SheetBody = ({ kind, source, origin, organization, items, onKind, onClose,
   const [installError, setInstallError] = useState<string | null>(null);
   const [serverDone, setServerDone] = useState<{ readonly itemId: string; readonly name: string; readonly pin: string; readonly tools: readonly string[] | null; readonly needsOAuth: boolean; readonly testError: string | null } | null>(null);
   const [viewing, setViewing] = useState<{ readonly path: string; readonly text: string | null; readonly error: string | null } | null>(null);
-  const chosenRegistry = registry ?? registries[0] ?? null;
+  const typingRegistry = registry === OTHER_REGISTRY || (registries.length === 0 && !sources.isPending);
+  const chosenRegistry = typingRegistry ? (otherRegistry.trim() === "" ? null : otherRegistry.trim()) : (registry ?? registries[0] ?? null);
 
   const resolve = useMutation(trpc.library.resolve.mutationOptions());
   const allow = useMutation(trpc.library.sources.add.mutationOptions());
@@ -157,6 +165,8 @@ const SheetBody = ({ kind, source, origin, organization, items, onKind, onClose,
 
   const resolved = look?.resolved ?? null;
   const allowed = resolved === null ? false : resolved.allowed.allowed || allowedNow;
+  // Allowed by a list entry, not by the organization's "any source" rule: only then does the look name the entry.
+  const onTheList = allowedNow || (resolved !== null && resolved.allowed.allowed && resolved.allowed.entry !== null);
   const addEntry = (entry: Parameters<typeof allow.mutate>[0]["entry"]): void => {
     allow.mutate(
       { entry },
@@ -327,7 +337,7 @@ const SheetBody = ({ kind, source, origin, organization, items, onKind, onClose,
               {registries.length === 0 ? (
                 <p className="text-sm text-faint">{sources.isPending ? t("library.loading") : t("library.install.noRegistry")}</p>
               ) : (
-                <Select value={chosenRegistry ?? ""} onValueChange={(value) => { setRegistry(value); setLook(null); }}>
+                <Select value={typingRegistry ? OTHER_REGISTRY : (chosenRegistry ?? "")} onValueChange={(value) => { setRegistry(value); setLook(null); }}>
                   <SelectTrigger className="h-[44px] w-full bg-surface sm:h-8" aria-labelledby={`${id}-registry`} data-testid="install-registry"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {registries.map((url) => (
@@ -335,9 +345,17 @@ const SheetBody = ({ kind, source, origin, organization, items, onKind, onClose,
                         <span className="font-mono text-sm">{hostOf(url)}</span>
                       </SelectItem>
                     ))}
+                    <SelectSeparator />
+                    <SelectItem value={OTHER_REGISTRY}>{t("library.install.otherRegistry")}</SelectItem>
                   </SelectContent>
                 </Select>
               )}
+              {typingRegistry ? (
+                <div className="mt-2">
+                  <label htmlFor={`${id}-other-registry`} className="sr-only">{t("library.install.otherRegistryUrl")}</label>
+                  <Input id={`${id}-other-registry`} value={otherRegistry} onChange={(event) => { setOtherRegistry(event.target.value); setLook(null); }} onKeyDown={onFieldKey} placeholder={t("library.install.otherRegistryPlaceholder")} spellCheck={false} className="h-[44px] font-mono text-[13.5px] sm:h-8" data-testid="install-other-registry" />
+                </div>
+              ) : null}
               <p className={help}>{t("library.install.registryHelp", { organization })}</p>
             </div>
           </>
@@ -396,6 +414,7 @@ const SheetBody = ({ kind, source, origin, organization, items, onKind, onClose,
           <ServerLookView
             look={resolved}
             allowed={allowed}
+            onTheList={onTheList}
             refusal={serverRefusal}
             values={values}
             readOnly={readOnly}
@@ -645,9 +664,11 @@ const SkillLookView = ({ look, refName, rows, allowed, picked, shown, onPick, on
   );
 };
 
-const ServerLookView = ({ look, allowed, refusal, values, readOnly, done, onValue, onReadOnly, allowNote }: {
+const ServerLookView = ({ look, allowed, onTheList, refusal, values, readOnly, done, onValue, onReadOnly, allowNote }: {
   readonly look: ServerLook;
   readonly allowed: boolean;
+  /** Allowed by an entry on the organization's list, not by its "any source" rule. */
+  readonly onTheList: boolean;
   readonly refusal: ReturnType<typeof serverRefusalOf>;
   readonly values: Readonly<Record<string, string>>;
   readonly readOnly: boolean;
@@ -662,7 +683,7 @@ const ServerLookView = ({ look, allowed, refusal, values, readOnly, done, onValu
       <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-sm text-muted" data-testid="look-resolved">
         <CheckIcon aria-hidden className="size-[14px] text-green" />
         <span className="font-mono text-text">{versionText(look.version)}</span>
-        <span className="text-faint">· {t("library.install.latestActive")}{allowed ? ` · ${t("library.install.namespaceAllowed", { namespace: `${look.name.split("/")[0] ?? ""}/*` })}` : ""}</span>
+        <span className="text-faint">· {t("library.install.latestActive")}{onTheList ? ` ·${t("library.install.namespaceAllowed", { namespace: `${look.name.split("/")[0] ?? ""}/*` })}` : ""}</span>
       </p>
       {look.description === null ? null : <p className="mt-1 text-sm text-muted">{look.description}</p>}
       {allowed ? null : allowNote}

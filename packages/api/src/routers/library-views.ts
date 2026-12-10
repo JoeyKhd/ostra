@@ -1,14 +1,14 @@
 import { isUtf8 } from "node:buffer";
 
 import {
-  allowed,
-  allowlistOf,
   librarySourceSchema,
   libraryVersionFilesSchema,
+  permits,
   profileItemLimits,
   profileItems,
   profileLibraryOf,
   profilesForMember,
+  sourcePolicyOf,
   storedServerEntrySchema,
   storedServerInputsSchema,
   storedToolNamesSchema,
@@ -81,7 +81,10 @@ export type LibraryItemView = {
   readonly name: string;
   /** Where it comes from; `unreadable` for a row this build can't read. */
   readonly source: LibrarySource | { readonly kind: "unreadable" };
-  /** Whether a source on the organization's list allows it: an item whose source was taken off stays, marked, and its updates are refused. */
+  /**
+   * Whether the organization's source rule allows it: always under `any`; under `listed`, a source
+   * on the list. An item whose source the rule stopped allowing stays, marked, and its updates are refused.
+   */
   readonly sourceAllowed: boolean;
   readonly everyProfile: boolean;
   readonly readOnly: boolean;
@@ -217,8 +220,8 @@ const updateOf = (row: LibraryItemRow, sourceAllowed: boolean, withDiff: boolean
  */
 export const libraryItemViews = async (db: Db, scope: MemberScope, rows: readonly LibraryItemRow[], options: { readonly withDiff: boolean }): Promise<LibraryItemView[]> => {
   const organizationId = scope.organizationId;
-  const [sources, visible, installers] = await Promise.all([
-    allowlistOf(db, organizationId),
+  const [policy, visible, installers] = await Promise.all([
+    sourcePolicyOf(db, organizationId),
     profilesForMember(db, scope, { projectId: null }),
     db.member.findMany({ where: { organizationId, id: { in: [...new Set(rows.map((row) => row.installedByMemberId))] } }, select: { id: true, user: { select: { name: true } } } }),
   ]);
@@ -226,7 +229,7 @@ export const libraryItemViews = async (db: Db, scope: MemberScope, rows: readonl
   const installerNames = new Map(installers.map((member) => [member.id, member.user.name] as const));
   return rows.map((row) => {
     const source = librarySourceSchema.safeParse(row.source);
-    const sourceAllowed = source.success && allowed(subjectOfSource(source.data), sources).allowed;
+    const sourceAllowed = source.success && permits(policy, subjectOfSource(source.data)).allowed;
     const version = row.currentVersion;
     return {
       itemId: libraryItemIdSchema.parse(row.id),

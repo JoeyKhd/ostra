@@ -555,7 +555,7 @@ export const settingFields = {
   },
   OSTRA_MARKETPLACE_SEARCH: {
     default: "true",
-    description: "Whether organization admins may turn on the library's search of skills.sh and their MCP registries (F-146), which is off in each organization until an admin turns it on. false keeps it off on the whole install; installing by reference still works.",
+    description: "Whether the library's search of skills.sh and the organization's MCP registries (F-146) may run on this install. It's on in each organization until an organization admin turns it off (since 2026-12-10). false keeps it off on the whole install, whatever an organization chose; installing by reference still works.",
   },
   OSTRA_PREVIEW_DOMAIN: {
     default: "preview.localhost when OSTRA_PUBLIC_URL and OSTRA_CORE_PUBLIC_URL are both on this machine (localhost, 127.0.0.1, ::1); otherwise none: no native preview",

@@ -6,7 +6,7 @@ summary: "An organization admin installs a skill from a GitHub repo or an MCP se
 
 The library is the organization's own list of skills and MCP servers, under **Organization › Skills and MCP**. Each item is installed once, from its source, pinned to what was read, and attached to the [agent profiles](/docs/agents-and-models/agent-profiles) that need it. Agents get it at their next session. Nothing changes after that until an organization admin accepts an update.
 
-- **Organization admins install,** attach, update and remove items, and keep the list of allowed sources.
+- **Organization admins install,** attach, update and remove items, and choose [where the library installs from](#where-it-installs-from): any source, the default, or only the sources on a list they keep.
 - **Every member** sees the library, and can **suggest** an item for the admins to install.
 
 ## Install a skill
@@ -15,7 +15,7 @@ The library is the organization's own list of skills and MCP servers, under **Or
 2. Type its **Source**, and a **Ref** if you want one other than the default branch, then **Look up**.
 3. ostra reads the source and shows the skills it holds, the commit it read, each skill's files with their sizes, its checks and its hash. Pick the skills to install.
 4. Read what it points out: a file that looks like a script (in `scripts/`, with a shebang, or executable) is marked, since a skill can tell the agent to run it in the task's box.
-5. If the source isn't on the [allowlist](#the-allowlist) yet, **Allow this source** adds it, in your name.
+5. If the library installs from **Only your list** and the source isn't on it yet, **Allow this source** adds it, in your name. Under **Any source**, the default, there's nothing to allow.
 6. Press **Install**. The skill lands in the library on no profile, until you attach it.
 
 **The source** takes the forms the `skills` CLI takes for GitHub and for sites:
@@ -57,9 +57,18 @@ Compare the two to check that a team's local skill and the organization's are th
 
 **An MCP server is pinned to its registry version,** which a registry keeps unchanged once published.
 
-## The allowlist
+## Where it installs from
 
-Every install, every update and every suggestion is matched against the organization's list of **Sources**, by where it comes from, never by a name: a name a source chose proves nothing. An entry is one of:
+The library's policy panel has **Install from**, an organization admin's choice:
+
+- **Any source,** the default. An admin installs from any GitHub repo, site or MCP registry. Each install is still pinned and hashed, its files and scripts are shown before it's installed, and its updates wait for an admin.
+- **Only your list.** Every install, every update and every suggestion is matched against the organization's list of **Sources**, below. A source that isn't on it says **Source not allowed**, and an admin can allow it.
+
+Switching keeps the list. A switch to **Only your list** marks each installed item whose source isn't on it, and says how many: they keep working, and their updates wait until their source is added. A switch back to **Any source** lifts the marks. Each switch is in the audit log.
+
+### The list of sources
+
+The list matches by where an item comes from, never by a name: a name a source chose proves nothing. An entry is one of:
 
 - **a GitHub owner,** such as `acme`, for all its repos;
 - **a GitHub repo,** such as `acme/skills`;
@@ -68,12 +77,12 @@ Every install, every update and every suggestion is matched against the organiza
 
 GitHub's curated MCP registry, `https://api.mcp.github.com`, is on every organization's list from the start, marked "Added by ostra". Remove it, and it stays removed. The official MCP Registry asks host applications not to call it directly, so it isn't listed: an admin can add it, or any other registry that speaks its `v0.1` API, by its address.
 
-The list says who added each entry and how many items it allows. An install from a source that isn't listed asks to add it in the same sheet. **A source taken off the list** leaves its items installed and on their profiles, marked, and refuses their updates until it's back.
+The list says who added each entry and how many items it allows. Its registries are the ones the marketplace searches, and the ones a server's name alone is looked up in, under either choice. Under **Only your list**, an install from a source that isn't listed asks to add it in the same sheet, and **a source taken off the list** leaves its items installed and on their profiles, marked, and refuses their updates until it's back.
 
 ## Install an MCP server
 
 1. Press **Add from a source**, and pick **MCP server**.
-2. Type the **Server's name in the registry**, such as `io.github.acme/notes`, and pick the **Registry** from the organization's list.
+2. Type the **Server's name in the registry**, such as `io.github.acme/notes`, and pick the **Registry** from the organization's list, or **Another registry…** to type its address.
 3. ostra reads the latest version, and offers it only when it's active and has a remote it connects to: streamable HTTP, on HTTPS.
 4. Fill in its **Inputs:** each variable of its address, and each header it asks for. An input the entry marks secret goes into the secret store, and is never shown again. A plain one is kept on the item.
 5. Press **Install**. ostra then calls the server's `tools/list` with those inputs and lists its tools.
@@ -128,13 +137,13 @@ Nothing moves by itself. A server that changes its tools without publishing a ne
 
 ## Suggestions
 
-Any member can press **Suggest a skill or server**, give its source, or a server's name in a registry, and say why the team wants it. The admins see a count on the library, and install or dismiss each one from **Suggestions**. The member sees the answer under **Your suggestions**. A suggestion from a source that isn't on the allowlist says so, and an admin can add the source as they install it.
+Any member can press **Suggest a skill or server**, give its source, or a server's name in a registry, and say why the team wants it. The admins see a count on the library, and install or dismiss each one from **Suggestions**. The member sees the answer under **Your suggestions**. Under **Only your list**, a suggestion from a source that isn't on the list says so, and an admin can add the source as they install it.
 
 ## The marketplace
 
-**Browse marketplace** searches for skills on [skills.sh](https://skills.sh), and for MCP servers in each registry on the organization's list. Each result shows its source, its install count or its version, and whether its source is allowed, and installs through the same sheet, allowlist, checks and pin as any other.
+**Browse marketplace** searches for skills on [skills.sh](https://skills.sh), and for MCP servers in each registry on the organization's list. Each result shows its source, its install count or its version, and, under **Only your list**, whether its source is allowed. It installs through the same sheet, checks and pin as any other. Organization admins search; a member who opens it is pointed to a suggestion.
 
-**It's off until an organization admin turns it on,** in the library's policy panel, since a search sends the admin's words to skills.sh or to the registries. `OSTRA_MARKETPLACE_SEARCH=false` keeps it off for the whole install, and the switch says so.
+**It's on until an organization admin turns it off,** in the library's policy panel. A search sends the admin's words to skills.sh or to the registries, and the switch says so. `OSTRA_MARKETPLACE_SEARCH=false` keeps it off for the whole install, and the switch says that too.
 
 - **Searches go through the ostra server,** never your browser, and send your words and nothing that identifies the install.
 - **skills.sh's search** (`OSTRA_SKILLS_SEARCH_URL`) is the endpoint the `skills` CLI uses. It isn't a documented public API: skills.sh's documented API takes only a token from apps that run on Vercel. When it fails, the page says search is unavailable, and installing by reference still works.
@@ -154,4 +163,4 @@ Each goes from the ostra server with `User-Agent: ostra/<version>`, follows redi
 
 Each call, and each redirect it follows, goes only to a public address: the server resolves the source's host, refuses a private, loopback, link-local or cloud metadata address, and connects to the address it checked. A source on your own network, such as an internal MCP server or registry, is refused and says so, unless the server's `OSTRA_LIBRARY_PRIVATE_HOSTS` lists its host. See the [configuration reference](/docs/reference/configuration).
 
-Every install, attach, detach, **Every profile** switch, **Read-only** change, update accepted or kept, removal, source added or removed, suggestion decided and marketplace switch is in the audit log, with names, never content.
+Every install, attach, detach, **Every profile** switch, **Read-only** change, update accepted or kept, removal, source added or removed, **Install from** change, suggestion decided and marketplace switch is in the audit log, with names, never content.

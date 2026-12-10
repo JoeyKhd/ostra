@@ -12,19 +12,19 @@ import type {
   SearchMarketplace,
   SetMarketplaceSearch,
 } from "../use-cases/m8-library-signatures.ts";
-import { allowed } from "./allowed.ts";
-import type { AllowlistEntry } from "./allowed.ts";
+import { permits } from "./allowed.ts";
+import type { SourcePolicy } from "./allowed.ts";
 import { callOut, jsonOf, outboundFailureWords } from "./outbound.ts";
 import type { OutboundDeps, OutboundFailure } from "./outbound.ts";
 import { listedRegistries, serverOfferOf } from "./registry-source.ts";
-import { allowlistOf } from "./sources.ts";
+import { sourcePolicyOf } from "./sources.ts";
 import { parseRegistryList, parseSkillsSearch, registryStatusOf } from "./vendor.ts";
 import type { RegistryEntry, SkillsSearchResult } from "./vendor.ts";
 
 // F-146 (ADR 0069, "The marketplace browser"; ADR 0021 amended; Q316, Q317, Q319, Q324; ticket 29):
 // an organization admin's search of skills.sh and the organization's MCP registries, from the
 // server and never from the browser, and only while both the organization's switch and the
-// install's `OSTRA_MARKETPLACE_SEARCH` allow it.
+// install's `OSTRA_MARKETPLACE_SEARCH` allow it. Both are on by default (2026-12-10).
 // - Skills: `GET <OSTRA_SKILLS_SEARCH_URL>?q=<words>`, the `skills` CLI's endpoint, which isn't a
 //   documented public API (Q317), read by ticket 06's tolerant reader.
 // - MCP servers: `GET <registry>/v0.1/servers?search=<words>&version=latest` for each registry on
@@ -34,7 +34,7 @@ import type { RegistryEntry, SkillsSearchResult } from "./vendor.ts";
 // - Each call has 8 s and a capped body. A source that fails or answers what isn't a search's is
 //   "unavailable" on its own, never an error for the page, and its line carries its host and
 //   status: never the words, nor the URL that holds them.
-// - Each result says whether its source is on the allowlist, and installs through
+// - Each result says whether the organization's source rule allows it (always, under `any`), and installs through
 //   `resolveReference` and `installItem` with its reference, as any other install.
 
 /** A search's limits *(working values, but the 8 s, which is ticket 29's)*. */
@@ -65,7 +65,7 @@ export const INSTANCE_SEARCH_OFF_WORDS =
   "Marketplace search is off for this whole install (OSTRA_MARKETPLACE_SEARCH=false), so an organization admin can't turn it on. Installing by reference still works";
 /** Why search is off in this organization. */
 export const ORGANIZATION_SEARCH_OFF_WORDS =
-  "Marketplace search is off in this organization until an organization admin turns it on in the library. Installing by reference still works";
+  "An organization admin turned marketplace search off in this organization, and can turn it back on in the library. Installing by reference still works";
 
 
 const refuse = <E extends string>(error: E, message: string): { readonly ok: false; readonly error: E; readonly message: string } => ({ ok: false, error, message });
@@ -186,7 +186,7 @@ export const searchRegistryAt = async (
 // ---------- the switch ----------
 
 const organizationSearchOn = async (db: Db | Tx, organizationId: OrganizationId): Promise<boolean> =>
-  (await db.organizationSetting.findUnique({ where: { organizationId }, select: { marketplaceSearch: true } }))?.marketplaceSearch ?? false;
+  (await db.organizationSetting.findUnique({ where: { organizationId }, select: { marketplaceSearch: true } }))?.marketplaceSearch ?? true;
 
 const stateOf = async (deps: LibraryDeps, db: Db | Tx, organizationId: OrganizationId): Promise<MarketplaceSearchState> => {
   const organizationOn = await organizationSearchOn(db, organizationId);
@@ -244,7 +244,7 @@ export const setMarketplaceSearch: SetMarketplaceSearch = async (deps, scope, in
 
 // ---------- the search ----------
 
-const skillResultOf = (result: SkillsSearchResult, sources: readonly AllowlistEntry[]): MarketplaceResult => {
+const skillResultOf = (result: SkillsSearchResult, policy: SourcePolicy): MarketplaceResult => {
   const [owner = "", repo = ""] = result.source.split("/");
   return {
     kind: "skill",
@@ -253,11 +253,11 @@ const skillResultOf = (result: SkillsSearchResult, sources: readonly AllowlistEn
     skill: result.skillId,
     name: result.name,
     installs: result.installs,
-    sourceAllowed: allowed({ kind: "github", owner, repo }, sources).allowed,
+    sourceAllowed: permits(policy, { kind: "github", owner, repo }).allowed,
   };
 };
 
-const serverResultOf = (registryUrl: string, entry: RegistryEntry, sources: readonly AllowlistEntry[]): MarketplaceResult => ({
+const serverResultOf = (registryUrl: string, entry: RegistryEntry, policy: SourcePolicy): MarketplaceResult => ({
   kind: "server",
   reference: `registry:${entry.server.name}@${registryUrl}`,
   registryUrl,
@@ -266,7 +266,7 @@ const serverResultOf = (registryUrl: string, entry: RegistryEntry, sources: read
   version: entry.server.version,
   description: entry.server.description?.slice(0, 4096) ?? null,
   refusal: serverOfferOf(entry).refusal,
-  sourceAllowed: allowed({ kind: "registry", registryUrl, name: entry.server.name }, sources).allowed,
+  sourceAllowed: permits(policy, { kind: "registry", registryUrl, name: entry.server.name }).allowed,
 });
 
 /** The search, with its limits: `searchMarketplace` is it at ticket 29's. */
@@ -288,7 +288,7 @@ export const searchMarketplaceWithin =
       return refuse("invalid-input", `A search takes ${String(WORDS_MIN[input.kind])} to ${String(MARKETPLACE_WORDS_MAX)} characters of text`);
     }
     const logger = loggerOf(deps);
-    const allowlist = await allowlistOf(deps.db, organizationId);
+    const policy = await sourcePolicyOf(deps.db, organizationId);
     /** A source's answer as the page shows it; an unavailable one logged with its host and status, never the words. */
     const answerOf = <T>(source: MarketplaceSource, search: SourceSearch<T>, resultOf: (result: T) => MarketplaceResult): MarketplaceSourceResults => {
       if (!search.ok) {
@@ -302,7 +302,7 @@ export const searchMarketplaceWithin =
       case "skills": {
         const source: MarketplaceSource = { kind: "skills-search", host: new URL(deps.settings.skillsSearchUrl).host };
         const search = await searchSkillsAt(outbound(deps), deps.settings.skillsSearchUrl, words, limits);
-        sources = [answerOf(source, search, (result) => skillResultOf(result, allowlist))];
+        sources = [answerOf(source, search, (result) => skillResultOf(result, policy))];
         break;
       }
       case "servers": {
@@ -310,7 +310,7 @@ export const searchMarketplaceWithin =
         // Each registry at once, each under its own deadline: one that fails never hides the others.
         sources = await Promise.all(
           registries.map(async (registryUrl) =>
-            answerOf({ kind: "registry", registryUrl }, await searchRegistryAt(outbound(deps), registryUrl, words, limits), (entry) => serverResultOf(registryUrl, entry, allowlist)),
+            answerOf({ kind: "registry", registryUrl }, await searchRegistryAt(outbound(deps), registryUrl, words, limits), (entry) => serverResultOf(registryUrl, entry, policy)),
           ),
         );
         break;

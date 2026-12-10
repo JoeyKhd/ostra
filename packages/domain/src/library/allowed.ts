@@ -2,12 +2,24 @@ import type { DbEnum } from "@ostra/db";
 
 import { registryUrlOf } from "./reference.ts";
 
-// F-145 (ADR 0069, Q322, ticket 06): the organization's allowlist of sources, matched by source and
-// never by name, since a name "is not a security control" (research §1, summary 8). An entry is a
-// GitHub owner, a GitHub repo, a well-known host, or a registry's URL narrowed, or not, to a
-// namespace. Every install, update and suggestion is matched against it. Each kind is matched
-// exactly: an owner isn't a prefix of another (`acme` never allows `acme-tools`), a host never
-// allows its subdomain, and a namespace never allows its sibling. Pure.
+// F-145 (ADR 0069, Q322, ticket 06; amended 2026-12-10): the organization's source rule, and its
+// allowlist of sources. The rule is `any` by default: every source is allowed, and pinning,
+// hashing and update review protect each install whatever its source. An organization admin can
+// opt into `listed`, where only the list's sources are, matched by source and never by name, since
+// a name "is not a security control" (research §1, summary 8). An entry is a GitHub owner, a GitHub
+// repo, a well-known host, or a registry's URL narrowed, or not, to a namespace. Every install,
+// update and suggestion is matched against the rule. Each kind of entry is matched exactly: an
+// owner isn't a prefix of another (`acme` never allows `acme-tools`), a host never allows its
+// subdomain, and a namespace never allows its sibling. Pure.
+
+/** Where the library installs from: `any` source (the default), or only the sources on the list (`listed`). */
+export type SourceRule = DbEnum.LibrarySourceRule;
+
+/** The rule a missing settings row reads as. */
+export const DEFAULT_SOURCE_RULE = "any" as const satisfies SourceRule;
+
+/** Every rule, as an admin picks one. */
+export const SOURCE_RULES = ["any", "listed"] as const satisfies readonly SourceRule[];
 
 /** An entry of the list, as a `LibrarySource` row holds it. */
 export type AllowlistEntry =
@@ -25,7 +37,14 @@ export type AllowlistSubject =
   | { readonly kind: "well_known"; readonly url: string }
   | { readonly kind: "registry"; readonly registryUrl: string; readonly name: string };
 
-export type AllowlistMatch<Entry extends AllowlistEntry = AllowlistEntry> = { readonly allowed: true; readonly entry: Entry } | { readonly allowed: false };
+/** Allowed by a list entry; allowed by the rule alone (`entry: null`, the rule is `any`); or not allowed. */
+export type AllowlistMatch<Entry extends AllowlistEntry = AllowlistEntry> =
+  | { readonly allowed: true; readonly entry: Entry }
+  | { readonly allowed: true; readonly entry: null }
+  | { readonly allowed: false };
+
+/** The organization's rule, with the list it reads under `listed`. */
+export type SourcePolicy<Entry extends AllowlistEntry = AllowlistEntry> = { readonly rule: SourceRule; readonly list: readonly Entry[] };
 
 /** GitHub's logins and repo names are matched without case, as GitHub matches them. */
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -63,6 +82,18 @@ const matches = (subject: AllowlistSubject, entry: AllowlistEntry): boolean => {
 export const allowed = <Entry extends AllowlistEntry>(subject: AllowlistSubject, sources: readonly Entry[]): AllowlistMatch<Entry> => {
   const entry = sources.find((candidate) => matches(subject, candidate));
   return entry === undefined ? { allowed: false } : { allowed: true, entry };
+};
+
+/** Whether the organization's rule lets the source in: every source under `any`; under `listed`, the list's match. */
+export const permits = <Entry extends AllowlistEntry>(policy: SourcePolicy<Entry>, subject: AllowlistSubject): AllowlistMatch<Entry> => {
+  switch (policy.rule) {
+    case "any":
+      return { allowed: true, entry: null };
+    case "listed":
+      return allowed(subject, policy.list);
+    default:
+      return policy.rule satisfies never;
+  }
 };
 
 /** What `library.seed-sources` puts on every organization's list (Q324): GitHub's curated MCP registry, all of it. */

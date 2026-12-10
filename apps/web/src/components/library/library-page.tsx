@@ -12,6 +12,7 @@ import { useShellActions } from "@/components/shell/actions/shell-actions";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { UnderlineTabs } from "@/components/ui/underline-tabs";
@@ -23,8 +24,8 @@ import { useTRPC } from "@/lib/trpc";
 
 import { AddFromSourceSheet } from "./add-from-source-sheet";
 import type { InstallKind, SheetOrigin } from "./add-from-source-sheet";
-import { bandsOf, callsOutTo, descriptionOf, libraryTabs, matchesFilter, onProfile, pinText, searchOffText, searchSendsText, sizeText, sourceEntryText, sourceText, sourceTitle, statusOf, suggestionKind, tabCounts, tabOf, usedByOf, usedByText } from "./library-model";
-import type { Band, LibraryItem, LibraryTab, Suggestion } from "./library-model";
+import { bandsOf, callsOutTo, descriptionOf, libraryTabs, matchesFilter, onProfile, pinText, ruleMarkedText, searchOffText, searchSendsText, sizeText, sourceEntryText, sourceRules, sourceRuleText, sourceText, sourceTitle, statusOf, suggestionKind, tabCounts, tabOf, usedByOf, usedByText } from "./library-model";
+import type { Band, LibraryItem, LibraryTab, SourceRule, Suggestion } from "./library-model";
 import { EveryProfileChip, KindIcon, KindSquare, StatusCell } from "./library-parts";
 import { SourcesSheet } from "./sources-sheet";
 import { SuggestSheet } from "./suggest-sheet";
@@ -145,9 +146,20 @@ export const LibraryPage = () => {
   const mine = useQuery(trpc.library.suggestions.mine.queryOptions(undefined, { enabled: me.data !== undefined && !admin }));
   const searchState = useQuery(trpc.library.searchState.queryOptions(undefined, { enabled: admin }));
   const sources = useQuery(trpc.library.sources.list.queryOptions(undefined, { enabled: admin }));
+  const sourceRule = useQuery(trpc.library.sourceRule.queryOptions(undefined, { enabled: admin }));
   const profiles = useQuery(trpc.agentProfiles.list.queryOptions({ includeArchived: false }));
   const dismiss = useMutation(trpc.library.suggestions.decide.mutationOptions({ onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: trpc.library.pathKey() }); } }));
   const setSearch = useMutation(trpc.library.setMarketplaceSearch.mutationOptions({ onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: trpc.library.searchState.queryKey() }); } }));
+  // Any source or only the list's: every row's mark and every look follow it, so the whole library refreshes.
+  const setRule = useMutation(
+    trpc.library.setSourceRule.mutationOptions({
+      onSuccess: async (set) => {
+        const marked = ruleMarkedText(set.itemsMarked);
+        if (marked !== null) announce(marked);
+        await queryClient.invalidateQueries({ queryKey: trpc.library.pathKey() });
+      },
+    }),
+  );
 
   const tab = tabOf(params.get("tab"));
   const add = params.get("add");
@@ -228,6 +240,10 @@ export const LibraryPage = () => {
           searchState={searchState.data}
           searchError={setSearch.error === null ? null : errorText(setSearch.error)}
           sources={sources.data}
+          rule={sourceRule.data?.rule}
+          ruleError={setRule.error === null ? null : errorText(setRule.error)}
+          onRule={(rule) => { setRule.mutate({ rule }); }}
+          rulePending={setRule.isPending}
           onSearch={(enabled) => { setSearch.mutate({ enabled }); }}
           onEdit={() => { setSourcesOpen(true); }}
           searchPending={setSearch.isPending}
@@ -375,14 +391,22 @@ export const LibraryPage = () => {
   );
 };
 
-/** The properties panel (library.md): the library's counts, its policy with the search switch and what it calls, and how repo skills are read. */
-const LibraryProperties = ({ admin, items, counts, searchState, searchError, sources, onSearch, onEdit, searchPending }: {
+/**
+ * The properties panel (library.md): the library's counts, its policy with where it installs from
+ * (any source by default; the list and its `Edit` only under "Only your list", revised 2026-12-10),
+ * the search switch and what it calls, and how repo skills are read.
+ */
+const LibraryProperties = ({ admin, items, counts, searchState, searchError, sources, rule, ruleError, onRule, rulePending, onSearch, onEdit, searchPending }: {
   readonly admin: boolean;
   readonly items: readonly LibraryItem[] | undefined;
   readonly counts: { readonly openSuggestions: number; readonly updatesWaiting: number } | undefined;
   readonly searchState: Parameters<typeof callsOutTo>[0] | undefined;
   readonly searchError: string | null;
   readonly sources: Parameters<typeof callsOutTo>[1] | undefined;
+  readonly rule: SourceRule | undefined;
+  readonly ruleError: string | null;
+  readonly onRule: (rule: SourceRule) => void;
+  readonly rulePending: boolean;
   readonly onSearch: (enabled: boolean) => void;
   readonly onEdit: () => void;
   readonly searchPending: boolean;
@@ -390,6 +414,7 @@ const LibraryProperties = ({ admin, items, counts, searchState, searchError, sou
   const id = useId();
   const value = (node: ReactNode, loaded: boolean) => (loaded ? node : <Skeleton className="w-[60px]" />);
   const list = sources ?? [];
+  const listed = rule === "listed";
   return (
     <div data-testid="library-properties">
       <PropGroup title={t("library.props.library")}>
@@ -402,22 +427,50 @@ const LibraryProperties = ({ admin, items, counts, searchState, searchError, sou
           </>
         ) : null}
       </PropGroup>
-      <PropGroup title={<span className="flex items-center">{t("library.props.policy")}{admin ? <button type="button" className="ml-auto text-[12.5px] font-normal text-teal hover:underline" onClick={onEdit} aria-haspopup="dialog" data-action="edit-policy">{t("library.props.edit")}</button> : null}</span>}>
+      <PropGroup title={<span className="flex items-center">{t("library.props.policy")}{admin && listed ? <button type="button" className="ml-auto inline-flex h-7 items-center text-[12.5px] font-normal text-teal hover:underline" onClick={onEdit} aria-haspopup="dialog" data-action="edit-policy">{t("library.props.edit")}</button> : null}</span>}>
         <PropRow label={t("library.props.installs")}>{t("library.props.orgAdmins")}</PropRow>
         <PropRow label={t("library.props.members")}>{t("library.props.suggestWord")}</PropRow>
         {admin ? (
           <>
-            <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2 py-1.5 text-ui">
-              <span className="text-muted">{t("library.props.sources")}</span>
-              <span className="min-w-0 font-mono text-[12.5px] leading-[1.45] text-text" data-testid="policy-sources">
-                {sources === undefined ? <Skeleton className="w-[120px]" /> : list.length === 0 ? <span className="font-sans text-faint">{t("library.props.noSources")}</span> : (
-                  <>
-                    {list.slice(0, 4).map((entry) => <span key={entry.sourceId} className="block truncate" title={sourceEntryText(entry)}>{sourceEntryText(entry)}</span>)}
-                    {list.length > 4 ? <span className="block font-sans text-faint">{t("library.props.andMore", { n: list.length - 4 })}</span> : null}
-                  </>
+            <div className="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-2 py-1.5 text-ui" data-testid="source-rule" data-rule={rule}>
+              <span id={`${id}-rule`} className="pt-3 text-muted sm:pt-[5px]">{t("library.props.installFrom")}</span>
+              <span className="min-w-0">
+                {rule === undefined ? (
+                  <Skeleton className="h-[44px] w-full sm:h-[30px]" />
+                ) : (
+                  <Select value={rule} disabled={rulePending} onValueChange={(next) => { const found = sourceRules.find((entry) => entry === next); if (found !== undefined && found !== rule) onRule(found); }}>
+                    <SelectTrigger className="h-[44px] w-full sm:h-[30px]" aria-labelledby={`${id}-rule`} data-testid="source-rule-trigger">
+                      <SelectValue>{sourceRuleText(rule).label}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end" className="w-[290px] max-w-[calc(100vw-32px)]">
+                      {sourceRules.map((entry) => (
+                        <SelectItem key={entry} value={entry} textValue={sourceRuleText(entry).label} className="h-auto min-h-[52px] items-center py-1.5 sm:min-h-0" data-rule={entry}>
+                          <span className="flex min-w-0 flex-col gap-px">
+                            <span className="text-text">{sourceRuleText(entry).label}</span>
+                            <span className="whitespace-normal text-[12.5px] leading-[1.4] text-faint">{sourceRuleText(entry).help}</span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 )}
+                {rule === "any" ? <span className="mt-1 block text-pretty text-[12.5px] leading-[1.45] text-faint" data-testid="any-source-note">{t("library.props.anySourceNote")}</span> : null}
+                {ruleError === null ? null : <span role="alert" className="mt-1 block text-sm text-red">{ruleError}</span>}
               </span>
             </div>
+            {listed ? (
+              <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2 py-1.5 text-ui">
+                <span className="text-muted">{t("library.props.sources")}</span>
+                <span className="min-w-0 font-mono text-[12.5px] leading-[1.45] text-text" data-testid="policy-sources">
+                  {sources === undefined ? <Skeleton className="w-[120px]" /> : list.length === 0 ? <span className="font-sans text-faint">{t("library.props.noSources")}</span> : (
+                    <>
+                      {list.slice(0, 4).map((entry) => <span key={entry.sourceId} className="block truncate" title={sourceEntryText(entry)}>{sourceEntryText(entry)}</span>)}
+                      {list.length > 4 ? <span className="block font-sans text-faint">{t("library.props.andMore", { n: list.length - 4 })}</span> : null}
+                    </>
+                  )}
+                </span>
+              </div>
+            ) : null}
             <div className="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-2 py-1.5 text-ui">
               <span id={`${id}-search`} className="text-muted">{t("library.props.marketplace")}</span>
               <span className="min-w-0">
@@ -437,11 +490,12 @@ const LibraryProperties = ({ admin, items, counts, searchState, searchError, sou
                 {searchError === null ? null : <span role="alert" className="mt-1 block text-sm text-red">{searchError}</span>}
               </span>
             </div>
-            {searchState === undefined || sources === undefined ? null : (
+            {searchState === undefined || sources === undefined || rule === undefined ? null : (
               <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2 py-1.5 text-ui">
                 <span className="text-muted">{t("library.props.callsOut")}</span>
-                <span className="min-w-0 font-mono text-[12.5px] leading-[1.45] text-text">
-                  {callsOutTo(searchState, list).map((host) => <span key={host} className="block truncate">{host}</span>)}
+                <span className="min-w-0 font-mono text-[12.5px] leading-[1.45] text-text" data-testid="calls-out">
+                  {callsOutTo(searchState, list, rule).map((host) => <span key={host} className="block truncate">{host}</span>)}
+                  {rule === "any" ? <span className="block font-sans text-faint">{t("library.props.anySourceCalls")}</span> : null}
                 </span>
               </div>
             )}

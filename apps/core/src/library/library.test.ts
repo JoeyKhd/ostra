@@ -10,7 +10,9 @@ import type { Db } from "@ostra/db";
 import { createTestDatabase, seedInstallation, seedIsolationFixture } from "@ostra/db/testing";
 import type { IsolationFixture, SeededMember, TestDatabase } from "@ostra/db/testing";
 import {
+  acceptUpdate,
   addSource,
+  checkUpdates,
   computedHash,
   installItem,
   libraryVersionFilesSchema,
@@ -18,18 +20,21 @@ import {
   postgresAuditLog,
   postgresChangeNotices,
   postgresCommandOutbox,
+  readSourceRule,
   removeSource,
   resolveReference,
   seedFirstAdmin,
   seedSources,
+  setSourceRule,
   storedServerEntrySchema,
   storedServerInputsSchema,
+  suggestItem,
   systemClock,
   testServer,
 } from "@ostra/domain";
 import type { LibraryDeps, MemberScope, ResolvedReference } from "@ostra/domain";
 import { blobIdSchema, gitShaSchema, libraryItemIdSchema, librarySourceIdSchema, repoFullNameSchema } from "@ostra/protocol";
-import type { OrganizationId } from "@ostra/protocol";
+import type { LibraryItemVersionId, OrganizationId } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createBlobService } from "../blobs/blob-service.ts";
@@ -37,7 +42,7 @@ import type { BlobService } from "../blobs/blob-service.ts";
 import { FakeCodeHost, FakeModelProvider, FakeSecretStore } from "../testing/fake-adapters.ts";
 import { routedFetch, startFakeRegistry, startFakeWellKnown, startStubMcp } from "../testing/library-fakes.ts";
 import type { FakeRegistry, FakeWellKnown, RoutedFetch, StubMcp } from "../testing/library-fakes.ts";
-import { enqueueLibrarySourceSeeds, LIBRARY_FILE_PURPOSE, libraryBlobs } from "./library.ts";
+import { enqueueLibrarySourceSeeds, LIBRARY_FILE_PURPOSE, libraryBlobRead, libraryBlobs } from "./library.ts";
 
 // Ticket 27 (F-145, ADR 0069): the library's install by reference, pins, sources and secrets, in
 // core against real Postgres, the fake GitHub (through the real GitHub adapter), a fake well-known
@@ -118,6 +123,11 @@ const auditOf = (organizationId: OrganizationId, action: string) =>
 beforeAll(async () => {
   test = await createTestDatabase();
   fixture = await seedIsolationFixture(test.db);
+  // These tests prove the list: both organizations install only from the sources on it. The
+  // default, any source (ADR 0069, amended 2026-12-10), is proven at the end of the file.
+  for (const organizationId of [fixture.a.organization.id, fixture.b.organization.id]) {
+    await test.db.organizationSetting.upsert({ where: { organizationId }, create: { organizationId, librarySourceRule: "listed" }, update: { librarySourceRule: "listed" } });
+  }
   github = await createFakeGitHub({
     repos: [
       { id: 1101, owner: "fake-org", name: "skills", defaultBranch: "main", files: {}, branches: ["main"], private: false },
@@ -522,5 +532,75 @@ describe("the library's sources and their audit (F-145, ticket 27)", () => {
     expect(everything).not.toContain(TOKEN);
     expect(everything).not.toContain("evil.example");
     expect(everything).not.toContain("Reads and fills PDF forms");
+  });
+});
+
+describe("where the library installs from (F-145, ADR 0069 amended 2026-12-10)", () => {
+  // Organization B, its settings row gone: the default an organization that never chose has.
+  // B's list holds only `github.com/acme/*` by now, so fake-org's repo isn't on it.
+  const memberB = (): MemberScope => ({ ...adminB(), role: "member" });
+  let writerVersion: LibraryItemVersionId | null = null;
+
+  it("F-145/c6: under any source, the default, a GitHub repo not on the list installs with nothing added to it, and a suggestion from anywhere is allowed", async () => {
+    const organizationB = fixture.b.organization.id;
+    await test.db.organizationSetting.deleteMany({ where: { organizationId: organizationB } });
+    expect(await readSourceRule(deps, adminB())).toEqual({ ok: true, rule: "any" });
+    expect(await readSourceRule(deps, memberB())).toMatchObject({ ok: false, error: "forbidden" });
+    const listBefore = await test.db.librarySource.findMany({ where: { organizationId: organizationB }, select: { kind: true, value: true } });
+    expect(listBefore).toEqual([{ kind: "github_owner", value: "acme" }]);
+
+    const resolved = skillsOf(await look("fake-org/skills@writer", adminB()));
+    // Allowed by the rule, with no entry of the list to name; the entry to add is still offered.
+    expect(resolved.allowed).toEqual({ allowed: true, entry: null });
+    expect(resolved.entryToAllow).toEqual({ kind: "github_repo", value: "fake-org/skills" });
+    const writer = resolved.skills.find((skill) => skill.folder === "writer");
+    if (writer === undefined || resolved.commit === null) throw new Error("the writer skill");
+    // Asking to add the source changes nothing under any source: the list stays as it was.
+    const installed = await installItem(deps, adminB(), { kind: "skill", reference: "fake-org/skills@writer", folder: writer.folder, commit: resolved.commit, computedHash: writer.computedHash, allowSource: true });
+    if (!installed.ok) throw new Error(`refused: ${installed.error}`);
+    expect(await test.db.librarySource.findMany({ where: { organizationId: organizationB }, select: { kind: true, value: true } })).toEqual(listBefore);
+    expect((await auditOf(organizationB, "library.installed")).map((entry) => entry.data)).toEqual([{ kind: "skill", name: "writer", sourceKind: "github", version: 1, sourceAdded: false }]);
+    // A registry server by its address, the registry on no list, is looked up and allowed too.
+    expect(serverOf(await look(`registry:io.github.acme/acme-mcp@${REGISTRY}`, adminB()))).toMatchObject({ registryUrl: REGISTRY, version: "1.2.0", allowed: { allowed: true, entry: null } });
+    // Who installs doesn't change: a member still only suggests, and the suggestion's source is allowed.
+    expect(await installItem(deps, memberB(), { kind: "skill", reference: "fake-org/skills@writer", folder: "writer", commit: resolved.commit, computedHash: writer.computedHash, allowSource: false })).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await suggestItem(deps, memberB(), { reference: "someone-else/skills", note: "" })).toMatchObject({ ok: true, sourceAllowed: true });
+    writerVersion = installed.versionId;
+  });
+
+  it("F-145/c6: under any source an update from a source off the list can be accepted; once an admin picks Only your list it waits for its source, and the item stays", async () => {
+    const organizationB = fixture.b.organization.id;
+    if (writerVersion === null) throw new Error("the writer installed above");
+    trees().commit(PUBLIC_REPO, "main", { ...movedSkillTree, "writer/SKILL.md": { kind: "file", content: "---\nname: writer\ndescription: Writes release notes.\n---\n# Writer, two\n" } });
+    const checked = await checkUpdates({ ...deps, readBlob: libraryBlobRead(blobs) }, { organizationId: organizationB, itemId: null });
+    expect(checked).toMatchObject({ checked: 1, refused: 0, failed: 0 });
+    const found = checked.found[0]?.update;
+    if (found?.kind !== "skill") throw new Error("the writer's update");
+
+    // The switch marks the one item whose source isn't on the list: it keeps working, and its update waits.
+    expect(await setSourceRule(deps, memberB(), { rule: "listed" })).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await setSourceRule(deps, adminB(), { rule: "listed" })).toEqual({ ok: true, rule: "listed", itemsMarked: 1 });
+    expect(await setSourceRule(deps, adminB(), { rule: "listed" })).toEqual({ ok: true, rule: "listed", itemsMarked: 0 });
+    expect(await readSourceRule(deps, adminB())).toEqual({ ok: true, rule: "listed" });
+    expect(await acceptUpdate(deps, adminB(), { versionId: found.versionId })).toMatchObject({ ok: false, error: "not-allowed" });
+    expect(await test.db.libraryItem.findFirstOrThrow({ where: { organizationId: organizationB, name: "writer" }, select: { removedAt: true, currentVersionId: true } })).toEqual({ removedAt: null, currentVersionId: writerVersion });
+    // Today's refusals hold under the list: the look, the install and a suggestion.
+    expect(skillsOf(await look("fake-org/skills@pdf", adminB())).allowed).toEqual({ allowed: false });
+    expect(await installItem(deps, adminB(), { kind: "skill", reference: SITE, folder: "release-notes", commit: null, computedHash: "0".repeat(64), allowSource: false })).toMatchObject({ ok: false, error: "not-allowed" });
+    expect(await suggestItem(deps, memberB(), { reference: "someone-else/skills", note: "" })).toMatchObject({ ok: true, sourceAllowed: false });
+
+    // Back to any source: the mark lifts, and the update goes through.
+    expect(await setSourceRule(deps, adminB(), { rule: "any" })).toEqual({ ok: true, rule: "any", itemsMarked: 0 });
+    expect(await acceptUpdate(deps, adminB(), { versionId: found.versionId })).toEqual({ ok: true, currentVersionId: found.versionId });
+  });
+
+  it("F-145/c13: each change of where the library installs from is an audit entry, with the rule and the items it marked", async () => {
+    const organizationB = fixture.b.organization.id;
+    expect(await auditOf(organizationB, "organization.library_source_rule_changed")).toEqual([
+      { actorKind: "member", actorId: fixture.b.admin.id, entity: "organization", entityId: organizationB, data: { rule: "listed", itemsMarked: 1 } },
+      { actorKind: "member", actorId: fixture.b.admin.id, entity: "organization", entityId: organizationB, data: { rule: "any", itemsMarked: 0 } },
+    ]);
+    expect(await test.db.organizationSetting.findUniqueOrThrow({ where: { organizationId: organizationB }, select: { librarySourceRule: true } })).toEqual({ librarySourceRule: "any" });
+    expect(records.some((record) => record.message === "library.source-rule.changed" && record.fields["organizationId"] === organizationB && record.fields["rule"] === "listed" && record.fields["itemsMarked"] === 1)).toBe(true);
   });
 });

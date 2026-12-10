@@ -16,8 +16,9 @@ import { dayText, sourceEntryText } from "./library-model";
 import { focusBack } from "./library-parts";
 import { RemoveButton } from "@/components/agent-profiles/rules-section";
 
-// The library's allowlist (F-145; library.md, Policy's `Edit`): every source an install, an update
-// or a suggestion is matched against, by source and never by a name (ADR 0069). An admin adds a
+// The library's allowlist (F-145; library.md, Policy's `Edit`, shown while the library installs
+// from "Only your list", revised 2026-12-10): every source an install, an update or a suggestion is
+// matched against under that rule, by source and never by a name (ADR 0069). An admin adds a
 // GitHub owner or repo, a well-known host, or a registry and its namespace, and takes one off: its
 // items stay installed, marked, and their updates are refused.
 

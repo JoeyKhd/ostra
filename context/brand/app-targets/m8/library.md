@@ -5,6 +5,16 @@
 | Picture | State shown |
 |---|---|
 | `library.webp` | Alex Kim, an organization admin of Acme Corp, opened Organization › Skills and MCP. The **All** tab: one member suggestion (`pdf`, from Sam Rivera) with Install and Dismiss; four of the nine skills, one with an update waiting; three of the five MCP servers, one with a newer registry version; the properties panel with the library's counts, its policy (marketplace search on) and how repo skills are read. |
+| `library-any-source.webp` | **Revised 2026-12-10: any source by default.** The same page, dark. The policy's new `Install from` row reads `Any source`, with `Each install is pinned, and updates wait for an admin.` under it; no `Sources` row and no `Edit`; `Calls out to` ends with `and any source you install from`. |
+| `library-any-source-light.webp` | The same, light, with the `Install from` menu open: `Any source` (`Any GitHub repo, site or MCP registry.`, checked) and `Only your list` (`Only the sources an admin added to the list.`). |
+| `library-only-listed.webp` | `Only your list` picked: today's policy, with `Sources` (the list) and the label row's `Edit` back. |
+| `library-source-rule-phone.webp` | At 390px: `Install from` under the library on any source, its menu open, and `Only your list` in light with the list and `Edit`. |
+
+**Revised 2026-12-10: any source by default** (ADR 0069, amended; the maintainer: "on the skills tab, marketplace should be on by default, and one should be able to install whatever he wants. now it keeps saying SOURCE NOT ALLOWED."). The policy gains one row, `Install from`, above `Sources`:
+- **The row:** `Install from` in the label column, and a `Select` (30px, 44px on a phone) in the value column, an org admin's only, with two options, each a 13.5px label and a 12.5px `--faint` line: `Any source` (`Any GitHub repo, site or MCP registry.`, the default) and `Only your list` (`Only the sources an admin added to the list.`). The menu is 290px wide, aligned to the trigger's end.
+- **Under `Any source`:** the note `Each install is pinned, and updates wait for an admin.` 12.5px `--faint` under the select; no `Sources` row and no `Edit` (the list is kept, unused); `Calls out to` adds `github.com` and the line `and any source you install from`; no screen says `Source not allowed`.
+- **Under `Only your list`:** the page as approved on 2026-11-21: `Sources`, the label row's `Edit`, and `Source not allowed` with its `Allow it` link for admins. A switch to the list that marks installed items says so in a toast: `{n} installed items come from sources not on the list. They keep working; their updates wait until you add their sources.`
+- **The marketplace** is on by default; its switch turns it off.
 
 - **Route:** new, `apps/web/src/app/(panel)/organization/skills/page.tsx` (the list, `?tab=all|skills|mcp|updates`). An item is `organization/skills/[item-id]` (`library-update.md`), the browser `organization/skills/marketplace` (`library-browse.md`), and "Add from a source" a `Sheet` over this page.
 - **Shell:** the double-sidebar shell (`app-shell.md`): the rail's **Org** space lit, the Organization panel with **Skills and MCP** selected under Agents, its count the library's size.
@@ -121,9 +131,9 @@ In light: `--faint` #62656B on `--bg` #FAFAFB 5.6:1, `--teal` #1F6B5E 6.1:1.
 2. **Attachments:** item × profile, plus an `everyProfile` flag on the item. Projects don't attach items; they pick profiles, as today (ADR 0049).
 3. **Updates:** a pending version per item (commit or version, the diff's file list and counts), found by a check that re-resolves the ref. Never applied without an admin.
 4. **Suggestions:** item source + member + time, until installed, dismissed or withdrawn.
-5. **Policy** per organization: the allowlist entries, who installs (org admins), whether members may suggest, the marketplace switch (off by default), and the outbound hosts it implies.
+5. **Policy** per organization: where it installs from (any source by default, or only the list; revised 2026-12-10), the allowlist entries, who installs (org admins), whether members may suggest, the marketplace switch (on by default since 2026-12-10), and the outbound hosts it implies.
 6. **Delivery is unchanged:** at each dispatch core copies the attached items' files into task blobs with a digest, as profile skills today (research 7.1). An MCP item becomes a path on the sidecar's MCP proxy, its secrets from the secret store (ADR 0030).
-7. **Audit:** install, update accepted, attach, detach, remove, allowlist change and the search switch are audit entries (ADR 0054), by field names, never values.
+7. **Audit:** install, update accepted, attach, detach, remove, allowlist change, the search switch and the `Install from` change are audit entries (ADR 0054), by field names, never values.
 
 ## Differences from the current code
 

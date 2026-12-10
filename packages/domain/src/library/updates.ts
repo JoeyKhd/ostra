@@ -5,7 +5,7 @@ import type { GitSha, LibraryItemId, LibraryItemVersionId, OrganizationId } from
 import { requireOrganizationAdmin } from "../access.ts";
 import { libraryVersionFromRow, transitionLibraryVersion } from "../lifecycles/m8-library.ts";
 import type { AcceptUpdate, CheckUpdates, DismissUpdate, LibraryCheckDeps, LibraryDeps, RequestUpdateCheck, UpdateFound } from "../use-cases/m8-library-signatures.ts";
-import { allowed } from "./allowed.ts";
+import { permits } from "./allowed.ts";
 import { serverDiff, skillDiff } from "./diffs.ts";
 import type { ServerDiff, SkillDiff } from "./diffs.ts";
 import type { SkillFile } from "./hash.ts";
@@ -16,7 +16,7 @@ import type { OutboundDeps } from "./outbound.ts";
 import { librarySourceSchema } from "./reference.ts";
 import type { LibrarySource } from "./reference.ts";
 import { readRegistryServer, serverOfferOf } from "./registry-source.ts";
-import { allowlistOf, subjectOfSource } from "./sources.ts";
+import { sourcePolicyOf, subjectOfSource } from "./sources.ts";
 import {
   libraryVersionFilesSchema,
   serverSnapshotOf,
@@ -37,7 +37,7 @@ import { readWellKnownSkills } from "./well-known-source.ts";
 //   keeps its entry, the item's inputs carried over by name, `serverDiff` and a fresh test call's
 //   tools. Content the check found before, waiting or dismissed, isn't found again, so a dismissed
 //   update stays dismissed until a newer one; a newer one takes a waiting one's place. An update
-//   whose source was taken off the allowlist is stored, and can't be accepted.
+//   whose source the rule no longer allows (under `listed`, taken off the allowlist) is stored, and can't be accepted.
 // - `acceptUpdate` makes it current and the old one `superseded`; `dismissUpdate` marks it
 //   `dismissed`; each with its audit entry. Nothing moves by itself: the next dispatch of every
 //   attached profile's tasks takes the current version, so a running task gets it at its next
@@ -350,7 +350,7 @@ export const checkUpdates: CheckUpdates = async (deps, input) => {
     select: itemSelect,
     orderBy: [{ installedAt: "asc" }, { id: "asc" }],
   });
-  const sources = await allowlistOf(deps.db, input.organizationId);
+  const policy = await sourcePolicyOf(deps.db, input.organizationId);
   const found: { itemId: LibraryItemId; update: UpdateFound }[] = [];
   let refused = 0;
   let failures = 0;
@@ -365,7 +365,7 @@ export const checkUpdates: CheckUpdates = async (deps, input) => {
     }
     found.push({ itemId, update: outcome.update });
     if (outcome.update.kind !== "none") {
-      const sourceAllowed = source.success && allowed(subjectOfSource(source.data), sources).allowed;
+      const sourceAllowed = source.success && permits(policy, subjectOfSource(source.data)).allowed;
       if (!sourceAllowed) {
         refused += 1;
       }
@@ -423,7 +423,7 @@ export const acceptUpdate: AcceptUpdate = async (deps, scope, input) => {
   if (!source.success) {
     return refuse("not-found", NO_UPDATE);
   }
-  if (!allowed(subjectOfSource(source.data), await allowlistOf(deps.db, organizationId)).allowed) {
+  if (!permits(await sourcePolicyOf(deps.db, organizationId), subjectOfSource(source.data)).allowed) {
     return refuse("not-allowed", "The item's source is no longer on the organization's list of sources: add it back to accept its update");
   }
   if (version.item.kind === "mcp_server") {

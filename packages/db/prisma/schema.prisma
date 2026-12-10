@@ -404,8 +404,12 @@ model OrganizationSetting {
   // ---- milestone 8 (ADR 0068, ADR 0069) ----
   /// An organization admin allows public preview links (F-142). Off by default.
   publicPreviewLinks      Boolean      @default(false)
-  /// An organization admin turned marketplace search on (F-146, Q316). Off by default.
-  marketplaceSearch       Boolean      @default(false)
+  /// Marketplace search (F-146): on by default since 2026-12-10 (ADR 0069, amended), and an
+  /// organization admin's switch turns it off. The domain reads a missing row as on.
+  marketplaceSearch       Boolean      @default(true)
+  /// Where the library installs from (F-145; ADR 0069, amended 2026-12-10): any source, the
+  /// default, or only the sources on the organization's list. The domain reads a missing row as `any`.
+  librarySourceRule       LibrarySourceRule @default(any)
   // ---- milestone 12 (F-018, ADR 0062) ----
   /// Members' Claude subscriptions may pay for Claude Code profiles' tasks: an organization admin's
   /// switch, on by default. The domain reads a missing row as on.
@@ -4932,6 +4936,13 @@ enum LibrarySourceKind {
   github_repo
   well_known_host
   registry
+}
+
+/// Where an organization's library installs from (F-145; ADR 0069, amended 2026-12-10): `any`
+/// source, the default, or only the sources on its list (`listed`), an organization admin's opt-in.
+enum LibrarySourceRule {
+  any
+  listed
 }
 
 /// A library item version's lifecycle (F-145): `available` → `current` | `dismissed`, `current` → `superseded`.

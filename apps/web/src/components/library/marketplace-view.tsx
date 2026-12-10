@@ -24,9 +24,9 @@ import { Note } from "./library-parts";
 
 // The marketplace browser (F-146; app-targets/m8/library-browse.md): an org admin searches
 // skills.sh or the organization's MCP registries, from the ostra server and never the browser, and
-// installs a result through the library's one install (its allowlist and its pin). Search is off
-// until an admin turns it on; a source that fails says its search is unavailable, while installing
-// by reference still works. No third-party audit verdict is shown (Q319).
+// installs a result through the library's one install (its source rule and its pin). Search is on
+// unless an admin turns it off (ADR 0069, amended 2026-12-10); a source that fails says its search
+// is unavailable, while installing by reference still works. No third-party audit verdict is shown (Q319).
 
 type Kind = "skills" | "servers";
 
@@ -128,10 +128,11 @@ export const MarketplaceView = () => {
         {me.data === undefined || (admin && state.data === undefined) ? (
           <div aria-busy className="mt-5 space-y-2"><Skeleton className="h-8 w-full" /><Skeleton className="h-12 w-full" /></div>
         ) : off ? (
-          <div className="mt-10 flex max-w-[560px] flex-col items-start gap-2" data-testid="marketplace-off">
+          // A member never searches: the page says who does, not that search is off (it's on by default).
+          <div className="mt-10 flex max-w-[560px] flex-col items-start gap-2" data-testid={admin ? "marketplace-off" : "marketplace-admins-only"}>
             <StoreIcon aria-hidden className="size-7 stroke-[1.5] text-faint" />
-            <p className="text-[16px] font-semibold text-text">{t("library.market.offTitle")}</p>
-            <p className="text-ui text-muted">{(admin && state.data !== undefined ? searchOffText(state.data.off) : null) ?? t("library.market.offBody")}</p>
+            <p className="text-[16px] font-semibold text-text">{admin ? t("library.market.offTitle") : t("library.market.membersTitle")}</p>
+            <p className="text-ui text-muted">{(admin && state.data !== undefined ? searchOffText(state.data.off) : null) ?? (admin ? t("library.market.offBody") : t("library.market.membersBody"))}</p>
             {admin ? (
               <>
                 {state.data === undefined ? null : <p className="text-[12.5px] text-faint" data-testid="search-sends">{searchSendsText(state.data.sendsTo)}</p>}

@@ -6,19 +6,22 @@ import { z } from "zod";
 
 import { requireOrganizationAdmin } from "../access.ts";
 import type { AuditLog, ChangeNotices } from "../ports.ts";
-import type { AddSource, RemoveSource, SeedSources } from "../use-cases/m8-library-signatures.ts";
-import { allowed, allowlistEntryFromRow, SEEDED_REGISTRY_SOURCE } from "./allowed.ts";
-import type { AllowlistEntry, AllowlistSubject } from "./allowed.ts";
+import type { AddSource, ReadSourceRule, RemoveSource, SeedSources, SetSourceRule } from "../use-cases/m8-library-signatures.ts";
+import { allowlistEntryFromRow, DEFAULT_SOURCE_RULE, permits, SEEDED_REGISTRY_SOURCE } from "./allowed.ts";
+import type { AllowlistEntry, AllowlistSubject, SourcePolicy, SourceRule } from "./allowed.ts";
 import { GITHUB_OWNER, GITHUB_REPO, librarySourceSchema, registryUrlOf } from "./reference.ts";
 import type { LibrarySource } from "./reference.ts";
 
-// F-145 (ADR 0069, Q322, Q324, ticket 27): the organization's allowlist of sources, an organization
-// admin's to edit. An entry is a GitHub owner or repo, a well-known host, or a registry's address,
-// narrowed or not to a namespace. Each add and removal is one transaction with its audit entry and
-// change notice. A source taken off the list leaves its items installed, marked (an item whose
-// source no list entry allows), and their updates refused (ticket 28). GitHub's curated registry is
-// on every organization's list from the start, once: `library.seed-sources` adds it to a list
-// nobody has touched, so a source an admin removed never comes back.
+// F-145 (ADR 0069, Q322, Q324, ticket 27; amended 2026-12-10): the organization's source rule and
+// its allowlist of sources, an organization admin's to edit. The rule is `any` by default; under
+// `listed`, only the list's sources install, take updates and are suggested without a mark. An
+// entry is a GitHub owner or repo, a well-known host, or a registry's address, narrowed or not to a
+// namespace. Each change of the rule, add and removal is one transaction with its audit entry and
+// change notice. Under `listed`, a source taken off the list leaves its items installed, marked (an
+// item whose source no list entry allows), and their updates refused (ticket 28). GitHub's curated
+// registry is on every organization's list from the start, once: `library.seed-sources` adds it to
+// a list nobody has touched, so a source an admin removed never comes back. The list's registries
+// are where the marketplace searches servers, under either rule.
 
 const refuse = <E extends string>(error: E, message: string): { readonly ok: false; readonly error: E; readonly message: string } => ({ ok: false, error, message });
 
@@ -70,6 +73,16 @@ export const allowlistEntrySchema = z
 export const allowlistOf = async (db: Db | Tx, organizationId: OrganizationId): Promise<(AllowlistEntry & { readonly id: LibrarySourceId })[]> => {
   const rows = await db.librarySource.findMany({ where: { organizationId }, orderBy: { createdAt: "asc" }, select: { id: true, kind: true, value: true, namespace: true } });
   return rows.map((row) => ({ ...allowlistEntryFromRow(row), id: librarySourceIdSchema.parse(row.id) }));
+};
+
+/** The organization's source rule: `any` with no settings row, as the column's default. */
+export const sourceRuleOf = async (db: Db | Tx, organizationId: OrganizationId): Promise<SourceRule> =>
+  (await db.organizationSetting.findUnique({ where: { organizationId }, select: { librarySourceRule: true } }))?.librarySourceRule ?? DEFAULT_SOURCE_RULE;
+
+/** The rule and the list, as every install, update, suggestion, search and view matches a source against them. */
+export const sourcePolicyOf = async (db: Db | Tx, organizationId: OrganizationId): Promise<SourcePolicy<AllowlistEntry & { readonly id: LibrarySourceId }>> => {
+  const rule = await sourceRuleOf(db, organizationId);
+  return { rule, list: await allowlistOf(db, organizationId) };
 };
 
 /** What an installed item's source is matched as. */
@@ -167,17 +180,9 @@ export const removeSource: RemoveSource = async (deps, scope, input) => {
     if (row === null) {
       return null;
     }
-    const before = await allowlistOf(tx, organizationId);
-    const after = before.filter((entry) => entry.id !== row.id);
-    const items = await tx.libraryItem.findMany({ where: { organizationId, removedAt: null }, select: { source: true } });
-    let itemsMarked = 0;
-    for (const item of items) {
-      const source = librarySourceSchema.safeParse(item.source);
-      if (source.success) {
-        const subject = subjectOfSource(source.data);
-        if (allowed(subject, before).allowed && !allowed(subject, after).allowed) itemsMarked += 1;
-      }
-    }
+    // Under `any`, a removal marks nothing: every source stays allowed.
+    const before = await sourcePolicyOf(tx, organizationId);
+    const itemsMarked = await itemsMarkedBy(tx, organizationId, before, { rule: before.rule, list: before.list.filter((entry) => entry.id !== row.id) });
     await tx.librarySource.delete({ where: { id: row.id } });
     await deps.audit.recordInTx(tx, {
       organizationId,
@@ -196,6 +201,65 @@ export const removeSource: RemoveSource = async (deps, scope, input) => {
   }
   deps.logger.info("library.source.removed", { organizationId, sourceId: input.sourceId, itemsMarked: removed.itemsMarked });
   return { ok: true, itemsMarked: removed.itemsMarked };
+};
+
+/** The installed items whose source `before` allows and `after` doesn't: what a change marks "Source not allowed". */
+const itemsMarkedBy = async (tx: Tx, organizationId: OrganizationId, before: SourcePolicy, after: SourcePolicy): Promise<number> => {
+  const items = await tx.libraryItem.findMany({ where: { organizationId, removedAt: null }, select: { source: true } });
+  let itemsMarked = 0;
+  for (const item of items) {
+    const source = librarySourceSchema.safeParse(item.source);
+    if (source.success) {
+      const subject = subjectOfSource(source.data);
+      if (permits(before, subject).allowed && !permits(after, subject).allowed) itemsMarked += 1;
+    }
+  }
+  return itemsMarked;
+};
+
+// ---------- the rule: any source, or only the list's (2026-12-10) ----------
+
+/** The rule, for the library's policy. An organization admin's. */
+export const readSourceRule: ReadSourceRule = async (deps, scope) => {
+  if (!requireOrganizationAdmin(scope, scope.organizationId).ok) {
+    return refuse("forbidden", "Only an organization admin sees where the library installs from");
+  }
+  return { ok: true, rule: await sourceRuleOf(deps.db, scope.organizationId) };
+};
+
+/**
+ * An organization admin sets where the library installs from, with its audit entry. `listed` marks
+ * each installed item whose source isn't on the list and refuses its updates, as a removal does;
+ * `any` lifts every mark. The list itself is kept either way.
+ */
+export const setSourceRule: SetSourceRule = async (deps, scope, input) => {
+  const organizationId = scope.organizationId;
+  if (!requireOrganizationAdmin(scope, organizationId).ok) {
+    return refuse("forbidden", "Only an organization admin sets where the library installs from");
+  }
+  const changed = await deps.db.$transaction(async (tx) => {
+    const before = await sourcePolicyOf(tx, organizationId);
+    if (before.rule === input.rule) {
+      return null;
+    }
+    const itemsMarked = await itemsMarkedBy(tx, organizationId, before, { rule: input.rule, list: before.list });
+    await tx.organizationSetting.upsert({ where: { organizationId }, create: { organizationId, librarySourceRule: input.rule }, update: { librarySourceRule: input.rule } });
+    await deps.audit.recordInTx(tx, {
+      organizationId,
+      projectId: null,
+      actor: { kind: "member", id: scope.memberId },
+      action: "organization.library_source_rule_changed",
+      entity: "organization",
+      entityId: organizationId,
+      data: { rule: input.rule, itemsMarked },
+    });
+    await deps.notices.emitInTx(tx, { organizationId, projectId: null, entity: "organization", entityId: organizationId });
+    return { itemsMarked };
+  });
+  if (changed !== null) {
+    deps.logger.child({ component: "library" }).info("library.source-rule.changed", { organizationId, rule: input.rule, itemsMarked: changed.itemsMarked });
+  }
+  return { ok: true, rule: input.rule, itemsMarked: changed?.itemsMarked ?? 0 };
 };
 
 // ---------- the seed: GitHub's curated registry, once (Q324) ----------

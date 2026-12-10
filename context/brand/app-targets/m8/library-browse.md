@@ -20,7 +20,7 @@
 Let an org admin find a skill or an MCP server without leaving ostra, judge it, and install it into the library, pinned. Three rules shape the page (research 7.3, design C):
 
 1. **The server searches, never the browser** (ADR 0021: "Browsers never call a third party"). The page says so, every time.
-2. **Search is off until an admin turns it on,** an organization setting with the hosts it calls named (`library.md`, Policy).
+2. **Search is on until an admin turns it off** (revised 2026-12-10; it was off until an admin turned it on), an organization setting with the hosts it calls named (`library.md`, Policy).
 3. **Installing is not attaching:** an install lands in the library attached to no profile, pinned at a commit (a skill) or an immutable registry version (a server). No agent gets it until a profile does.
 
 ## Layout
@@ -29,7 +29,7 @@ The page column is 1136px: the results `minmax(0, 1fr)` and the detail panel **3
 
 1. **Top bar,** 46px: `Organization › Skills and MCP › Marketplace`; at the right `Add from a source` (outline, Lucide `link`): the way in by reference, for what search doesn't find. There is no primary in the top bar; the detail's `Install` is the page's one primary.
 2. **Title** `Marketplace`, **lede** 15px `--muted`: `Find a skill or an MCP server and install it into the library, pinned. No agent gets it until a profile attaches it.`
-3. **The notice,** 14px under: a 2px `--line-3` left rule, padding `10px 0 10px 12px`, Lucide `info` 15px `--faint`, 13.5px `--muted`: `Searches and installs go through the ostra server, never your browser. Search is an organization setting, off by default. {admin} turned it on, {d MMM}.` + `Policy` `--teal` (to the library's policy). Always shown; it isn't dismissable.
+3. **The notice,** 14px under: a 2px `--line-3` left rule, padding `10px 0 10px 12px`, Lucide `info` 15px `--faint`, 13.5px `--muted`: `Searches and installs go through the ostra server, never your browser. Search is an organization setting, on by default.` + `Policy` `--teal` (to the library's policy). Always shown; it isn't dismissable.
 4. **Tools,** 16px under: the source switch, a segmented control (28px): `Skills · skills.sh` and `MCP servers · GitHub registry` (Lucide `book-open`, `plug`; the source host in `--faint` weight 400), then the search field filling the rest (30px, `--control-line` edge, the query in `--text`, Lucide `x` to clear). The registry segment names the registry an admin configured (open point 4).
 5. **Count line,** 13px `--faint`: `{n} results · most installed first` (skills.sh's order), `{n} results · newest first` (a registry).
 6. **Results,** one row per result, a 1px `--line` under each, padding `10px`, grid `1fr 84px 84px 118px`:
@@ -56,7 +56,7 @@ The same row and panel, with the registry's fields: the name is the registry nam
 | State | What shows |
 |---|---|
 | **Results, one selected** (the picture) | As above |
-| **Search is off** (the default), or a member opens the route | The tools and results are replaced by: Lucide `store` 28px `--faint`, `Marketplace search is off` 16px weight 600, `An org admin can turn it on in the library's policy. It lets the ostra server call skills.sh and the GitHub MCP registry.` 14px `--muted`, and for an admin `Turn it on` (outline) + `Add from a source` (link). A member sees `Suggest a skill or server` instead |
+| **Search is off** (an admin turned it off), or a member opens the route | The tools and results are replaced by: Lucide `store` 28px `--faint`, `Marketplace search is off` 16px weight 600, `An org admin can turn it on in the library's policy. It lets the ostra server call skills.sh and the GitHub MCP registry.` 14px `--muted`, and for an admin `Turn it on` (outline) + `Add from a source` (link). A member sees `Admins search the marketplace`, `An org admin finds skills and MCP servers here and adds them to the library. Suggest one, and an admin can add it.` and `Suggest a skill or server` instead (revised 2026-12-10: search is on by default, so a member is told who searches, not that search is off) |
 | **Before a query** | The count line reads `Most installed on skills.sh` and the list shows skills.sh's top results for the source; nothing is selected and the panel shows `Select a result to see its files.` |
 | **Searching** | The count line `Searching skills.sh…` with a 12px spinner; the previous results stay, at 50% opacity |
 | **No results** | `No results for "{query}" on skills.sh.` 14px `--muted` + `Add it by its source instead` `--teal` |

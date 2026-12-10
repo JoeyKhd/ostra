@@ -16,7 +16,7 @@ import type {
   ServerInputValue,
   TestServer,
 } from "../use-cases/m8-library-signatures.ts";
-import { allowed, allowlistEntryFor } from "./allowed.ts";
+import { allowlistEntryFor, permits } from "./allowed.ts";
 import type { AllowlistSubject } from "./allowed.ts";
 import { readGitHubSkillForInstall, readGitHubSkills, sha256Hex } from "./github-source.ts";
 import type { GitHubSourceDeps, SkillRead, SourceFailure } from "./github-source.ts";
@@ -26,7 +26,7 @@ import { librarySourceKindOf, librarySourceSchema, parseLibraryReference } from 
 import type { LibraryReference, LibrarySource } from "./reference.ts";
 import { readRegistryServer, serverItemNameOf, serverOfferOf, serverRefusalWords, templateVariables } from "./registry-source.ts";
 import { remoteUrlWith, serverRequestOf } from "./server-request.ts";
-import { addSourceInTx, allowlistOf } from "./sources.ts";
+import { addSourceInTx, sourcePolicyOf } from "./sources.ts";
 import { libraryVersionFilesSchema, storedServerEntrySchema, storedServerInputsSchema, storedToolNamesSchema } from "./stored.ts";
 import type { LibraryVersionFile, StoredServerEntry, StoredServerInput, StoredServerInputs } from "./stored.ts";
 import { readWellKnownSkills } from "./well-known-source.ts";
@@ -34,9 +34,10 @@ import { readWellKnownSkills } from "./well-known-source.ts";
 // F-145 (ADR 0069, spec sections 4 and 5.4, ticket 27): the library's install by reference.
 // - `resolveReference`, an organization admin's look, writes nothing: the commit and the skills
 //   found, each checked and hashed, or a registry entry's remote and inputs, and whether the
-//   source is on the allowlist.
-// - `installItem` checks the allowlist (adding the source in the same call when the admin asked,
-//   with its own audit entry), reads the source again at the look's commit or version and refuses
+//   organization's source rule allows the source (any source by default, 2026-12-10).
+// - `installItem` checks the rule: under `listed`, the allowlist (adding the source in the same call
+//   when the admin asked, with its own audit entry; under `any`, nothing is added), reads the
+//   source again at the look's commit or version and refuses
 //   a hash that changed, writes a skill's files as blobs (`library-file`, no task), a server's
 //   secret inputs through the secret store as references, and the item with its first version in
 //   one transaction with the audit entry.
@@ -90,7 +91,7 @@ export const resolveReference: ResolveReference = async (deps, scope, input) => 
   }
   const reference = parsed.value;
   const logger = loggerOf(deps);
-  const sources = await allowlistOf(deps.db, organizationId);
+  const policy = await sourcePolicyOf(deps.db, organizationId);
   switch (reference.kind) {
     case "github":
     case "well_known": {
@@ -111,7 +112,7 @@ export const resolveReference: ResolveReference = async (deps, scope, input) => 
           commit: "at" in read ? read.at.commit : null,
           skills,
           tooDeep: "tooDeep" in read ? read.tooDeep : 0,
-          allowed: allowed(subject, sources),
+          allowed: permits(policy, subject),
           entryToAllow: allowlistEntryFor(subject),
         },
       };
@@ -137,7 +138,7 @@ export const resolveReference: ResolveReference = async (deps, scope, input) => 
           remoteUrl: offer.entry?.remoteUrl ?? null,
           inputs: offer.entry === null ? [] : inputsOf(offer.entry),
           refusal: offer.refusal,
-          allowed: allowed(subject, sources),
+          allowed: permits(policy, subject),
           entryToAllow: allowlistEntryFor(subject),
         },
       };
@@ -208,9 +209,9 @@ const writeItem = (deps: LibraryDeps, write: ItemWrite): Promise<{ readonly item
 const nameIsTaken = async (deps: LibraryDeps, organizationId: OrganizationId, kind: "skill" | "mcp_server", name: string): Promise<boolean> =>
   (await deps.db.libraryItem.findFirst({ where: { organizationId, kind, name, removedAt: null }, select: { id: true } })) !== null;
 
-/** Whether the list allows the subject, or the admin asked to add it in the same call; `null` when it's refused. */
+/** Whether the rule allows the subject (any source, or the list's), or the admin asked to add it to the list in the same call; `null` when it's refused. */
 const allowSourceOf = async (deps: LibraryDeps, organizationId: OrganizationId, subject: AllowlistSubject, allowSource: boolean): Promise<{ readonly add: AllowlistSubject | null } | null> => {
-  if (allowed(subject, await allowlistOf(deps.db, organizationId)).allowed) {
+  if (permits(await sourcePolicyOf(deps.db, organizationId), subject).allowed) {
     return { add: null };
   }
   return allowSource ? { add: subject } : null;

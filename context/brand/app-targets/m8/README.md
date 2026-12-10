@@ -45,6 +45,7 @@ They're real HTML, not image-model pictures (`app-design.md`, rule 5). Each page
 | Who can open a preview | `preview-share` | `task-preview.md` | target 6 |
 | Screenshots and a recording in the timeline, and their viewer | `task-attachments`, `task-attachments-viewer` | `task-attachments.md` | target 4 |
 | The organization's library | `library` | `library.md` | target 10 |
+| The library's `Install from`: any source (the default, dark, and light with its menu open), only your list, and at 390px (revised 2026-12-10) | `library-any-source`, `library-any-source-light`, `library-only-listed`, `library-source-rule-phone` | `library.md` | target 10 |
 | An item: source, pin, used-by profiles, an update's diff | `library-update` | `library-update.md` | target 12 |
 | The admin's marketplace browser | `library-browse` | `library-browse.md` | target 14 |
 

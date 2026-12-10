@@ -50,6 +50,11 @@ const targets = {
   "agent-profile-library": ["agent-profile-library.html", "", 1440, 956],
   "agent-profile-library-light": ["agent-profile-library.html", "theme=light", 1440, 956],
   "agent-profile-library-limit": ["agent-profile-library.html", "state=limit", 1440, 956],
+  // Revised 2026-12-10 (library.md, "Install from"): any source by default, the allowlist an admin's opt-in.
+  "library-any-source": ["library.html", "rule=any", 1440, 956],
+  "library-any-source-light": ["library.html", "rule=any&menu=rule&theme=light", 1440, 956],
+  "library-only-listed": ["library.html", "rule=listed", 1440, 956],
+  "library-source-rule-phone": ["library-source-rule.html", "", 1440, 956],
 };
 
 const browser = await chromium.launch();

@@ -5,7 +5,6 @@ import {
   addSource,
   allowed,
   allowlistEntryFromRow,
-  allowlistOf,
   attachItem,
   decideSuggestion,
   detachItem,
@@ -18,6 +17,7 @@ import {
   parseLibraryReference,
   readGitHubSkillForInstall,
   readMarketplaceSearch,
+  readSourceRule,
   readWellKnownSkills,
   referenceAllowed,
   removeItem,
@@ -28,6 +28,9 @@ import {
   setEveryProfile,
   setMarketplaceSearch,
   setReadOnly,
+  setSourceRule,
+  SOURCE_RULES,
+  sourcePolicyOf,
   subjectOfSource,
   suggestItem,
   SUGGESTION_NOTE_MAX,
@@ -216,9 +219,9 @@ const suggestionsRouter = router({
       select: { id: true, memberId: true, reference: true, note: true, state: true, decidedByMemberId: true, decidedAt: true, itemId: true, createdAt: true },
     });
     const memberIds = [...new Set(rows.flatMap((row) => [row.memberId, ...(row.decidedByMemberId === null ? [] : [row.decidedByMemberId])]))];
-    const [members, sources] = await Promise.all([
+    const [members, policy] = await Promise.all([
       db.member.findMany({ where: { organizationId, id: { in: memberIds } }, select: { id: true, user: { select: { name: true } } } }),
-      allowlistOf(db, organizationId),
+      sourcePolicyOf(db, organizationId),
     ]);
     const names = new Map(members.map((member) => [member.id, member.user.name] as const));
     const views = [];
@@ -229,7 +232,7 @@ const suggestionsRouter = router({
         reference: row.reference,
         note: row.note,
         state: row.state,
-        sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, sources)),
+        sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, policy)),
         suggestedBy: { memberId: memberIdSchema.parse(row.memberId), name: names.get(row.memberId) ?? null },
         createdAt: row.createdAt.getTime(),
         decidedBy: row.decidedByMemberId === null ? null : { memberId: memberIdSchema.parse(row.decidedByMemberId), name: names.get(row.decidedByMemberId) ?? null },
@@ -255,9 +258,9 @@ const suggestionsRouter = router({
       select: { id: true, reference: true, note: true, state: true, decidedByMemberId: true, decidedAt: true, itemId: true, createdAt: true },
     });
     const deciders = [...new Set(rows.flatMap((row) => (row.decidedByMemberId === null ? [] : [row.decidedByMemberId])))];
-    const [members, sources] = await Promise.all([
+    const [members, policy] = await Promise.all([
       db.member.findMany({ where: { organizationId, id: { in: deciders } }, select: { id: true, user: { select: { name: true } } } }),
-      allowlistOf(db, organizationId),
+      sourcePolicyOf(db, organizationId),
     ]);
     const names = new Map(members.map((member) => [member.id, member.user.name] as const));
     const views = [];
@@ -268,7 +271,7 @@ const suggestionsRouter = router({
         reference: row.reference,
         note: row.note,
         state: row.state,
-        sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, sources)),
+        sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, policy)),
         createdAt: row.createdAt.getTime(),
         decidedBy: row.decidedByMemberId === null ? null : { memberId: memberIdSchema.parse(row.decidedByMemberId), name: names.get(row.decidedByMemberId) ?? null },
         decidedAt: row.decidedAt?.getTime() ?? null,
@@ -501,6 +504,18 @@ export const libraryRouter = router({
 
   sources: sourcesRouter,
   suggestions: suggestionsRouter,
+
+  /** Where the library installs from (2026-12-10): `any` source, the default, or only the sources on the list (`listed`). */
+  sourceRule: adminProcedure.query(async ({ ctx }) => {
+    const read = unwrap(await readSourceRule(libraryDepsOf(ctx.deps), ctx.scope), { forbidden: "FORBIDDEN" });
+    return { rule: read.rule };
+  }),
+
+  /** The organization admin's choice, audited. `listed` marks each installed item whose source isn't on the list, and says how many. */
+  setSourceRule: adminProcedure.input(z.strictObject({ rule: z.enum(SOURCE_RULES) })).mutation(async ({ ctx, input }) => {
+    const set = unwrap(await setSourceRule(libraryDepsOf(ctx.deps), ctx.scope, input), { forbidden: "FORBIDDEN" });
+    return { rule: set.rule, itemsMarked: set.itemsMarked };
+  }),
 
   /**
    * The marketplace search's switch: on or off, which setting keeps it off (`off`) and where a search

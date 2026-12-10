@@ -37,7 +37,8 @@ const nameOf = (suggestion: Suggestion): string => suggestion.suggestedBy.name ?
 /** A reference's last part, as the dismiss popover names it: `db-seeding`, `incidents`. */
 const shortName = (reference: string): string => reference.replace(/^registry:/, "").split("#")[0]?.split(/[@/]/).at(-1) ?? reference;
 
-const AtTheSource = ({ suggestion }: { readonly suggestion: Suggestion }) => {
+/** `listed`: the library installs only from the sources on the list, so the list row says whether this one is on it. */
+const AtTheSource = ({ suggestion, listed }: { readonly suggestion: Suggestion; readonly listed: boolean }) => {
   const trpc = useTRPC();
   const look = useMutation(trpc.library.resolve.mutationOptions());
   const items = useQuery(trpc.library.list.queryOptions());
@@ -68,7 +69,7 @@ const AtTheSource = ({ suggestion }: { readonly suggestion: Suggestion }) => {
               {row(t("library.item.commit"), <span className="font-mono">{resolved.commit?.slice(0, 7) ?? "—"}</span>)}
               {first === undefined ? null : row(t("library.suggestions.files"), `${String(first.files)} · ${sizeText(first.size)} · ${t("library.suggestions.scripts", { n: first.skill.scripts.length })}`)}
               {first === undefined ? null : row(t("library.item.hash"), <HashText hash={first.skill.computedHash} />)}
-              {row(t("library.suggestions.allowlist"), resolved.allowed.allowed ? <span className="flex items-center gap-1.5"><CheckIcon aria-hidden className="size-[13px] text-green" />{t("library.suggestions.onIt")}</span> : <span><LockIcon aria-hidden className="mr-1 inline size-[13px] text-faint" /><span className="font-mono">{lookSubject(resolved)}</span> {t("library.suggestions.notOnIt")}</span>)}
+              {listed ? row(t("library.suggestions.allowlist"), resolved.allowed.allowed ? <span className="flex items-center gap-1.5"><CheckIcon aria-hidden className="size-[13px] text-green" />{t("library.suggestions.onIt")}</span> : <span><LockIcon aria-hidden className="mr-1 inline size-[13px] text-faint" /><span className="font-mono">{lookSubject(resolved)}</span> {t("library.suggestions.notOnIt")}</span>) : null}
             </>
           );
         })()
@@ -78,7 +79,7 @@ const AtTheSource = ({ suggestion }: { readonly suggestion: Suggestion }) => {
           {row(t("library.item.version"), <span className="font-mono">{versionText(resolved.version)}</span>)}
           {row(t("library.suggestions.remote"), resolved.remoteUrl === null ? "—" : <span className="break-all font-mono text-sm">{resolved.remoteUrl}</span>)}
           {row(t("library.suggestions.inputs"), t("library.suggestions.inputsCount", { n: resolved.inputs.length, k: resolved.inputs.filter((input) => input.isSecret).length }))}
-          {row(t("library.suggestions.allowlist"), resolved.allowed.allowed ? <span className="flex items-center gap-1.5"><CheckIcon aria-hidden className="size-[13px] text-green" />{t("library.suggestions.onIt")}</span> : <span><LockIcon aria-hidden className="mr-1 inline size-[13px] text-faint" />{lookSubject(resolved)} {t("library.suggestions.notOnIt")}</span>)}
+          {listed ? row(t("library.suggestions.allowlist"), resolved.allowed.allowed ? <span className="flex items-center gap-1.5"><CheckIcon aria-hidden className="size-[13px] text-green" />{t("library.suggestions.onIt")}</span> : <span><LockIcon aria-hidden className="mr-1 inline size-[13px] text-faint" />{lookSubject(resolved)} {t("library.suggestions.notOnIt")}</span>) : null}
         </>
       )}
     </div>
@@ -100,6 +101,9 @@ export const SuggestionsPage = () => {
   // Who decides: the organization's active admins, by name (library-suggestions.md, "Properties").
   const members = useQuery(trpc.members.list.queryOptions({ includeRemoved: false }, { enabled: admin }));
   const deciders = (members.data ?? []).filter((member) => member.role === "admin" && member.state === "active");
+  // The list matters only while the library installs from "Only your list" (ADR 0069, amended 2026-12-10).
+  const sourceRule = useQuery(trpc.library.sourceRule.queryOptions(undefined, { enabled: admin }));
+  const listed = sourceRule.data?.rule === "listed";
   const decide = useMutation(trpc.library.suggestions.decide.mutationOptions({ onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: trpc.library.pathKey() }); } }));
   const [dismissOpen, setDismissOpen] = useState(false);
   const tab: SuggestionTab = params.get("tab") === "decided" ? "decided" : "open";
@@ -218,7 +222,7 @@ export const SuggestionsPage = () => {
                         <span className="hidden truncate text-sm text-muted sm:block">{nameOf(entry)}</span>
                         <span className="hidden items-center gap-1.5 text-sm text-faint sm:flex">
                           {tab === "open" ? (
-                            entry.sourceAllowed ? <><CheckIcon aria-hidden className="size-[13px] text-green" />{t("library.suggestions.onAllowlist")}</> : <><LockIcon aria-hidden className="size-[13px]" />{t("library.suggestions.notOnAllowlist")}</>
+                            !listed ? null : entry.sourceAllowed ? <><CheckIcon aria-hidden className="size-[13px] text-green" />{t("library.suggestions.onAllowlist")}</> : <><LockIcon aria-hidden className="size-[13px]" />{t("library.suggestions.notOnAllowlist")}</>
                           ) : entry.state === "installed" ? <><CheckIcon aria-hidden className="size-[13px] text-green" />{t("library.suggestions.installed")}</> : <><XIcon aria-hidden className="size-[13px]" />{t("library.suggestions.dismissed")}</>}
                         </span>
                         <span className="justify-self-end font-mono text-[12px] text-faint">{formatAge(entry.createdAt)}</span>
@@ -250,7 +254,7 @@ export const SuggestionsPage = () => {
                         </p>
                       )}
                     </div>
-                    {selected.state === "open" ? <AtTheSource key={selected.suggestionId} suggestion={selected} /> : null}
+                    {selected.state === "open" ? <AtTheSource key={selected.suggestionId} suggestion={selected} listed={listed} /> : null}
                   </div>
                   {selected.state === "open" ? (
                     <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4">

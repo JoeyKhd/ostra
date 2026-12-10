@@ -38,14 +38,18 @@ beforeAll(async () => {
   projectAdmin = mapMember(row);
   profileA = await harness.test.db.$transaction((tx) => ensureBuiltInAgentProfile(tx, a.organization.id));
   profileB = await harness.test.db.$transaction((tx) => ensureBuiltInAgentProfile(tx, b.organization.id));
+  for (const organizationId of [a.organization.id, b.organization.id]) {
+    await harness.test.db.organizationSetting.upsert({ where: { organizationId }, create: { organizationId, librarySourceRule: "listed" }, update: { librarySourceRule: "listed" } });
+  }
 }, 120_000);
 
 afterAll(async () => {
   await harness.dispose();
 });
 
-// Each case starts from an empty library, list of sources and switch. Audit entries stay: each
-// case counts its own by their entity.
+// Each case starts from an empty library and list of sources, search on (the default) and the
+// library installing only from its list (any source, the default, has its own case). Audit
+// entries stay: each case counts its own by their entity.
 afterEach(async () => {
   const db = harness.test.db;
   for (const organizationId of [harness.fixture.a.organization.id, harness.fixture.b.organization.id]) {
@@ -55,7 +59,7 @@ afterEach(async () => {
     await db.libraryItemVersion.deleteMany({ where: { organizationId } });
     await db.libraryItem.deleteMany({ where: { organizationId } });
     await db.librarySource.deleteMany({ where: { organizationId } });
-    await db.organizationSetting.updateMany({ where: { organizationId }, data: { marketplaceSearch: false } });
+    await db.organizationSetting.updateMany({ where: { organizationId }, data: { marketplaceSearch: true, librarySourceRule: "listed" } });
   }
   harness.fakes.jobs.clear();
   harness.fakes.library.tamperDigest = false;
@@ -515,6 +519,41 @@ describe("profiles, updates, sources and suggestions (F-145)", () => {
     expect(await auditCount("library.source_removed", site.sourceId)).toBe(1);
   });
 
+  it("F-145/c6,c13: an admin picks where the library installs from; under any source an item, a look and a suggestion from a source off the list are allowed, and the list marks the item again, each change audited", async () => {
+    const admin = await asAdmin();
+    const member = await asMember();
+    expect(await admin.library.sourceRule()).toEqual({ rule: "listed" });
+    for (const call of [member.library.sourceRule(), member.library.setSourceRule({ rule: "any" })]) {
+      expect(await trpcFailure(call)).toMatchObject({ code: "FORBIDDEN" });
+    }
+    const skill = await installSiteSkill(admin);
+    const [site] = await admin.library.sources.list();
+    if (site === undefined) throw new Error("the site's source");
+    expect(await admin.library.sources.remove({ sourceId: site.sourceId })).toEqual({ itemsMarked: 1 });
+    expect(await admin.library.get({ itemId: skill.itemId })).toMatchObject({ sourceAllowed: false });
+
+    expect(await admin.library.setSourceRule({ rule: "any" })).toEqual({ rule: "any", itemsMarked: 0 });
+    expect(await admin.library.sourceRule()).toEqual({ rule: "any" });
+    expect(await admin.library.get({ itemId: skill.itemId })).toMatchObject({ sourceAllowed: true });
+    expect(await member.library.list()).toMatchObject([{ itemId: skill.itemId, sourceAllowed: true }]);
+    const look = await admin.library.resolve({ reference: SITE_URL });
+    expect(look.resolved.allowed).toEqual({ allowed: true, entry: null });
+    const suggested = await member.library.suggest({ reference: "acme/skills@changelog", note: "" });
+    expect(suggested.sourceAllowed).toBe(true);
+    expect((await admin.library.suggestions.list()).find((entry) => entry.suggestionId === suggested.suggestionId)).toMatchObject({ sourceAllowed: true });
+    expect((await member.library.suggestions.mine()).find((entry) => entry.suggestionId === suggested.suggestionId)).toMatchObject({ sourceAllowed: true });
+    // The list is kept while it isn't used.
+    expect(await admin.library.sources.list()).toEqual([]);
+
+    expect(await admin.library.setSourceRule({ rule: "listed" })).toEqual({ rule: "listed", itemsMarked: 1 });
+    expect(await admin.library.get({ itemId: skill.itemId })).toMatchObject({ sourceAllowed: false });
+    expect(await outcomeOf(admin, "library.setSourceRule", { rule: "everything" })).toBe("BAD_REQUEST");
+    expect(await harness.test.db.auditEntry.findMany({ where: { organizationId: orgA(), action: "organization.library_source_rule_changed" }, orderBy: { createdAt: "asc" }, select: { data: true } })).toEqual([
+      { data: { rule: "any", itemsMarked: 0 } },
+      { data: { rule: "listed", itemsMarked: 1 } },
+    ]);
+  });
+
   it("F-145/c9: a member suggests with a note, told whether its source is on the list; an admin sees it and its count, and installs one and dismisses another, each audited without the note", async () => {
     const admin = await asAdmin();
     const member = await asMember();
@@ -559,20 +598,23 @@ describe("profiles, updates, sources and suggestions (F-145)", () => {
 });
 
 describe("the marketplace search (F-146)", () => {
-  it("F-146/c3: search is an organization admin's only, and refused while the organization's switch is off; on, it answers from each source with whether each is allowed", async () => {
+  it("F-146/c3: search is on until an organization admin turns it off, an organization admin's only, and refused while off; on, it answers from each source with whether each is allowed", async () => {
     const admin = await asAdmin();
     const member = await asMember();
+    // On by default (ADR 0069, amended 2026-12-10).
+    expect(await admin.library.searchState()).toMatchObject({ enabled: true, organizationOn: true, instanceAllows: true, off: null, sendsTo: { skills: "skills.sh" } });
     const requests = harness.fakes.library.requests.length;
-    expect(await trpcFailure(admin.library.search({ kind: "skills", words: "release notes" }))).toEqual({ code: "PRECONDITION_FAILED", message: ORGANIZATION_SEARCH_OFF_WORDS });
-    expect(await admin.library.searchState()).toMatchObject({ enabled: false, organizationOn: false, instanceAllows: true, off: "organization" });
-    for (const call of [member.library.search({ kind: "skills", words: "release notes" }), member.library.searchState(), member.library.setMarketplaceSearch({ enabled: true })]) {
+    for (const call of [member.library.search({ kind: "skills", words: "release notes" }), member.library.searchState(), member.library.setMarketplaceSearch({ enabled: false })]) {
       expect(await trpcFailure(call)).toMatchObject({ code: "FORBIDDEN" });
     }
+    const off = await admin.library.setMarketplaceSearch({ enabled: false });
+    expect(off).toMatchObject({ enabled: false, organizationOn: false, instanceAllows: true, off: "organization" });
+    expect(await trpcFailure(admin.library.search({ kind: "skills", words: "release notes" }))).toEqual({ code: "PRECONDITION_FAILED", message: ORGANIZATION_SEARCH_OFF_WORDS });
     expect(harness.fakes.library.requests.length).toBe(requests);
 
     const on = await admin.library.setMarketplaceSearch({ enabled: true });
     expect(on).toMatchObject({ enabled: true, off: null, sendsTo: { skills: "skills.sh" } });
-    expect(await auditCount("organization.marketplace_search_changed", orgA())).toBe(1);
+    expect(await auditCount("organization.marketplace_search_changed", orgA())).toBe(2);
     // A member is refused even with the switch on.
     expect(await trpcFailure(member.library.search({ kind: "skills", words: "release notes" }))).toMatchObject({ code: "FORBIDDEN" });
 
@@ -593,12 +635,11 @@ describe("the marketplace search (F-146)", () => {
     ]);
     // The words reach no line.
     expect(JSON.stringify(harness.logs)).not.toContain("release notes");
-    await admin.library.setMarketplaceSearch({ enabled: false });
   });
 
   it("F-146/c3: OSTRA_MARKETPLACE_SEARCH=false refuses the search over an organization that has it on, and the switch says why and can't be turned on", async () => {
     const admin = await asAdmin();
-    await admin.library.setMarketplaceSearch({ enabled: true });
+    expect(await admin.library.searchState()).toMatchObject({ organizationOn: true });
     const context = await harness.contextOf(harness.fixture.a.admin);
     const offInstall = harness.callerFor({ ...context, deps: { ...context.deps, settings: { ...context.deps.settings, library: { ...context.deps.settings.library, marketplaceSearch: false } } } });
     const requests = harness.fakes.library.requests.length;

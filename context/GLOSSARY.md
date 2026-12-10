@@ -479,7 +479,7 @@ One skill or MCP server in the library, with its source, its current pin, who in
 _Avoid_: package, plugin, extension
 
 **Library source**:
-Where a library item comes from: a GitHub repo, a well-known URL, or an MCP registry. The organization's allowlist of sources is matched by owner, repo, host or registry, never by an item's name.
+Where a library item comes from: a GitHub repo, a well-known URL, or an MCP registry. An organization installs from any source by default; an admin can limit it to the sources on its list (its allowlist), matched by owner, repo, host or registry, never by an item's name (ADR 0069, amended 2026-12-10).
 _Avoid_: origin, provider (that's a model provider)
 
 **Pin**:

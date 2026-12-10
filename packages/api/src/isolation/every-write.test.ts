@@ -237,6 +237,7 @@ const ORGANIZATION_ADMIN_WRITES: Readonly<Record<string, readonly string[]>> = {
     "library.setEveryProfile",
     "library.setMarketplaceSearch",
     "library.setReadOnly",
+    "library.setSourceRule",
     "library.sources.add",
     "library.sources.remove",
     "library.suggestions.decide",

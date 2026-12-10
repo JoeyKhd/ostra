@@ -101,6 +101,9 @@ const marks = (): Map<FakeRequest[], number> => new Map([skills, registry, regis
 beforeAll(async () => {
   test = await createTestDatabase();
   fixture = await seedIsolationFixture(test.db);
+  // A installs only from its list, so its results say which sources are on it. B keeps the
+  // defaults, search on and any source (ADR 0069, amended 2026-12-10), with no settings row.
+  await test.db.organizationSetting.create({ data: { organizationId: fixture.a.organization.id, librarySourceRule: "listed" } });
   github = await createFakeGitHub({
     repos: [{ id: 1101, owner: "fake-org", name: "skills", defaultBranch: "main", files: {}, branches: ["main"], private: false }],
     trees: createFakeRepoTrees("fake-org"),
@@ -165,37 +168,40 @@ afterAll(async () => {
 });
 
 describe("the marketplace search (F-146, ticket 29)", () => {
-  it("F-146/c3: search is off until an organization admin turns it on, audited, and the switch says what a search sends where", async () => {
-    const before = marks();
+  it("F-146/c3: search is on until an organization admin turns it off, audited, and the switch says what a search sends where", async () => {
+    // An organization that never touched its settings has search on (ADR 0069, amended 2026-12-10).
+    expect(await test.db.organizationSetting.findUnique({ where: { organizationId: fixture.b.organization.id }, select: { marketplaceSearch: true } })).toBeNull();
+    expect(await readMarketplaceSearch(deps, adminB())).toEqual({ ok: true, state: { enabled: true, organizationOn: true, instanceAllows: true, off: null, sendsTo: { skills: "skills.sh", registries: ["https://registry-b.test"] } } });
+    expect(await searchMarketplace(deps, adminB(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: true });
     const state = await readMarketplaceSearch(deps, admin());
-    expect(state).toEqual({ ok: true, state: { enabled: false, organizationOn: false, instanceAllows: true, off: "organization", sendsTo: { skills: "skills.sh", registries: LISTED } } });
-    // What a search sends where is the state's `sendsTo` (above), which the panel words (F-083).
+    // What a search sends where is the state's `sendsTo`, which the panel words (F-083).
+    expect(state).toEqual({ ok: true, state: { enabled: true, organizationOn: true, instanceAllows: true, off: null, sendsTo: { skills: "skills.sh", registries: LISTED } } });
+    expect(await searchMarketplace(deps, admin(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: true });
+
+    // A member neither sees the switch, nor turns it off, nor searches.
+    expect(await readMarketplaceSearch(deps, member())).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await setMarketplaceSearch(deps, member(), { enabled: false })).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await searchMarketplace(deps, member(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: false, error: "forbidden" });
+
+    const off = await setMarketplaceSearch(deps, admin(), { enabled: false });
+    expect(off).toMatchObject({ ok: true, state: { enabled: false, organizationOn: false, instanceAllows: true, off: "organization" } });
+    // Setting it to what it is writes nothing.
+    expect(await setMarketplaceSearch(deps, admin(), { enabled: false })).toMatchObject({ ok: true, state: { enabled: false } });
+    expect(await auditOf(fixture.a.organization.id, "organization.marketplace_search_changed")).toEqual([
+      { actorKind: "member", actorId: fixture.a.admin.id, entity: "organization", entityId: fixture.a.organization.id, data: { enabled: false } },
+    ]);
+    const before = marks();
     expect(await searchMarketplace(deps, admin(), { kind: "skills", words: "pdf" })).toEqual({ ok: false, error: "organization-search-off", message: ORGANIZATION_SEARCH_OFF_WORDS });
     expect(await searchMarketplace(deps, admin(), { kind: "servers", words: WORD })).toMatchObject({ ok: false, error: "organization-search-off" });
     // Off, nothing is called.
     expect(requestsSince(before)).toEqual([]);
+    // Another organization's switch is its own: B's stays on.
+    expect(await searchMarketplace(deps, adminB(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: true });
 
-    // A member neither sees the switch, nor turns it on, nor searches.
-    expect(await readMarketplaceSearch(deps, member())).toMatchObject({ ok: false, error: "forbidden" });
-    expect(await setMarketplaceSearch(deps, member(), { enabled: true })).toMatchObject({ ok: false, error: "forbidden" });
-    expect(await searchMarketplace(deps, member(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: false, error: "forbidden" });
-
-    const on = await setMarketplaceSearch(deps, admin(), { enabled: true });
-    expect(on).toMatchObject({ ok: true, state: { enabled: true, organizationOn: true, instanceAllows: true, off: null } });
-    // Setting it to what it is writes nothing.
-    expect(await setMarketplaceSearch(deps, admin(), { enabled: true })).toMatchObject({ ok: true, state: { enabled: true } });
-    expect(await auditOf(fixture.a.organization.id, "organization.marketplace_search_changed")).toEqual([
-      { actorKind: "member", actorId: fixture.a.admin.id, entity: "organization", entityId: fixture.a.organization.id, data: { enabled: true } },
-    ]);
+    // On again, answered again, with its own entry.
+    expect(await setMarketplaceSearch(deps, admin(), { enabled: true })).toMatchObject({ ok: true, state: { enabled: true, off: null } });
     expect(await searchMarketplace(deps, admin(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: true });
-    // Another organization's switch is its own: B's stays off.
-    expect(await searchMarketplace(deps, adminB(), { kind: "servers", words: WORD })).toMatchObject({ ok: false, error: "organization-search-off" });
-    expect(await test.db.organizationSetting.findUnique({ where: { organizationId: fixture.b.organization.id }, select: { marketplaceSearch: true } })).toBeNull();
-
-    // Off again, refused again, with its own entry.
-    expect(await setMarketplaceSearch(deps, admin(), { enabled: false })).toMatchObject({ ok: true, state: { enabled: false, off: "organization" } });
-    expect(await searchMarketplace(deps, admin(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: false, error: "organization-search-off" });
-    expect((await auditOf(fixture.a.organization.id, "organization.marketplace_search_changed")).map((entry) => entry.data)).toEqual([{ enabled: true }, { enabled: false }]);
+    expect((await auditOf(fixture.a.organization.id, "organization.marketplace_search_changed")).map((entry) => entry.data)).toEqual([{ enabled: false }, { enabled: true }]);
   });
 
   it("F-146/c3: OSTRA_MARKETPLACE_SEARCH=false keeps search off for the whole install, over the organization's switch, and the switch says why", async () => {
@@ -208,6 +214,9 @@ describe("the marketplace search (F-146, ticket 29)", () => {
 
     expect(await searchMarketplace(off, admin(), { kind: "skills", words: "pdf" })).toEqual({ ok: false, error: "instance-search-off", message: INSTANCE_SEARCH_OFF_WORDS });
     expect(await searchMarketplace(off, admin(), { kind: "servers", words: WORD })).toMatchObject({ ok: false, error: "instance-search-off" });
+    // An organization on by default, having never touched its switch, is off with the install too.
+    expect(await readMarketplaceSearch(off, adminB())).toMatchObject({ ok: true, state: { enabled: false, organizationOn: true, instanceAllows: false, off: "instance" } });
+    expect(await searchMarketplace(off, adminB(), { kind: "skills", words: "pdf" })).toMatchObject({ ok: false, error: "instance-search-off" });
     expect(requestsSince(before)).toEqual([]);
     // The organization's switch is still on; the install's setting wins, and says so.
     expect(await readMarketplaceSearch(off, admin())).toMatchObject({ ok: true, state: { enabled: false, organizationOn: true, instanceAllows: false, off: "instance" } });
@@ -425,5 +434,19 @@ describe("the marketplace search (F-146, ticket 29)", () => {
     expect(await test.db.librarySource.findFirst({ where: { organizationId: fixture.a.organization.id, kind: "registry", namespace: "io.github.other" }, select: { value: true } })).toEqual({ value: "https://registry.test" });
     // The installs are A's alone.
     expect(await test.db.libraryItem.count({ where: { organizationId: fixture.b.organization.id } })).toBe(0);
+  });
+
+  it("F-146/c2: under any source, the default, every result's source is allowed, on the list or not", async () => {
+    const skillsB = await searchMarketplace(deps, adminB(), { kind: "skills", words: `pdf ${WORD}` });
+    if (!skillsB.ok) throw new Error(`refused: ${skillsB.error}`);
+    expect(resultsOf(skillsB.sources, 0).map((result) => [result.reference, result.sourceAllowed])).toEqual([
+      ["fake-org/skills@pdf", true],
+      ["someone/quokka-skills@quokka-review", true],
+    ]);
+    const serversB = await searchMarketplace(deps, adminB(), { kind: "servers", words: WORD });
+    if (!serversB.ok) throw new Error(`refused: ${serversB.error}`);
+    // Servers still come from the registries on the organization's list, whatever the rule.
+    expect(serversB.sources.map((source) => source.source)).toEqual([{ kind: "registry", registryUrl: "https://registry-b.test" }]);
+    expect(resultsOf(serversB.sources, 0).map((result) => [result.reference, result.sourceAllowed])).toEqual([["registry:io.github.b/quokka-b@https://registry-b.test", true]]);
   });
 });

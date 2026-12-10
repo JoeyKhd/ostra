@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { allowed, allowlistEntryFor, allowlistEntryFromRow } from "./allowed.ts";
+import { allowed, allowlistEntryFor, allowlistEntryFromRow, DEFAULT_SOURCE_RULE, permits, SOURCE_RULES } from "./allowed.ts";
 import type { AllowlistEntry } from "./allowed.ts";
 import { checkSkill, skillFrontMatter } from "./check-skill.ts";
 import type { CheckedSkillFile } from "./check-skill.ts";
@@ -272,6 +272,23 @@ describe("the allowlist", () => {
       expect(allowed(subject, [entry]).allowed).toBe(true);
     }
     expect(allowed({ kind: "github", owner: "zed", repo: "other" }, [allowlistEntryFor({ kind: "github", owner: "zed", repo: "skills" })]).allowed).toBe(false);
+  });
+
+  it("F-145/c6: any source, the default, allows every source with no entry; only your list allows exactly what the list does", () => {
+    expect(DEFAULT_SOURCE_RULE).toBe("any");
+    expect(SOURCE_RULES).toEqual(["any", "listed"]);
+    const subjects = [
+      { kind: "github", owner: "acme-tools", repo: "skills" },
+      { kind: "github", owner: "acme", repo: "anything" },
+      { kind: "well_known", url: "https://evil.skills.acme.dev" },
+      { kind: "registry", registryUrl: "https://registry.evil.example", name: "io.github.github/github-mcp-server" },
+    ] as const;
+    for (const subject of subjects) {
+      expect(permits({ rule: "any", list }, subject)).toEqual({ allowed: true, entry: null });
+      expect(permits({ rule: "any", list: [] }, subject)).toEqual({ allowed: true, entry: null });
+      expect(permits({ rule: "listed", list }, subject)).toEqual(allowed(subject, list));
+      expect(permits({ rule: "listed", list: [] }, subject)).toEqual({ allowed: false });
+    }
   });
 });
 

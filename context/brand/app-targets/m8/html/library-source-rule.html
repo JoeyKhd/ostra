@@ -1,0 +1,132 @@
+<!doctype html>
+<!-- Target, revised 2026-12-10 (library.md, "Install from"): the library's policy at phone width, where the
+     properties panel sits under the table as hairline groups. Three 390×844 screens on one board:
+       1, dark: any source, the default; 2, dark: the choice open; 3, light: only the sources on the list.
+     Not a device mockup: the screens only, straight on. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m8 · library · install from (phone)</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="m8.css">
+<style>
+  body { background: var(--side); }
+  [hidden] { display: none !important; }
+  .board { position: relative; width: 1440px; height: 956px; background: var(--side); }
+  .lbl { position: absolute; top: 30px; font: 500 13px var(--sans); color: var(--faint); white-space: nowrap; }
+  .lbl b { color: var(--muted); font-weight: 600; margin-right: 6px; }
+  .ph { position: absolute; top: 60px; width: 390px; height: 844px; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 22px; overflow: hidden; display: flex; flex-direction: column; }
+  .ph .top { height: 54px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .ph .top .ib { width: 44px; height: 44px; color: var(--muted); }
+  .ph .top .ib svg.lucide { width: 20px; height: 20px; }
+  .ph .top .crumb { display: flex; align-items: center; gap: 6px; min-width: 0; font: 500 16px var(--sans); color: var(--muted); white-space: nowrap; }
+  .ph .top .crumb .chev { width: 15px; height: 15px; color: var(--faint); }
+  .ph .top .crumb b { color: var(--text); font-weight: 600; }
+  .ph .top .r { margin-left: auto; display: flex; }
+  .ph .scroll { flex: 1; min-height: 0; overflow: hidden; padding: 0 16px; position: relative; }
+
+  /* The last rows of the table, as the phone draws them (library.md, "Phone"). */
+  .row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; min-height: 60px; border-bottom: 1px solid var(--line); }
+  .row .k { width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid var(--line-2); border-radius: 6px; color: var(--muted); }
+  .row .k svg.lucide { width: 14px; height: 14px; }
+  .row b { display: block; font: 500 14px var(--mono); }
+  .row .d { display: block; font: 400 12px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .utd { font-size: 13px; color: var(--faint); }
+
+  /* The properties, under the table: hairline groups. */
+  .groups { margin-top: 22px; }
+  .grp { padding: 14px 0; border-top: 1px solid var(--line); }
+  .grp h5 { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font: 500 12px var(--sans); color: var(--faint); }
+  .grp h5 .teal { font-size: 13.5px; height: 28px; display: inline-flex; align-items: center; }
+  .pr { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; min-height: 34px; font-size: 14.5px; }
+  .pr .kk { color: var(--muted); }
+  .pr .vv { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .pr.tall { align-items: flex-start; padding-top: 6px; }
+  .pr.tall .vv { flex-direction: column; align-items: stretch; gap: 2px; }
+  .mono-list span { display: block; font: 400 13px/1.5 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pick-wrap { position: relative; }
+  .pick { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 6px; font-size: 14.5px; color: var(--text); }
+  .pick svg.lucide { width: 16px; height: 16px; color: var(--muted); margin-left: auto; }
+  .help { font-size: 13px; line-height: 1.45; color: var(--faint); padding: 6px 0 4px; }
+  .sw { margin-right: 2px; }
+
+  .rule-menu { top: 48px; left: -112px; right: 0; padding: 4px; }
+  .rule-menu .menu-item { position: relative; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 52px; justify-content: center; padding: 6px 36px 6px 12px; }
+  .rule-menu .menu-item b { font-weight: 400; font-size: 14.5px; color: var(--text); }
+  .rule-menu .menu-item span { font-size: 13px; line-height: 1.4; color: var(--faint); }
+  .rule-menu .menu-item svg.lucide { position: absolute; right: 12px; top: 50%; margin-top: -8px; width: 16px; height: 16px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="lbl" style="left:46px"><b>1</b>Any source, the default (dark)</div>
+  <div class="lbl" style="left:525px"><b>2</b>The choice, open</div>
+  <div class="lbl" style="left:1004px"><b>3</b>Only your list (light)</div>
+
+  <template id="phone">
+    <div class="top">
+      <span class="ib"><i data-lucide="menu"></i></span>
+      <span class="crumb">Organization<i data-lucide="chevron-right" class="chev"></i><b>Skills and MCP</b></span>
+      <span class="r"><span class="ib"><i data-lucide="plus"></i></span></span>
+    </div>
+    <div class="scroll">
+      <div class="row"><span class="k"><i data-lucide="plug"></i></span><span style="min-width:0"><b>linear</b><span class="d">v1.4.2 · 2 profiles</span></span><span class="utd">Up to date</span></div>
+      <div class="row"><span class="k"><i data-lucide="plug"></i></span><span style="min-width:0"><b>context7</b><span class="d">v2.1.0 · Every profile</span></span><span class="utd">Up to date</span></div>
+      <div class="groups">
+        <div class="grp">
+          <h5>Library</h5>
+          <div class="pr"><span class="kk">Skills</span><span class="vv mono">9</span></div>
+          <div class="pr"><span class="kk">MCP servers</span><span class="vv mono">5</span></div>
+          <div class="pr"><span class="kk">Updates</span><span class="vv"><span class="mono">2</span><span class="faint">waiting for an admin</span></span></div>
+        </div>
+        <div class="grp">
+          <h5>Policy <span class="teal edit">Edit</span></h5>
+          <div class="pr"><span class="kk">Installs</span><span class="vv">Org admins</span></div>
+          <div class="pr"><span class="kk">Members</span><span class="vv">Suggest</span></div>
+          <div class="pr tall"><span class="kk" style="padding-top:11px">Install from</span><span class="vv">
+            <span class="pick-wrap">
+              <span class="pick"><span class="choice">Any source</span><i data-lucide="chevron-down"></i></span>
+              <span class="pop rule-menu" hidden>
+                <span class="menu-item on"><b>Any source</b><span>Any GitHub repo, site or MCP registry.</span><i data-lucide="check"></i></span>
+                <span class="menu-item"><b>Only your list</b><span>Only the sources an admin added to the list.</span></span>
+              </span>
+            </span>
+            <span class="help any">Each install is pinned, and updates wait for an admin.</span>
+          </span></div>
+          <div class="pr tall sources" hidden><span class="kk">Sources</span><span class="vv mono-list"><span>github.com/anthropics/*</span><span>github.com/acme/*</span><span>registry io.sentry/*</span><span class="faint" style="font-family:var(--sans)">and 4 more</span></span></div>
+          <div class="pr"><span class="kk">Marketplace</span><span class="vv"><span class="sw on"></span>Search on</span></div>
+          <div class="pr tall"><span class="kk">Calls out to</span><span class="vv mono-list"><span>skills.sh</span><span>api.mcp.github.com</span><span>github.com</span><span class="faint any" style="font-family:var(--sans)">and any source you install from</span></span></div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <div class="ph" style="left:46px" data-state="any"></div>
+  <div class="ph" style="left:525px" data-state="menu"></div>
+  <div class="ph" style="left:1004px" data-state="listed" data-theme="light"></div>
+</div>
+<script>
+  const template = document.getElementById("phone");
+  for (const phone of document.querySelectorAll(".ph")) {
+    phone.append(template.content.cloneNode(true));
+    const state = phone.dataset.state;
+    if (state === "any") phone.querySelector(".edit").remove();
+    if (state === "menu") {
+      phone.querySelector(".edit").remove();
+      phone.querySelector(".rule-menu").hidden = false;
+    }
+    if (state === "listed") {
+      phone.querySelector(".choice").textContent = "Only your list";
+      for (const any of phone.querySelectorAll(".any")) any.remove();
+      phone.querySelector(".sources").hidden = false;
+      // The marketplace's line and the table's first rows scroll up past the top.
+      phone.querySelector(".scroll").scrollTop = 64;
+    }
+  }
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.body.dataset.ready = "1";
+  });
+</script>
+</body>
+</html>

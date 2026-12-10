@@ -16,6 +16,7 @@ import {
   pinText,
   profileCounts,
   resultStateOf,
+  ruleMarkedText,
   searchOffText,
   searchSendsText,
   serverInputsOf,
@@ -24,6 +25,8 @@ import {
   skillReference,
   skillRowsOf,
   sourceEntryText,
+  sourceRules,
+  sourceRuleText,
   sourceText,
   statusOf,
   suggestionAnswer,
@@ -171,6 +174,17 @@ describe("the library's table (F-145)", () => {
     expect(sourceEntryText(entry({ kind: "registry", value: "https://api.mcp.github.com", namespace: "io.sentry" }))).toBe("registry api.mcp.github.com io.sentry/*");
   });
 
+  it("F-145/c6: the policy's Install from reads Any source first, then Only your list, and a switch to the list says how many installed items wait for their source", () => {
+    expect(sourceRules.map((rule) => sourceRuleText(rule).label)).toEqual(["Any source", "Only your list"]);
+    expect(sourceRuleText("any").help).toBe("Any GitHub repo, site or MCP registry.");
+    expect(sourceRuleText("listed").help).toBe("Only the sources an admin added to the list.");
+    expect(ruleMarkedText(0)).toBeNull();
+    expect(ruleMarkedText(1)).toBe("1 installed item comes from a source not on the list. It keeps working; its updates wait until you add its source.");
+    expect(ruleMarkedText(3)).toContain("3 installed items come from sources not on the list");
+    // An item allowed by the rule shows no lock: the API says `sourceAllowed` under "any source".
+    expect(statusOf(skillItem({ sourceAllowed: true }))).toEqual({ kind: "up-to-date" });
+  });
+
   it("F-145/c1: the All tab shows each band's first rows and the rest on Show more; the other tabs show every row", () => {
     const skills = [1, 2, 3, 4, 5, 6].map((n) => skillItem({ itemId: libraryItemIdSchema.parse(id(100 + n)), name: `skill-${String(n)}` }));
     const [band] = bandsOf(skills, "all", new Set());
@@ -292,15 +306,18 @@ describe("the marketplace (F-146)", () => {
   it("F-146/c3: the policy names every host a search or an install calls out to, from the switch's state and the sources", () => {
     const state: SearchState = { enabled: true, organizationOn: true, instanceAllows: true, off: null, sendsTo: { skills: "skills.sh", registries: ["https://api.mcp.github.com"] } };
     const github: SourceEntry = { sourceId: librarySourceIdSchema.parse(id(20)), kind: "github_owner", value: "acme", namespace: null, addedBy: null, createdAt: 0, items: 0 };
-    expect(callsOutTo(state, [github])).toEqual(["skills.sh", "api.mcp.github.com", "github.com"]);
+    expect(callsOutTo(state, [github], "listed")).toEqual(["skills.sh", "api.mcp.github.com", "github.com"]);
+    expect(callsOutTo(state, [], "listed")).toEqual(["skills.sh", "api.mcp.github.com"]);
+    // Under "any source" an install may fetch from any GitHub repo, whatever the list holds.
+    expect(callsOutTo(state, [], "any")).toEqual(["skills.sh", "api.mcp.github.com", "github.com"]);
   });
 
   it("F-146/c3: the switch says which setting keeps search off and what a search sends where, worded from the server's code and hosts", () => {
     expect(searchOffText(null)).toBeNull();
-    expect(searchOffText("organization")).toBe("Marketplace search is off in this organization until an organization admin turns it on in the library. Installing by reference still works.");
+    expect(searchOffText("organization")).toBe("An organization admin turned marketplace search off here. Turn it on to search skills.sh and MCP registries again. Installing by reference still works.");
     expect(searchOffText("instance")).toContain("(OSTRA_MARKETPLACE_SEARCH=false), so an organization admin can't turn it on");
     expect(searchSendsText({ skills: "skills.sh", registries: ["https://api.mcp.github.com", "https://registry.example.test/v0"] })).toBe(
-      "A search sends the words you type, and nothing else about you or this install, to skills.sh for skills and to each registry on the list (api.mcp.github.com, registry.example.test) for MCP servers.",
+      "A search sends the words you type, and nothing else about you or this install, to skills.sh for skills and to api.mcp.github.com, registry.example.test for MCP servers.",
     );
     expect(searchSendsText({ skills: "skills.sh", registries: [] })).toContain("to no registry yet for MCP servers, since the list has none");
   });

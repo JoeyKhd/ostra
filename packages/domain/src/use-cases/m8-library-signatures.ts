@@ -12,7 +12,7 @@ import type {
 } from "@ostra/protocol";
 
 import type { MemberScope } from "../access.ts";
-import type { AllowlistEntry, AllowlistMatch } from "../library/allowed.ts";
+import type { AllowlistEntry, AllowlistMatch, SourceRule } from "../library/allowed.ts";
 import type { ScriptFile, SkillProblem } from "../library/check-skill.ts";
 import type { ServerDiff, SkillDiff } from "../library/diffs.ts";
 import type { ProfileItemsRefusal } from "../library/profile-items.ts";
@@ -323,6 +323,16 @@ export type RemoveSource = (
   scope: MemberScope,
   input: { readonly sourceId: LibrarySourceId },
 ) => Promise<UseCaseResult<{ readonly itemsMarked: number }, "forbidden" | "not-found">>;
+
+/** Where the library installs from (2026-12-10): `any` source, the default, or only the list's. An organization admin's. */
+export type ReadSourceRule = (deps: LibraryDeps, scope: MemberScope) => Promise<UseCaseResult<{ readonly rule: SourceRule }, "forbidden">>;
+
+/** An organization admin's choice, audited, with how many installed items it marks (`listed`: those whose source isn't on the list). */
+export type SetSourceRule = (
+  deps: LibraryDeps,
+  scope: MemberScope,
+  input: { readonly rule: SourceRule },
+) => Promise<UseCaseResult<{ readonly rule: SourceRule; readonly itemsMarked: number }, "forbidden">>;
 
 /** `library.seed-sources`: GitHub's MCP registry on the organization's list (Q324), once. */
 export type SeedSources = (deps: LibraryDeps, input: { readonly organizationId: OrganizationId }) => Promise<{ readonly added: boolean }>;
