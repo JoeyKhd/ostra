@@ -6,6 +6,7 @@ import type { BoxImage, BoxWaitChange, Logger, TaskProxies } from "@ostra/adapte
 import { boxIdSchema, leaseEpochSchema, sessionIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { BoxId, BoxReleaseReason, BoxUnscheduledReason, CommandOf, LeaseEpoch, RegistryCredential, RunnerLabel, RunnerScopedEvent, SnapshotCredentials, SnapshotId, TaskId } from "@ostra/protocol";
 import { z } from "zod";
+import type { AgentOffers } from "./agents/agent-supply.ts";
 import type { CommandHandlers, CommandOutcome, PeerStatus } from "./connection/peer.ts";
 import { reportedCapabilities } from "./reports.ts";
 import type { LinkResult, ServerLink } from "./task-host/server-link.ts";
@@ -68,6 +69,12 @@ export type KubernetesDispatcherOptions = {
   readonly kube: KubeApi;
   readonly namespace: string;
   readonly link: Pick<ServerLink, "fetchSpec" | "statusChanged">;
+  /**
+   * Milestone 12 (F-018): the agents this runner has: an offer for one that isn't ready is declined
+   * `agent-missing`. Claude Code's agent image on `kubernetes` isn't built yet, so it's reported
+   * `failed: unsupported`.
+   */
+  readonly agentSupply?: AgentOffers;
   /** The task token for a box's sidecar: `POST /runner/v1/tasks/:taskId/token`, asked once per box. */
   readonly taskToken: (taskId: TaskId, leaseEpoch: LeaseEpoch) => Promise<LinkResult<string>>;
   /** Milestone 5 (F-120, ticket 21): the pull credential for the lease's registry image. */
@@ -481,6 +488,11 @@ export const createKubernetesDispatcher = (options: KubernetesDispatcherOptions)
       if (draining) {
         return done({ result: "rejected", reason: "draining" });
       }
+      // Milestone 12 (F-018): a task whose agent isn't ready here goes elsewhere.
+      const missing = options.agentSupply?.offer(body.agent) ?? null;
+      if (missing !== null) {
+        return done({ result: "rejected", reason: missing });
+      }
       // During a hold too: an offer core sent before it read the runner's status without room.
       if (running.size >= slots() || roomHold !== null) {
         return done({ result: "rejected", reason: "no-capacity" });
@@ -532,9 +544,9 @@ export const createKubernetesDispatcher = (options: KubernetesDispatcherOptions)
     "preview.close": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
     "preview.input": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
     // Protocol minor 11 (F-018): a box's credentials are its sidecar's to fetch again, on its own
-    // connection. Preparing an agent's image comes with milestone 12's ticket 06.
+    // connection. Preparing an agent: one this runner can't prepare is reported failed.
     "credentials.changed": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
-    "agent.prepare": () => done({ result: "rejected", reason: "not-supported" }),
+    "agent.prepare": (command) => options.agentSupply?.command(command) ?? done({ result: "rejected", reason: "not-supported" }),
     // Ticket 21 (F-120): accepted at once, built in turn with BuildKit, and pushed to the registry.
     "snapshot-build": (command) => {
       const push = command.body.push ?? null;

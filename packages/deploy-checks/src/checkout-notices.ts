@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import type { Problem } from "./image-checks.ts";
 import { imageBundles } from "./images.ts";
 import type { ImageName } from "./images.ts";
-import { installedInPnpmList, isAgentPackage, missingFromNotices, packagesFromPnpmLicenses, refOf, renderNotices, unknownLicenses } from "./notices.ts";
+import { installedInPnpmList, isAgentPackage, isAnthropicPackage, missingFromNotices, packagesFromPnpmLicenses, refOf, renderNotices, unknownLicenses } from "./notices.ts";
 import type { BundledPackage, PackageRef } from "./notices.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -33,6 +33,12 @@ const pnpm = async (args: readonly string[]): Promise<string> => {
 };
 
 const json = (stdout: string): unknown => (stdout.trim() === "No licenses in packages found" ? {} : JSON.parse(stdout));
+
+/** F-018 (ADR 0062, Q266): an Anthropic package an image's install would bundle. Empty when there's none. */
+export const anthropicInBundle = (file: string, bundled: readonly PackageRef[]): readonly Problem[] =>
+  bundled
+    .filter(isAnthropicPackage)
+    .map((item): Problem => ({ file, line: null, rule: "no-anthropic", message: `${refOf(item)} is Anthropic's: no published image holds Claude Code (ADR 0062)` }));
 
 export type CheckoutNotices = {
   readonly image: ImageName;
@@ -66,6 +72,7 @@ export const checkoutNotices = async (
       message: `${refOf(item)} is under ${item.license ?? "no declared license"}, which the license check doesn't know (scripts/known-licenses.ts)`,
     })),
     ...missingFromNotices(notices, bundled).map((item): Problem => ({ file, line: null, rule: "notices", message: `${refOf(item)} is bundled but missing from the notices` })),
+    ...anthropicInBundle(file, bundled),
   ];
   return { image, packages, notices, bundled, problems };
 };

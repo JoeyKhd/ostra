@@ -1,11 +1,17 @@
 import path from "node:path";
-import { createDockerBoxes, createDockerSnapshots, createEngine, engineAddressFrom } from "@ostra/adapter-executor-docker";
+import { CLAUDE_CODE_INSTALL } from "@ostra/adapter-claude-code";
+import { createDockerBoxes, createDockerSnapshots, createEngine, dockerCliBuilder, engineAddressFrom } from "@ostra/adapter-executor-docker";
 import { baseEnv, HostExecutor, localShellProbe, machineBrowserSource, resolveMachineBrowser, resolveSetupShell } from "@ostra/adapter-executor-host";
 import { KubernetesExecutor } from "@ostra/adapter-executor-kubernetes";
 import { noBrowserWords } from "@ostra/protocol";
 import type { RunnerConfig } from "@ostra/protocol";
 import type { RunSignedIn } from "./cli/cli.ts";
 import { exitCodes } from "./cli/cli.ts";
+import { createAgentSupply } from "./agents/agent-supply.ts";
+import type { AgentPrepareMode, AgentSource, AgentSupply } from "./agents/agent-supply.ts";
+import { dockerAgentImageSource } from "./agents/docker-agent-image.ts";
+import { runNpm } from "./agents/npm.ts";
+import { CLAUDE_CODE_TERMS, hostClaudeCodeAdapter, hostClaudeCodeSource, openCodeSource, unsupportedSource } from "./agents/sources.ts";
 import { createBoxDispatcher } from "./box-dispatcher.ts";
 import { startConnection } from "./connection/peer.ts";
 import type { CommandHandlers, ConnectionHooks, PeerStatus, RunnerConnection } from "./connection/peer.ts";
@@ -37,6 +43,12 @@ export const imagesOf = (config: Pick<RunnerConfig, "boxBaseImage" | "boxRunnerI
   runner: config.boxRunnerImage ?? releaseImage("runner"),
 });
 
+/** Where a `host` runner installs the agents it prepares: `OSTRA_AGENTS_DIR`, or `<dataDir>/agents`. */
+export const agentsDirOf = (config: Pick<RunnerConfig, "agentsDir">, dataDir: string): string => config.agentsDir ?? path.join(path.resolve(dataDir), "agents");
+
+/** Claude Code on `kubernetes`: its agent image waits for its build with BuildKit and the registry. */
+const KUBERNETES_CLAUDE_CODE = "A kubernetes runner can't build Claude Code's agent image yet: run Claude Code tasks on a host or docker runner.";
+
 type Work = {
   readonly handlers: CommandHandlers;
   readonly status: () => PeerStatus;
@@ -67,6 +79,23 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
       carrier: () => holder.connection?.report().carrier ?? null,
     },
   });
+
+  /** Milestone 12 (F-018): the runner's agents, from the executor's sources, reported through the connection. */
+  const supplyOf = (sources: readonly AgentSource[], mode: AgentPrepareMode): AgentSupply =>
+    createAgentSupply({
+      sources,
+      mode,
+      report: (event) => {
+        holder.connection?.sendRunnerEvent(event);
+      },
+      statusChanged: () => {
+        holder.connection?.statusChanged();
+      },
+      say: (line) => {
+        terminal.say(line);
+      },
+      logger,
+    });
 
   let work: Work;
   switch (config.executor) {
@@ -111,14 +140,24 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
       // Milestone 8 (ticket 12): an app process's command line runs with the setup shell, as a
       // check's: on Windows the bare `bash` is Git for Windows' own (`resolveSetupShell`).
       const appShell = await resolveSetupShell(config.shell, localShellProbe(baseEnv(), path.resolve(dataDir)));
+      // Milestone 12 (F-018): Claude Code installed at its pins in the agents folder.
+      const agentsDir = agentsDirOf(config, dataDir);
+      const supply = supplyOf(
+        [openCodeSource(), hostClaudeCodeSource(hostClaudeCodeAdapter(agentsDir), { agentsDir, registry: config.npmRegistry, npm: runNpm, logger })],
+        config.agentPrepare,
+      );
+      await supply.start();
       const host = createTaskHost({
         link,
         executor,
-        agents: defaultAgents(),
+        agents: defaultAgents({ agentsDir }),
+        agentSupply: supply,
         logger,
         listenHost: "127.0.0.1",
         stopGraceMs: STOP_GRACE_MS,
         subagentWaitMs: config.subagentWaitMinutes * 60_000,
+        // Milestone 12 (ticket 06): a runner run from source logs how it starts each agent, names only.
+        launchRecord: install === "source",
         // Milestone 5 (F-014, ADR 0059): two at once unless OSTRA_RUNNER_SLOTS says otherwise.
         capacity: hostSlots(config),
         executorKind: "host",
@@ -140,6 +179,7 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
         },
         started: (connection) => {
           reportRestoredSessions(host, connection);
+          supply.announce();
         },
         shutdown: host.shutdown,
         describe: `host, not isolated, ${executor.capabilities.processContainment} containment${executor.agentUser.kind === "same-user-development" ? ", same user (development only)" : ""}`,
@@ -189,7 +229,25 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
         terminal.warn("The Docker Engine didn't say how many CPUs and how much memory it has.");
         return exitCodes.failed;
       }
+      // Milestone 12 (F-018): Claude Code's agent image, built on the base image's digest, or the one named.
+      const supply = supplyOf(
+        [
+          openCodeSource(),
+          dockerAgentImageSource("claude-code", "Claude Code", CLAUDE_CODE_INSTALL, CLAUDE_CODE_TERMS, {
+            engine,
+            builder: dockerCliBuilder(),
+            workDir: path.resolve(dataDir),
+            baseImage: imagesOf(config).base,
+            registry: config.npmRegistry,
+            logger,
+            ...(config.agentImageClaudeCode === undefined ? {} : { givenImage: config.agentImageClaudeCode }),
+          }),
+        ],
+        config.agentPrepare,
+      );
+      await supply.start();
       const dispatcher = createBoxDispatcher({
+        agentSupply: supply,
         boxes,
         link,
         taskToken: fetchTaskToken({ serverUrl: config.serverUrl, tokens: signedIn.tokens }),
@@ -212,9 +270,11 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
       work = {
         handlers: dispatcher.handlers,
         // Minor 7: each box's sidecar serves the tunnel (ticket 22), with this release's image.
-        status: () => ({ ...dispatcher.status(), resources: offer, capabilities: DOCKER_CAPABILITIES, install, preview: RUNNER_PREVIEW_SUPPORT }),
+        status: () => ({ ...dispatcher.status(), resources: offer, capabilities: DOCKER_CAPABILITIES, install, preview: RUNNER_PREVIEW_SUPPORT, agents: supply.agents() }),
         hooks: {},
-        started: () => undefined,
+        started: () => {
+          supply.announce();
+        },
         shutdown: () => Promise.resolve(),
         describe: "docker, a box per task",
       };
@@ -249,7 +309,10 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
         terminal.warn(`The kubernetes executor can't run boxes here: ${health.reason}`);
         return exitCodes.failed;
       }
+      const supply = supplyOf([openCodeSource(), unsupportedSource("claude-code", CLAUDE_CODE_INSTALL.version, KUBERNETES_CLAUDE_CODE)], config.agentPrepare);
+      await supply.start();
       const dispatcher = createKubernetesDispatcher({
+        agentSupply: supply,
         executor,
         kube,
         namespace,
@@ -268,11 +331,12 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
       });
       work = {
         handlers: dispatcher.handlers,
-        status: () => ({ ...dispatcher.status(), install, preview: RUNNER_PREVIEW_SUPPORT }),
+        status: () => ({ ...dispatcher.status(), install, preview: RUNNER_PREVIEW_SUPPORT, agents: supply.agents() }),
         hooks: {},
         // The pods this runner made before it restarted: their sidecars ran on without it.
         started: () => {
           void dispatcher.adopt();
+          supply.announce();
         },
         shutdown: () => {
           dispatcher.detach();

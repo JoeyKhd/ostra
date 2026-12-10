@@ -14,6 +14,8 @@ import { fetchInfo } from "../server/info.ts";
 import { signIn } from "../sign-in.ts";
 import type { SignInInput, SignedIn } from "../sign-in.ts";
 import { RUNNER_VERSION } from "../version.ts";
+import { runAgents } from "./agents.ts";
+import type { AgentsCliDeps } from "./agents.ts";
 import { parseArgv } from "./argv.ts";
 import { runCheckout } from "./checkout.ts";
 import { helpText } from "./help.ts";
@@ -86,6 +88,8 @@ export type CliDeps = {
   };
   /** Asks the person a question (`preview`'s "Start the app? [y/N]"). Unset, nobody is asked. */
   readonly ask?: Ask;
+  /** For tests: `agents install`'s npm, platform and Claude Code adapter. */
+  readonly agents?: Pick<AgentsCliDeps, "npm" | "platform" | "claudeCode">;
 };
 
 const exitOf = (outcome: CliOutcome): number => {
@@ -281,6 +285,9 @@ export const runCli = async (args: readonly string[], deps: CliDeps): Promise<nu
       return exitCodes.usage;
     case "sidecar":
       return deps.runSidecar({ env: deps.env, terminal: deps.terminal, signal: deps.signal });
+    // Milestone 12 (F-018): the agents a host runner here has, and installing one at its pins.
+    case "agents":
+      return exitOf(await runAgents(sub, rest, { env: deps.env, flags, terminal: deps.terminal, ...deps.agents }));
     case "internal":
       // The runner image's own steps, which no person types: `internal build-step <step>` runs one
       // step of a `kubernetes` snapshot build in its pod (F-120, milestone 5's ticket 08).

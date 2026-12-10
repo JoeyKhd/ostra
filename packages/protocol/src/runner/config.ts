@@ -92,6 +92,10 @@ export const runnerConfigKeys = [
   // Milestone 8 (spec section 5.4, ADR 0068): the box's browser on `host`.
   "browser",
   "browserDownload",
+  // Milestone 12 (F-018, spec section 5.9): the agents a runner installs at their pins.
+  "agentPrepare",
+  "agentsDir",
+  "agentImageClaudeCode",
 ] as const;
 
 export type RunnerConfigKey = (typeof runnerConfigKeys)[number];
@@ -217,7 +221,7 @@ export const runnerConfigFields = {
     flag: "npm-registry",
     env: "OSTRA_RUNNER_NPM_REGISTRY",
     default: NPM_REGISTRY,
-    description: "The npm registry the pin installs the ostra CLI from, such as a company mirror.",
+    description: "The npm registry the pin installs the ostra CLI from, and a runner installs an agent at its pins from (Claude Code, F-018), such as a company mirror.",
   },
   hostPoolAgentUser: {
     flag: "host-pool-agent-user",
@@ -307,6 +311,26 @@ export const runnerConfigFields = {
     description:
       "Whether a host runner with no browser of the machine's may download the pinned headless shell (F-121). false never downloads: the runner then reports no browser, and the panel says how to fix it.",
   },
+  agentPrepare: {
+    flag: "agent-prepare",
+    env: "OSTRA_AGENT_PREPARE",
+    default: "auto",
+    description:
+      "When the runner prepares an agent it doesn't bundle, such as Claude Code (F-018): auto (when a task needs it, or the panel's Prepare now), manual (only on Prepare now or ostra agents install) or off (never: the agent is reported failed, unsupported, unless it's already there).",
+  },
+  agentsDir: {
+    flag: "agents-dir",
+    env: "OSTRA_AGENTS_DIR",
+    default: "<data folder>/agents",
+    description: "Where a host runner installs the agents it prepares, each at its pin in <agent>/<version> (F-018).",
+  },
+  agentImageClaudeCode: {
+    flag: "agent-image-claude-code",
+    env: "OSTRA_AGENT_IMAGE_CLAUDE_CODE",
+    default: "(none: the runner builds Claude Code's agent image)",
+    description:
+      "A docker runner's Claude Code agent image, instead of the one it builds on its base image (F-018): its binary is checked against the pin before the runner reports it ready.",
+  },
 } as const satisfies Record<
   RunnerConfigKey,
   { readonly flag: string; readonly env: string; readonly default: string; readonly description: string }
@@ -365,6 +389,10 @@ export const runnerConfigSchema = z.strictObject({
   /** Unset: the runner finds the machine's browser, or downloads its pinned one (`browserDownload`). */
   browser: z.string().min(1).max(4096).optional().describe(describe("browser")),
   browserDownload: booleanSetting.default(true).describe(describe("browserDownload")),
+  agentPrepare: z.enum(["auto", "manual", "off"]).default("auto").describe(describe("agentPrepare")),
+  /** Unset: `<dataDir>/agents`. */
+  agentsDir: z.string().min(1).max(4096).optional().describe(describe("agentsDir")),
+  agentImageClaudeCode: z.string().min(1).max(512).regex(/^[^\s]+$/, "an image reference").optional().describe(describe("agentImageClaudeCode")),
 });
 export type RunnerConfig = z.infer<typeof runnerConfigSchema>;
 

@@ -31,8 +31,24 @@ describe("the runner's config", () => {
         serviceMemoryMiB: 1024,
         subagentWaitMinutes: 30,
         browserDownload: true,
+        agentPrepare: "auto",
       },
     });
+  });
+
+  it("F-018/c4: reads how and where agents are prepared, and refuses a mode it doesn't know", () => {
+    const parsed = parseRunnerConfig({
+      flags: { server: "http://localhost:8787" },
+      env: { OSTRA_AGENT_PREPARE: "off", OSTRA_AGENTS_DIR: "/srv/agents", OSTRA_AGENT_IMAGE_CLAUDE_CODE: "registry.example.com/agents/claude-code:0.116.0" },
+    });
+    expect(parsed.ok && { prepare: parsed.config.agentPrepare, dir: parsed.config.agentsDir, image: parsed.config.agentImageClaudeCode }).toEqual({
+      prepare: "off",
+      dir: "/srv/agents",
+      image: "registry.example.com/agents/claude-code:0.116.0",
+    });
+    expect(parseRunnerConfig({ flags: { server: "http://localhost:8787", "agent-prepare": "manual" }, env: {} })).toMatchObject({ ok: true, config: { agentPrepare: "manual" } });
+    expect(parseRunnerConfig({ flags: { server: "http://localhost:8787" }, env: { OSTRA_AGENT_PREPARE: "sometimes" } }).ok).toBe(false);
+    expect(parseRunnerConfig({ flags: { server: "http://localhost:8787" }, env: { OSTRA_AGENT_IMAGE_CLAUDE_CODE: "a b" } }).ok).toBe(false);
   });
 
   it("reads the same settings from OSTRA_* variables, and a flag wins", () => {

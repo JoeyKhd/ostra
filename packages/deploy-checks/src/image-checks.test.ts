@@ -240,6 +240,23 @@ describe("each image's own rules", () => {
   });
 });
 
+describe("Claude Code in no published image (F-018)", () => {
+  it("F-018/c3: an image that installs, copies or downloads Claude Code, its SDK or its ACP adapter fails, and the three images pass", () => {
+    for (const name of ["server", "runner", "base"] as const) {
+      expect(checkDockerfile(name, files.dockerfiles[name], files.entrypoint).filter((problem) => problem.rule === "no-anthropic"), name).toEqual([]);
+      const final = /\nUSER [^\n]+\n|\nENTRYPOINT [^\n]+\n/.exec(files.dockerfiles[name])?.[0] ?? "";
+      for (const line of [
+        "RUN npm install --ignore-scripts @agentclientprotocol/claude-agent-acp@0.116.0",
+        "RUN npm install --ignore-scripts --prefix /opt/agents @anthropic-ai/claude-agent-sdk@0.3.337",
+        "COPY --from=agents /opt/ostra/agents/claude-code/0.116.0/node_modules/@anthropic-ai /opt/ostra/agents/claude-code",
+        "RUN curl -fsSL https://claude.ai/install.sh | bash",
+      ]) {
+        expect(rulesOf(withDockerfile(name, final, `\n${line}${final}`)), `${name}: ${line}`).toContain("no-anthropic");
+      }
+    }
+  });
+});
+
 describe("the YAML reader", () => {
   it("reads maps, lists, inline lists and quoted scalars, and refuses what it doesn't know", () => {
     expect(parseYaml("a:\n  b: 'x'\n  c: [1, \"2\"]\n  d:\n    - e # comment\n")).toEqual({ a: { b: "x", c: ["1", "2"], d: ["e"] } });

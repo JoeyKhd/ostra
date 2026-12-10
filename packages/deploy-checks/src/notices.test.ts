@@ -5,11 +5,11 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { isKnownBundledLicense } from "../../../scripts/known-licenses.ts";
-import { checkoutNotices } from "./checkout-notices.ts";
+import { anthropicInBundle, checkoutNotices } from "./checkout-notices.ts";
 import { CHROMIUM_PIN } from "./chromium.ts";
 import { imageNames } from "./images.ts";
 import { runNotices } from "./notices-main.ts";
-import { installedInPnpmStore, isAgentPackage, listedInNotices, packagesFromNodeModules, readExtraNotice, refOf, renderNotices } from "./notices.ts";
+import { installedInPnpmStore, isAgentPackage, isAnthropicPackage, listedInNotices, packagesFromNodeModules, readExtraNotice, refOf, renderNotices } from "./notices.ts";
 import { PDFJS_IN_UNPDF } from "./pdfjs.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -46,6 +46,25 @@ describe("each image's notices, from this checkout's install", () => {
     expect(server?.bundled.some(isAgentPackage)).toBe(true);
     expect(runner?.bundled.some(isAgentPackage)).toBe(false);
     expect(runner?.packages.some(isAgentPackage)).toBe(false);
+  });
+
+  it("F-018/c3: no published image's install bundles an Anthropic package, and one that did would fail the check", async () => {
+    for (const image of await all) {
+      expect(image.bundled.filter(isAnthropicPackage), image.image).toEqual([]);
+      expect(image.packages.filter(isAnthropicPackage), image.image).toEqual([]);
+    }
+    const planted = [
+      { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.337" },
+      { name: "@anthropic-ai/claude-agent-sdk-linux-x64", version: "0.3.337" },
+      { name: "@agentclientprotocol/claude-agent-acp", version: "0.116.0" },
+      // ACP's own library is no Anthropic file: ostra's driver uses it.
+      { name: "@agentclientprotocol/sdk", version: "2.13.2" },
+    ];
+    expect(anthropicInBundle("THIRD_PARTY_NOTICES (runner)", planted).map((problem) => [problem.rule, problem.message])).toEqual([
+      ["no-anthropic", "@anthropic-ai/claude-agent-sdk@0.3.337 is Anthropic's: no published image holds Claude Code (ADR 0062)"],
+      ["no-anthropic", "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.337 is Anthropic's: no published image holds Claude Code (ADR 0062)"],
+      ["no-anthropic", "@agentclientprotocol/claude-agent-acp@0.116.0 is Anthropic's: no published image holds Claude Code (ADR 0062)"],
+    ]);
   });
 
   it("F-150/c5: the server image's notices list unpdf, fflate and @xmldom/xmldom at their pins, MIT with their license files; the runner's and the base image's bundle none", async () => {

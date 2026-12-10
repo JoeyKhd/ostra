@@ -18,6 +18,7 @@ import type {
   TaskSpec,
 } from "@ostra/protocol";
 import type { BoxImage } from "@ostra/adapter-sdk";
+import type { AgentOffers } from "./agents/agent-supply.ts";
 import type { CommandHandlers, CommandOutcome, PeerStatus } from "./connection/peer.ts";
 import type { LinkResult, ServerLink } from "./task-host/server-link.ts";
 
@@ -110,6 +111,11 @@ export type BoxDispatcherOptions = {
   readonly pullCredential?: (taskId: TaskId, leaseEpoch: LeaseEpoch) => Promise<LinkResult<RegistryCredential | null>>;
   /** Milestone 5 (F-120): the push credential for a build that pushes (`fetchPushCredential`). */
   readonly pushCredential?: (snapshotId: SnapshotId) => Promise<LinkResult<RegistryCredential>>;
+  /**
+   * Milestone 12 (F-018): the agents this runner has or prepares: an offer for one that isn't ready
+   * is declined `agent-missing`, and a box of a task on an agent with an image starts from it.
+   */
+  readonly agentSupply?: AgentOffers;
 };
 
 export type BoxDispatcher = {
@@ -354,7 +360,12 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
         boxLog.warn("no pull credential for the box's image: no box", { reason: image.reason });
         return;
       }
-      const snapshotImage = image.value === null ? await snapshotImageOf(spec.value) : null;
+      // Milestone 12 (F-018): an agent the base image doesn't bundle runs from its agent image, in
+      // the base image's place. A snapshot this host keeps is built on the base image, so such a box
+      // sets up in full; a registry snapshot (F-120) for it is built on the agent image (ticket 10).
+      // The offer was declined unless the agent was ready here, and a bundled one has no image.
+      const agentImage = options.agentSupply?.imageOf(spec.value.agent.adapter) ?? null;
+      const snapshotImage = image.value === null && agentImage === null ? await snapshotImageOf(spec.value) : null;
       const size = body.box?.size ?? null;
       await makeTokenDir(tokenDir);
       await writeBoxFile(path.join(tokenDir, "token"), token.value);
@@ -364,7 +375,7 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
         boxId: body.boxId,
         leaseEpoch: body.leaseEpoch,
         serverUrl: options.serverUrl,
-        baseImage: spec.value.environment.baseImage,
+        baseImage: agentImage ?? spec.value.environment.baseImage,
         tokenDir,
         ...(access.kind === "group" ? { tokenGroup: access.gid } : {}),
         ...(snapshotImage === null ? {} : { snapshotImage }),
@@ -386,7 +397,7 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
         }
         return;
       }
-      boxLog.info("box created", { services: services.value.length, fromSnapshot: snapshotImage !== null, fromRegistry: image.value !== null, sized: size !== null });
+      boxLog.info("box created", { services: services.value.length, fromSnapshot: snapshotImage !== null, fromRegistry: image.value !== null, fromAgentImage: agentImage !== null, sized: size !== null });
       if (services.value.length > 0) {
         // While the sidecar clones: it waits for this report before the setup script.
         const health = await options.boxes.waitForServices(body.boxId, services.value, {
@@ -424,6 +435,12 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
       }
       if (draining) {
         return done({ result: "rejected", reason: "draining" });
+      }
+      // Milestone 12 (F-018): a task whose agent isn't ready here goes elsewhere, or comes back once it is.
+      const missing = options.agentSupply?.offer(body.agent) ?? null;
+      if (missing !== null) {
+        log.info("dispatch declined: its agent isn't ready here", { taskId: body.taskId, boxId: body.boxId, agent: body.agent ?? "opencode" });
+        return done({ result: "rejected", reason: missing });
       }
       if (running.size >= options.capacity) {
         return done({ result: "rejected", reason: "no-capacity" });
@@ -481,9 +498,10 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
     "preview.close": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
     "preview.input": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
     // Protocol minor 11 (F-018): a box's credentials are its sidecar's to fetch again, on its own
-    // connection. Preparing an agent's image comes with milestone 12's ticket 06.
+    // connection.
     "credentials.changed": () => done({ result: "rejected", reason: "the box's sidecar takes it" }),
-    "agent.prepare": () => done({ result: "rejected", reason: "not-supported" }),
+    // Milestone 12 (F-018): the agent's image, built on this host; its result in the agent events.
+    "agent.prepare": (command) => options.agentSupply?.command(command) ?? done({ result: "rejected", reason: "not-supported" }),
     // Ticket 14 (F-051): accepted at once, built in turn behind the others, its result a runner event.
     "snapshot-build": (command) => {
       const snapshots = options.snapshots;

@@ -16,6 +16,8 @@ ostra --help
 |---|---|
 | `ostra runner [flags]` | Start a runner: sign in the first time, then take tasks |
 | `ostra runner status [flags]` | Show the runner's ID, server, version window and last refusal |
+| `ostra agents list [flags]` | Show the agents a host runner here has, and their states |
+| `ostra agents install <agent> [flags]` | Install an agent at its pins for a host runner (claude-code) |
 | `ostra login [--server <url>]` | Sign in as yourself, with a code you approve in the browser |
 | `ostra checkout <task> [--dir <folder>]` | Put a task's branches in your own clones (ticket key, task ID or URL) |
 | `ostra preview <task> [port] [--local <port>]` | Serve a task's preview on your own localhost, the primary's by default |
@@ -28,6 +30,15 @@ The first start signs the runner in. A pool runner trades its join token (`--joi
 
 ```sh
 ostra runner --server http://localhost:8787 --executor docker --slots 2
+```
+
+### ostra agents
+
+A `host` runner installs the agents it doesn't bundle, such as Claude Code, into its agents folder (`--agents-dir`), each at the version and checksum its release pins. It does so by itself when a task needs one, unless `--agent-prepare` says otherwise. `ostra agents install claude-code` installs it ahead of time, from the same npm registry as the pin (`--npm-registry`), and `ostra agents list` shows what's there. A `docker` runner builds an agent image instead (see [the configuration reference](/docs/reference/configuration)).
+
+```sh
+ostra agents install claude-code
+ostra agents list
 ```
 
 ### ostra login
@@ -92,7 +103,7 @@ Each flag is also an environment variable, and a flag wins over its variable. Va
 | `--reserve-memory-mib` | `OSTRA_RUNNER_RESERVE_MEMORY_MIB` | 2048 | The memory, in MiB, a docker runner keeps for the host and itself: it offers the engine's memory less this. |
 | `--ws-retry-minutes` | `OSTRA_RUNNER_WS_RETRY_MINUTES` | 10 | After falling back to HTTP, how often the runner tries the WebSocket again. |
 | `--pin` | `OSTRA_RUNNER_PIN` | true | Whether a runner installed from npm installs its server's version at start (ADR 0034). false keeps the installed one, inside the version window. |
-| `--npm-registry` | `OSTRA_RUNNER_NPM_REGISTRY` | https://registry.npmjs.org | The npm registry the pin installs the ostra CLI from, such as a company mirror. |
+| `--npm-registry` | `OSTRA_RUNNER_NPM_REGISTRY` | https://registry.npmjs.org | The npm registry the pin installs the ostra CLI from, and a runner installs an agent at its pins from (Claude Code, F-018), such as a company mirror. |
 | `--host-pool-agent-user` | `OSTRA_HOST_POOL_AGENT_USER` | (none: a host pool runner refuses to start without it) | The OS user a host pool runner runs the agent as, separate from the runner's own (Linux and macOS). |
 | `--k8s-namespace` | `OSTRA_K8S_NAMESPACE` | the service account's namespace | The namespace a kubernetes runner makes its boxes' pods in. The cluster must run Kubernetes 1.29 or later, for native sidecars. |
 | `--k8s-build-namespace` | `OSTRA_K8S_BUILD_NAMESPACE` | &lt;namespace&gt;-builds | The namespace a kubernetes runner builds snapshots in, with BuildKit. |
@@ -107,6 +118,9 @@ Each flag is also an environment variable, and a flag wins over its variable. Va
 | `--subagent-wait-minutes` | `OSTRA_RUNNER_SUBAGENT_WAIT_MINUTES` | 30 | How long a turn waits, once its agent's prompt is answered, for the subagents it started and the turns their reports wake (OpenCode runs subagents in the background). Past it, ostra stops them, fails each one on the call that started it, and ends the turn. |
 | `--browser` | `OSTRA_RUNNER_BROWSER` | (none: the runner finds Chrome, Chromium or Edge, else downloads its pinned headless shell) | The Chromium-family browser a host runner takes screenshots, recordings and the browser view with (F-121, F-141): its executable's path. Unset, the runner finds Chrome, Chromium or Edge, else downloads Chrome for Testing's headless shell at the version pinned in its release, checks its SHA-256 and keeps it in its folder. docker and kubernetes boxes use the image's. |
 | `--browser-download` | `OSTRA_RUNNER_BROWSER_DOWNLOAD` | true | Whether a host runner with no browser of the machine's may download the pinned headless shell (F-121). false never downloads: the runner then reports no browser, and the panel says how to fix it. |
+| `--agent-prepare` | `OSTRA_AGENT_PREPARE` | auto | When the runner prepares an agent it doesn't bundle, such as Claude Code (F-018): auto (when a task needs it, or the panel's Prepare now), manual (only on Prepare now or ostra agents install) or off (never: the agent is reported failed, unsupported, unless it's already there). |
+| `--agents-dir` | `OSTRA_AGENTS_DIR` | &lt;data folder&gt;/agents | Where a host runner installs the agents it prepares, each at its pin in &lt;agent&gt;/&lt;version&gt; (F-018). |
+| `--agent-image-claude-code` | `OSTRA_AGENT_IMAGE_CLAUDE_CODE` | (none: the runner builds Claude Code's agent image) | A docker runner's Claude Code agent image, instead of the one it builds on its base image (F-018): its binary is checked against the pin before the runner reports it ready. |
 
 A runner's box images default to its own release's: the release's image namespace is the registry and path that release published its images under, the one its compose file and charts name too.
 

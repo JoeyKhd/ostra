@@ -2,6 +2,7 @@ import os from "node:os";
 import type { BoxRef, Logger } from "@ostra/adapter-sdk";
 import type { BoxId, ExecutorKind, RunnerLabel, SessionId } from "@ostra/protocol";
 import type { CommandHandlers, CommandOutcome, PeerStatus, SessionRef } from "../connection/peer.ts";
+import type { AgentOffers } from "../agents/agent-supply.ts";
 import { removeAgentLeftovers } from "./leftovers.ts";
 import { startTaskRun } from "./task-run.ts";
 import type { KeptBox, TaskRun, TaskRunDeps } from "./task-run.ts";
@@ -17,6 +18,12 @@ export type TaskHostOptions = TaskRunDeps & {
   readonly labels: readonly RunnerLabel[];
   /** The system temp folder, where an agent's leftovers go on `host` (ticket 23). Default: `os.tmpdir()`. */
   readonly tempDir?: string;
+  /**
+   * Milestone 12 (F-018): the agents this runner has or prepares, so an offer for one that isn't
+   * ready is declined `agent-missing`, and `agent.prepare` prepares one. A sidecar has none: its
+   * box was made for its task's agent.
+   */
+  readonly agentSupply?: AgentOffers;
 };
 
 export type TaskHost = {
@@ -134,6 +141,12 @@ export const createTaskHost = (options: TaskHostOptions): TaskHost => {
       if (draining) {
         return done({ result: "rejected", reason: "draining" });
       }
+      // Milestone 12 (F-018): a task whose agent isn't ready here goes elsewhere, or comes back once it is.
+      const missing = options.agentSupply?.offer(body.agent) ?? null;
+      if (missing !== null) {
+        log.info("dispatch declined: its agent isn't ready here", { taskId: body.taskId, sessionId: body.sessionId, agent: body.agent ?? "opencode" });
+        return done({ result: "rejected", reason: missing });
+      }
       // A session of the same box takes the slot of the one waiting in it (a resume, ticket 24).
       const sameBox = [...runs.values()].some((run) => run.dispatch.boxId === body.boxId && run.dispatch.taskId === body.taskId);
       if (runs.size >= options.capacity && !sameBox) {
@@ -232,10 +245,10 @@ export const createTaskHost = (options: TaskHostOptions): TaskHost => {
     },
     // The `host` executor builds no snapshot image (ADR 0038), so it refuses a build.
     "snapshot-build": () => done({ result: "rejected", reason: "not-supported" }),
-    // Protocol minor 11 (F-018): fetching a task's credentials again, and preparing an agent, come
-    // with milestone 12's tickets 07 and 06.
+    // Protocol minor 11 (F-018): fetching a task's credentials again comes with milestone 12's ticket 07.
     "credentials.changed": () => done({ result: "rejected", reason: "not-supported" }),
-    "agent.prepare": () => done({ result: "rejected", reason: "not-supported" }),
+    // Preparing an agent: accepted at once, its result in the agent events (ticket 06).
+    "agent.prepare": (command) => options.agentSupply?.command(command) ?? done({ result: "rejected", reason: "not-supported" }),
   };
 
   return {
@@ -247,6 +260,7 @@ export const createTaskHost = (options: TaskHostOptions): TaskHost => {
       freeSlots: draining ? 0 : Math.max(0, options.capacity - runs.size),
       labels: options.labels,
       running: [...runs.keys()],
+      ...(options.agentSupply === undefined ? {} : { agents: options.agentSupply.agents() }),
     }),
     fence: (sessions) => {
       for (const sessionId of sessions) {

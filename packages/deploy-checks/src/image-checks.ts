@@ -33,7 +33,8 @@ export type ImageRule =
   | "openssl"
   | "chromium-pin"
   | "pdfjs-notice"
-  | "build-context";
+  | "build-context"
+  | "no-anthropic";
 
 export type Problem = { readonly file: string; readonly line: number | null; readonly rule: ImageRule; readonly message: string };
 
@@ -409,6 +410,18 @@ const pdfjsNotice = (file: string, text: string, notice: string): Problem[] => {
   return problems;
 };
 
+/**
+ * No published image holds an Anthropic file (F-018, ADR 0062, Q266): no instruction installs,
+ * copies or fetches Claude Code, the Agent SDK or its ACP adapter. A runner installs them at their
+ * pins, or builds its own agent image on the base image.
+ */
+const ANTHROPIC = /@anthropic-ai\b|\/opt\/ostra\/agents\b|claude-agent-acp|\bclaude-agent-sdk\b|storage\.googleapis\.com\/claude-code|claude\.ai\/install|downloads\.claude\.ai/;
+
+const noAnthropic = (file: string, instructions: readonly Instruction[]): Problem[] =>
+  instructions
+    .filter((instruction) => ["RUN", "COPY", "ADD", "ARG", "ENV"].includes(instruction.keyword) && ANTHROPIC.test(instruction.args))
+    .map((instruction): Problem => ({ file, line: instruction.line, rule: "no-anthropic", message: "no published image holds Claude Code: a runner installs it at its pin (ADR 0062)" }));
+
 /** The runner image installs no agent: in a box, the agent runs in the base image. */
 const noAgent = (file: string, instructions: readonly Instruction[]): Problem[] =>
   instructions
@@ -433,7 +446,7 @@ export const checkDockerfile = (name: ImageName, text: string, entrypoint: strin
         return name satisfies never;
     }
   })();
-  return [...fromDigests(file, stages, instructions), ...secrets(file, instructions), ...own, ...notices(name, file, instructions, final)];
+  return [...fromDigests(file, stages, instructions), ...secrets(file, instructions), ...own, ...notices(name, file, instructions, final), ...noAnthropic(file, instructions)];
 };
 
 const COMPOSE = "deploy/compose.yaml";

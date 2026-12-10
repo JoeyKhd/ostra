@@ -1,10 +1,12 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { InfoResponse, RunnerInstall } from "@ostra/protocol";
 import type { Logger } from "@ostra/adapter-sdk";
 import { z } from "zod";
+import { runNpm } from "./agents/npm.ts";
+import type { NpmRun } from "./agents/npm.ts";
 import { userAgent } from "./version.ts";
 
 // The pin (ADR 0034 as amended, Q243, spec section 4; milestone 5, ticket 19, F-061). At every
@@ -27,7 +29,7 @@ import { userAgent } from "./version.ts";
 /** Set on the version the pin starts: it never pins again. */
 export const PIN_REEXEC_ENV = "OSTRA_PIN_REEXEC";
 
-export type NpmRun = (args: readonly string[], cwd: string) => Promise<{ readonly code: number; readonly stderr: string }>;
+export type { NpmRun } from "./agents/npm.ts";
 
 /** Runs the installed version; answers its exit code once it exits. */
 export type Reexec = (program: string, args: readonly string[], env: Readonly<Record<string, string | undefined>>) => Promise<number>;
@@ -83,26 +85,6 @@ export const sha512Integrity = (bytes: Uint8Array): string => `sha512-${createHa
  */
 export const integrityMatches = (expected: string | undefined, actual: string | undefined): boolean =>
   expected !== undefined && actual !== undefined && expected.startsWith("sha512-") && expected.split(/\s+/).includes(actual);
-
-/** npm's own CLI, run by this Node with no shell: beside `node` on Windows, under `lib/` elsewhere. */
-const npmCli = async (): Promise<readonly string[]> => {
-  const beside = path.dirname(process.execPath);
-  for (const candidate of [path.join(beside, "node_modules", "npm", "bin", "npm-cli.js"), path.join(beside, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")]) {
-    if (await stat(candidate).then(() => true, () => false)) {
-      return [process.execPath, candidate];
-    }
-  }
-  return ["npm"];
-};
-
-const runNpm: NpmRun = async (args, cwd) => {
-  const [command = "npm", ...prefix] = await npmCli();
-  return new Promise((resolve) => {
-    execFile(command, [...prefix, ...args], { cwd, windowsHide: true, timeout: 600_000, maxBuffer: 16 * 1024 * 1024 }, (error, _stdout, stderr) => {
-      resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : 1, stderr });
-    });
-  });
-};
 
 /** Starts the installed version in this terminal and passes Ctrl-C on to it. */
 const runInstalled: Reexec = (program, args, env) =>

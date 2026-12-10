@@ -2,8 +2,9 @@ import { lookup } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { DockerExecutor, listenForInit } from "@ostra/adapter-executor-docker";
+import { CLAUDE_CODE_ACP_VERSION, ClaudeCodeAdapter } from "@ostra/adapter-claude-code";
 import { OpenCodeAdapter, OPENCODE_VERSION } from "@ostra/adapter-opencode";
-import { BOX_START_WITHIN_MS, ok } from "@ostra/adapter-sdk";
+import { adapterError, AGENT_IMAGE_PREFIX, BOX_START_WITHIN_MS, currentAgentPlatform, ok } from "@ostra/adapter-sdk";
 import { boxIdSchema, commandSchema, dispatchPurposeSchema, httpUrlSchema, leaseEpochSchema, sessionIdSchema, taskIdSchema } from "@ostra/protocol";
 import { z } from "zod";
 import type { RunSidecar } from "./cli/cli.ts";
@@ -152,6 +153,21 @@ export const runSidecarCommand: RunSidecar = async ({ env, terminal, signal }) =
           driver,
           resolveBinary: () =>
             Promise.resolve(ok({ path: settings.OSTRA_OPENCODE_BIN, packageName: "@opencode/cli", packageVersion: OPENCODE_VERSION, sha256: "checked-at-image-build" })),
+        }),
+      // Milestone 12 (F-018): Claude Code from the box's agent image, whose binary the runner checked
+      // against its pin when it built (or was given) the image; no machine's policy reaches a box.
+      "claude-code": (driver) =>
+        new ClaudeCodeAdapter({
+          driver,
+          managedPolicy: null,
+          locate: () => {
+            const platform = currentAgentPlatform();
+            return Promise.resolve(
+              platform === null
+                ? adapterError("unsupported", "Claude Code has no build for this box's platform")
+                : ok({ node: process.execPath, prefix: path.posix.join(AGENT_IMAGE_PREFIX, "claude-code", CLAUDE_CODE_ACP_VERSION), platform, checkedByRunner: true }),
+            );
+          },
         }),
     }),
     logger,

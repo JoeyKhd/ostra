@@ -137,6 +137,7 @@ const start = async (): Promise<Setup> => {
     executorKind: "host",
     labels: [],
     gitUpstreamUrl: (cloneUrl) => cloneUrl.replace("https://github.com", upstream.origin),
+    launchRecord: true,
   });
   host = taskHost;
   holder.connection = await startConnection({
@@ -559,6 +560,29 @@ describe("the task host", () => {
     const accepted = await callWith(two.baseUrl, two.key);
     expect(accepted.status).toBe(200);
     await accepted.text();
+  }, 120_000);
+
+  it("logs the launch record in tests: the agent, its command, its arguments and its environment's variable names, never a value (ticket 06)", async () => {
+    const { dispatch } = await start();
+    launches.length = 0;
+    const before = logs.length;
+    const { spec } = taskFor("[[fake:silent]]");
+    dispatch(spec);
+    await waitForKind(spec, "turn.started");
+    const launch = launches.at(-1);
+    const record = logs.slice(before).find((item) => item.message === "agent launch");
+    if (launch === undefined || record === undefined) {
+      throw new Error("no agent launch was recorded");
+    }
+    expect(record.fields).toMatchObject({ agent: "fake-acp-agent-rich", command: launch.command, args: [...launch.args], envNames: Object.keys(launch.env).sort() });
+    expect(record.fields["envNames"]).toContain("FAKE_AGENT_API_KEY");
+    const text = JSON.stringify(record);
+    const shown = [launch.command, ...launch.args].join(" ");
+    for (const value of Object.values(launch.env)) {
+      if (value.length >= 8 && !shown.includes(value)) {
+        expect(text).not.toContain(value);
+      }
+    }
   }, 120_000);
 
   it("refuses to start an agent whose environment would hold a real credential", async () => {

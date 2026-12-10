@@ -107,6 +107,7 @@ import type { AppPictures, PictureEvent } from "./app-pictures.ts";
 import { createAppProcesses } from "./app-processes.ts";
 import type { AppEvent, AppProcesses, AppTiming } from "./app-processes.ts";
 import { checkLaunchEnvironment, checkLaunchFiles, ownTokenValues } from "./environment-check.ts";
+import { launchRecordOf } from "./launch-record.ts";
 import { createPreviewViews } from "./preview-views.ts";
 import type { PreviewViews, StreamAim } from "./preview-views.ts";
 import { createSharedPages } from "./shared-pages.ts";
@@ -216,6 +217,12 @@ export type TaskRunDeps = {
    * (`OSTRA_RUNNER_SUBAGENT_WAIT_MINUTES`). Default: the driver's, 30 minutes.
    */
   readonly subagentWaitMs?: number;
+  /**
+   * Milestone 12 (F-018, ticket 06): log each agent launch's command, arguments and environment's
+   * variable names, never a value (`launch-record.ts`). On for a runner run from source and in
+   * tests; never for an installed one. Default: off.
+   */
+  readonly launchRecord?: boolean;
   // ---------- milestone 8 (ticket 12, ADR 0068): the app's processes ----------
   /**
    * Where the box runs, for the app's in-box addresses and its services as previews: a pod's
@@ -2551,6 +2558,9 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         log.warn("an MCP server's command isn't on the box's PATH", { server: server.name });
         return { ok: false, error: `the MCP server "${server.name}" can't start: its command isn't on the box's PATH` };
       }
+    }
+    if (deps.launchRecord === true) {
+      log.info("agent launch", launchRecordOf(taskSpec.agent.adapter, guarded));
     }
     const started = await deps.executor.startAgent(box, guarded);
     if (!started.ok) {

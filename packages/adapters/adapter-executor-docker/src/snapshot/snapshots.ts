@@ -34,6 +34,11 @@ export type SnapshotBuilder = (input: {
   readonly dockerfile: string;
   readonly tag: string;
   readonly secrets: readonly { readonly id: string; readonly file: string }[];
+  /**
+   * Milestone 12 (F-018): the build's arguments, such as an agent image's npm registry. Never a
+   * secret: the image's history keeps them.
+   */
+  readonly buildArgs?: Readonly<Record<string, string>>;
   readonly onOutput: (stream: "stdout" | "stderr", text: string) => void;
   readonly signal?: AbortSignal;
 }) => Promise<{ readonly exitCode: number | null }>;
@@ -102,6 +107,7 @@ export const dockerCliBuilder =
         "--tag",
         input.tag,
         ...input.secrets.flatMap((secret) => ["--secret", `id=${secret.id},src=${secret.file}`]),
+        ...Object.entries(input.buildArgs ?? {}).flatMap(([name, value]) => ["--build-arg", `${name}=${value}`]),
         input.contextDir,
       ];
       const child = spawn(options.command ?? "docker", args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...(input.signal === undefined ? {} : { signal: input.signal }) });

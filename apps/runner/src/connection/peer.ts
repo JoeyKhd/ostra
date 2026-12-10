@@ -29,6 +29,7 @@ import type {
   Peer,
   PreviewOpenRefusal,
   PreviewSupport,
+  RunnerAgent,
   RunnerCapabilities,
   RunnerEvent,
   RunnerInstall,
@@ -108,6 +109,11 @@ export type PeerStatus = {
    * reports `tunnel: false` on the HTTP carrier whatever this says (Q306). A sidecar leaves it out.
    */
   readonly preview?: PreviewSupport;
+  /**
+   * Minor 11 (F-018): the agents the runner has or can prepare, with their states. A sidecar leaves
+   * it out; the codec drops it for a server below minor 11.
+   */
+  readonly agents?: readonly RunnerAgent[];
 };
 
 /** Why the server refused this peer, as `onRefused` reports it. */
@@ -562,11 +568,13 @@ export const startConnection = async (options: ConnectionOptions): Promise<Runne
   };
 
   /**
-   * Minor 4's reports of a status, as `hello` and `status` carry them, and minor 7's preview: the
+   * Minor 4's reports of a status, as `hello` and `status` carry them, minor 7's preview and minor
+   * 11's agents: the
    * codec drops each below its minor. On the HTTP carrier there's no tunnel (Q306), whatever the
    * runner can do on the WebSocket.
    */
-  const reportsOf = (status: PeerStatus, carrier: Carrier | undefined): Pick<Hello, "resources" | "capabilities" | "install" | "preview"> => ({
+  const reportsOf = (status: PeerStatus, carrier: Carrier | undefined): Pick<Hello, "resources" | "capabilities" | "install" | "preview" | "agents"> => ({
+    ...(status.agents === undefined ? {} : { agents: [...status.agents] }),
     ...(status.resources === undefined ? {} : { resources: status.resources }),
     ...(status.capabilities === undefined ? {} : { capabilities: status.capabilities }),
     ...(status.install === undefined ? {} : { install: status.install }),

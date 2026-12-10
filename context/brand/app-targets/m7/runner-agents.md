@@ -69,7 +69,7 @@ Milestone 5's groups (Runner, Labels, Joined, the consequence line), plus, after
 - `Base` · mono `sha256:9c41e2a…` (the base image's digest the agent images are built from), with the full one in a `Tooltip`
 - `Built here` · the count of `AgentImage` rows for this runner (`ready`); kubernetes: `In registry` · the registry's host
 - `Prepare` · mono `auto` / `manual` / `off` (`OSTRA_AGENT_PREPARE`)
-- `npm registry` · mono, only when `OSTRA_NPM_REGISTRY` isn't the default (`registry.acme.internal`)
+- `npm registry` · mono, only when `OSTRA_RUNNER_NPM_REGISTRY` isn't the default (`registry.acme.internal`)
 
 `host`: the group is **Agents dir** · mono `<data>/agents` and `Prepare` · the mode.
 

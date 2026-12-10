@@ -313,6 +313,18 @@ export const startFakeEngine = async (): Promise<FakeEngine> => {
       send(response, 200, matching.map((image) => ({ Id: image.id, RepoTags: image.tags, Labels: image.labels })));
       return;
     }
+    // Milestone 12 (F-018): an image's inspect, by its ID or a tag, for the agent image's base.
+    const imageInspect = /^\/images\/(.+)\/json$/.exec(path);
+    if (method === "GET" && imageInspect?.[1] !== undefined) {
+      const key = decodeURIComponent(imageInspect[1]);
+      const image = images.get(key) ?? [...images.values()].find((each) => each.tags.includes(key));
+      if (image === undefined) {
+        send(response, 404, { message: "no such image" });
+        return;
+      }
+      send(response, 200, { Id: image.id, RepoTags: image.tags, RepoDigests: [], Labels: image.labels, Architecture: "amd64", Os: "linux" });
+      return;
+    }
     const imageAction = /^\/images\/([^/]+)\/get$/.exec(path);
     if (method === "GET" && imageAction?.[1] !== undefined) {
       const image = images.get(decodeURIComponent(imageAction[1]));

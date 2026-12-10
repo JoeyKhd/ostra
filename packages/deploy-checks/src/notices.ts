@@ -305,3 +305,10 @@ export const missingFromNotices = (notices: string, bundled: readonly PackageRef
 
 /** OpenCode's packages: the wrapper and its platform binaries. The runner image carries none. */
 export const isAgentPackage = (item: PackageRef): boolean => item.name === "@opencode/cli" || item.name.startsWith("@opencode/cli-");
+
+/**
+ * Claude Code's packages (F-018, ADR 0062, Q266): Anthropic's own, and the ACP adapter that runs
+ * them. No published image carries one: a runner installs them at their pins, or builds its own
+ * agent image, from npm.
+ */
+export const isAnthropicPackage = (item: PackageRef): boolean => item.name.startsWith("@anthropic-ai/") || item.name === "@agentclientprotocol/claude-agent-acp";
