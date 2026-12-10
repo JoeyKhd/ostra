@@ -19,6 +19,7 @@ import type { RouterOutputs } from "@/lib/trpc";
 import { containmentNote, containmentText } from "./fleet-words";
 import { RunnerButtons } from "./runner-actions";
 import type { ActionRunner } from "./runner-actions";
+import { AgentImagesGroup, RunnerAgents } from "./runner-agents";
 import { Fingerprint, RunnerApproval } from "./runner-approval";
 import {
   boxSizeText,
@@ -41,7 +42,7 @@ import {
   versionFix,
 } from "./runner-page-words";
 import { RunnerStatus } from "./runner-rows";
-import { shortDate } from "./runner-words";
+import { agentHistoryText, shortDate } from "./runner-words";
 
 // F-092, F-061, F-013, F-014, F-091 (ticket 31, runner.md): one runner's page. An admin sees any
 // runner of the organization; a member only their own personal runner (Revoke, no Drain), and any
@@ -170,7 +171,9 @@ const History = ({ page }: { readonly page: Page }) => (
       {page.audit.map((entry) => (
         <li key={entry.id} className="flex h-[26px] items-center text-[12.5px]">
           <span className="w-[120px] shrink-0 font-mono text-faint">{joinedAt(entry.at)}</span>
-          <span className="truncate text-muted">{historyText(entry.action, entry.actorName, page.pool?.name ?? null)}</span>
+          <span className="truncate text-muted">
+            {entry.action === "agent.prepared" || entry.action === "agent.prepare_failed" ? agentHistoryText(entry.action, entry.agent) : historyText(entry.action, entry.actorName, page.pool?.name ?? null)}
+          </span>
         </li>
       ))}
     </ul>
@@ -199,6 +202,7 @@ const Panel = ({ page, admin, own, now }: { readonly page: Page | undefined; rea
           {v((p) => (p.connection !== null ? t("runner.page.now") : p.lastSeenAt === null ? t("runner.page.never") : t("runner.page.ago", { age: formatAge(p.lastSeenAt, now) })))}
         </PropRow>
       </PropGroup>
+      {page === undefined ? null : <AgentImagesGroup page={page} />}
       <PropGroup title={t("runners.col.labels")}>
         {v((p) => {
           const own = ownLabels(p.labels);
@@ -352,6 +356,7 @@ export const RunnerView = ({ runnerId, admin, serverVersion }: { readonly runner
         <div className="mt-7 space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[30px] w-full" />)}</div>
       ) : joining ? null : (
         <>
+          {revoked ? null : <RunnerAgents page={page} canSetUp={admin || own} now={now} />}
           {revoked ? null : <Capacity page={page} />}
           <Boxes page={page} now={now} />
         </>

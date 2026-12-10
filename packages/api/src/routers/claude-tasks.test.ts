@@ -503,18 +503,45 @@ describe("Reopen on a profile paid by a key, as one call (F-018/c15, Q366)", () 
 });
 
 describe("a runner's agents (F-018)", () => {
-  it("F-018: runners.get lists a runner's agents and their images; prepareAgent is an admin's or the runner's owner's", async () => {
+  it("F-018/c3: runners.get lists a runner's agents at their pins, their images by name, and History's agent; prepareAgent is an admin's or the runner's owner's", async () => {
     const runner = await seedPersonalRunner(harness, sam.id, "sams-laptop");
     await harness.test.db.runner.update({
       where: { id: runner },
       data: { minor: 11, agents: [{ name: "claude-code", version: "0.116.0", state: "available", image: null }, { name: "opencode", version: "1.0.0", state: "ready", image: null }] },
     });
     const view = await asAdmin.runners.get({ runnerId: runner });
+    const claudePackages = [
+      { name: "@agentclientprotocol/claude-agent-acp", version: "0.116.0" },
+      { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.337" },
+      { name: "@agentclientprotocol/sdk", version: "2.13.2" },
+    ];
     expect(view.agents).toEqual([
-      { name: "claude-code", displayName: "Claude Code", version: "0.116.0", state: "available", imageDigest: null, progress: null, failure: null, declined: false },
-      { name: "opencode", displayName: "OpenCode", version: "1.0.0", state: "ready", imageDigest: null, progress: null, failure: null, declined: false },
+      { name: "claude-code", displayName: "Claude Code", bundled: false, pin: "0.116.0", packages: claudePackages, version: "0.116.0", state: "available", imageDigest: null, progress: null, failure: null, declined: false },
+      { name: "opencode", displayName: "OpenCode", bundled: true, pin: null, packages: [], version: "1.0.0", state: "ready", imageDigest: null, progress: null, failure: null, declined: false },
     ]);
     expect(view.agentImages).toEqual([]);
+
+    // An image built here is named by the tag the runner gives it; one the install named is its own base.
+    const base = `sha256:${"9c41e2a07d3b".padEnd(64, "0")}`;
+    const built = `sha256:${"4be17d0".padEnd(64, "1")}`;
+    await harness.test.db.agentImage.create({ data: { organizationId, runnerId: runner, agent: "claude-code", agentVersion: "0.116.0", baseDigest: base, digest: built, state: "ready", builtAt: new Date() } });
+    await harness.test.db.agentImage.create({ data: { organizationId, runnerId: runner, agent: "claude-code", agentVersion: "0.115.0", baseDigest: built, digest: built, state: "ready", builtAt: new Date() } });
+    // History names the agent from the audit entry: its version, and why it failed.
+    await harness.test.db.auditEntry.create({ data: { organizationId, actorKind: "runner", actorId: runner, action: "agent.prepare_failed", entity: "runner", entityId: runner, data: { agent: "claude-code", version: "0.116.0", reason: "build" } } });
+    await harness.test.db.auditEntry.create({ data: { organizationId, actorKind: "runner", actorId: runner, action: "agent.prepared", entity: "runner", entityId: runner, data: { agent: "claude-code", version: "0.116.0", digest: built } } });
+    const again = await asSam.runners.get({ runnerId: runner });
+    expect(again.agentImages.map((image) => ({ name: image.name, given: image.given }))).toEqual(
+      expect.arrayContaining([
+        { name: "ostra-agent-claude-code:0.116.0-9c41e2a07d3b", given: false },
+        { name: "ostra-agent-claude-code:0.115.0-4be17d011111", given: true },
+      ]),
+    );
+    expect(again.audit.filter((entry) => entry.agent !== null).map((entry) => entry.agent)).toEqual(
+      expect.arrayContaining([
+        { name: "claude-code", displayName: "Claude Code", version: "0.116.0", reason: "build" },
+        { name: "claude-code", displayName: "Claude Code", version: "0.116.0", reason: null },
+      ]),
+    );
 
     harness.fakes.outbox.clear();
     expect((await trpcFailure(asLee.runners.prepareAgent({ runnerId: runner, agent: "claude-code" }))).code).toBe("NOT_FOUND");

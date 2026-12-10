@@ -4,10 +4,13 @@
 // is called, and no token ref names a stored secret. The throwaway e2e database only.
 // Run as `node e2e/seed-claude-admin-world.ts '<json>'`; prints one JSON line: the profiles' IDs.
 
+import { randomBytes } from "node:crypto";
+
 import { hashPassword } from "better-auth/crypto";
 
 import { createDb } from "@ostra/db";
 import { seedMember } from "@ostra/domain";
+import { PROTOCOL_MINOR } from "@ostra/protocol";
 import { z } from "zod";
 
 // `samPersonalEndsInDays`: when Sam's Personal subscription's sign-in ends (Home's needs-you row
@@ -152,5 +155,84 @@ const subscriptionTask = async (args: { readonly title: string; readonly memberI
 await subscriptionTask({ title: "Fix the login redirect", memberId: sam.id, running: true, turns: [400_000, 300_000], index: 1 });
 await subscriptionTask({ title: "Add CSV export to reports", memberId: mia.id, running: false, turns: [500_000, 200_000, 100_000], index: 2 });
 
-process.stdout.write(`${JSON.stringify({ subscriptionProfileId: bySubscription.id, keyProfileId: onKey.id, projectId: project.id })}\n`);
+// A runner's Agents (ticket 21): the pool `e2e-claude-fleet`, its runners connected for the whole
+// run (a presence core's sweep never closes), each with Claude Code in one state. Reset on each run:
+// the agents, their images and the agent lines of History.
+const FOREVER = new Date("2099-01-01T00:00:00Z");
+const BASE = `sha256:9c41e2a07d3b5f18e6a4c2d90b7f1e35a8c6d4e2f0b9a7c5d3e1f2a4b6c8d0e9`;
+const BUILT = `sha256:4be17d0c83a5e9f21b6d7a40c58e3f92d1b7a6c4e0f3d5b2a9c8e7f6d5c4b3a2`;
+const fleetPool = (await db.runnerPool.findFirst({ where: { organizationId, name: "e2e-claude-fleet" } })) ?? (await db.runnerPool.create({ data: { organizationId, name: "e2e-claude-fleet" } }));
+type AgentSeed = { readonly name: string; readonly version: string; readonly state: "ready" | "preparing" | "failed" | "available"; readonly image: { readonly digest: string } | null; readonly progress?: { readonly step: number; readonly of: number; readonly label: string }; readonly failure?: { readonly reason: string; readonly detail: string }; readonly declined?: true };
+const opencodeAgent: AgentSeed = { name: "opencode", version: "2.3.2", state: "ready", image: null };
+const agentRunner = async (seed: { readonly name: string; readonly executor?: "docker" | "host"; readonly minor?: number; readonly online?: boolean; readonly claude: AgentSeed | null; readonly history?: readonly { readonly action: string; readonly data: Readonly<Record<string, string>>; readonly minutesAgo: number }[] }) => {
+  const minor = seed.minor ?? PROTOCOL_MINOR;
+  const executor = seed.executor ?? "docker";
+  const agents = seed.claude === null ? [] : [seed.claude, opencodeAgent].map((agent) => ({ ...agent }));
+  const found = await db.runner.findFirst({ where: { organizationId, name: seed.name }, select: { id: true } });
+  const row =
+    found ??
+    (await db.runner.create({
+      data: {
+        organizationId,
+        kind: "pool",
+        poolId: fleetPool.id,
+        name: seed.name,
+        publicKey: randomBytes(32).toString("base64url"),
+        executor,
+        processContainment: executor === "host" ? "job_object" : "container",
+        capacity: 4,
+        slots: 4,
+        ...(executor === "docker" ? { cpuMillis: 15_000, memoryMiB: 30_720 } : {}),
+        labels: ["tier:fast", "region:eu"],
+        version: "0.12.0",
+        minor,
+        install: "image",
+        os: { platform: "linux", arch: "x64", release: "6.8.0" },
+        state: "online",
+        lastSeenAt: new Date(),
+        createdAt: new Date(Date.now() - 7 * DAY),
+        approvedAt: new Date(Date.now() - 7 * DAY),
+        approvedByMemberId: admin.id,
+      },
+      select: { id: true },
+    }));
+  const online = seed.online ?? true;
+  await db.runner.update({ where: { id: row.id }, data: { agents, minor, state: online ? "online" : "offline", lastSeenAt: new Date(Date.now() - (online ? 0 : 40 * 60_000)) } });
+  await db.runnerPresence.deleteMany({ where: { runnerId: row.id } });
+  if (online) {
+    await db.runnerPresence.create({
+      data: { runnerId: row.id, organizationId, replicaId: "e2e-seeded", connectionEpoch: 1, carrier: "websocket", minor, connectedAt: new Date(Date.now() - 302 * 60_000), lastSeenAt: FOREVER },
+    });
+  }
+  await db.agentImage.deleteMany({ where: { organizationId, runnerId: row.id } });
+  await db.auditEntry.deleteMany({ where: { organizationId, entity: "runner", entityId: row.id, action: { in: ["agent.prepared", "agent.prepare_failed"] } } });
+  for (const entry of seed.history ?? []) {
+    await db.auditEntry.create({
+      data: { organizationId, actorKind: "runner", actorId: row.id, actorName: seed.name, action: entry.action, entity: "runner", entityId: row.id, data: entry.data, createdAt: new Date(Date.now() - entry.minutesAgo * 60_000) },
+    });
+  }
+  return row.id;
+};
+const claudeAgent = (over: Partial<AgentSeed>): AgentSeed => ({ name: "claude-code", version: "0.116.0", state: "available", image: null, ...over });
+const runners = {
+  // Getting ready after a first try failed: the page's target (`runner-agents-claude`).
+  preparing: await agentRunner({
+    name: "e2e-build-03",
+    claude: claudeAgent({ state: "preparing", progress: { step: 4, of: 6, label: "installing Claude Code" } }),
+    history: [{ action: "agent.prepare_failed", data: { agent: "claude-code", version: "0.116.0", reason: "build" }, minutesAgo: 12 }],
+  }),
+  failed: await agentRunner({ name: "e2e-build-04", claude: claudeAgent({ state: "failed", failure: { reason: "build", detail: "npm exited with code 1." } }) }),
+  available: await agentRunner({ name: "e2e-build-05", claude: claudeAgent({ state: "available" }) }),
+  ready: await agentRunner({
+    name: "e2e-build-06",
+    claude: claudeAgent({ state: "ready", image: { digest: BUILT } }),
+    history: [{ action: "agent.prepared", data: { agent: "claude-code", version: "0.116.0", digest: BUILT }, minutesAgo: 30 }],
+  }),
+  offline: await agentRunner({ name: "e2e-build-07", online: false, claude: claudeAgent({ state: "available" }) }),
+  older: await agentRunner({ name: "e2e-build-old", minor: 10, claude: null }),
+  host: await agentRunner({ name: "e2e-mac-01", executor: "host", claude: claudeAgent({ state: "ready" }) }),
+};
+await db.agentImage.create({ data: { organizationId, runnerId: runners.ready, agent: "claude-code", agentVersion: "0.116.0", baseDigest: BASE, digest: BUILT, state: "ready", builtAt: new Date(Date.now() - 30 * 60_000) } });
+
+process.stdout.write(`${JSON.stringify({ subscriptionProfileId: bySubscription.id, keyProfileId: onKey.id, projectId: project.id, runners })}\n`);
 await db.$disconnect();

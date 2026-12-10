@@ -1912,8 +1912,8 @@
         "followUpFull": "No runner here is free, nor {runner}, the personal runner its task ran on: it takes whichever frees first.",
         "followUpPools": "Waiting for a runner here",
         "followUpPoolsFull": "No runner here is free. Its model provider isn't allowed on personal runners, so it can't use {runner}.",
-        "agentPreparing": "Preparing {agent}",
-        "agentPreparingFull": "A runner of {pool} is preparing {agent}.",
+        "agentPreparing": "Getting {agent} ready",
+        "agentPreparingFull": "A runner of {pool} is getting {agent} ready.",
         "agentMissing": "No runner has {agent}",
         "agentMissingFull": "No runner of {pool} can run {agent}.",
         "subscriptionLimit": "Claude limit until {time}",
@@ -4878,7 +4878,7 @@
     "followUpOffline": "Waiting for {runner}, where its task ran, to connect, or for a runner of {project}'s pools to free up.",
     "followUpOutdated": "{runner}, where its task ran, needs an update to run it, and no runner of {project}'s pools is free.",
     "followUpNotAllowed": "Waiting for a runner of {project}'s pools: its model provider isn't allowed on personal runners, so it can't use {runner}.",
-    "agentPreparing": "Preparing {agent} on a runner of {pools}.",
+    "agentPreparing": "Getting {agent} ready on a runner of {pools}.",
     "agentMissing": "No runner of {pools} can run {agent}.",
     "subscriptionLimit": "Starts at {time}, when the Claude session resets.",
     "subscriptionLimitOther": "Starts when the Claude usage limit of the member who started it resets.",
@@ -8302,6 +8302,83 @@
       "lost": "Lost its connection",
       "versionRefused": "Refused: its version is outside the window",
       "labelsDropped": "Reserved labels dropped"
+    },
+    "agents": {
+      "title": "Agents",
+      "colAgent": "Agent",
+      "colVersion": "Version",
+      "colState": "State",
+      "colImage": "Image",
+      "colFolder": "Folder",
+      "state": {
+        "ready": "Ready",
+        "preparing": "Getting ready",
+        "failed": "Couldn't set up",
+        "available": "Not set up yet"
+      },
+      "lead": {
+        "ready": "Ready for {agents}.",
+        "preparing": "Getting {agent} ready.",
+        "preparingStep": "Getting {agent} ready: step {step} of {of}.",
+        "failed": "{agent} couldn't be set up.",
+        "unsupported": "{agent} can't be set up on this runner.",
+        "available": "{agent} isn't set up here yet."
+      },
+      "progress": "Step {step} of {of}: {label}",
+      "failure": {
+        "checksum": "The download didn't pass its integrity check, so it wasn't used.",
+        "install": "The download failed: {detail}",
+        "build": "Building its image failed: {detail}",
+        "registry": "Couldn't save its image to the registry: {detail}",
+        "unsupported": "This runner can't set up {agent}: its settings or the machine's policy don't allow it."
+      },
+      "reason": {
+        "checksum": "the download didn't pass its integrity check",
+        "install": "the download failed",
+        "build": "building its image failed",
+        "registry": "saving its image to the registry failed",
+        "unsupported": "this runner can't set it up"
+      },
+      "declined": "This runner sets agents up only when someone asks.",
+      "image": {
+        "bundled": "comes with the runner",
+        "built": "agent image",
+        "given": "given by the install",
+        "building": "building…",
+        "installing": "installing…",
+        "none": "no image yet",
+        "notInstalled": "not installed yet"
+      },
+      "digest": {
+        "title": "The agent image",
+        "open": "The agent image {digest}: its whole digest and Copy"
+      },
+      "behind": "→ {pin}",
+      "note": "Downloaded under Anthropic's terms, not shipped with ostra.",
+      "noteHost": "Downloaded under Anthropic's terms, into this runner's data folder.",
+      "terms": "Terms",
+      "older": "This runner's version runs OpenCode only. Update it to run Claude Code too.",
+      "setUp": "Set up now",
+      "tryAgain": "Try again",
+      "settingUp": "Setting up…",
+      "setUpFor": "Set up {agent} now",
+      "tryAgainFor": "Try setting up {agent} again",
+      "offline": "It's offline. It sets the agent up when it connects and a task needs it.",
+      "images": "Agent images",
+      "base": "Base",
+      "builtHere": "Built here",
+      "noneYet": "none yet",
+      "builtOne": "1 image",
+      "builtMany": "{n} images",
+      "folder": "Agents folder",
+      "folderPath": "<data>/agents",
+      "history": {
+        "prepared": "{agent} {version} ready",
+        "preparedUnknown": "An agent is ready",
+        "failed": "{agent} {version} couldn't be set up: {reason}",
+        "failedNoReason": "{agent} {version} couldn't be set up",
+        "failedUnknown": "An agent couldn't be set up"
+      }
     }
   },
   "projectRepos": {

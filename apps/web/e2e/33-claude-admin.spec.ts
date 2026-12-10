@@ -12,7 +12,7 @@ import { e2eAdmin } from "./settings.ts";
 
 // Milestone 12 (F-018; tickets 17 to 21): the admin's Claude screens against the seeded world
 // (`seed-claude-admin-world.ts`): the profile editor's Paid by and Claude's models, a key's Anthropic
-// providers, and an automation's picker. `OSTRA_E2E_SHOTS` names a folder for the screenshots
+// providers, an automation's picker, Models, Insights, Home and a runner's Agents. `OSTRA_E2E_SHOTS` names a folder for the screenshots
 // compared with `app-targets/m12-claude-code/`, dark and light.
 
 test.describe.configure({ mode: "serial" });
@@ -20,7 +20,8 @@ test.describe.configure({ mode: "serial" });
 const run = promisify(execFile);
 const shots = process.env["OSTRA_E2E_SHOTS"];
 
-const seededSchema = z.object({ subscriptionProfileId: z.string(), keyProfileId: z.string(), projectId: z.string() });
+const runnerIds = z.object({ preparing: z.string(), failed: z.string(), available: z.string(), ready: z.string(), offline: z.string(), older: z.string(), host: z.string() });
+const seededSchema = z.object({ subscriptionProfileId: z.string(), keyProfileId: z.string(), projectId: z.string(), runners: runnerIds });
 let seeded: z.infer<typeof seededSchema> | null = null;
 
 /** Runs the seed; `samPersonalEndsInDays` moves the end of Sam's Personal subscription (ten days by default). */
@@ -329,4 +330,92 @@ test("F-018/c16: a member's needs-you row per ending subscription, naming it, fr
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByTestId("claude-ending-row")).toHaveCount(0);
   await runSeed();
+});
+
+test("F-018/c3: a runner's Agents lead with a plain line; the table keeps the version at the pin, the state, the image; History names the agent", { tag: "@desktop-only" }, async ({ page }) => {
+  const { runners } = await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page);
+  await page.goto(`/organization/runners/${runners.preparing}`);
+  const agents = page.getByTestId("runner-agents");
+  await expect(page.getByTestId("agents-lead")).toHaveText("Ready for OpenCode. Getting Claude Code ready: step 4 of 6.");
+  const claude = agents.locator('tr[data-agent="claude-code"]');
+  await expect(claude).toContainText("Claude Code0.116.0Getting readybuilding…");
+  await expect(agents.locator('tr[data-agent="opencode"]')).toContainText("OpenCode2.3.2Readycomes with the runner");
+  await expect(agents.locator('tr[data-agent-details="claude-code"]')).toContainText("Step 4 of 6: installing Claude Code");
+  await expect(agents.locator('tr[data-agent-details="claude-code"]')).toContainText("Downloaded under Anthropic's terms, not shipped with ostra. Terms");
+  // Getting ready: nothing to press.
+  await expect(claude.getByRole("button")).toHaveCount(0);
+  await expect(page.getByTestId("runner-history")).toContainText("Claude Code 0.116.0 couldn't be set up: building its image failed");
+  await expect(page.getByTestId("runner-panel")).toContainText("Agent imagesBase—Built herenone yet");
+  await expectNoHorizontalScroll(page);
+  await shoot(page, "runner-agents-claude");
+  // The version's tooltip: the packages at the pin.
+  await claude.getByTestId("agent-version").hover();
+  await expect(page.getByRole("tooltip")).toHaveText("claude-agent-acp 0.116.0 · claude-agent-sdk 0.3.337 · sdk 2.13.2");
+
+  // Ready on its agent image: the digest opens the whole one, the image's name and Copy.
+  await page.goto(`/organization/runners/${runners.ready}`);
+  await expect(page.getByTestId("agents-lead")).toHaveText("Ready for OpenCode and Claude Code.");
+  await expect(agents.locator('tr[data-agent="claude-code"]')).toContainText("Readyagent imagesha256:4be17d0…");
+  await expect(page.getByTestId("runner-history")).toContainText("Claude Code 0.116.0 ready");
+  await expect(page.getByTestId("runner-panel")).toContainText("Agent imagesBasesha256:9c41e2a…Built here1 image");
+  await agents.locator('tr[data-agent="claude-code"]').getByTestId("agent-digest").click();
+  const pop = page.getByTestId("agent-digest-pop");
+  await expect(pop).toContainText("The agent imagesha256:4be17d0c83a5e9f21b6d7a40c58e3f92d1b7a6c4e0f3d5b2a9c8e7f6d5c4b3a2ostra-agent-claude-code:0.116.0-9c41e2a07d3bCopy");
+  await shoot(page, "runner-agents-ready");
+  await page.keyboard.press("Escape");
+  await expect(pop).toHaveCount(0);
+
+  // A host runner: the install's folder, relative to its data folder.
+  await page.goto(`/organization/runners/${runners.host}`);
+  await expect(agents.locator('tr[data-agent="claude-code"]')).toContainText("Ready<data>/agents/claude-code/0.116.0");
+  await expect(agents).toContainText("Downloaded under Anthropic's terms, into this runner's data folder. Terms");
+  await expect(page.getByTestId("runner-panel")).toContainText("AgentsAgents folder<data>/agents");
+
+  // An older runner runs OpenCode only.
+  await page.goto(`/organization/runners/${runners.older}`);
+  await expect(page.getByTestId("agents-older")).toHaveText("This runner's version runs OpenCode only. Update it to run Claude Code too. How to update");
+});
+
+test("F-018/c3: Set up now and Try again ask the runner through runners.prepareAgent; offline, Set up now waits", { tag: "@desktop-only" }, async ({ page }) => {
+  const { runners } = await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page);
+  await page.goto(`/organization/runners/${runners.available}`);
+  await expect(page.getByTestId("agents-lead")).toHaveText("Ready for OpenCode. Claude Code isn't set up here yet.");
+  const setUp = page.getByRole("button", { name: "Set up Claude Code now" });
+  const asked = page.waitForResponse((response) => response.url().includes("runners.prepareAgent"));
+  await setUp.click();
+  const answer = await asked;
+  expect(answer.ok()).toBe(true);
+  expect(JSON.stringify(await answer.json())).toContain('"sent":true');
+  // Asked: it reads Setting up… until the runner reports the agent another way.
+  await expect(page.locator('tr[data-agent="claude-code"]').getByRole("button")).toHaveText("Setting up…");
+  await expect(page.locator('tr[data-agent="claude-code"]').getByRole("button")).toBeDisabled();
+
+  await page.goto(`/organization/runners/${runners.failed}`);
+  await expect(page.getByTestId("agents-lead")).toHaveText("Ready for OpenCode. Claude Code couldn't be set up.");
+  await expect(page.locator('tr[data-agent-details="claude-code"]')).toContainText("Building its image failed: npm exited with code 1.");
+  const again = page.waitForResponse((response) => response.url().includes("runners.prepareAgent"));
+  await page.getByRole("button", { name: "Try setting up Claude Code again" }).click();
+  expect((await again).ok()).toBe(true);
+  await expect(page.locator('tr[data-agent="claude-code"]').getByRole("button")).toHaveText("Setting up…");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  const block = page.locator('li[data-agent-block="claude-code"]');
+  await expect(block).toContainText("Building its image failed: npm exited with code 1.");
+  const full = block.getByRole("button", { name: "Try setting up Claude Code again" });
+  await expect(full).toBeVisible();
+  expect((await full.boundingBox())?.height).toBe(44);
+  await expectNoHorizontalScroll(page);
+  await page.getByTestId("runner-agents").scrollIntoViewIfNeeded();
+  await shoot(page, "runner-agents-claude");
+
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await page.goto(`/organization/runners/${runners.offline}`);
+  const waits = page.locator('tr[data-agent="claude-code"]').getByRole("button", { name: "Set up Claude Code now" });
+  await expect(waits).toBeDisabled();
+  await page.locator('tr[data-agent="claude-code"]').getByTestId("agent-offline").hover();
+  await expect(page.getByRole("tooltip")).toHaveText("It's offline. It sets the agent up when it connects and a task needs it.");
 });

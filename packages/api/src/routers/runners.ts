@@ -4,7 +4,9 @@ import { processContainmentFromDb } from "@ostra/db";
 import type { Db } from "@ostra/db";
 import {
   agentDisplayName,
+  agentPin,
   approveRunner,
+  catalogEntry,
   drainRunner,
   fleetInTx,
   prepareAgentOnRunnerInTx,
@@ -13,13 +15,14 @@ import {
   resumeRunner,
   revokeRunner,
   revokeRunnerInputSchema,
+  runnerAgentImageName,
   runnerAgentsFromDb,
   runnerRoom,
   slotHoldingBoxStates,
   DEFAULT_PERSONAL_RUNNER_SLOTS,
 } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
-import { agentNameSchema, joinTokenIdSchema, memberIdSchema, poolIdSchema, projectIdSchema, runnerIdSchema, taskIdSchema } from "@ostra/protocol";
+import { agentFailedReasonSchema, agentNameSchema, joinTokenIdSchema, memberIdSchema, poolIdSchema, projectIdSchema, runnerIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { RunnerId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -97,6 +100,28 @@ const runnerYouMayRun = async (db: Db, scope: MemberScope, runnerId: RunnerId): 
 
 /** What the fleet view's lines and slots read from the settings. */
 const viewSettings = (deps: ApiDeps) => ({ sameUser: deps.settings.devHostPoolSameUser, personalSlots: DEFAULT_PERSONAL_RUNNER_SLOTS });
+
+/** What an `agent.prepared` or `agent.prepare_failed` entry's data says: the agent, its version and why it failed. */
+const auditAgentDataSchema = z.looseObject({ agent: agentNameSchema, version: z.string(), reason: agentFailedReasonSchema.optional() });
+
+/** The agent a runner's History line names (F-018/c3), from its audit entry; `null` for any other entry. */
+const auditAgentOf = (action: string, data: unknown) => {
+  if (action !== "agent.prepared" && action !== "agent.prepare_failed") {
+    return null;
+  }
+  const parsed = auditAgentDataSchema.safeParse(data);
+  return parsed.success ? { name: parsed.data.agent, displayName: agentDisplayName(parsed.data.agent), version: parsed.data.version, reason: parsed.data.reason ?? null } : null;
+};
+
+/** An agent's place in the catalog, for its row: bundled with the runner or not, its pin, and the packages at it. */
+const agentPinOf = (name: string) => {
+  const entry = catalogEntry(name);
+  return {
+    bundled: entry === null || entry.install.kind === "bundled",
+    pin: entry === null ? null : agentPin(entry),
+    packages: entry === null || entry.install.kind === "bundled" ? [] : entry.install.packages.map((one) => ({ name: one.name, version: one.version })),
+  };
+};
 
 export const runnersRouter = router({
   /** The member's own personal runners: the "run on" picker and the checklist's "runner online" step. */
@@ -192,7 +217,7 @@ export const runnersRouter = router({
         where: { organizationId, entity: "runner", entityId: row.id },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: RUNNER_AUDIT_ENTRIES,
-        select: { id: true, action: true, actorKind: true, actorName: true, createdAt: true },
+        select: { id: true, action: true, actorKind: true, actorName: true, data: true, createdAt: true },
       }),
       ctx.deps.db.member.findMany({
         where: { organizationId, id: { in: [row.approvedByMemberId, row.drainedByMemberId, row.joinToken?.createdByMemberId ?? null].filter((id): id is string => id !== null) } },
@@ -204,7 +229,7 @@ export const runnersRouter = router({
         where: { organizationId, runnerId: row.id },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: RUNNER_AGENT_IMAGES,
-        select: { id: true, agent: true, agentVersion: true, baseDigest: true, digest: true, state: true, failure: true, builtAt: true, createdAt: true },
+        select: { id: true, agent: true, agentVersion: true, baseDigest: true, imageRef: true, digest: true, state: true, failure: true, builtAt: true, createdAt: true },
       }),
     ]);
     // The CPU and memory its slot-holding boxes take (ticket 05's `runnerRoom`), against what it
@@ -246,7 +271,7 @@ export const runnersRouter = router({
         createdAt: box.createdAt.getTime(),
         task: { id: taskIdSchema.parse(box.task.id), key: box.task.ticketKey, title: box.task.title, project: { id: projectIdSchema.parse(box.task.project.id), name: box.task.project.name } },
       })),
-      audit: audit.map((entry) => ({ id: entry.id, action: entry.action, actorKind: entry.actorKind, actorName: entry.actorName, at: entry.createdAt.getTime() })),
+      audit: audit.map((entry) => ({ id: entry.id, action: entry.action, actorKind: entry.actorKind, actorName: entry.actorName, at: entry.createdAt.getTime(), agent: auditAgentOf(entry.action, entry.data) })),
       /**
        * Milestone 12 (F-018/c3, c4; spec section 5.8): the agents it reports, each at its version,
        * with its state, its preparation's progress, why it failed, and whether it declined to
@@ -256,6 +281,7 @@ export const runnersRouter = router({
       agents: runnerAgentsFromDb(row.agents, row.presence?.minor ?? row.minor ?? 0).map((agent) => ({
         name: agent.name,
         displayName: agentDisplayName(agent.name),
+        ...agentPinOf(agent.name),
         version: agent.version,
         state: agent.state,
         imageDigest: agent.image?.digest ?? null,
@@ -269,6 +295,10 @@ export const runnersRouter = router({
         agentVersion: image.agentVersion,
         baseDigest: image.baseDigest,
         digest: image.digest,
+        /** Its name: the registry's, or the tag a `docker` runner gives its own. */
+        name: image.imageRef ?? runnerAgentImageName(image.agent, image.agentVersion, image.baseDigest),
+        /** An image the install named ready-made (`OSTRA_AGENT_IMAGE_CLAUDE_CODE`): its own base. */
+        given: image.digest !== null && image.digest === image.baseDigest,
         state: image.state,
         failure: image.failure,
         builtAt: image.builtAt?.getTime() ?? null,

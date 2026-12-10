@@ -33,10 +33,17 @@ export const registryImageRef = (registry: RegistryPlace, projectId: ProjectId, 
  */
 export const registryAgentImageRef = (registry: RegistryPlace, agent: string, version: string, baseDigest: string): string => {
   const prefix = registry.repositoryPrefix.replace(/^\/+|\/+$/g, "");
-  const base = imageDigestSchema.parse(baseDigest).slice("sha256:".length, "sha256:".length + 12);
-  const tag = `${version}-${base}`.replace(/[^A-Za-z0-9_.-]/g, "-").slice(-128);
-  return `${[registryHost(registry.url), ...(prefix === "" ? [] : [prefix]), `ostra-agent-${agent}`].join("/")}:${tag}`;
+  return `${[registryHost(registry.url), ...(prefix === "" ? [] : [prefix]), `ostra-agent-${agent}`].join("/")}:${agentImageTag(version, baseDigest)}`;
 };
+
+/** An agent image's tag: `<version>-<base digest, short>`. */
+export const agentImageTag = (version: string, baseDigest: string): string => {
+  const base = imageDigestSchema.parse(baseDigest).slice("sha256:".length, "sha256:".length + 12);
+  return `${version}-${base}`.replace(/[^A-Za-z0-9_.-]/g, "-").slice(-128);
+};
+
+/** A `docker` runner's own agent image, by the name it tags it with: `ostra-agent-<agent>:<version>-<base digest, short>`. */
+export const runnerAgentImageName = (agent: string, version: string, baseDigest: string): string => `ostra-agent-${agent}:${agentImageTag(version, baseDigest)}`;
 
 /** The image as a box pulls it: by digest, never by tag, so a moved tag can't change what runs. */
 export const registryImageByDigest = (registry: RegistryPlace, projectId: ProjectId, digest: string): string =>
