@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { serveFakeAgent } from "@ostra/adapter-sdk/testing";
@@ -98,14 +98,44 @@ const instructions = (claudeMd ?? "")
   .join("\n")
   .trim();
 
+// Its `ask` rules read back as the profile's rules, matched as Claude Code matches them
+// (`permissionRules: "native"`): a file edit by its glob, a command by its prefix, a fetch, and a
+// call to a server no read-only mark covers.
+const EDIT_ASK = /^(?:Edit|Write|MultiEdit|NotebookEdit)(?:\((.+)\))?$/;
+const BASH_ASK = /^Bash(?:\((.+):\*\))?$/;
+const rulesFromAsks = (entries: readonly string[]): readonly Record<string, unknown>[] =>
+  entries.flatMap((entry, index) => {
+    const head = { ruleId: `ask-${String(index)}`, name: entry };
+    const edit = EDIT_ASK.exec(entry);
+    if (edit !== null) {
+      return [{ ...head, tool: "edit", match: edit[1] === undefined ? { kind: "any" } : { kind: "path-glob", glob: edit[1] } }];
+    }
+    const bash = BASH_ASK.exec(entry);
+    if (bash !== null) {
+      return [{ ...head, tool: "execute", match: bash[1] === undefined ? { kind: "any" } : { kind: "command-prefix", prefixes: [bash[1]] } }];
+    }
+    if (entry === "WebFetch" || entry === "WebSearch") {
+      return [{ ...head, tool: "fetch", match: { kind: "any" } }];
+    }
+    return entry.startsWith("mcp__") ? [{ ...head, tool: "mcp", match: { kind: "mcp-not-read-only" } }] : [];
+  });
+
+// The profile's skills, as Claude Code finds a user's own: each folder of `skills/` in its config folder.
+const skillsRoot = path.join(configDir, "skills");
+const skills = await readdir(skillsRoot, { withFileTypes: true })
+  .then((entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => ({ name: entry.name, dir: path.join(skillsRoot, entry.name) })))
+  .catch(() => []);
+
 const reading: FakeAgentConfig = {
   mode: settings.permissions?.defaultMode === "plan" ? "plan" : "build",
-  approvalRules: [],
+  approvalRules: rulesFromAsks(asks),
+  skills,
   instructions: instructions === "" ? null : instructions,
   mcpServers: profileServers,
   ...(ostra?.url === undefined ? {} : { ostraMcp: { url: ostra.url, ...(bearer === undefined ? {} : { bearer }) } }),
   effortValues: [],
-  model: { apiFormat: "anthropic-messages", endpointModelId: env["ANTHROPIC_MODEL"] ?? "", inputModalities: ["text"] },
+  // Claude Code sends a prompt's image as it is; ostra leaves it out for a model that takes none.
+  model: { apiFormat: "anthropic-messages", endpointModelId: env["ANTHROPIC_MODEL"] ?? "", inputModalities: ["text", "image"] },
 };
 await mkdir(configDir, { recursive: true });
 const readingFile = path.join(configDir, FAKE_READING_FILE);
@@ -151,7 +181,10 @@ await serveFakeAgent(process.stdin, process.stdout, {
   dataDir,
   capabilities,
   anthropicCall: { query: "?beta=true", headers },
-  mcpToolTitle: (server, tool) => `mcp__${server}__${tool}`,
+  // As the ACP adapter at its pin titles an MCP tool (ticket 05, on the real Claude Code).
+  mcpToolTitle: (server, tool) => `${server}: ${tool}`,
+  // Claude Code names build mode `default` (`session/set_mode`).
+  buildModeId: "default",
   repoConfigFile: ".claude/settings.json",
   crash: () => {
     process.exit(3);

@@ -37,7 +37,7 @@ import type {
   SubscriptionReading,
 } from "@ostra/adapter-sdk";
 import { checkoutDirSchema, mcpSubjectValue } from "@ostra/protocol";
-import type { ApprovalRequestSubject, EffortLevel } from "@ostra/protocol";
+import type { ApprovalRequestSubject, EffortLevel, TurnMode } from "@ostra/protocol";
 import { z } from "zod";
 
 import { claudeCodeCapabilities, VERIFIED_CASES } from "./capabilities.ts";
@@ -113,8 +113,11 @@ const defaultLocate = (): Promise<AdapterResult<ClaudeCodeInstallLocation>> => {
 /** A profile MCP server's name as Claude Code prefixes its tools with it (`mcp__<name>__<tool>`): no `__` in it. */
 const MCP_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
-/** A Claude Code MCP tool's name: `mcp__<server>__<tool>`. */
-const MCP_TOOL_TITLE = /^mcp__([A-Za-z0-9][A-Za-z0-9-]{0,63})__([A-Za-z0-9_.-]{1,128})$/;
+/**
+ * A Claude Code MCP tool in a permission request's title: `<server>: <tool>`, as the ACP adapter at
+ * its pin titles one (ticket 05, on the real Claude Code), or its name, `mcp__<server>__<tool>`.
+ */
+const MCP_TOOL_TITLES: readonly RegExp[] = [/^([A-Za-z0-9][A-Za-z0-9-]{0,63}): ([A-Za-z0-9_.-]{1,128})$/, /^mcp__([A-Za-z0-9][A-Za-z0-9-]{0,63})__([A-Za-z0-9_.-]{1,128})$/];
 
 const isAbsolutePath = (value: string): boolean => path.posix.isAbsolute(value) || path.win32.isAbsolute(value);
 
@@ -266,6 +269,26 @@ export class ClaudeCodeAdapter extends AgentAdapter {
     });
   }
 
+  /**
+   * The profile's skills go where Claude Code reads a user's own: `skills/` in `CLAUDE_CONFIG_DIR`.
+   * A user skill outranks a project skill of the same name, so the profile's wins over a repo's (F-021).
+   */
+  override skillsDir(agentDir: string): string {
+    return path.join(taskDirs(agentDir).config, "skills");
+  }
+
+  /** Claude Code's own mode IDs: `plan`, and `default` for ostra's build mode (`session/set_mode`). */
+  protected override modeIdFor(mode: TurnMode): string {
+    switch (mode) {
+      case "plan":
+        return "plan";
+      case "build":
+        return "default";
+      default:
+        return mode satisfies never;
+    }
+  }
+
   /** ostra's own MCP server is in the task's `.claude.json` already, so the session names every other one. */
   override async startSession(input: StartSessionInput): Promise<AdapterResult<AgentSession>> {
     return super.startSession({ ...input, mcpServers: input.mcpServers.filter((server) => server.name !== OSTRA_MCP_SERVER) });
@@ -299,15 +322,17 @@ export class ClaudeCodeAdapter extends AgentAdapter {
 
   /**
    * What a Claude Code permission request touches (ADR 0049): its edits, commands and fetches in
-   * ACP's standard kinds; an MCP tool by its name, `mcp__<server>__<tool>`, when the server is the
-   * profile's. ostra's own tools, and every other request, touch nothing a rule watches.
+   * ACP's standard kinds; an MCP tool by its title, `<server>: <tool>` (or its name,
+   * `mcp__<server>__<tool>`), when the server is the profile's. ostra's own tools, and every other
+   * request, touch nothing a rule watches.
    */
   protected override describePermission(request: PermissionRequest, cwd: string): ApprovalRequestSubject | null {
     const standard = describeStandardPermission(request, cwd);
     if (standard !== null) {
       return standard;
     }
-    const named = MCP_TOOL_TITLE.exec(request.title.trim());
+    const title = request.title.trim();
+    const named = MCP_TOOL_TITLES.map((pattern) => pattern.exec(title)).find((match) => match !== null);
     const server = named?.[1];
     const tool = named?.[2];
     if (server === undefined || tool === undefined || server === OSTRA_MCP_SERVER) {

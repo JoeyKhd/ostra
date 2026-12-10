@@ -57,6 +57,15 @@ const launchInputFor = async (root: string, overrides: Partial<PrepareLaunchInpu
   };
 };
 
+/** Every folder above `dir`, nearest first, up to the root. */
+const foldersAboveOf = (dir: string): readonly string[] => {
+  const above: string[] = [];
+  for (let current = path.resolve(dir); path.dirname(current) !== current; current = path.dirname(current)) {
+    above.push(path.dirname(current));
+  }
+  return above;
+};
+
 const onSubscription = (input: PrepareLaunchInput): PrepareLaunchInput => ({ ...input, model: { ...input.model, paidBy: "member-subscription" } });
 
 const launched = async (adapter: ClaudeCodeAdapter, input: PrepareLaunchInput): Promise<AgentLaunch> => {
@@ -123,6 +132,9 @@ describe("the Claude Code adapter's launch (F-018)", () => {
       }
       expect(launch.env).toMatchObject({
         CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+        CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
+        // Every folder above the workspace, which Claude Code passes over looking for a project's `.claude`.
+        CLAUDE_CODE_AUTOMOUNT_ROOTS: foldersAboveOf(input.workspaceDir).join(path.delimiter),
         CLAUDE_CONFIG_DIR: path.join(input.agentDir, "claude"),
         CLAUDE_CODE_PROJECT_DIR_NAME: "task",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
@@ -134,6 +146,22 @@ describe("the Claude Code adapter's launch (F-018)", () => {
         NODE_ENV: "test",
       });
       expect(launch.cwd).toBe(input.workspaceDir);
+    }
+  });
+
+  it("a proxy the environment names never carries a model call: NO_PROXY keeps the environment's list and adds loopback and the key proxy's host", async () => {
+    const root = await tempRoot();
+    const adapter = claudeCodeOnFake(await install());
+    const base = await launchInputFor(root);
+    const input: PrepareLaunchInput = {
+      ...base,
+      model: { ...base.model, baseUrl: "http://key-proxy.box.internal:47011/v1" },
+      extraEnv: { HTTPS_PROXY: "http://proxy.example:3128", NO_PROXY: "registry.example, .corp.example" },
+    };
+    const launch = await launched(adapter, input);
+    expect(launch.env["HTTPS_PROXY"]).toBe("http://proxy.example:3128");
+    for (const name of ["NO_PROXY", "no_proxy"]) {
+      expect(launch.env[name]?.split(","), name).toEqual(["registry.example", ".corp.example", "127.0.0.1", "localhost", "::1", "key-proxy.box.internal"]);
     }
   });
 
@@ -201,7 +229,6 @@ describe("the Claude Code adapter's launch (F-018)", () => {
   it("writes the user settings, CLAUDE.md and the MCP servers in the task's config folder, and hides the repo's own settings", async () => {
     const root = await tempRoot();
     const adapter = claudeCodeOnFake(await install());
-    const skillDir = path.join(root, "agent", "skills", "release-notes");
     const input = await launchInputFor(root, {
       approvalRules: [
         { ruleId: approvalRuleIdSchema.parse("rule-1"), name: "Docs", tool: "edit", match: { kind: "path-glob", glob: "docs/**" } },
@@ -213,7 +240,7 @@ describe("the Claude Code adapter's launch (F-018)", () => {
         { name: "docs", transport: "http", url: "http://127.0.0.1:47013/mcp/docs", readOnly: true },
         { name: "files", transport: "stdio", command: "files-mcp", args: ["--root", "."], env: { LEVEL: "info" }, readOnly: false },
       ],
-      skills: [{ name: "release-notes", dir: skillDir }],
+      skills: [{ name: "release-notes", dir: path.join(adapter.skillsDir(path.join(root, "agent")), "release-notes") }],
       kind: "review",
       tools: ["review"],
     });
@@ -252,7 +279,9 @@ describe("the Claude Code adapter's launch (F-018)", () => {
     });
     const claudeMd = fileOf(launch, "CLAUDE.md");
     expect(claudeMd).toContain("Keep the changelog current.");
-    expect(claudeMd).toContain(`- \`release-notes\`: ${skillDir}`);
+    // The profile's skills are in Claude Code's own skills folder, where the runner wrote them: CLAUDE.md doesn't list them.
+    expect(adapter.skillsDir(input.agentDir)).toBe(path.join(input.agentDir, "claude", "skills"));
+    expect(claudeMd).not.toContain("release-notes");
     for (const file of launch.files) {
       expect(file.path.startsWith(input.agentDir), file.path).toBe(true);
     }

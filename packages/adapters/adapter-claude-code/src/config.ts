@@ -70,6 +70,40 @@ const isReserved = (name: string): boolean => RESERVED_ENV.test(name) || GIT_GUA
 /** The model's base URL as Claude Code reads it: it adds `/v1/messages` itself, so a trailing `/v1` goes. */
 export const anthropicBaseUrl = (baseUrl: string): string => baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
 
+/**
+ * Every folder above the workspace, for `CLAUDE_CODE_AUTOMOUNT_ROOTS`. Claude Code 2.1.337 looks
+ * for a project's `.claude/skills`, `agents`, `commands` and `workflows` in each folder from the
+ * working folder up, stopping at the home folder or the git root. The task's workspace is in
+ * neither, so on `host` the walk reached the folders of the runner's account, `~/.claude/skills`
+ * among them (ticket 05, on the real Claude Code). The folders this variable lists are passed over.
+ */
+const foldersAbove = (workspaceDir: string, platform: NodeJS.Platform): readonly string[] => {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const above: string[] = [];
+  let current = paths.resolve(workspaceDir);
+  for (let parent = paths.dirname(current); parent !== current; parent = paths.dirname(current)) {
+    above.push(parent);
+    current = parent;
+  }
+  return above;
+};
+
+/** The loopback names, which no proxy can reach on the agent's behalf. */
+const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"] as const;
+
+/**
+ * `NO_PROXY` for the agent: the environment's own list, the loopback names and the key proxy's
+ * host. Claude Code sends every call through `HTTPS_PROXY` when the environment sets one, the key
+ * proxy's included, and a proxy can't reach the runner's own key proxy (F-089: every model call
+ * goes straight to it). OpenCode adds the loopback names itself; Claude Code doesn't.
+ */
+const noProxyFor = (baseUrl: string, extraEnv: Readonly<Record<string, string>>): string => {
+  const own = [extraEnv["NO_PROXY"], extraEnv["no_proxy"]].flatMap((list) => (list === undefined ? [] : list.split(/[\s,]+/)));
+  const keyProxyHost = URL.parse(baseUrl)?.hostname.replace(/^\[(.*)\]$/, "$1");
+  const hosts = [...own, ...LOOPBACK_HOSTS, ...(keyProxyHost === undefined ? [] : [keyProxyHost])].filter((host) => host !== "");
+  return [...new Set(hosts)].join(",");
+};
+
 export type ClaudeCodeEnvOptions = {
   /** The runner's platform, which names its platform variables and `CLAUDE_CODE_GIT_BASH_PATH`. */
   readonly platform: NodeJS.Platform;
@@ -105,7 +139,11 @@ export const buildAgentEnv = (input: PrepareLaunchInput, dirs: TaskDirs, options
   }
   const subscription = input.model.paidBy === "member-subscription";
   const model = input.model.endpointModelId;
+  const noProxy = noProxyFor(input.model.baseUrl, input.extraEnv);
+  const maxOutput = input.model.limits?.maxOutputTokens ?? null;
   Object.assign(env, {
+    NO_PROXY: noProxy,
+    no_proxy: noProxy,
     HOME: dirs.home,
     TMP: dirs.tmp,
     TEMP: dirs.tmp,
@@ -117,7 +155,14 @@ export const buildAgentEnv = (input: PrepareLaunchInput, dirs: TaskDirs, options
     [subscription ? SUBSCRIPTION_TOKEN_ENV : KEY_ENV]: input.model.placeholderKey,
     ...Object.fromEntries(MODEL_ENV_NAMES.map((name) => [name, model])),
     CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+    // The Task tools, its to-do list (`nativePlan`), on every model: Claude Code 2.1.337 offers them
+    // by itself only to the model IDs it knows, and the subscriptions' newer models aren't among them.
+    CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
+    // The model's real output limit (F-137), which Claude Code keeps within the limit it knows for
+    // the model; without one it asks for its own default (32,000 on Claude Code 2.1.337).
+    ...(maxOutput === null ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutput) }),
     CLAUDE_CONFIG_DIR: dirs.config,
+    CLAUDE_CODE_AUTOMOUNT_ROOTS: foldersAbove(input.workspaceDir, options.platform).join(options.platform === "win32" ? ";" : ":"),
     CLAUDE_CODE_PROJECT_DIR_NAME: PROJECT_DIR_NAME,
     ...QUIET,
     CLAUDE_AGENT_ACP_PROTOCOL: "v1",
@@ -141,11 +186,16 @@ export const allowedEnvNames = (platform: NodeJS.Platform): readonly string[] =>
   "TEMP",
   "TMPDIR",
   "ANTHROPIC_BASE_URL",
+  "NO_PROXY",
+  "no_proxy",
   KEY_ENV,
   SUBSCRIPTION_TOKEN_ENV,
   ...MODEL_ENV_NAMES,
   "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
+  "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+  "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
   "CLAUDE_CONFIG_DIR",
+  "CLAUDE_CODE_AUTOMOUNT_ROOTS",
   "CLAUDE_CODE_PROJECT_DIR_NAME",
   ...Object.keys(QUIET),
   "CLAUDE_AGENT_ACP_PROTOCOL",
