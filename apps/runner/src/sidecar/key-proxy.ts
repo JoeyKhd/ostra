@@ -4,9 +4,20 @@ import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders, ServerR
 import { request as httpsRequest, Agent as HttpsAgent } from "node:https";
 import type { AddressInfo } from "node:net";
 import { createUsageMeter, formatForPath, resolveUsage } from "@ostra/adapter-sdk";
-import type { Logger, TokenUsage, WireFormat } from "@ostra/adapter-sdk";
+import type { Logger, SubscriptionReading, TokenUsage, WireFormat } from "@ostra/adapter-sdk";
 import { RATE_LIMIT_HOLD_DEFAULT_SECONDS, RATE_LIMIT_HOLD_MAX_SECONDS } from "@ostra/protocol";
-import type { ApiFormat, ModelId, ProviderId, SpendCap, TaskCredentials, TaskEventOf, TaskId } from "@ostra/protocol";
+import type {
+  ApiFormat,
+  ClaudeSubscriptionId,
+  ModelId,
+  ProviderId,
+  SpendCap,
+  SubscriptionLimit,
+  SubscriptionUsage,
+  TaskCredentials,
+  TaskEventOf,
+  TaskId,
+} from "@ostra/protocol";
 import { z } from "zod";
 import { createSpendMeter } from "./spend-cap.ts";
 import type { SpendUnit } from "./spend-cap.ts";
@@ -30,6 +41,16 @@ import type { SpendUnit } from "./spend-cap.ts";
 // the next model call is refused in the API's own shape, so the agent stops cleanly; a call already
 // streaming finishes and is counted, and a refused call counts as nothing spent.
 //
+// Milestone 12 (F-018, ADR 0062): Claude Code's paths, and a member's subscription. Claude Code
+// posts to `/v1/messages?beta=true`, may ask `/v1/messages/count_tokens` (a call, with no tokens),
+// and may send a `HEAD /api/hello` warm-up, which the proxy answers itself and never counts. A
+// subscription's token is the model token on the `bearer` scheme, one at a time: `swapModel` puts
+// the next one in place for the next request (`credentials.changed`), and a request in flight
+// finishes on the one it was sent with. Each reply's headers are read through the agent's adapter
+// (`readSubscriptionReply`), naming the subscription of the token that made the request: its
+// figures when they change, a 429 as that subscription's limit (never a provider's hold), a 401 or
+// 403 as that subscription refused.
+//
 // Ported from spikes/how-should-the-runner-drive-opencode/src/lib/key-proxy.ts.
 
 export type ModelCredentials = TaskCredentials["model"];
@@ -43,6 +64,15 @@ export type RateLimit = {
   /** From `Retry-After`, in ms from now, when the provider said. */
   readonly retryAfterMs: number | null;
 };
+
+/** Milestone 12 (F-018): reads a reply of a member's subscription's vendor (the agent adapter's `readSubscriptionReply`). */
+export type SubscriptionReplyReader = (status: number, headers: Headers) => SubscriptionReading | null;
+
+/** A subscription's refusal of its token: the session moves on to the payer's next one. */
+export type SubscriptionRefusal = { readonly subscriptionId: ClaudeSubscriptionId; readonly status: 401 | 403 };
+
+/** How long a subscription's figures wait after the last ones were sent, at least. */
+export const SUBSCRIPTION_USAGE_MIN_MS = 1_000;
 
 export type KeyProxyOptions = {
   readonly taskId: TaskId;
@@ -70,6 +100,14 @@ export type KeyProxyOptions = {
   readonly spendCap?: SpendCap;
   /** Called once, when the cap is reached: what the task has spent, in micro-USD or tokens. */
   readonly onSpendCapReached?: (reached: SpendCapReached) => void;
+  /** Milestone 12 (F-018): reads a subscription's replies. Absent: they're read as a key's. */
+  readonly readSubscriptionReply?: SubscriptionReplyReader;
+  /** A subscription's figures changed: once per change, at most once a second per subscription. */
+  readonly onSubscriptionUsage?: (subscriptionId: ClaudeSubscriptionId, usage: SubscriptionUsage) => void;
+  /** A subscription's 429: the limit its reply names, the turn's limit. Never `onRateLimited`. */
+  readonly onSubscriptionLimit?: (subscriptionId: ClaudeSubscriptionId, limit: SubscriptionLimit) => void;
+  /** A subscription's token refused (401 or 403). Never `onUpstreamRefused`. */
+  readonly onSubscriptionRefused?: (refusal: SubscriptionRefusal) => void;
   readonly now?: () => number;
 };
 
@@ -89,6 +127,12 @@ export type KeyProxy = {
   /** The task's fake key: valid here only, until revoked or expired. */
   readonly fakeKey: string;
   readonly totals: () => KeyProxyTotals;
+  /**
+   * Milestone 12 (F-018, `credentials.changed`): the model token from the next request on. A
+   * request in flight finishes on the one it was sent with, and the old one is dropped. `false`,
+   * and nothing changes, when the endpoint or its format would.
+   */
+  readonly swapModel: (model: ModelCredentials) => boolean;
   /** The fake key stops working at once (the session ended). */
   readonly revoke: () => void;
   readonly close: () => Promise<void>;
@@ -127,7 +171,23 @@ const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
  * (spike 1 found every endpoint honours it). Which beta switches an agent may turn on is
  * `open-questions.md`'s to settle; they pass, as OpenCode's Anthropic calls need theirs.
  */
-const FORWARDED_REQUEST_HEADERS: ReadonlySet<string> = new Set(["content-type", "accept", "user-agent", "anthropic-version", "anthropic-beta"]);
+const FORWARDED_REQUEST_HEADERS: ReadonlySet<string> = new Set([
+  "content-type",
+  "accept",
+  "user-agent",
+  "anthropic-version",
+  "anthropic-beta",
+  // Milestone 12 (F-018): Claude Code's own (`research/spike-claude-code-subscription.md`), so a
+  // member's subscription sees each call as Claude Code sent it: its app and session, and the
+  // Anthropic SDK's `x-stainless-*` set (its platform, runtime, retry count and timeout). None of
+  // them names an organization, a project or who pays.
+  "x-app",
+  "x-claude-code-session-id",
+  "anthropic-dangerous-direct-browser-access",
+]);
+/** Headers passed by their start: the Anthropic SDK's description of itself. */
+const FORWARDED_REQUEST_PREFIXES: readonly string[] = ["x-stainless-"];
+const isForwardedRequestHeader = (name: string): boolean => FORWARDED_REQUEST_HEADERS.has(name) || FORWARDED_REQUEST_PREFIXES.some((prefix) => name.startsWith(prefix));
 const NOT_FORWARDED: ReadonlySet<string> = new Set([...CREDENTIAL_HEADERS, "accept-encoding"]);
 
 const requestHeadSchema = z.looseObject({ stream: z.boolean().optional() });
@@ -158,8 +218,8 @@ const sameSecret = (a: string, b: string): boolean => {
   return left.length === right.length && timingSafeEqual(left, right);
 };
 
-/** The headers passed on: never a hop-by-hop one or one in `drop`, and, given `only`, none outside it. */
-const forwardHeaders = (headers: IncomingHttpHeaders, drop: ReadonlySet<string>, only?: ReadonlySet<string>): OutgoingHttpHeaders => {
+/** The headers passed on: never a hop-by-hop one or one in `drop`, and, given `only`, none it refuses. */
+const forwardHeaders = (headers: IncomingHttpHeaders, drop: ReadonlySet<string>, only?: (name: string) => boolean): OutgoingHttpHeaders => {
   const out: OutgoingHttpHeaders = {};
   const connectionTokens = new Set(
     (headers.connection ?? "")
@@ -169,7 +229,7 @@ const forwardHeaders = (headers: IncomingHttpHeaders, drop: ReadonlySet<string>,
   );
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase();
-    if (value === undefined || HOP_BY_HOP.has(lower) || connectionTokens.has(lower) || drop.has(lower) || (only !== undefined && !only.has(lower))) {
+    if (value === undefined || HOP_BY_HOP.has(lower) || connectionTokens.has(lower) || drop.has(lower) || (only !== undefined && !only(lower))) {
       continue;
     }
     out[lower] = value;
@@ -218,6 +278,12 @@ const forbiddenBody = (format: ApiFormat): string =>
 /** The model calls, below the provider's base path (an optional version segment is allowed for a base that lacks one). */
 const MODEL_CALL_ROUTE = /^(?:\/v\d+)?\/(?:chat\/completions|responses|messages)$/;
 const MODEL_LIST_ROUTE = /^(?:\/v\d+)?\/models$/;
+/** Milestone 12 (F-018): Anthropic's token count, which Claude Code may ask before a call. A call, with no tokens. */
+const COUNT_TOKENS_ROUTE = /^(?:\/v\d+)?\/messages\/count_tokens$/;
+
+/** Claude Code's warm-up probe at start (`research/claude-code-acp.md` D3): answered here, never forwarded or counted. */
+const isWarmUp = (method: string, path: string, upstreamPath: string): boolean =>
+  method === "HEAD" && (path === "/api/hello" || path === `${upstreamPath}/api/hello`);
 
 /**
  * Is this request one the agent may make with the real token? Only the model API: a POST of a
@@ -229,7 +295,7 @@ export const isAllowedRoute = (method: string, path: string, upstreamPath: strin
   }
   const route = path.slice(upstreamPath.length).replace(/\/+$/, "");
   if (method === "POST") {
-    return MODEL_CALL_ROUTE.test(route) && formatForPath(path) !== undefined;
+    return (MODEL_CALL_ROUTE.test(route) && formatForPath(path) !== undefined) || COUNT_TOKENS_ROUTE.test(route);
   }
   return method === "GET" && MODEL_LIST_ROUTE.test(route);
 };
@@ -259,6 +325,21 @@ export const rateLimitHoldSeconds = (retryAfterMs: number | null): number => {
   return Math.min(RATE_LIMIT_HOLD_MAX_SECONDS, Math.max(1, Math.ceil(retryAfterMs / 1000)));
 };
 
+/** A reply's headers as the Fetch API has them, for the adapter's reader. */
+const replyHeaders = (headers: IncomingHttpHeaders): Headers => {
+  const out = new Headers();
+  for (const [name, value] of Object.entries(headers)) {
+    if (typeof value === "string") {
+      out.append(name, value);
+    } else if (value !== undefined) {
+      for (const each of value) {
+        out.append(name, each);
+      }
+    }
+  }
+  return out;
+};
+
 /** The real credential's headers, by the provider's auth scheme (ADR 0033). */
 const credentialHeaders = (model: ModelCredentials, clientHeaders: IncomingHttpHeaders): OutgoingHttpHeaders => {
   switch (model.authScheme) {
@@ -276,6 +357,8 @@ const credentialHeaders = (model: ModelCredentials, clientHeaders: IncomingHttpH
 
 export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy> => {
   const now = options.now ?? Date.now;
+  // The one model token held: each request takes the one in place when it starts (F-018).
+  let model: ModelCredentials = options.model;
   const upstream = new URL(options.model.baseUrl);
   const upstreamPath = upstream.pathname.replace(/\/+$/, "");
   const fakeKey = createFakeKey();
@@ -296,6 +379,69 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
       capNotified = true;
       log.warn("the task reached its spend cap", { unit: meter.unit, observed: meter.spent() });
       options.onSpendCapReached?.({ observed: meter.spent(), unit: meter.unit });
+    }
+  };
+
+  // ---- a member's subscription (F-018) ----
+  type UsageSent = { key: string; at: number; pending: { readonly usage: SubscriptionUsage; readonly key: string } | null; timer: NodeJS.Timeout | null };
+  const usageSent = new Map<ClaudeSubscriptionId, UsageSent>();
+  const sendUsage = (subscriptionId: ClaudeSubscriptionId, state: UsageSent, usage: SubscriptionUsage, key: string): void => {
+    state.key = key;
+    state.at = now();
+    options.onSubscriptionUsage?.(subscriptionId, usage);
+  };
+  /** A subscription's figures, sent when they change, at most once a second: a change inside the second waits for it. */
+  const reportUsage = (subscriptionId: ClaudeSubscriptionId, usage: SubscriptionUsage): void => {
+    const key = JSON.stringify(usage);
+    const state = usageSent.get(subscriptionId);
+    if (state === undefined) {
+      const first: UsageSent = { key, at: now(), pending: null, timer: null };
+      usageSent.set(subscriptionId, first);
+      sendUsage(subscriptionId, first, usage, key);
+      return;
+    }
+    if (key === state.key) {
+      state.pending = null;
+      return;
+    }
+    const wait = state.at + SUBSCRIPTION_USAGE_MIN_MS - now();
+    if (wait <= 0 && state.timer === null) {
+      sendUsage(subscriptionId, state, usage, key);
+      return;
+    }
+    state.pending = { usage, key };
+    if (state.timer === null) {
+      state.timer = setTimeout(
+        () => {
+          state.timer = null;
+          const next = state.pending;
+          state.pending = null;
+          if (next !== null && next.key !== state.key && !revoked) {
+            sendUsage(subscriptionId, state, next.usage, next.key);
+          }
+        },
+        Math.max(0, wait),
+      );
+      state.timer.unref();
+    }
+  };
+
+  /** A reply to a request sent with a subscription's token: its figures, its limit, its refusal. */
+  const readSubscriptionReply = (subscriptionId: ClaudeSubscriptionId, status: number, headers: IncomingHttpHeaders): void => {
+    const reading = options.readSubscriptionReply?.(status, replyHeaders(headers)) ?? null;
+    const usage = reading?.usage ?? null;
+    if (usage !== null) {
+      reportUsage(subscriptionId, usage);
+    }
+    if (status === 429) {
+      // A subscription's limit is its own: never a provider's hold. A 429 that names none binds until a reset it didn't say.
+      const limit: SubscriptionLimit = reading?.limit ?? { window: "other", resetAt: null };
+      log.warn("a subscription reached its usage limit", { subscriptionId, window: limit.window, resetAt: limit.resetAt });
+      options.onSubscriptionLimit?.(subscriptionId, limit);
+    }
+    if (status === 401 || status === 403) {
+      log.warn("the subscription's token was refused", { subscriptionId, status });
+      options.onSubscriptionRefused?.({ subscriptionId, status });
     }
   };
 
@@ -337,6 +483,11 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
     const presented = presentedKey(request.headers);
     const keyOk = presented !== undefined && !revoked && now() < expiresAt && sameSecret(presented, fakeKey);
     const body = await readAll(request);
+    // Milestone 12 (F-018): Claude Code's warm-up: answered here, never forwarded, never counted.
+    if (isWarmUp(request.method ?? "GET", path, upstreamPath)) {
+      response.writeHead(200, { "content-length": "0" }).end();
+      return;
+    }
 
     if (!keyOk) {
       refused += 1;
@@ -378,11 +529,13 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
       }
     }
 
-    const headers = forwardHeaders(request.headers, NOT_FORWARDED, FORWARDED_REQUEST_HEADERS);
+    // The token in place now: a swap after this point is for the next request (F-018).
+    const sentWith = model;
+    const headers = forwardHeaders(request.headers, NOT_FORWARDED, isForwardedRequestHeader);
     headers.host = upstream.host;
     headers["accept-encoding"] = "identity";
     headers["content-length"] = String(body.length);
-    Object.assign(headers, credentialHeaders(options.model, request.headers));
+    Object.assign(headers, credentialHeaders(sentWith, request.headers));
 
     const target = new URL(upstream.origin);
     target.pathname = path;
@@ -399,6 +552,11 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
       };
       const upstreamRequest = send(target, { method: request.method ?? "GET", headers, agent }, (upstreamResponse) => {
         const status = upstreamResponse.statusCode ?? 502;
+        const subscriptionId = sentWith.subscriptionId;
+        // F-018: read before the agent sees the reply, so a limit is kept before its turn can end.
+        if (subscriptionId !== undefined) {
+          readSubscriptionReply(subscriptionId, status, upstreamResponse.headers);
+        }
         const streamed = (upstreamResponse.headers["content-type"] ?? "").includes("text/event-stream");
         const meter = format !== undefined && status < 400 ? createUsageMeter(format, streamed) : undefined;
         response.writeHead(status, upstreamResponse.statusMessage ?? "", forwardHeaders(upstreamResponse.headers, new Set()));
@@ -414,10 +572,10 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
             const metered = resolveUsage(meter.end(), body.length);
             record(metered.usage, metered.estimated);
           }
-          if (status === 401 || status === 403) {
+          if ((status === 401 || status === 403) && subscriptionId === undefined) {
             options.onUpstreamRefused?.({ status, path });
           }
-          if (status === 429 || status === 503) {
+          if ((status === 429 && subscriptionId === undefined) || status === 503) {
             const retryAfter = upstreamResponse.headers["retry-after"];
             options.onRateLimited?.({ status, retryAfterMs: parseRetryAfter(retryAfter, now()) });
           }
@@ -493,11 +651,26 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
     baseUrl: `${origin}${upstreamPath}`,
     fakeKey,
     totals: () => ({ calls, refused, usage: total, estimatedCalls }),
+    swapModel: (next) => {
+      if (next.baseUrl !== model.baseUrl || next.apiFormat !== model.apiFormat) {
+        log.warn("the new credentials name another model endpoint: kept the one in place");
+        return false;
+      }
+      // The old token is dropped here; a request in flight holds it until it ends.
+      model = next;
+      log.info("the model token changed", { subscriptionId: next.subscriptionId ?? null });
+      return true;
+    },
     revoke: () => {
       revoked = true;
     },
     close: async () => {
       revoked = true;
+      for (const state of usageSent.values()) {
+        if (state.timer !== null) {
+          clearTimeout(state.timer);
+        }
+      }
       server.closeAllConnections();
       await new Promise<void>((resolve) => {
         server.close(() => {

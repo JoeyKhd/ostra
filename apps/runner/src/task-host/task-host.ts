@@ -245,8 +245,13 @@ export const createTaskHost = (options: TaskHostOptions): TaskHost => {
     },
     // The `host` executor builds no snapshot image (ADR 0038), so it refuses a build.
     "snapshot-build": () => done({ result: "rejected", reason: "not-supported" }),
-    // Protocol minor 11 (F-018): fetching a task's credentials again comes with milestone 12's ticket 07.
-    "credentials.changed": () => done({ result: "rejected", reason: "not-supported" }),
+    // Protocol minor 11 (F-018): the task's session moved to another of its payer's subscriptions:
+    // its credentials are fetched again, and its key proxy takes the new token from its next request.
+    // Commands run one at a time, so it's in place before the task's next command.
+    "credentials.changed": (command) => {
+      const run = [...runs.values()].filter((each) => each.dispatch.taskId === command.body.taskId).at(-1);
+      return run === undefined ? done({ result: "rejected", reason: "unknown-task" }) : run.credentialsChanged();
+    },
     // Preparing an agent: accepted at once, its result in the agent events (ticket 06).
     "agent.prepare": (command) => options.agentSupply?.command(command) ?? done({ result: "rejected", reason: "not-supported" }),
   };

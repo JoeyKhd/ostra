@@ -60,6 +60,7 @@ import type {
   ApprovalRequestSubject,
   CheckId,
   CheckStatus,
+  ClaudeSubscriptionId,
   CommandBody,
   EffortChangeId,
   EffortLevel,
@@ -80,6 +81,7 @@ import type {
   SessionId,
   StopReason,
   SubagentId,
+  SubscriptionLimit,
   TaskCredentials,
   TaskEvent,
   TaskEventOf,
@@ -94,7 +96,7 @@ import { startGitProxy } from "../sidecar/git-proxy/git-proxy.ts";
 import type { GitProxy } from "../sidecar/git-proxy/git-proxy.ts";
 import { hiddenRefFor } from "../sidecar/git-proxy/policy.ts";
 import { rateLimitHoldSeconds, startKeyProxy } from "../sidecar/key-proxy.ts";
-import type { KeyProxy, SpendCapReached, UpstreamRefusal } from "../sidecar/key-proxy.ts";
+import type { KeyProxy, SpendCapReached, SubscriptionRefusal, UpstreamRefusal } from "../sidecar/key-proxy.ts";
 import { startMcpProxy } from "../sidecar/mcp-proxy.ts";
 import type { McpProxy } from "../sidecar/mcp-proxy.ts";
 import { startMcpTools } from "../sidecar/mcp-tools.ts";
@@ -314,6 +316,12 @@ export type TaskRun = {
    * `attachment.skipped` when it can't be taken.
    */
   readonly screenshotTake: (body: CommandBody<"screenshot.take">) => Promise<CommandOutcome>;
+  /**
+   * Milestone 12 (F-018, minor 11's `credentials.changed`): the task's credentials fetched again,
+   * lease-checked, and the key proxy's model token replaced from its next request: the session
+   * moved to another of its payer's subscriptions. `done` once the new token is in place.
+   */
+  readonly credentialsChanged: () => Promise<CommandOutcome>;
   /** The self-fence: end the agent, keep the workspace, send nothing more. */
   readonly fence: () => Promise<void>;
   /** The server refused the lease: end the agent and release, without pushing. */
@@ -456,6 +464,10 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
   let gitProxy: GitProxy | undefined;
   /** When the last rate-limit event's hold ends, in ms since the epoch: later 429s inside it say nothing new. */
   let rateLimitedUntil = 0;
+  /** Milestone 12 (F-018): the subscription limit the key proxy met in the running turn, which then ends `turn.limited`. */
+  let turnLimit: { readonly subscriptionId: ClaudeSubscriptionId; readonly limit: SubscriptionLimit } | null = null;
+  /** Milestone 12 (F-018): the running turn's subscription token was refused: the turn ends, the session doesn't crash. */
+  let refusedInTurn = false;
   let mcp: McpTools | undefined;
   /** Milestone 8 (ticket 12): the box's app processes and previews, once the box is ready. */
   let app: AppProcesses | undefined;
@@ -1277,6 +1289,8 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
     unsaved = true;
     turnRunning = true;
     planRefusedInTurn = false;
+    turnLimit = null;
+    refusedInTurn = false;
     // A refusal's re-prompt carries on the plan its turn began: the entries stay, the message is new.
     turnPlan = { entries: planContinues ? turnPlan.entries : [], message: "" };
     planContinues = false;
@@ -1321,7 +1335,15 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
     const modeOption = channel?.supports("plan.proposed") === true ? { mode } : {};
     // Minor 3 (F-137): and the level it runs at, which a minor-2 peer's codec drops.
     const effortOption = effortNow.adjustedFrom === undefined ? { effort: effortNow.level } : { effort: effortNow.level, adjustedFrom: effortNow.adjustedFrom };
-    const prompted = runningAgent.prompt(runningSession, turnId, input, { ...modeOption, ...effortOption }).then((result) => ({ kind: "prompted" as const, result }));
+    // Milestone 12 (F-018): a turn the agent ended at a usage limit, or that failed once the key proxy
+    // met its subscription's limit, ends `turn.limited`, naming that subscription.
+    const endAtLimit = (endedTurn: TurnId): TaskEvent | null => {
+      const kept = turnLimit;
+      return kept === null ? null : { kind: "turn.limited", turnId: endedTurn, subscriptionId: kept.subscriptionId, window: kept.limit.window, resetAt: kept.limit.resetAt };
+    };
+    const prompted = runningAgent
+      .prompt(runningSession, turnId, input, { ...modeOption, ...effortOption, endAtLimit })
+      .then((result) => ({ kind: "prompted" as const, result }));
     const within = <T>(promise: Promise<T>, ms: number): Promise<T | null> =>
       Promise.race([
         promise,
@@ -1340,6 +1362,12 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         await emit({ kind: "turn.failed", turnId, error });
       }
       return { crashed: error, stopReason: null };
+    }
+    if (!outcome.result.ok && (turnLimit !== null || refusedInTurn)) {
+      // Milestone 12 (F-018): the turn stopped at its subscription's limit or on its refused token:
+      // it ended (`turn.limited`, or the refusal's event), and the session waits for its next turn.
+      log.info("the turn ended at its subscription", { limited: turnLimit !== null, refused: refusedInTurn });
+      return { crashed: null, stopReason: "end_turn" };
     }
     if (!outcome.result.ok) {
       // The connection to the agent failed: did its process exit too?
@@ -1928,6 +1956,24 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         // F-089: an upstream 401 or 403 fails the task at once, with a typed reason.
         end({ kind: "crashed", error: `the model provider refused the task's token (status ${String(refusal.status)})` });
         void cancelTurn();
+      },
+      // Milestone 12 (F-018): a member's subscription. Its replies are read by the agent's adapter;
+      // each event names the subscription of the token that made the request, never the token.
+      readSubscriptionReply: (status, headers) => agent?.readSubscriptionReply(status, headers) ?? null,
+      onSubscriptionUsage: (subscriptionId, usage) => {
+        void emit({ kind: "subscription.usage", subscriptionId, ...usage });
+      },
+      onSubscriptionLimit: (subscriptionId, limit) => {
+        // The turn's limit: the agent ends its turn on the 429, and the turn ends `turn.limited`.
+        turnLimit = { subscriptionId, limit };
+      },
+      onSubscriptionRefused: (refusal: SubscriptionRefusal) => {
+        void emit({ kind: "subscription.refused", subscriptionId: refusal.subscriptionId, status: refusal.status });
+        // The turn ends, never crashed: core moves the session to the payer's next subscription.
+        if (turn !== undefined) {
+          refusedInTurn = true;
+          void cancelTurn();
+        }
       },
       // F-068: the key proxy enforces the task's spend cap, in a session across turns only (minor 1).
       ...(acrossTurns && taskSpec.limits.spendCap !== undefined
@@ -2908,6 +2954,23 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
   return {
     dispatch,
     done,
+    credentialsChanged: async () => {
+      const proxy = keyProxy;
+      if (proxy === undefined || ending !== undefined) {
+        return { result: "rejected", reason: proxy === undefined ? "box-not-ready" : "session-ending" };
+      }
+      // The same lease-checked call as the session's first: a task that moved on gets nothing.
+      const fetched = await deps.link.fetchCredentials(dispatch.taskId, dispatch.leaseEpoch);
+      if (!fetched.ok) {
+        log.warn("fetching the task's credentials again failed", { kind: fetched.failure.kind });
+        return { result: "rejected", reason: fetched.failure.kind };
+      }
+      if (!proxy.swapModel(fetched.value.model)) {
+        return { result: "rejected", reason: "model-endpoint-changed" };
+      }
+      credentials = fetched.value;
+      return { result: "done" };
+    },
     stop: async (reason) => {
       log.info("stop requested", { reason });
       end({ kind: "stopped" });

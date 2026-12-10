@@ -313,6 +313,12 @@ export const fakeScripts = [
   "plan-ops",
   /** The turn ends at a usage limit, as Claude Code's does: its words, then -32603 with `errorKind: "rate_limit"`. */
   "limit",
+  /**
+   * One model call in Anthropic's format, as Claude Code makes it, and what Claude Code does with
+   * the answer: a 429 ends the turn at the usage limit (as `limit`), a 401 or 403 fails the prompt,
+   * and an answer ends the turn. A cancel that comes first ends it `cancelled`.
+   */
+  "model-limit",
 ] as const;
 export type FakeScript = (typeof fakeScripts)[number];
 
@@ -1406,6 +1412,40 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
       case "limit":
         await say(`${FAKE_LIMIT_WORDS} · resets 3pm`);
         throw new acp.RequestError(-32603, `Internal error: ${FAKE_LIMIT_WORDS} · resets 3pm`, { errorKind: "rate_limit" });
+
+      case "model-limit": {
+        const baseUrl = (options.env["FAKE_AGENT_BASE_URL"] ?? "").replace(/\/+$/, "");
+        const key = options.env["FAKE_AGENT_API_KEY"] ?? "";
+        const callsModel = (await readConfig()).model;
+        let status: number;
+        try {
+          const answer = await fetch(`${baseUrl}/messages${options.anthropicCall?.query ?? ""}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", ...(options.anthropicCall?.headers ?? { "x-api-key": key }) },
+            body: JSON.stringify({ model: callsModel?.endpointModelId ?? "stub-model", max_tokens: 256, stream: false, messages: [{ role: "user", content: "one call" }] }),
+            signal,
+          });
+          await answer.text();
+          status = answer.status;
+        } catch {
+          if (signal.aborted) {
+            return "cancelled";
+          }
+          throw new acp.RequestError(-32603, "Internal error: the model endpoint is unreachable");
+        }
+        if (status === 429) {
+          await say(`${FAKE_LIMIT_WORDS} · resets 3pm`);
+          throw new acp.RequestError(-32603, `Internal error: ${FAKE_LIMIT_WORDS} · resets 3pm`, { errorKind: "rate_limit" });
+        }
+        if (signal.aborted) {
+          return "cancelled";
+        }
+        if (status >= 400) {
+          throw new acp.RequestError(-32603, `Internal error: API Error: ${String(status)}`, { errorKind: status === 401 || status === 403 ? "authentication_failed" : "api_error" });
+        }
+        await say("Called the model once.");
+        return "end_turn";
+      }
 
       case "permission": {
         await update({
