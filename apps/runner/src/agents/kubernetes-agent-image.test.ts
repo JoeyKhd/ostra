@@ -76,7 +76,8 @@ describe("Claude Code's agent image on kubernetes (F-018)", () => {
     expect(await source.find()).toBeNull();
     expect(builds).toEqual([]);
 
-    expect(await source.prepare?.()).toEqual({ ok: true, digest: IMAGE, baseDigest: BASE_DIGEST, sizeBytes: null, fresh: true });
+    const prepared = await source.prepare?.();
+    expect(prepared).toMatchObject({ ok: true, digest: IMAGE, baseDigest: BASE_DIGEST, sizeBytes: null, fresh: true });
     expect(asked).toEqual([
       { agent: "claude-code", version: "0.116.0", baseDigest: BASE_DIGEST },
       { agent: "claude-code", version: "0.116.0", baseDigest: BASE_DIGEST },
@@ -100,6 +101,16 @@ describe("Claude Code's agent image on kubernetes (F-018)", () => {
         "",
       ].join("\n"),
     );
+    // Ticket 10: a project's snapshot of Claude Code's tasks starts from the same base by digest and
+    // the same lines (the build pod pulls with no registry credential, so not from the image itself).
+    expect(prepared).toEqual({
+      ok: true,
+      digest: IMAGE,
+      baseDigest: BASE_DIGEST,
+      sizeBytes: null,
+      fresh: true,
+      snapshotBase: { from: `${BASE}@${BASE_DIGEST}`, lines: build.dockerfile.split("\n").slice(1, -1), buildArgs: { OSTRA_NPM_REGISTRY: NPM } },
+    });
     // A build's name is a short DNS label whatever the version says.
     expect(agentImageBuildName("claude-code", "10.200.3000-rc.1+build.7", BASE_DIGEST)).toMatch(/^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$/);
   });
@@ -108,8 +119,8 @@ describe("Claude Code's agent image on kubernetes (F-018)", () => {
     const builds: Built[] = [];
     const ready: AgentImageTarget = { ok: true, value: { state: "ready", ref: REF, digest: IMAGE } };
     const source = claudeCodeImage({ build: fakeBuild(builds), target: fakeTarget([], ready) });
-    expect(await source.find()).toEqual({ ok: true, digest: IMAGE, baseDigest: BASE_DIGEST, sizeBytes: null, fresh: false });
-    expect(await source.prepare?.()).toEqual({ ok: true, digest: IMAGE, baseDigest: BASE_DIGEST, sizeBytes: null, fresh: false });
+    expect(await source.find()).toMatchObject({ ok: true, digest: IMAGE, baseDigest: BASE_DIGEST, sizeBytes: null, fresh: false, snapshotBase: { from: `${BASE}@${BASE_DIGEST}` } });
+    expect(await source.prepare?.()).toMatchObject({ ok: true, digest: IMAGE, baseDigest: BASE_DIGEST, sizeBytes: null, fresh: false, snapshotBase: { from: `${BASE}@${BASE_DIGEST}` } });
     expect(builds).toEqual([]);
   });
 
@@ -186,7 +197,7 @@ describe("Claude Code's agent image on kubernetes (F-018)", () => {
     const prepared = await source.prepare?.();
     const held = registry.manifest("ostra/ostra-agent-claude-code", `0.116.0-${registry.seeded.digest.slice(7, 19)}`);
     expect(held).toBeDefined();
-    expect(prepared).toEqual({ ok: true, digest: held?.digest, baseDigest: registry.seeded.digest, sizeBytes: null, fresh: true });
+    expect(prepared).toMatchObject({ ok: true, digest: held?.digest, baseDigest: registry.seeded.digest, sizeBytes: null, fresh: true });
     expect(asked).toEqual([{ agent: "claude-code", version: "0.116.0", baseDigest: registry.seeded.digest }]);
     // Pushed with the push credential only, and nothing of the build is left.
     const pushes = registry.requests().filter((request) => request.action === "push");

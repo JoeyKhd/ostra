@@ -1,10 +1,10 @@
 import type { BuildImageInput, ImageBuildResult, ImageDigestResult } from "@ostra/adapter-executor-kubernetes";
-import type { AdapterResult, AgentNpmInstall, Logger } from "@ostra/adapter-sdk";
+import type { AdapterResult, AgentNpmInstall, Logger, SnapshotAgentBase } from "@ostra/adapter-sdk";
 import { agentNameSchema, agentVersionSchema, imageDigestSchema } from "@ostra/protocol";
 import type { AgentImagePushRequest } from "@ostra/protocol";
 import type { AgentImageTarget } from "../task-host/server-link.ts";
 import type { AgentPrepareOutcome, AgentSource, ImageDigest } from "./agent-supply.ts";
-import { agentImageDockerfile } from "./docker-agent-image.ts";
+import { agentImageBuildLines, agentImageDockerfile } from "./docker-agent-image.ts";
 import { describeNpmAgent } from "./sources.ts";
 
 // An agent's image on a `kubernetes` runner (F-018, ADR 0062, spec section 5.5): the `docker`
@@ -110,6 +110,17 @@ export const kubernetesAgentImageSource = (agent: string, display: string, insta
     };
   };
 
+  /**
+   * Where a project's snapshot of this agent's tasks starts (ticket 10): the agent image's own base
+   * by digest and its lines, built in the same pod. The build pod pulls with no registry credential
+   * (only its push step holds one), so it can't start from the agent image in the organization's
+   * registry; its snapshot holds the same install, pinned and checked the same way.
+   */
+  const snapshotBaseOf = (baseDigest: ImageDigest): SnapshotAgentBase | null => {
+    const lines = agentImageBuildLines({ agent, install, baseDigest, platform: "linux" });
+    return lines.ok ? { from: baseFromOf(settings.baseImage, baseDigest), lines: lines.lines, buildArgs: { OSTRA_NPM_REGISTRY: settings.registry } } : null;
+  };
+
   /** What's there before any build: the registry's image, or nothing yet. A refusal is the agent's state. */
   const existing = async (): Promise<AgentPrepareOutcome | null> => {
     const base = await baseDigestOf();
@@ -120,7 +131,9 @@ export const kubernetesAgentImageSource = (agent: string, display: string, insta
     if (!target.ok) {
       return target.refusal === "unavailable" ? null : refusedOutcome(display, target);
     }
-    return target.value.state === "ready" ? { ok: true, digest: target.value.digest, baseDigest: base.digest, sizeBytes: null, fresh: false } : null;
+    return target.value.state === "ready"
+      ? { ok: true, digest: target.value.digest, baseDigest: base.digest, sizeBytes: null, fresh: false, snapshotBase: snapshotBaseOf(base.digest) }
+      : null;
   };
 
   const build = async (): Promise<AgentPrepareOutcome> => {
@@ -133,7 +146,7 @@ export const kubernetesAgentImageSource = (agent: string, display: string, insta
       return refusedOutcome(display, target);
     }
     if (target.value.state === "ready") {
-      return { ok: true, digest: target.value.digest, baseDigest: base.digest, sizeBytes: null, fresh: false };
+      return { ok: true, digest: target.value.digest, baseDigest: base.digest, sizeBytes: null, fresh: false, snapshotBase: snapshotBaseOf(base.digest) };
     }
     const dockerfile = agentImageDockerfile({ agent, install, baseFrom: baseFromOf(settings.baseImage, base.digest), baseDigest: base.digest, platform: "linux" });
     if (!dockerfile.ok) {
@@ -166,7 +179,7 @@ export const kubernetesAgentImageSource = (agent: string, display: string, insta
       return failed("registry", "the registry named no digest for the agent image");
     }
     log.info("agent image pushed", { digest: digest.data, durationMs: built.value.durationMs });
-    return { ok: true, digest: digest.data, baseDigest: base.digest, sizeBytes: null, fresh: true };
+    return { ok: true, digest: digest.data, baseDigest: base.digest, sizeBytes: null, fresh: true, snapshotBase: snapshotBaseOf(base.digest) };
   };
 
   return {

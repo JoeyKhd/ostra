@@ -332,7 +332,7 @@ The filtering forward proxy in the sidecar (on `host`, the runner's own process)
 _Avoid_: firewall, gateway, MITM proxy
 
 **Snapshot**:
-An environment prepared ahead of time, so a box starts in seconds: an image with the repos checked out and the dependencies installed, never a secret.
+An environment prepared ahead of time, so a box starts in seconds: an image with the repos checked out and the dependencies installed, never a secret. *Changed 2026-12-10 (F-018): a project has one per agent its tasks use. The base image's is for OpenCode, and Claude Code's is built on its agent image at a version. A box starts only from its task's agent's.*
 _Avoid_: cache, template
 
 **Service**:

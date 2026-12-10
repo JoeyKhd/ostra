@@ -6,6 +6,7 @@ import type { BoxImage, BoxWaitChange, Logger, TaskProxies } from "@ostra/adapte
 import { boxIdSchema, leaseEpochSchema, sessionIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { BoxId, BoxReleaseReason, BoxUnscheduledReason, CommandOf, LeaseEpoch, RegistryCredential, RunnerLabel, RunnerScopedEvent, SnapshotCredentials, SnapshotId, TaskId } from "@ostra/protocol";
 import { z } from "zod";
+import { snapshotAgentNotReadyDetail } from "./agents/agent-supply.ts";
 import type { AgentOffers } from "./agents/agent-supply.ts";
 import type { CommandHandlers, CommandOutcome, PeerStatus } from "./connection/peer.ts";
 import { reportedCapabilities } from "./reports.ts";
@@ -71,8 +72,8 @@ export type KubernetesDispatcherOptions = {
   readonly link: Pick<ServerLink, "fetchSpec" | "statusChanged">;
   /**
    * Milestone 12 (F-018): the agents this runner has: an offer for one that isn't ready is declined
-   * `agent-missing`. Claude Code's agent image on `kubernetes` isn't built yet, so it's reported
-   * `failed: unsupported`.
+   * `agent-missing`. Claude Code's agent image is built in the cluster and kept in the organization's
+   * registry, and a project's snapshot of its tasks is built on it (ticket 10).
    */
   readonly agentSupply?: AgentOffers;
   /** The task token for a box's sidecar: `POST /runner/v1/tasks/:taskId/token`, asked once per box. */
@@ -439,6 +440,15 @@ export const createKubernetesDispatcher = (options: KubernetesDispatcherOptions)
     const failed = (detail: string): void => {
       options.reportRunnerEvent({ kind: "snapshot.failed", snapshotId: body.snapshotId, reason: "build-failed", detail });
     };
+    // Ticket 10 (F-018): a snapshot of an agent's tasks starts from that agent's image's base and
+    // lines, at the version core planned it for; one this runner doesn't have ready fails at once.
+    const wanted = body.agent ?? null;
+    const agent = wanted === null ? null : (options.agentSupply?.snapshotBaseOf(wanted.name, wanted.version) ?? null);
+    if (wanted !== null && agent === null) {
+      buildLog.warn("the snapshot's agent isn't ready here at its version", { agent: wanted.name, version: wanted.version });
+      failed(snapshotAgentNotReadyDetail(wanted));
+      return;
+    }
     const credentials = await options.snapshotCredentials?.(body.snapshotId);
     const pushCredential = credentials?.ok === true ? await options.pushCredential?.(body.snapshotId) : undefined;
     if (credentials?.ok !== true || pushCredential?.ok !== true) {
@@ -456,6 +466,7 @@ export const createKubernetesDispatcher = (options: KubernetesDispatcherOptions)
       environment: body.environment,
       credentials: credentials.value,
       push: { ref: push.ref, credential: { username: pushCredential.value.username, token: pushCredential.value.token } },
+      ...(agent === null ? {} : { agent }),
       onOutput: () => undefined,
     });
     if (!built.ok) {

@@ -13,6 +13,7 @@ import { registryAgentImageRef, registryCheckResultSchema, registryImageRef, reg
 import type { RegistryCheckResult, RegistryPlace } from "../fleet/registry.ts";
 import type { Ports, ServerAdapters } from "../ports.ts";
 import type { CheckRegistry, IssuePullCredential, IssuePushCredential, RegistryCredentialInput, SetRegistry } from "./m5-signatures.ts";
+import type { SnapshotVariant } from "./snapshots.ts";
 
 // The organization's snapshot registry (F-120, ADR 0060; milestone 5's ticket 17):
 //
@@ -437,16 +438,20 @@ export const registryAgentImageForRunner = async (
  * The image a box of the project starts from, when the chosen runner pulls from the registry: its
  * ready snapshot, pushed. None for a personal runner unless the registry allows personal runners
  * (M-1): its box then runs the full setup, as a runner without the snapshot does (ADR 0038).
+ * Milestone 12 (ticket 10): only the snapshot of the task's agent, at the runner's version of it.
  */
 export const registryImageForProject = async (
   tx: Tx,
   scope: { readonly organizationId: OrganizationId; readonly projectId: ProjectId },
   runner: { readonly kind: "pool" | "personal" },
+  variant: SnapshotVariant,
 ): Promise<{ readonly ref: string; readonly digest: string } | null> => {
   const ready = await tx.snapshot.findFirst({
     where: {
       ...scope,
       state: "ready",
+      agent: variant.agent,
+      agentVersion: variant.agentVersion,
       registryId: { not: null },
       pushedAt: { not: null },
       digest: { not: null },

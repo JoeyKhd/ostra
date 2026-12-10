@@ -1,6 +1,6 @@
 import type { Db } from "@ostra/db";
-import { hostCacheKeyFor, serviceVariablesFromDb } from "@ostra/domain";
-import { projectIdSchema, runnerLimits } from "@ostra/protocol";
+import { hostCacheKeyFor, serviceVariablesFromDb, snapshotVariantFor } from "@ostra/domain";
+import { organizationIdSchema, projectIdSchema, runnerIdSchema, runnerLimits } from "@ostra/protocol";
 
 // The task spec's minor-2 environment sections (milestone 3): the checks (F-054, ticket 23), the
 // services (F-094, ticket 27) and what the box starts from (F-051, ticket 26). The spec holds each
@@ -56,6 +56,7 @@ export const specSnapshot = async (
   db: Db,
   task: { readonly projectId: string; readonly organizationId: string },
   lease: { readonly runnerId: string; readonly boxId: string },
+  profile: { readonly adapter: string },
 ): Promise<Record<string, unknown> | undefined> => {
   const box = await db.box.findFirst({ where: { id: lease.boxId, organizationId: task.organizationId }, select: { executor: true } });
   const executor = box?.executor ?? null;
@@ -63,8 +64,18 @@ export const specSnapshot = async (
     case "host":
       return { kind: "host-cache", cacheKey: hostCacheKeyFor(projectIdSchema.parse(task.projectId)) };
     case "docker": {
+      // Milestone 12 (F-018; ticket 10): only the snapshot of the task's agent, at the version this
+      // runner has ready: the base image's for OpenCode, one built on its agent image for Claude Code.
+      const variant = await snapshotVariantFor(db, {
+        organizationId: organizationIdSchema.parse(task.organizationId),
+        runnerId: runnerIdSchema.parse(lease.runnerId),
+        adapter: profile.adapter,
+      });
+      if (variant === null) {
+        return undefined;
+      }
       const ready = await db.snapshot.findFirst({
-        where: { projectId: task.projectId, organizationId: task.organizationId, state: "ready" },
+        where: { projectId: task.projectId, organizationId: task.organizationId, state: "ready", agent: variant.agent, agentVersion: variant.agentVersion },
         orderBy: { readyAt: "desc" },
         select: { id: true, runnerId: true, imageRef: true, digest: true },
       });

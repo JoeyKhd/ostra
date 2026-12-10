@@ -374,7 +374,15 @@ export type RecordTicketClosed = (
 
 export type ScheduleSnapshot = (
   deps: M3Deps,
-  input: { readonly projectId: ProjectId; readonly reason: "environment-changed" | "lockfile-changed" | "nightly" | "rebuild" },
+  input: {
+    readonly projectId: ProjectId;
+    readonly reason: "environment-changed" | "lockfile-changed" | "nightly" | "rebuild";
+    /**
+     * Milestone 12 (ticket 10): the one variant to build, the base image's (`null`) or an agent's, as
+     * the sweep sends a queued one. Left out by a trigger, which builds every variant the project uses.
+     */
+    readonly agent?: string | null;
+  },
 ) => Promise<UseCaseResult<{ readonly snapshotId: SnapshotId | null }, "no-docker-runner" | "not-found">>;
 
 export type RecordSnapshotResult = (

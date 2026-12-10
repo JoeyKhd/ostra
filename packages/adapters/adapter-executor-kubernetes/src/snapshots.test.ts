@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { defaultAdapterContext } from "@ostra/adapter-sdk";
 import { startGitUpstream } from "@ostra/adapter-sdk/testing";
@@ -11,6 +11,7 @@ import type { FakeOciRegistry } from "@ostra/adapter-sdk/testing/net";
 import { projectIdSchema, repoIdSchema, sha256HexSchema, snapshotCredentialsSchema, snapshotIdSchema } from "@ostra/protocol";
 import type { SnapshotBuildEnvironment, SnapshotCredentials } from "@ostra/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { buildEgressPolicy, BUILD_ROLE } from "./egress.ts";
 import { KubernetesExecutor } from "./kubernetes-executor.ts";
@@ -76,11 +77,51 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-type Rig = { readonly cluster: FakeCluster; readonly registry: FakeOciRegistry; readonly upstream: GitUpstream; readonly executor: KubernetesExecutor };
+/** What the stand-in BuildKit was run with: its arguments, and the Dockerfile the context step wrote. */
+const buildkitRunSchema = z.strictObject({ args: z.array(z.string()), dockerfile: z.string() });
+type BuildkitRun = z.infer<typeof buildkitRunSchema>;
+
+type Rig = {
+  readonly cluster: FakeCluster;
+  readonly registry: FakeOciRegistry;
+  readonly upstream: GitUpstream;
+  readonly executor: KubernetesExecutor;
+  /** Each BuildKit run of the rig's builds, in order. */
+  readonly buildkitRuns: () => Promise<readonly BuildkitRun[]>;
+};
+
+/**
+ * The stand-in BuildKit, behind a few lines that keep its arguments and the Dockerfile it was given
+ * (read from the pod's context volume) in a file of the rig's, then run it as before.
+ */
+const recordingBuildkit = async (root: string): Promise<{ readonly script: string; readonly runs: () => Promise<readonly BuildkitRun[]> }> => {
+  const record = path.join(root, "buildkit-runs.jsonl");
+  const script = path.join(root, "recording-buildkit.mjs");
+  await writeFile(
+    script,
+    [
+      'import { appendFileSync, readFileSync } from "node:fs";',
+      'import path from "node:path";',
+      'const context = path.join(process.env["OSTRA_FAKE_KUBE_POD_DIR"] ?? "", "volumes", "context");',
+      `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args: process.argv.slice(2), dockerfile: readFileSync(path.join(context, "Dockerfile"), "utf8") }) + "\\n");`,
+      `await import(${JSON.stringify(pathToFileURL(FAKE_BUILDKIT).href)});`,
+      "",
+    ].join("\n"),
+  );
+  const runs = async (): Promise<readonly BuildkitRun[]> => {
+    const text = await readFile(record, "utf8").catch(() => "");
+    return text
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line): BuildkitRun => buildkitRunSchema.parse(JSON.parse(line)));
+  };
+  return { script, runs };
+};
 
 const rig = async (options: { readonly buildPolicy?: boolean } = {}): Promise<Rig> => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ostra-k8s-build-"));
   cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+  const buildkit = await recordingBuildkit(root);
   const upstream = await startGitUpstream(path.join(root, "upstream"));
   cleanups.push(() => upstream.close());
   await upstream.createRepo("ostra-test/test1", { "README.md": "# test1\n" });
@@ -91,7 +132,7 @@ const rig = async (options: { readonly buildPolicy?: boolean } = {}): Promise<Ri
     namespaces: [BOXES],
     processMode: {
       root: path.join(root, "pods"),
-      commands: { ostra: [process.execPath, BUILD_MAIN], "buildctl-daemonless.sh": [process.execPath, FAKE_BUILDKIT] },
+      commands: { ostra: [process.execPath, BUILD_MAIN], "buildctl-daemonless.sh": [process.execPath, buildkit.script] },
       log: () => undefined,
     },
   });
@@ -104,7 +145,7 @@ const rig = async (options: { readonly buildPolicy?: boolean } = {}): Promise<Ri
     { kube: cluster.kube, namespace: BOXES, images: { runner: settings.runnerImage, base: "ghcr.io/ostra/base:1.0.0" }, serverUrl: "https://ostra.example", pollMs: 50 },
     defaultAdapterContext,
   );
-  return { cluster, registry, upstream, executor };
+  return { cluster, registry, upstream, executor, buildkitRuns: buildkit.runs };
 };
 
 const pushRef = (registry: FakeOciRegistry): string => `${registry.host}/ostra/snapshots/${projectId}:${snapshotId}`;
@@ -307,6 +348,51 @@ describe("snapshots on kubernetes (ticket 08)", () => {
       ok: false,
       error: { code: "invalid-input" },
     });
+  });
+
+  it("F-018/c3: a project's snapshot of an agent's tasks starts from the agent image's base by digest, with the image's own lines and build arguments, then the project's setup; it's scanned and pushed as any snapshot", async () => {
+    const { registry, upstream, executor, buildkitRuns } = await rig();
+    // As a kubernetes runner's agent supply gives it (ticket 10): the base by digest, the agent image's lines, the npm registry.
+    const agent = {
+      from: `ghcr.io/ostra/base:1.0.0@sha256:${"b".repeat(64)}`,
+      lines: ['LABEL dev.ostra.agent="claude-code" dev.ostra.agent.version="0.116.0"', "ARG OSTRA_NPM_REGISTRY=https://registry.npmjs.org/", "RUN npm install --prefix /opt/ostra/agents/claude-code/0.116.0 pinned@1"],
+      buildArgs: { OSTRA_NPM_REGISTRY: "https://npm.example.test/" },
+    };
+    const built = await executor.buildSnapshot({
+      snapshotId,
+      projectId,
+      environment: environment(upstream.cloneUrl("ostra-test/test1"), "npm ci\n"),
+      credentials,
+      push: { ref: pushRef(registry), credential: { username: registry.push.username, token: registry.push.password } },
+      agent,
+      onOutput: () => undefined,
+    });
+    if (!built.ok) throw new Error(built.error.message);
+    expect(built.value.outcome, JSON.stringify(built.value)).toBe("built");
+    expect(registry.manifest(`ostra/snapshots/${projectId}`, snapshotId)?.digest).toBe(built.value.outcome === "built" ? built.value.digest : null);
+    const [run] = await buildkitRuns();
+    if (run === undefined) throw new Error("BuildKit didn't run");
+    // The agent image's base by digest in the environment's base image's place, then its lines, then the snapshot's own.
+    const lines = run.dockerfile.split("\n");
+    const from = lines.findIndex((line) => line.startsWith("FROM "));
+    expect(lines[from]).toBe(`FROM ${agent.from}`);
+    expect(lines.slice(from + 1, from + 1 + agent.lines.length)).toEqual(agent.lines);
+    expect(run.dockerfile).not.toContain("node:24-bookworm");
+    expect(run.dockerfile).toContain("setup-0.sh");
+    expect(run.args).toContain("build-arg:OSTRA_NPM_REGISTRY=https://npm.example.test/");
+    // The same build without the agent is on the environment's base image, with no build argument.
+    const plain = await executor.buildSnapshot({
+      snapshotId,
+      projectId,
+      environment: environment(upstream.cloneUrl("ostra-test/test1"), "npm ci\n"),
+      credentials,
+      push: { ref: pushRef(registry), credential: { username: registry.push.username, token: registry.push.password } },
+      onOutput: () => undefined,
+    });
+    expect(plain.ok && plain.value.outcome).toBe("built");
+    const [, second] = await buildkitRuns();
+    expect(second?.dockerfile).toContain("FROM node:24-bookworm");
+    expect(second?.args.some((arg) => arg.startsWith("build-arg:"))).toBe(false);
   });
 
   it("F-018/c3: without the build namespace's egress policy, no agent image is built", async () => {

@@ -44,6 +44,6 @@ describe.skipIf(!LIVE)("Claude Code's agent image on a real Docker Engine (F-018
     expect(prepared.fresh).toBe(true);
     // A second runner start finds it by its tag (the agent, its version, the base) and builds nothing.
     const again = dockerAgentImageSource("claude-code", "Claude Code", CLAUDE_CODE_INSTALL, CLAUDE_CODE_TERMS, settings);
-    expect(await again.find()).toEqual({ ok: true, digest: prepared.digest, baseDigest: prepared.baseDigest, sizeBytes: null, fresh: false });
+    expect(await again.find()).toEqual({ ok: true, digest: prepared.digest, baseDigest: prepared.baseDigest, sizeBytes: null, fresh: false, snapshotBase: prepared.snapshotBase });
   }, 900_000);
 });

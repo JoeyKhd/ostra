@@ -1,4 +1,4 @@
-import type { Logger } from "@ostra/adapter-sdk";
+import type { Logger, SnapshotAgentBase } from "@ostra/adapter-sdk";
 import { agentNameSchema, RUNNER_AGENTS_MAX } from "@ostra/protocol";
 import type { AgentFailedReason, CommandOf, DispatchDeclineReason, RunnerAgent, RunnerAgentEvent } from "@ostra/protocol";
 import type { CommandOutcome } from "../connection/peer.ts";
@@ -26,6 +26,11 @@ export type AgentPrepared = {
   readonly sizeBytes: number | null;
   /** Made now, rather than found from before: the first preparation says what it downloaded. */
   readonly fresh: boolean;
+  /**
+   * Where a project's snapshot of this agent's tasks is built from (ticket 10, F-018): its image on
+   * `docker`, its image's base and lines on `kubernetes`; `null` on `host` and for a bundled agent.
+   */
+  readonly snapshotBase: SnapshotAgentBase | null;
 };
 export type AgentPrepareFailed = { readonly ok: false; readonly reason: AgentFailedReason; readonly detail: string };
 export type AgentPrepareOutcome = AgentPrepared | AgentPrepareFailed;
@@ -51,7 +56,7 @@ export type AgentSource = {
 type AgentState =
   | { readonly kind: "available" }
   | { readonly kind: "preparing"; readonly done: Promise<AgentPrepareOutcome> }
-  | { readonly kind: "ready"; readonly digest: ImageDigest | null; readonly baseDigest: ImageDigest | null }
+  | { readonly kind: "ready"; readonly digest: ImageDigest | null; readonly baseDigest: ImageDigest | null; readonly snapshotBase: SnapshotAgentBase | null }
   | { readonly kind: "failed"; readonly reason: AgentFailedReason; readonly detail: string };
 
 export type AgentSupplyOptions = {
@@ -81,10 +86,23 @@ export type AgentSupply = {
   readonly command: (command: CommandOf<"agent.prepare">) => Promise<CommandOutcome>;
   /** A ready agent's image on `docker`: what its task's box starts from. `null` when it has none. */
   readonly imageOf: (name: string) => ImageDigest | null;
+  /**
+   * Ticket 10 (F-018): what a project's snapshot of this agent's tasks is built from, while the agent
+   * is ready here at `version` (the one core planned the build for); `null` otherwise.
+   */
+  readonly snapshotBaseOf: (name: string, version: string) => SnapshotAgentBase | null;
 };
 
+/**
+ * A snapshot build's failure when this runner hasn't the build's agent ready at the version core
+ * planned it for (ticket 10): its image changed since, or it went. Core plans it again on the next
+ * trigger, for a runner that has it.
+ */
+export const snapshotAgentNotReadyDetail = (agent: { readonly name: string; readonly version: string } | undefined): string =>
+  `This runner has no image of ${agent === undefined ? "the agent" : `${agent.name} ${agent.version}`} ready, so it couldn't build the snapshot on it.`;
+
 /** What a task host or a box dispatcher reads of the supply. */
-export type AgentOffers = Pick<AgentSupply, "offer" | "command" | "agents" | "imageOf">;
+export type AgentOffers = Pick<AgentSupply, "offer" | "command" | "agents" | "imageOf" | "snapshotBaseOf">;
 
 /** An agent name as the protocol has it: a source's name is always one. */
 const nameOf = (name: string): RunnerAgent["name"] => agentNameSchema.parse(name);
@@ -103,7 +121,7 @@ export const createAgentSupply = (options: AgentSupplyOptions): AgentSupply => {
 
   const settle = (source: AgentSource, outcome: AgentPrepareOutcome, announce: boolean): void => {
     if (outcome.ok) {
-      set(source.name, { kind: "ready", digest: outcome.digest, baseDigest: outcome.baseDigest });
+      set(source.name, { kind: "ready", digest: outcome.digest, baseDigest: outcome.baseDigest, snapshotBase: outcome.snapshotBase });
       if (announce) {
         options.report({ kind: "agent.ready", agent: nameOf(source.name), version: source.version, digest: outcome.digest, baseDigest: outcome.baseDigest });
       }
@@ -131,10 +149,10 @@ export const createAgentSupply = (options: AgentSupplyOptions): AgentSupply => {
       return state.done;
     }
     if (state?.kind === "ready") {
-      return Promise.resolve({ ok: true, digest: state.digest, baseDigest: state.baseDigest, sizeBytes: null, fresh: false });
+      return Promise.resolve({ ok: true, digest: state.digest, baseDigest: state.baseDigest, sizeBytes: null, fresh: false, snapshotBase: state.snapshotBase });
     }
     if (source.prepare === null) {
-      return Promise.resolve({ ok: true, digest: null, baseDigest: null, sizeBytes: null, fresh: false });
+      return Promise.resolve({ ok: true, digest: null, baseDigest: null, sizeBytes: null, fresh: false, snapshotBase: null });
     }
     const run = source.prepare;
     options.report({ kind: "agent.preparing", agent: nameOf(name), version: source.version });
@@ -205,6 +223,10 @@ export const createAgentSupply = (options: AgentSupplyOptions): AgentSupply => {
     imageOf: (name) => {
       const state = states.get(name);
       return state?.kind === "ready" ? state.digest : null;
+    },
+    snapshotBaseOf: (name, version) => {
+      const state = states.get(name);
+      return state?.kind === "ready" && sources.get(name)?.version === version ? state.snapshotBase : null;
     },
     command: (command) => {
       const source = sources.get(command.body.agent);

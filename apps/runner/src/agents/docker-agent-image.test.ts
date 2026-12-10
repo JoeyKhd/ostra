@@ -2,13 +2,14 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createDockerBoxes, createEngine } from "@ostra/adapter-executor-docker";
-import type { SnapshotBuilder } from "@ostra/adapter-executor-docker";
+import type { DockerSnapshots, SnapshotBuilder } from "@ostra/adapter-executor-docker";
 import { startFakeEngine } from "@ostra/adapter-executor-docker/testing";
 import type { FakeEngine } from "@ostra/adapter-executor-docker/testing";
 import { CLAUDE_CODE_INSTALL } from "@ostra/adapter-claude-code";
-import { agentImageLines, silentLogger } from "@ostra/adapter-sdk";
-import { boxIdSchema, sessionIdSchema } from "@ostra/protocol";
-import type { CommandKind, CommandOf, TaskSpec } from "@ostra/protocol";
+import { agentImageLines, ok, silentLogger } from "@ostra/adapter-sdk";
+import type { BuildSnapshotInput } from "@ostra/adapter-sdk";
+import { boxIdSchema, imageDigestSchema, projectIdSchema, repoIdSchema, sessionIdSchema, sha256HexSchema, snapshotCredentialsSchema, snapshotIdSchema } from "@ostra/protocol";
+import type { CommandKind, CommandOf, TaskEvent, TaskSpec } from "@ostra/protocol";
 import { makeCommand } from "../testing/fake-gateway.ts";
 import { taskSpecFixture } from "@ostra/protocol/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -98,7 +99,9 @@ describe("Claude Code's agent image on docker (F-018)", () => {
     const tag = agentImageTag("claude-code", "0.116.0", base.id);
     const made = [...fake.images.values()].find((image) => image.tags.includes(tag));
     expect(made).toBeDefined();
-    expect(prepared).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: true });
+    // Ticket 10: a project's snapshot of Claude Code's tasks is built from this image, by its tag here.
+    const onImage = { from: tag, lines: [], buildArgs: {} };
+    expect(prepared).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: true, snapshotBase: onImage });
     expect(tag).toBe(`ostra-agent-claude-code:0.116.0-${base.id.slice(7, 19)}`);
 
     // The Dockerfile: the base by its digest, the adapter's constant lines, and the pinned binary's check. No context.
@@ -118,8 +121,8 @@ describe("Claude Code's agent image on docker (F-018)", () => {
 
     // A second runner start finds it; a second preparation builds nothing.
     const again = claudeCodeImage(settingsOf(fakeBuilder(fake, builds)));
-    expect(await again.find()).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: false });
-    expect(await again.prepare?.()).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: false });
+    expect(await again.find()).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: false, snapshotBase: onImage });
+    expect(await again.prepare?.()).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: false, snapshotBase: onImage });
     expect(builds).toHaveLength(1);
   });
 
@@ -155,7 +158,14 @@ describe("Claude Code's agent image on docker (F-018)", () => {
     fake.exec = () => ({ exitCode: 0, output: "claude: OK" });
     const right = claudeCodeImage(settingsOf(fakeBuilder(fake, builds), { givenImage: "registry.example.test/agents/claude-code:mine" }));
     // A given image is its own base: core keys its AgentImage by it.
-    expect(await right.find()).toEqual({ ok: true, digest: given.id, baseDigest: given.id, sizeBytes: null, fresh: false });
+    expect(await right.find()).toEqual({
+      ok: true,
+      digest: given.id,
+      baseDigest: given.id,
+      sizeBytes: null,
+      fresh: false,
+      snapshotBase: { from: "registry.example.test/agents/claude-code:mine", lines: [], buildArgs: {} },
+    });
 
     const missing = claudeCodeImage(settingsOf(fakeBuilder(fake, builds), { givenImage: "registry.example.test/agents/claude-code:gone" }));
     expect(await missing.prepare?.()).toEqual({
@@ -244,4 +254,115 @@ describe("Claude Code's agent image on docker (F-018)", () => {
       ["claude-code", "available"],
     ]);
   });
+});
+
+describe("a project's snapshot of Claude Code's tasks on docker (ticket 10, F-018)", () => {
+  const snapshotId = snapshotIdSchema.parse("0196f1a0-snapshot-claude-code");
+  const SNAPSHOT_DIGEST = imageDigestSchema.parse(`sha256:${"5".repeat(64)}`);
+  const credentials = snapshotCredentialsSchema.parse({ snapshotId, repos: [], secrets: [] });
+
+  const buildOn = (seq: number, agent: { readonly name: string; readonly version: string } | undefined) =>
+    commandOf("snapshot-build", seq, {
+      snapshotId,
+      projectId: projectIdSchema.parse(taskSpecFixture.projectId),
+      environment: {
+        baseImage: "ghcr.io/acme/project-base:1",
+        setupScript: "pnpm install\n",
+        repos: [
+          {
+            repoId: repoIdSchema.parse("repo-web"),
+            fullName: "ostra-test/test1",
+            cloneUrl: "https://github.com/ostra-test/test1.git",
+            defaultBranch: "main",
+            checkoutDir: "test1",
+            variables: [],
+            files: [],
+            envFile: ".env",
+            setupSecrets: { variables: [], files: [] },
+          },
+        ],
+        inputsHash: sha256HexSchema.parse("e".repeat(64)),
+      },
+      ...(agent === undefined ? {} : { agent }),
+    });
+
+  it("F-018/c3: the snapshot of Claude Code's tasks is built on this runner's Claude Code image, at the version core planned; a version not ready here fails without building, and a Claude Code box starts from the snapshot", async () => {
+    const fake = fakeEngine();
+    const base = fake.addImage({ tag: BASE, labels: {}, archive: Buffer.from("the base image") });
+    const supply = createAgentSupply({
+      sources: [openCodeSource(), claudeCodeImage(settingsOf(fakeBuilder(fake, [])))],
+      mode: "manual",
+      report: () => undefined,
+      statusChanged: () => undefined,
+      say: () => undefined,
+      logger: silentLogger,
+    });
+    await supply.start();
+    expect((await supply.prepare("claude-code")).ok).toBe(true);
+    const agentImage = supply.imageOf("claude-code");
+    // The executor's build, as the runner hands it over: what it was given, and the image it leaves.
+    const builds: Omit<BuildSnapshotInput, "onOutput" | "signal">[] = [];
+    const snapshots: DockerSnapshots = {
+      hasSnapshot: (id) => Promise.resolve(ok(id === snapshotId ? { imageRef: "ostra-snapshot/project:claude-code", imageDigest: SNAPSHOT_DIGEST } : null)),
+      buildSnapshot: (input) => {
+        builds.push({ snapshotId: input.snapshotId, projectId: input.projectId, environment: input.environment, credentials: input.credentials, ...(input.agent === undefined ? {} : { agent: input.agent }) });
+        return Promise.resolve(ok({ outcome: "built", imageRef: "ostra-snapshot/project:claude-code", imageDigest: SNAPSHOT_DIGEST, durationMs: 900 }));
+      },
+    };
+    const events: TaskEvent[] = [];
+    const spec: TaskSpec = {
+      ...taskSpecFixture,
+      agent: { ...taskSpecFixture.agent, adapter: "claude-code" },
+      snapshot: { kind: "image", snapshotId, imageRef: "ostra-snapshot/project:claude-code", digest: SNAPSHOT_DIGEST },
+    };
+    const dispatcher = createBoxDispatcher({
+      boxes: createDockerBoxes(createEngine(fake.address), { images: { base: BASE, runner: "ostra/runner:test" } }),
+      link: { fetchSpec: () => Promise.resolve({ ok: true, value: spec }), statusChanged: () => undefined },
+      taskToken: () => Promise.resolve({ ok: true, value: "task-token" }),
+      dataDir: root,
+      serverUrl: "http://ostra-server:8787",
+      capacity: 2,
+      labels: [],
+      logger: silentLogger,
+      tokenAccess: { kind: "group", gid: 4242 },
+      agentSupply: supply,
+      snapshots,
+      snapshotCredentials: () => Promise.resolve({ ok: true, value: credentials }),
+      reportRunnerEvent: (event) => events.push(event),
+    });
+
+    // At the version this runner has ready: built FROM its agent image, by its tag here, with no lines of its own.
+    expect(await dispatcher.handlers["snapshot-build"](buildOn(1, { name: "claude-code", version: "0.116.0" }))).toEqual({ result: "accepted" });
+    await dispatcher.builds();
+    expect(builds).toHaveLength(1);
+    expect(builds[0]?.agent).toEqual({ from: agentImageTag("claude-code", "0.116.0", base.id), lines: [], buildArgs: {} });
+    expect(events).toEqual([{ kind: "snapshot.built", snapshotId, imageDigest: SNAPSHOT_DIGEST, durationMs: 900 }]);
+
+    // Another version (the runner's pins moved since core planned it): nothing is built, and core hears why.
+    expect(await dispatcher.handlers["snapshot-build"](buildOn(2, { name: "claude-code", version: "0.115.0" }))).toEqual({ result: "accepted" });
+    await dispatcher.builds();
+    expect(builds).toHaveLength(1);
+    expect(events.at(-1)).toEqual({
+      kind: "snapshot.failed",
+      snapshotId,
+      reason: "build-failed",
+      detail: "This runner has no image of claude-code 0.115.0 ready, so it couldn't build the snapshot on it.",
+    });
+
+    // OpenCode's snapshot (no agent) is on the environment's base image, as before.
+    expect(await dispatcher.handlers["snapshot-build"](buildOn(3, undefined))).toEqual({ result: "accepted" });
+    await dispatcher.builds();
+    expect(builds).toHaveLength(2);
+    expect(builds[1] !== undefined && "agent" in builds[1]).toBe(false);
+
+    // A Claude Code box whose spec names that snapshot starts from it, not from the bare agent image.
+    const dispatch = commandOf("dispatch", 4, { taskId: spec.taskId, sessionId: sessionIdSchema.parse("session-claude-snapshot"), boxId: boxIdSchema.parse("box-claude-snapshot"), leaseEpoch: spec.leaseEpoch, agent: "claude-code" });
+    expect(await dispatcher.handlers.dispatch(dispatch)).toEqual({ result: "accepted" });
+    await waitFor(() => [...fake.containers.values()].filter((container) => container.status === "running").length >= 2, "the box running");
+    const images = [...fake.containers.values()].map((container) => container.body["Image"]);
+    expect(images).toContain(SNAPSHOT_DIGEST);
+    expect(images).not.toContain(agentImage);
+    for (const container of fake.containers.values()) container.status = "exited";
+    await Promise.all(dispatcher.boxes());
+  }, 30_000);
 });

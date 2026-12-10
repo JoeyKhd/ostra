@@ -132,6 +132,22 @@ describe("the snapshot's Dockerfile (F-051)", () => {
     const refused = planSnapshotBuild({ snapshotId, projectId, environment: { ...environment(), baseImage: "node:24\nRUN curl evil" }, credentials, defaultBaseImage: "ghcr.io/ostra/base:0.0.0" });
     expect(refused).toEqual({ ok: false, detail: "the environment's base image isn't an image name" });
   });
+
+  it("F-018/c3: a snapshot of an agent's tasks starts from the agent's image in the environment's base image's place, its lines next, then the snapshot's own; an image name a FROM line can't carry is refused", () => {
+    const plain = planSnapshotBuild({ snapshotId, projectId, environment: environment(), credentials, defaultBaseImage: "ghcr.io/ostra/base:0.0.0" });
+    const onImage = planSnapshotBuild({ snapshotId, projectId, environment: environment(), credentials, defaultBaseImage: "ghcr.io/ostra/base:0.0.0", agent: { from: "ostra-agent-claude-code:0.116.0-0123456789ab", lines: [] } });
+    if (!plain.ok || !onImage.ok) throw new Error("not planned");
+    // On docker: the agent's image here by its tag, and the rest as OpenCode's snapshot has it.
+    expect(onImage.plan.dockerfile).toBe(plain.plan.dockerfile.replace(/^FROM .*$/m, "FROM ostra-agent-claude-code:0.116.0-0123456789ab"));
+    expect(onImage.plan.secrets).toEqual(plain.plan.secrets);
+    // With lines (a kubernetes build, from the agent image's base): right after FROM, before the snapshot's label.
+    const withLines = planSnapshotBuild({ snapshotId, projectId, environment: environment(), credentials, defaultBaseImage: "ghcr.io/ostra/base:0.0.0", agent: { from: "ghcr.io/ostra/base:1@sha256:" + "b".repeat(64), lines: ["ARG OSTRA_NPM_REGISTRY=https://registry.npmjs.org/", "RUN true"] } });
+    if (!withLines.ok) throw new Error("not planned");
+    const lines = withLines.plan.dockerfile.split("\n");
+    const from = lines.findIndex((line) => line.startsWith("FROM "));
+    expect(lines.slice(from, from + 4)).toEqual([`FROM ghcr.io/ostra/base:1@sha256:${"b".repeat(64)}`, "ARG OSTRA_NPM_REGISTRY=https://registry.npmjs.org/", "RUN true", expect.stringMatching(/^LABEL /)]);
+    expect(planSnapshotBuild({ snapshotId, projectId, environment: environment(), credentials, defaultBaseImage: "x", agent: { from: "x\nRUN curl evil", lines: [] } })).toEqual({ ok: false, detail: "the agent's image isn't an image name" });
+  });
 });
 
 describe("the scan before use (F-051)", () => {
@@ -266,6 +282,37 @@ describe("a snapshot built and kept on this host (F-051)", () => {
     expect(await readdir(path.join(root, "runner", "snapshots"))).toEqual([]);
     // The image was exported for its scan before it was answered as built.
     expect(engine.calls.some((call) => call.startsWith("GET /images/") && call.endsWith("/get"))).toBe(true);
+  }, 120_000);
+
+  it("F-018/c3: a snapshot of an agent's tasks is built FROM the agent's image with its lines' build arguments, scanned and kept by its ID as any snapshot", async () => {
+    const dockerfiles: string[] = [];
+    const args: (Readonly<Record<string, string>> | undefined)[] = [];
+    const inner = fakeBuildKit({});
+    const recording: SnapshotBuilder = async (input) => {
+      dockerfiles.push(await readFile(input.dockerfile, "utf8"));
+      args.push(input.buildArgs);
+      return inner(input);
+    };
+    const snapshots = createDockerSnapshots({ engine: createEngine(engine.address), workDir: path.join(root, "runner"), defaultBaseImage: "ghcr.io/ostra/base:0.0.0", builder: recording });
+    const agent = { from: "ostra-agent-claude-code:0.116.0-0123456789ab", lines: [], buildArgs: {} };
+    const built = await snapshots.buildSnapshot({ snapshotId, projectId, environment: environment(upstream.origin), credentials, agent, onOutput: () => undefined });
+    if (!built.ok) throw new Error(built.error.message);
+    expect(built.value).toMatchObject({ outcome: "built", imageRef: snapshotTag(projectId, snapshotId) });
+    expect(dockerfiles[0]).toMatch(/^FROM ostra-agent-claude-code:0\.116\.0-0123456789ab$/m);
+    expect(dockerfiles[0]).not.toMatch(/^FROM ghcr\.io\/ostra\/base/m);
+    // No lines of its own on docker, so no build argument; a kubernetes-shaped base passes its own.
+    expect(args[0]).toBeUndefined();
+    const withArgs = await snapshots.buildSnapshot({
+      snapshotId,
+      projectId,
+      environment: environment(upstream.origin),
+      credentials,
+      agent: { from: "ghcr.io/ostra/base:1@sha256:" + "b".repeat(64), lines: ["ARG OSTRA_NPM_REGISTRY"], buildArgs: { OSTRA_NPM_REGISTRY: "https://npm.example.test/" } },
+      onOutput: () => undefined,
+    });
+    expect(withArgs.ok).toBe(true);
+    expect(args[1]).toEqual({ OSTRA_NPM_REGISTRY: "https://npm.example.test/" });
+    expect(await snapshots.hasSnapshot(snapshotId)).toMatchObject({ ok: true, value: { imageRef: snapshotTag(projectId, snapshotId) } });
   }, 120_000);
 
   it("F-051/c4,c6: an image that holds a setup secret fails the build with secret-found, names the secret and never its value, and is deleted", async () => {

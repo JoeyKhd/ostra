@@ -585,7 +585,8 @@ const snapshotRouter = router({
       const { db } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
       await environmentOf(db, organizationId, input.projectId);
-      const scope = { projectId: input.projectId, organizationId };
+      // The base image's snapshot (ticket 10): an agent's, built on its image, isn't shown here.
+      const scope = { projectId: input.projectId, organizationId, agent: null };
       const include = { runner: { select: { name: true } }, registry: { select: { url: true, repositoryPrefix: true } } } as const;
       const ready = await db.snapshot.findFirst({ where: { ...scope, state: "ready" }, orderBy: { readyAt: "desc" }, include });
       const pending = await db.snapshot.findFirst({ where: { ...scope, state: { in: ["queued", "building"] } }, orderBy: { createdAt: "desc" }, include });

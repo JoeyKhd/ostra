@@ -225,10 +225,13 @@ export const projectSizeInTx = async (
   return size === null ? null : { name: name.data, limits: { cpuMillis: size.cpuMillis, memoryMiB: size.memoryMiB } };
 };
 
-/** The runner that holds the project's newest ready snapshot (milestone 3's rule), if one does. */
-export const snapshotRunnerInTx = async (tx: Tx, organizationId: OrganizationId, projectId: ProjectId): Promise<RunnerId | null> => {
+/**
+ * The runner that holds the project's newest ready snapshot (milestone 3's rule), if one does. Of the
+ * task's agent's (ticket 10): the base image's for `null`, an agent's by its name.
+ */
+export const snapshotRunnerInTx = async (tx: Tx, organizationId: OrganizationId, projectId: ProjectId, agent: string | null): Promise<RunnerId | null> => {
   const snapshot = await tx.snapshot.findFirst({
-    where: { organizationId, projectId, state: "ready", runnerId: { not: null } },
+    where: { organizationId, projectId, state: "ready", runnerId: { not: null }, agent },
     orderBy: { createdAt: "desc" },
     select: { runnerId: true },
   });

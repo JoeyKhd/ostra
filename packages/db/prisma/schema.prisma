@@ -1525,11 +1525,19 @@ model Snapshot {
   /// What built it: the host's Docker engine or a rootless BuildKit pod.
   builder         SnapshotBuilder?
   pushedAt        DateTime?
+  // ---- milestone 12 (F-018, ADR 0062; ticket 10) ----
+  /// The agent whose image it's built on, for that agent's tasks (`claude-code`); `null` for the
+  /// base image's, which bundles OpenCode. A box starts only from a snapshot of its task's agent.
+  agent           String?
+  /// That agent's version, as the runner that built it had it ready; `null` with no agent, and while
+  /// queued (the runner it goes to sets it). A box starts only from one at its runner's version.
+  agentVersion    String?
   createdAt      DateTime      @default(now())
   readyAt        DateTime?
   updatedAt      DateTime      @updatedAt
 
   @@index([projectId, state])
+  @@index([projectId, agent, state])
   @@map("snapshot")
 }
 

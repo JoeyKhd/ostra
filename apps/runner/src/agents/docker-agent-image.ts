@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Engine, SnapshotBuilder } from "@ostra/adapter-executor-docker";
 import { AGENT_IMAGE_PREFIX, agentImageLines } from "@ostra/adapter-sdk";
-import type { AgentNpmInstall, AgentPlatform, Logger } from "@ostra/adapter-sdk";
+import type { AgentNpmInstall, AgentPlatform, Logger, SnapshotAgentBase } from "@ostra/adapter-sdk";
 import { imageDigestSchema } from "@ostra/protocol";
 import type { AgentPrepareOutcome, AgentSource, ImageDigest } from "./agent-supply.ts";
 import { z } from "zod";
@@ -78,9 +78,32 @@ const archCheckScript = (agent: string, install: AgentNpmInstall): string | null
 };
 
 /**
- * The Dockerfile of an agent image: the base by digest, the agent's lines, and the binary's check.
- * Constants only. `linux`: the build's own architecture, which the check reads (`kubernetes`).
+ * An agent image's lines after its `FROM`: the agent's install at its pins, and the binary's check.
+ * Constants only. `linux`: the build's own architecture, which the check reads (`kubernetes`). A
+ * project's snapshot of the agent's tasks on `kubernetes` starts with the same lines (ticket 10).
  */
+export const agentImageBuildLines = (input: {
+  readonly agent: string;
+  readonly install: AgentNpmInstall;
+  readonly baseDigest: ImageDigest;
+  readonly platform: AgentPlatform | "linux";
+}): { readonly ok: true; readonly lines: readonly string[] } | { readonly ok: false; readonly detail: string } => {
+  const lines = agentImageLines(input.agent, input.install, input.baseDigest);
+  if (!lines.ok) {
+    return { ok: false, detail: lines.error.message };
+  }
+  if (input.platform === "linux") {
+    const script = archCheckScript(input.agent, input.install);
+    return script === null ? { ok: false, detail: `${input.agent} has no pinned Linux build` } : { ok: true, lines: [...lines.value, `RUN ${script}`] };
+  }
+  const binary = pinnedBinary(input.agent, input.install, input.platform);
+  if (binary === null) {
+    return { ok: false, detail: `${input.agent} has no pinned build for ${input.platform}` };
+  }
+  return { ok: true, lines: [...lines.value, `RUN ${checkCommand(binary)[2] ?? ""}`] };
+};
+
+/** The Dockerfile of an agent image: the base by digest, then `agentImageBuildLines`. */
 export const agentImageDockerfile = (input: {
   readonly agent: string;
   readonly install: AgentNpmInstall;
@@ -88,20 +111,12 @@ export const agentImageDockerfile = (input: {
   readonly baseDigest: ImageDigest;
   readonly platform: AgentPlatform | "linux";
 }): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly detail: string } => {
-  const lines = agentImageLines(input.agent, input.install, input.baseDigest);
-  if (!lines.ok) {
-    return { ok: false, detail: lines.error.message };
-  }
-  if (input.platform === "linux") {
-    const script = archCheckScript(input.agent, input.install);
-    return script === null ? { ok: false, detail: `${input.agent} has no pinned Linux build` } : { ok: true, text: [`FROM ${input.baseFrom}`, ...lines.value, `RUN ${script}`, ""].join("\n") };
-  }
-  const binary = pinnedBinary(input.agent, input.install, input.platform);
-  if (binary === null) {
-    return { ok: false, detail: `${input.agent} has no pinned build for ${input.platform}` };
-  }
-  return { ok: true, text: [`FROM ${input.baseFrom}`, ...lines.value, `RUN ${checkCommand(binary)[2] ?? ""}`, ""].join("\n") };
+  const lines = agentImageBuildLines(input);
+  return lines.ok ? { ok: true, text: [`FROM ${input.baseFrom}`, ...lines.lines, ""].join("\n") } : lines;
 };
+
+/** A project's snapshot of the agent's tasks on `docker` starts from the agent's image, by its name here (ticket 10). */
+const fromAgentImage = (ref: string): SnapshotAgentBase => ({ from: ref, lines: [], buildArgs: {} });
 
 const failed = (reason: "build" | "checksum" | "registry" | "unsupported", detail: string): AgentPrepareOutcome => ({ ok: false, reason, detail });
 
@@ -179,7 +194,7 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
       return failed("checksum", `the agent image's ${display} binary doesn't match its pinned SHA-256`);
     }
     // An image given ready-made is its own base: core keys its `AgentImage` by it.
-    return { ok: true, digest: found.id, baseDigest: found.id, sizeBytes: null, fresh: false };
+    return { ok: true, digest: found.id, baseDigest: found.id, sizeBytes: null, fresh: false, snapshotBase: fromAgentImage(ref) };
   };
 
   const existing = async (): Promise<AgentPrepareOutcome | null> => {
@@ -187,8 +202,9 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
     if (!base.ok) {
       return null;
     }
-    const found = await imageId(settings.engine, agentImageTag(agent, install.version, base.digest));
-    return found === null ? null : { ok: true, digest: found.id, baseDigest: base.digest, sizeBytes: null, fresh: false };
+    const tag = agentImageTag(agent, install.version, base.digest);
+    const found = await imageId(settings.engine, tag);
+    return found === null ? null : { ok: true, digest: found.id, baseDigest: base.digest, sizeBytes: null, fresh: false, snapshotBase: fromAgentImage(tag) };
   };
 
   const build = async (): Promise<AgentPrepareOutcome> => {
@@ -199,7 +215,7 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
     const tag = agentImageTag(agent, install.version, base.digest);
     const there = await imageId(settings.engine, tag);
     if (there !== null) {
-      return { ok: true, digest: there.id, baseDigest: base.digest, sizeBytes: null, fresh: false };
+      return { ok: true, digest: there.id, baseDigest: base.digest, sizeBytes: null, fresh: false, snapshotBase: fromAgentImage(tag) };
     }
     const dockerfile = agentImageDockerfile({ agent, install, baseFrom: base.from, baseDigest: base.digest, platform: base.platform });
     if (!dockerfile.ok) {
@@ -235,7 +251,7 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
       if (made === null) {
         return failed("build", "the agent image's build left no image");
       }
-      return { ok: true, digest: made.id, baseDigest: base.digest, sizeBytes: null, fresh: true };
+      return { ok: true, digest: made.id, baseDigest: base.digest, sizeBytes: null, fresh: true, snapshotBase: fromAgentImage(tag) };
     } finally {
       await rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }

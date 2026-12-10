@@ -32,6 +32,7 @@ import type { ChooseResult, ChooseTask } from "../fleet/choose.ts";
 import { fleetInTx, lockPoolsInTx, lockRunnerInTx, poolsInTx, projectPoolsInTx, projectSizeInTx, snapshotRunnerInTx } from "./fleet-rows.ts";
 import { followUpRunnersInTx } from "./follow-up-runners.ts";
 import { registryAgentImageForRunner, registryImageForProject } from "./registry.ts";
+import { queueAgentSnapshotInTx, snapshotVariantFor } from "./snapshots.ts";
 import { automaticRoundOfSessionInTx } from "../review-loop/start-round.ts";
 import { taskHasFilesInTx } from "../files/message-files.ts";
 
@@ -678,7 +679,7 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
       const [pools, registrySet, snapshotRunnerId] = await Promise.all([
         poolsInTx(tx, organization, poolIds),
         tx.registry.count({ where: { organizationId: organization } }).then((count) => count > 0),
-        snapshotRunnerInTx(tx, organization, project),
+        snapshotRunnerInTx(tx, organization, project, taskAgent.bundled ? null : taskAgent.name),
       ]);
       const chooseIn = async (options: typeof fleetOptions): Promise<{ readonly choice: ChooseResult; readonly runners: readonly FleetRunner[] }> => {
         const fleet = await fleetInTx(tx, organization, { poolIds }, options);
@@ -776,23 +777,35 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
   // registry allows personal runners (M-1); otherwise its box runs the full setup, as a runner
   // without the snapshot does (ADR 0038).
   //
-  // Milestone 12 (F-018, ADR 0062): an agent ostra doesn't bundle never starts from the project's
-  // snapshot, which was built on the base image without it. On `docker` the runner starts the box
-  // from its own agent image; on `kubernetes`, from the one in the registry it reported ready, by
-  // digest, onboarding included. One it reported that the registry has no row for waits.
+  // Milestone 12 (F-018, ADR 0062; ticket 10): a box starts only from the project's snapshot of its
+  // task's agent: the base image's for an agent it bundles; for one it doesn't, the one built on that
+  // agent's image at the version the runner has ready, never another agent's nor another version's.
+  // On `docker` without the registry, the spec names the one its runner keeps (core's task spec).
+  // With none, a box of such an agent starts from its agent image: on `docker` the runner's own; on
+  // `kubernetes` the one in the registry it reported ready, by digest, onboarding included. One it
+  // reported that the registry has no row for waits. The task queues its agent's snapshot at that
+  // version, for the tasks after it.
+  const newBox = plan.step !== "resumed";
+  const variant = newBox ? await snapshotVariantFor(tx, { organizationId, runnerId, adapter: profile.adapter }) : null;
+  const snapshotImage =
+    variant !== null && runner.pullsAs !== null && !task.onboarding
+      ? await registryImageForProject(tx, { organizationId, projectId }, { kind: runner.pullsAs }, variant)
+      : null;
   const agentImage =
-    !taskAgent.bundled && runner.executor === "kubernetes" && plan.step !== "resumed" ? await registryAgentImageForRunner(tx, { organizationId }, { runnerId, agent: taskAgent.name }) : null;
+    !taskAgent.bundled && runner.executor === "kubernetes" && newBox && snapshotImage === null
+      ? await registryAgentImageForRunner(tx, { organizationId }, { runnerId, agent: taskAgent.name })
+      : null;
   if (agentImage?.state === "missing") {
     deps.logger?.warn("dispatch.agent-image-missing", { taskId: task.id, runnerId, agent: taskAgent.name });
     return noRunner({ code: "agent-missing", agent: taskAgent.displayName });
   }
-  const image = !taskAgent.bundled
-    ? agentImage?.state === "ready"
-      ? { ref: agentImage.ref, digest: agentImage.digest }
-      : null
-    : runner.pullsAs !== null && plan.step !== "resumed" && !task.onboarding
-      ? await registryImageForProject(tx, { organizationId, projectId }, { kind: runner.pullsAs })
-      : null;
+  if (variant !== null && variant.agent !== null && snapshotImage === null && !task.onboarding) {
+    const queued = await queueAgentSnapshotInTx(tx, { organizationId, projectId, agent: variant.agent, agentVersion: variant.agentVersion });
+    if (queued !== null) {
+      deps.logger?.info("dispatch.agent-snapshot-queued", { taskId: task.id, projectId, agent: variant.agent, snapshotId: queued });
+    }
+  }
+  const image = snapshotImage ?? (agentImage?.state === "ready" ? { ref: agentImage.ref, digest: agentImage.digest } : null);
   // `resumed`: the same box, on the runner that kept it. Every other step makes a fresh one.
   const boxId =
     plan.step === "resumed"

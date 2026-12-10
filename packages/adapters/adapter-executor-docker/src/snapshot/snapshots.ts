@@ -180,6 +180,7 @@ export const createDockerSnapshots = (options: DockerSnapshotsOptions): DockerSn
         environment: input.environment,
         credentials: input.credentials,
         defaultBaseImage: options.defaultBaseImage,
+        ...(input.agent === undefined ? {} : { agent: input.agent }),
       });
       if (!planned.ok) {
         return failed("build-failed", planned.detail);
@@ -245,6 +246,8 @@ export const createDockerSnapshots = (options: DockerSnapshotsOptions): DockerSn
           dockerfile,
           tag,
           secrets: secretFiles,
+          // Milestone 12 (F-018): the agent lines' arguments, when the build starts from the agent's base.
+          ...(input.agent === undefined || Object.keys(input.agent.buildArgs).length === 0 ? {} : { buildArgs: input.agent.buildArgs }),
           onOutput: (stream, text) => {
             const shown = redact(text);
             output = (output + shown).slice(-64 * 1024);

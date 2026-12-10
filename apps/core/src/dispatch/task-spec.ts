@@ -348,7 +348,8 @@ export const buildTaskSpec = async (
   const checks = await specChecks(db, task, taskRepos.map(({ repo }) => repo.id));
   // Milestone 3 (ticket 26): the snapshot this runner holds, or the host's dependency cache.
   // Milestone 6 (F-113, ticket 21): an onboarding task tests the environment from the base image, so it gets no snapshot.
-  const snapshot = task.onboarding ? undefined : await specSnapshot(db, task, lease);
+  // Milestone 12 (ticket 10): of the task's agent only, at the runner's version of it.
+  const snapshot = task.onboarding ? undefined : await specSnapshot(db, task, lease, profile);
   const onboarding = task.onboarding ? await specOnboardingParts(db, task, lease) : null;
   // Milestone 6 (tickets 17, 18): a review task's checkout and tools; an automatic round's flag and CI logs.
   const team = await specReviewLoopParts(db, task, session);

@@ -162,7 +162,7 @@ const agentEventKinds = (fake: FakeGateway): readonly string[] =>
 describe("a runner's agents (F-018)", () => {
   it("F-018/c3: hello and status carry the agents, a preparing agent's progress, and agent.preparing then agent.ready reach the gateway, which parses them", async () => {
     const source = heldSource();
-    const { gateway: fake } = await wire([openCodeSource(), source], "manual");
+    const { gateway: fake, supply } = await wire([openCodeSource(), source], "manual");
     expect(fake.hellos[0]?.agents).toEqual([
       { name: "opencode", version: OPENCODE_VERSION, state: "ready", image: null },
       { name: "claude-code", version: "0.116.0", state: "available", image: null },
@@ -176,7 +176,7 @@ describe("a runner's agents (F-018)", () => {
     expect(await host().handlers["agent.prepare"](commandOf("agent.prepare", 2, { agent: "claude-code", version: "0.116.0" }))).toEqual({ result: "accepted" });
     expect(source.started()).toBe(1);
 
-    source.finish({ ok: true, digest: IMAGE, baseDigest: BASE_IMAGE, sizeBytes: 1234, fresh: true });
+    source.finish({ ok: true, digest: IMAGE, baseDigest: BASE_IMAGE, sizeBytes: 1234, fresh: true, snapshotBase: { from: "ostra-agent-claude-code:0.116.0-base", lines: [], buildArgs: {} } });
     await fake.waitFor(() => agentEventKinds(fake).includes("agent.ready"));
     expect(agentEventKinds(fake)).toEqual(["agent.preparing", "agent.ready"]);
     // The agent image's digest and the base it was built on: core keys its AgentImage by both.
@@ -191,6 +191,10 @@ describe("a runner's agents (F-018)", () => {
     await fake.waitFor(() => agentEventKinds(fake).length === 3);
     expect(agentEventKinds(fake)).toEqual(["agent.preparing", "agent.ready", "agent.ready"]);
     expect(fake.runnerEvents.at(-1)?.event).toEqual(ready);
+    // Ticket 10: a project's snapshot of its tasks is built on its image, at the version it has ready only.
+    expect(supply.snapshotBaseOf("claude-code", "0.116.0")).toEqual({ from: "ostra-agent-claude-code:0.116.0-base", lines: [], buildArgs: {} });
+    expect(supply.snapshotBaseOf("claude-code", "0.115.0")).toBeNull();
+    expect(supply.snapshotBaseOf("opencode", "1.0.0")).toBeNull();
     // A version this runner doesn't pin is refused.
     expect(await host().handlers["agent.prepare"](commandOf("agent.prepare", 5, { agent: "claude-code", version: "0.115.0" }))).toEqual({ result: "rejected", reason: "unknown-agent" });
   }, 30_000);
@@ -217,7 +221,7 @@ describe("a runner's agents (F-018)", () => {
     await fake.waitFor(() => agentEventKinds(fake).includes("agent.preparing"));
     expect(await host().handlers.dispatch(dispatchOf(3, "an-agent-it-has-not"))).toEqual({ result: "rejected", reason: "agent-missing" });
     expect(await host().handlers.dispatch(dispatchOf(4))).toEqual({ result: "rejected", reason: "no-capacity" });
-    source.finish({ ok: true, digest: null, baseDigest: null, sizeBytes: null, fresh: false });
+    source.finish({ ok: true, digest: null, baseDigest: null, sizeBytes: null, fresh: false, snapshotBase: null });
   }, 30_000);
 
   it("F-018/c4: with OSTRA_AGENT_PREPARE=off, an offer for a missing agent is declined agent-missing, its state is failed: unsupported, and Prepare now is refused", async () => {

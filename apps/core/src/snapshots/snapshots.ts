@@ -229,25 +229,26 @@ export const applySnapshotCommandResultsInTx = async (
 /**
  * The sweep: builds lost with their runner go back to the queue, and each project's queued build is
  * sent once a `docker` runner of its pools is online. A project with no such runner costs one query.
+ * Milestone 12 (ticket 10): each variant on its own, an agent's once a runner has that agent ready.
  */
 export const requeueSnapshots = async (deps: SnapshotDeps, limit = 100): Promise<{ readonly sent: number }> => {
   await sweepSnapshotBuilds(deps);
   const queued = await deps.db.snapshot.findMany({
     where: { state: "queued" },
-    select: { projectId: true, organizationId: true, reason: true },
-    distinct: ["projectId"],
+    select: { projectId: true, organizationId: true, reason: true, agent: true },
+    distinct: ["projectId", "agent"],
     orderBy: { createdAt: "asc" },
     take: limit,
   });
   let sent = 0;
   for (const row of queued) {
     const project = { organizationId: organizationIdSchema.parse(row.organizationId), projectId: projectIdSchema.parse(row.projectId) };
-    const runner = await deps.db.$transaction((tx) => pickSnapshotRunner(tx, project, deps.clock.now()));
+    const runner = await deps.db.$transaction((tx) => pickSnapshotRunner(tx, project, deps.clock.now(), row.agent));
     if (runner === null) {
       continue;
     }
     const reason = snapshotReasonOf(row.reason);
-    const result = await scheduleSnapshot(ports(deps), { projectId: project.projectId, reason });
+    const result = await scheduleSnapshot(ports(deps), { projectId: project.projectId, reason, agent: row.agent });
     if (result.ok && result.snapshotId !== null) {
       sent += 1;
     }

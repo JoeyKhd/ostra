@@ -422,6 +422,26 @@ describe("the commands at minor 11 (F-018)", () => {
     expect(commandSchema.parse(roundTrip(base))).toEqual(base);
     expect(commandSchema.safeParse({ ...base, body: { ...base.body, agent: "../claude-code" } }).success).toBe(false);
   });
+
+  it("F-018/c3: a snapshot build names the agent whose image it's built on, by name and version, from minor 11; below 11 the agent is dropped", () => {
+    const base = commandFixtures["snapshot-build"];
+    const onAgent: Command = { ...base, body: { ...base.body, push: { ref: "registry.example/ostra/project:snap" }, builder: "buildkit", agent: { name: "claude-code", version: "0.116.0" } } };
+    expect(commandSchema.parse(roundTrip(onAgent))).toEqual(onAgent);
+    for (const codec of [downFrameCodec, httpDownFrameCodec]) {
+      expect(codec.parse(codec.encode(onAgent, 11), 11)).toEqual({ ok: true, frame: onAgent });
+      // A minor-10 peer's codec refuses the field, and the encoding for it drops it.
+      expect(codec.parse(JSON.stringify(onAgent), 10).ok).toBe(false);
+      const at10 = codec.parse(codec.encode(onAgent, 10), 10);
+      expect(at10.ok && at10.frame.type === "command" && at10.frame.kind === "snapshot-build" && "agent" in at10.frame.body).toBe(false);
+    }
+    // Names only: no path, no image reference, no extra field.
+    const withAgent = (agent: unknown): boolean => commandSchema.safeParse(roundTrip({ ...base, body: { ...base.body, agent } })).success;
+    expect(withAgent({ name: "../claude-code", version: "0.116.0" })).toBe(false);
+    expect(withAgent({ name: "claude-code" })).toBe(false);
+    expect(withAgent({ name: "claude-code", version: "0.116.0", image: "ostra-agent-claude-code:0.116.0" })).toBe(false);
+    // Without it, the build is on the base image, as before.
+    expect(commandSchema.parse(roundTrip(base))).toEqual(base);
+  });
 });
 
 describe("a kubernetes runner's agent image in the registry (F-018)", () => {

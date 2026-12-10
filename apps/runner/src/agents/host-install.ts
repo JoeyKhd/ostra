@@ -74,7 +74,7 @@ export const findHostInstall = async (input: HostInstallInput): Promise<AgentPre
     return null;
   }
   const refused = await checkBinary(input, prefix);
-  return refused ?? { ok: true, digest: null, baseDigest: null, sizeBytes: await sizeOnDisk(prefix), fresh: false };
+  return refused ?? { ok: true, digest: null, baseDigest: null, sizeBytes: await sizeOnDisk(prefix), fresh: false, snapshotBase: null };
 };
 
 /**
@@ -139,7 +139,7 @@ export const installAgentOnHost = async (input: HostInstallInput): Promise<Agent
       }
       return other;
     }
-    return { ok: true, digest: null, baseDigest: null, sizeBytes: await sizeOnDisk(prefix), fresh: true };
+    return { ok: true, digest: null, baseDigest: null, sizeBytes: await sizeOnDisk(prefix), fresh: true, snapshotBase: null };
   } finally {
     await rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

@@ -1,3 +1,4 @@
+import type { SnapshotAgentBase } from "@ostra/adapter-sdk";
 import type { ProjectId, SnapshotBuildEnvironment, SnapshotCredentials, SnapshotId } from "@ostra/protocol";
 
 // A project's snapshot on `docker` (F-051, ADR 0038 as amended, Q153, Q184): the environment's base
@@ -17,6 +18,10 @@ import type { ProjectId, SnapshotBuildEnvironment, SnapshotCredentials, Snapshot
 // Every name in the generated text comes from a validated schema (env names, checkout folders,
 // repo-relative paths) and every value is quoted for the shell it lands in, so nothing in an
 // environment can run as code at build time beyond the admin's own setup script.
+//
+// Milestone 12 (F-018, ADR 0062): the snapshot of an agent's tasks, for an agent the base image
+// doesn't bundle (Claude Code), starts from that agent's image instead, so its boxes start from it
+// as OpenCode's start from theirs. Its lines are constants (the agent's pins), never a task's.
 
 /** The task volume's mount point in both containers (`boxes.ts`). */
 const TASK_ROOT = "/task";
@@ -78,6 +83,11 @@ export type PlanInput = {
   readonly credentials: SnapshotCredentials;
   /** ostra's own base image, for an environment that names none. */
   readonly defaultBaseImage: string;
+  /**
+   * Milestone 12 (F-018): an agent's snapshot starts from the agent's image (or its base and its
+   * lines), in the environment's base image's place.
+   */
+  readonly agent?: Pick<SnapshotAgentBase, "from" | "lines">;
 };
 
 export type PlanResult = { readonly ok: true; readonly plan: SnapshotBuildPlan } | { readonly ok: false; readonly detail: string };
@@ -121,9 +131,9 @@ const repoSetupScript = (
  * the generated text. Refuses a base image name a `FROM` line can't carry as one word.
  */
 export const planSnapshotBuild = (input: PlanInput): PlanResult => {
-  const baseImage = input.environment.baseImage ?? input.defaultBaseImage;
+  const baseImage = input.agent?.from ?? input.environment.baseImage ?? input.defaultBaseImage;
   if (!IMAGE_NAME.test(baseImage)) {
-    return { ok: false, detail: "the environment's base image isn't an image name" };
+    return { ok: false, detail: input.agent === undefined ? "the environment's base image isn't an image name" : "the agent's image isn't an image name" };
   }
   const script = input.environment.setupScript;
   const hasSetup = script !== null && script.trim().length > 0;
@@ -137,6 +147,8 @@ export const planSnapshotBuild = (input: PlanInput): PlanResult => {
     "# syntax=docker/dockerfile:1.7",
     `# Written by ostra: snapshot ${input.snapshotId} (F-051, ADR 0038). No layer holds a secret.`,
     `FROM ${baseImage}`,
+    // Milestone 12 (F-018): the agent image's own lines, when the build starts from its base.
+    ...(input.agent?.lines ?? []),
     `LABEL ${JSON.stringify(SNAPSHOT_LABEL)}=${JSON.stringify(input.snapshotId)} ${JSON.stringify(PROJECT_LABEL)}=${JSON.stringify(input.projectId)}`,
     "USER 0:0",
     `RUN mkdir -p ${SNAPSHOT_WORKSPACE} && chown -R ${AGENT} ${TASK_ROOT}`,

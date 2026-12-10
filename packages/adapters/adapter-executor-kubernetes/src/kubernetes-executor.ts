@@ -898,6 +898,8 @@ export class KubernetesExecutor extends ExecutorAdapter {
       environment: input.environment,
       credentials: input.credentials,
       defaultBaseImage: this.#images.base,
+      // Milestone 12 (F-018): an agent's snapshot starts from its image's base, with the image's lines.
+      ...(input.agent === undefined ? {} : { agent: input.agent }),
     });
     if (!planned.ok) {
       return failed("build-failed", planned.detail);
@@ -914,7 +916,15 @@ export class KubernetesExecutor extends ExecutorAdapter {
       contextFiles: planned.plan.contextFiles,
     };
     const objects = buildObjects(
-      { snapshotId: input.snapshotId, projectId: input.projectId, plan, secrets: planned.plan.secrets, scanFor: planned.plan.scanFor, push },
+      {
+        snapshotId: input.snapshotId,
+        projectId: input.projectId,
+        plan,
+        secrets: planned.plan.secrets,
+        scanFor: planned.plan.scanFor,
+        push,
+        ...(input.agent === undefined || Object.keys(input.agent.buildArgs).length === 0 ? {} : { buildArgs: input.agent.buildArgs }),
+      },
       this.#buildSettings(),
     );
     const secretValues = [...planned.plan.secrets.map((secret) => secret.value), ...input.credentials.repos.map((repo) => repo.gitToken), push.credential.token];

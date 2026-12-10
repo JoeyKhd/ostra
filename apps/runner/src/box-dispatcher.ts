@@ -17,7 +17,8 @@ import type {
   TaskId,
   TaskSpec,
 } from "@ostra/protocol";
-import type { BoxImage } from "@ostra/adapter-sdk";
+import type { BoxImage, SnapshotAgentBase } from "@ostra/adapter-sdk";
+import { snapshotAgentNotReadyDetail } from "./agents/agent-supply.ts";
 import type { AgentOffers } from "./agents/agent-supply.ts";
 import type { CommandHandlers, CommandOutcome, PeerStatus } from "./connection/peer.ts";
 import type { LinkResult, ServerLink } from "./task-host/server-link.ts";
@@ -235,6 +236,12 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
   // ---------- snapshot builds (F-051) ----------
 
   const building = new Set<SnapshotId>();
+
+  /** The build's agent base (ticket 10): `null` for one on the base image, `not-ready` when this runner can't build on it. */
+  const agentBaseOf = (body: CommandOf<"snapshot-build">["body"]): SnapshotAgentBase | null | "not-ready" => {
+    const wanted = body.agent ?? null;
+    return wanted === null ? null : (options.agentSupply?.snapshotBaseOf(wanted.name, wanted.version) ?? "not-ready");
+  };
   let buildChain: Promise<void> = Promise.resolve();
 
   const report = (event: TaskEvent): void => {
@@ -277,6 +284,14 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
 
   const buildSnapshot = async (body: CommandOf<"snapshot-build">["body"], snapshots: DockerSnapshots): Promise<void> => {
     const buildLog = log.child({ snapshotId: body.snapshotId, projectId: body.projectId });
+    // Ticket 10 (F-018): a snapshot of an agent's tasks is built on this runner's image of that agent,
+    // at the version core planned it for; one this runner doesn't have ready at it fails at once.
+    const agent = agentBaseOf(body);
+    if (agent === "not-ready") {
+      buildLog.warn("the snapshot's agent isn't ready here at its version", { agent: body.agent?.name, version: body.agent?.version });
+      report({ kind: "snapshot.failed", snapshotId: body.snapshotId, reason: "build-failed", detail: snapshotAgentNotReadyDetail(body.agent) });
+      return;
+    }
     const credentials = await options.snapshotCredentials?.(body.snapshotId);
     if (credentials === undefined) {
       return;
@@ -307,6 +322,7 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
       credentials: credentials.value,
       onOutput: () => undefined,
       ...(push.value === null ? {} : { push: push.value }),
+      ...(agent === null ? {} : { agent }),
     });
     if (!built.ok) {
       buildLog.warn("the snapshot build failed", { code: built.error.code });
@@ -316,7 +332,7 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
     const result = built.value;
     switch (result.outcome) {
       case "built":
-        buildLog.info("snapshot built", { durationMs: result.durationMs, pushed: push.value !== null });
+        buildLog.info("snapshot built", { durationMs: result.durationMs, pushed: push.value !== null, agent: body.agent?.name ?? null });
         // A pushed image is named by the registry's digest, which boxes pull by; a kept one by its ID here.
         report({ kind: "snapshot.built", snapshotId: body.snapshotId, imageDigest: push.value === null ? result.imageDigest : (result.digest ?? result.imageDigest), durationMs: result.durationMs });
         return;
@@ -361,11 +377,12 @@ export const createBoxDispatcher = (options: BoxDispatcherOptions): BoxDispatche
         return;
       }
       // Milestone 12 (F-018): an agent the base image doesn't bundle runs from its agent image, in
-      // the base image's place. A snapshot this host keeps is built on the base image, so such a box
-      // sets up in full; a registry snapshot (F-120) for it is built on the agent image (ticket 10).
-      // The offer was declined unless the agent was ready here, and a bundled one has no image.
+      // the base image's place. The offer was declined unless the agent was ready here, and a bundled
+      // one has no image. The spec names a snapshot of this host's only when it was built for the
+      // task's agent, at the version this runner has ready (ticket 10): OpenCode's on the base image,
+      // Claude Code's on its agent image. The registry's (F-120) is named in the dispatch the same way.
       const agentImage = options.agentSupply?.imageOf(spec.value.agent.adapter) ?? null;
-      const snapshotImage = image.value === null && agentImage === null ? await snapshotImageOf(spec.value) : null;
+      const snapshotImage = image.value === null ? await snapshotImageOf(spec.value) : null;
       const size = body.box?.size ?? null;
       await makeTokenDir(tokenDir);
       await writeBoxFile(path.join(tokenDir, "token"), token.value);

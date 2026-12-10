@@ -337,9 +337,31 @@ export type BuildSnapshotInput = {
    * build. The scan runs before any push (ADR 0038). Absent or `null`: the runner keeps the image.
    */
   readonly push?: { readonly ref: string; readonly credential: RegistryCredential } | null;
+  /**
+   * Milestone 12 (F-018, ADR 0062): a snapshot for the tasks of an agent the base image doesn't
+   * bundle, built on that agent's image, in the environment's base image's place. Absent: the
+   * environment's base image, as before.
+   */
+  readonly agent?: SnapshotAgentBase;
   /** The build's output, as it comes: words for the panel, never logged with a secret's value. */
   readonly onOutput: (stream: "stdout" | "stderr", text: string) => void;
   readonly signal?: AbortSignal;
+};
+
+/**
+ * Where a snapshot of an agent's tasks starts (F-018): the agent's image, which a `docker` runner
+ * keeps; or, on `kubernetes`, whose build pod holds no registry credential to pull the agent's image
+ * with, the base that image is built on, by digest, followed by the agent image's own lines (its
+ * install at the pins, and the binary's check). Either way the snapshot holds what the agent image
+ * holds. Constants only: nothing a task says reaches it.
+ */
+export type SnapshotAgentBase = {
+  /** The image the build starts `FROM`. */
+  readonly from: string;
+  /** The agent image's lines after `FROM`, when `from` is its base; none when `from` is the agent image. */
+  readonly lines: readonly string[];
+  /** The lines' build arguments (the npm registry). Never a secret: the image's history keeps them. */
+  readonly buildArgs: Readonly<Record<string, string>>;
 };
 
 /** A built snapshot, or why it wasn't: `snapshot.built` or `snapshot.failed`. */

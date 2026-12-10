@@ -391,12 +391,26 @@ export const snapshotBuildPushSchema = z.strictObject({ ref: imageRefSchema });
 export type SnapshotBuildPush = z.infer<typeof snapshotBuildPushSchema>;
 
 /**
- * `snapshot-build` at the current minor (4): minor 2's, with the registry to push to (`null`:
- * keep it on this runner, as minor 2) and the builder. A minor-3 peer never sees either.
+ * `snapshot-build` at minors 4 to 10: minor 2's, with the registry to push to (`null`: keep it on
+ * this runner, as minor 2) and the builder. A minor-3 peer never sees either.
  */
-export const snapshotBuildBodySchema = snapshotBuildBodySchemaV3.extend({
+export const snapshotBuildBodySchemaV10 = snapshotBuildBodySchemaV3.extend({
   push: snapshotBuildPushSchema.nullable().optional(),
   builder: snapshotBuilderSchema.optional(),
+});
+
+/**
+ * Minor 11 (F-018, ADR 0062): the agent whose image the snapshot is built on, for the tasks of an
+ * agent the base image doesn't bundle (Claude Code), at the version the runner has ready. The runner
+ * builds on its own image of that agent, and fails the build when it has none ready at that version.
+ * Names only, as `agent.prepare` carries them.
+ */
+export const snapshotBuildAgentSchema = z.strictObject({ name: agentNameSchema, version: agentVersionSchema });
+export type SnapshotBuildAgent = z.infer<typeof snapshotBuildAgentSchema>;
+
+/** `snapshot-build` at the current minor (11): minor 4's, with the agent (absent: on the base image, as before). */
+export const snapshotBuildBodySchema = snapshotBuildBodySchemaV10.extend({
+  agent: snapshotBuildAgentSchema.optional(),
 });
 
 /** `resume` (minor 4): take tasks again after a drain (F-092). Never sent to a peer below minor 4. */
@@ -622,7 +636,8 @@ const minor2CommandOptions = [
   snapshotBuildV3,
 ] as const;
 
-const snapshotBuild = z.strictObject({ ...envelope, kind: z.literal("snapshot-build"), body: snapshotBuildBodySchema });
+const snapshotBuild = z.strictObject({ ...envelope, kind: z.literal("snapshot-build"), body: snapshotBuildBodySchemaV10 });
+const snapshotBuildV11 = z.strictObject({ ...envelope, kind: z.literal("snapshot-build"), body: snapshotBuildBodySchema });
 const resume = z.strictObject({ ...envelope, kind: z.literal("resume"), body: resumeBodySchema });
 
 const steerV7 = z.strictObject({ ...envelope, kind: z.literal("steer"), body: steerBodySchemaV7 });
@@ -664,17 +679,31 @@ const minor11CommandOptions = [
   z.strictObject({ ...envelope, kind: z.literal("credentials.changed"), body: credentialsChangedBodySchema }),
 ] as const;
 
+/** Minor 11's commands on every carrier but the dispatch: minor 8's, with the snapshot build's agent. No `preview.input`. */
+const minor11OtherOptions = [
+  ...sharedCommandOptions,
+  steer,
+  approvalAnswer,
+  release,
+  questionAnswer,
+  planAnswer,
+  snapshotBuildV11,
+  setEffort,
+  resume,
+  ...minor7CommandOptions,
+] as const;
+
 /**
- * Commands at the current minor (11): minor 8's, with `agent.prepare` and `credentials.changed`
- * and the dispatch's agent (F-018). `preview.input` is in the type, and only the HTTP carrier's
- * codec reads it (`httpDownFrameCodec`).
+ * Commands at the current minor (11): minor 8's, with `agent.prepare` and `credentials.changed`,
+ * the dispatch's agent and the snapshot build's (F-018). `preview.input` is in the type, and only
+ * the HTTP carrier's codec reads it (`httpDownFrameCodec`).
  */
-export const commandSchema = z.discriminatedUnion("kind", [dispatch, ...minor8OtherOptions, previewInput, ...minor11CommandOptions]);
+export const commandSchema = z.discriminatedUnion("kind", [dispatch, ...minor11OtherOptions, previewInput, ...minor11CommandOptions]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandOf<K extends CommandKind> = Extract<Command, { kind: K }>;
 
 /** Minor 11's commands on the WebSocket: every kind but `preview.input`, which rides the preview connection there. */
-export const commandSchemaV11WebSocket = z.discriminatedUnion("kind", [dispatch, ...minor8OtherOptions, ...minor11CommandOptions]);
+export const commandSchemaV11WebSocket = z.discriminatedUnion("kind", [dispatch, ...minor11OtherOptions, ...minor11CommandOptions]);
 
 /** Minors 8 to 10's commands on the HTTP carrier: `preview.input` included, no minor-11 kind. */
 export const commandSchemaV10 = z.discriminatedUnion("kind", [...minor8CommandOptions, previewInput]);
@@ -791,8 +820,8 @@ const steerForMinor7 = (body: CommandOf<"steer">["body"]): CommandOf<"steer">["b
  * `automatic`, and a steer's intent of milestone 6's is dropped (it reads as `message`); below
  * minor 4, `dispatch` loses `box` and
  * `snapshot-build` loses `push` and `builder`; below minor 2, `steer` loses `intent` and
- * `approval-answer` loses `reason` and `taskRule`. Below minor 11, `dispatch` loses its agent
- * (minor 11's kinds, `agent.prepare` and `credentials.changed`, are new). Minor 3 added a kind
+ * `approval-answer` loses `reason` and `taskRule`. Below minor 11, `dispatch` and `snapshot-build`
+ * lose their agent (minor 11's kinds, `agent.prepare` and `credentials.changed`, are new). Minor 3 added a kind
  * only (`set-effort`), no field. A kind the minor lacks is returned as it is,
  * and that peer refuses it: the outbox checks `commandKindSupportedAt` first.
  */
@@ -800,7 +829,12 @@ export const encodeCommandForMinor = (latest: Command, minor: number): Command =
   if (minor >= 11) {
     return latest;
   }
-  const current: Command = latest.kind === "dispatch" ? { ...latest, body: dispatchBodyStripV7.parse(latest.body) } : latest;
+  const current: Command =
+    latest.kind === "dispatch"
+      ? { ...latest, body: dispatchBodyStripV7.parse(latest.body) }
+      : latest.kind === "snapshot-build"
+        ? { ...latest, body: snapshotBuildBodyStripV10.parse(latest.body) }
+        : latest;
   if (minor >= 8) {
     return current;
   }
@@ -846,6 +880,11 @@ export const encodeCommandForMinor = (latest: Command, minor: number): Command =
 
 // Minor 7's dispatch as a stripping object: parsing a current body drops its agent (minor 11).
 const dispatchBodyStripV7 = z.object(dispatchBodySchemaV7.shape);
+
+// Minor 10's snapshot build as a stripping object: parsing a current body drops its agent (minor 11).
+// Core never plans a build on an agent's image for a runner below minor 11: it needs that runner to
+// report the agent ready, which only minor 11 does.
+const snapshotBuildBodyStripV10 = z.object(snapshotBuildBodySchemaV10.shape);
 
 // Minor 5's dispatch as a stripping object: parsing a current body keeps minor 5's fields only.
 const dispatchBodyStripV5 = z.object(dispatchBodySchemaV5.shape);

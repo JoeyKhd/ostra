@@ -21,7 +21,7 @@ import {
   taskSpecSchema,
   webhookDeliveryIdSchema,
 } from "@ostra/protocol";
-import type { OrganizationId, RunnerId, SnapshotId, TaskSpec } from "@ostra/protocol";
+import type { OrganizationId, RunnerCapabilities, RunnerId, SnapshotId, TaskSpec } from "@ostra/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { githubWebhookHandler } from "../code-host/pull-requests.ts";
@@ -147,9 +147,9 @@ const push = (payload: unknown) =>
     logger,
   });
 
-/** A task dispatched in the project's pools (or to `runnerId`, a personal runner), and its spec. */
-const dispatchedSpec = async (runnerId: RunnerId | null): Promise<{ readonly runnerId: RunnerId; readonly spec: TaskSpec }> => {
-  const task = await seedQueuedTask(test.db, world, fixture.a.member, runnerId);
+/** A task of `target`'s profile dispatched in the project's pools (or to `runnerId`, a personal runner), and its spec. */
+const dispatchedSpec = async (runnerId: RunnerId | null, target: World = world): Promise<{ readonly runnerId: RunnerId; readonly spec: TaskSpec }> => {
+  const task = await seedQueuedTask(test.db, target, fixture.a.member, runnerId);
   const offered = await test.db.$transaction((tx) =>
     dispatchTask({ tx, jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: systemClock, logger }, dispatchPayload(task, 1)),
   );
@@ -458,5 +458,165 @@ describe("snapshots (F-051)", () => {
     expect(await test.db.snapshot.findUniqueOrThrow({ where: { id: snapshotId } })).toMatchObject({ state: "replaced" });
     expect(await test.db.snapshot.findUniqueOrThrow({ where: { id: theirSnapshot.id } })).toMatchObject({ state: "ready", digest: digest("b") });
     expect(await buildCommands(otherWorld)).toHaveLength(0);
+  });
+});
+
+describe("a project's snapshot of Claude Code's tasks (F-018, ticket 10)", () => {
+  const CLAUDE = "0.116.0";
+  const NEXT_CLAUDE = "0.117.0";
+  type StoredAgent = { readonly name: string; readonly version: string; readonly state: "ready"; readonly image: { readonly digest: string } | null };
+  const opencodeAgent: StoredAgent = { name: "opencode", version: "1.0.0", state: "ready", image: null };
+  const claudeAgent = (version: string, fill: string): StoredAgent => ({ name: "claude-code", version, state: "ready", image: { digest: digest(fill) } });
+  const kubernetesCaps: RunnerCapabilities = { isolation: "container", services: true, boxSizes: true, snapshots: "image", registry: "required", nodeWait: true };
+  let claudeWorld: World;
+  let defaultCodeProfileId: string | null;
+
+  beforeAll(async () => {
+    // A Claude Code profile paid by the world's key, and the project's tasks using it by default.
+    const openCode = await test.db.agentProfile.findUniqueOrThrow({ where: { id: world.profileId } });
+    const profile = await test.db.agentProfile.create({
+      data: { organizationId: world.organizationId, name: "Claude Code", adapter: "claude-code", modelId: openCode.modelId, paidBy: "key" },
+    });
+    claudeWorld = { ...world, profileId: profile.id };
+    defaultCodeProfileId = (await test.db.project.findUniqueOrThrow({ where: { id: world.projectId }, select: { defaultCodeProfileId: true } })).defaultCodeProfileId;
+  });
+
+  beforeEach(async () => {
+    await test.db.project.update({ where: { id: world.projectId }, data: { defaultCodeProfileId: claudeWorld.profileId } });
+  });
+
+  afterAll(async () => {
+    await test.db.project.update({ where: { id: world.projectId }, data: { defaultCodeProfileId } });
+    await test.db.snapshot.deleteMany({ where: { organizationId: world.organizationId } });
+    await test.db.agentImage.deleteMany({ where: { organizationId: world.organizationId } });
+    await test.db.registry.deleteMany({ where: { organizationId: world.organizationId } });
+  });
+
+  /** A runner of the project's pool at minor 11 with these agents, on `docker` or `kubernetes`. */
+  const agentRunner = async (agents: readonly StoredAgent[], capacity: number, executor: "docker" | "kubernetes" = "docker"): Promise<RunnerRef> => {
+    const runner = await dockerRunner(poolId, world.organizationId, 11, capacity);
+    await test.db.runner.update({
+      where: { id: runner.runnerId },
+      data: { agents: [...agents], ...(executor === "kubernetes" ? { executor, capabilities: kubernetesCaps } : {}) },
+    });
+    return runner;
+  };
+
+  /** A task of `target`'s profile dispatched in the project's pools: its runner, and the image its box starts from. */
+  const dispatchedBox = async (target: World): Promise<{ readonly runnerId: RunnerId; readonly image: { readonly ref: string; readonly digest: string | null } | null }> => {
+    const task = await seedQueuedTask(test.db, target, fixture.a.member, null);
+    const offered = await test.db.$transaction((tx) =>
+      dispatchTask({ tx, jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: systemClock, logger }, dispatchPayload(task, 1)),
+    );
+    if (!offered.ok) {
+      throw new Error(offered.message);
+    }
+    const box = await test.db.box.findFirstOrThrow({ where: { taskId: task.taskId }, select: { imageRef: true, imageDigest: true } });
+    return { runnerId: offered.runnerId, image: box.imageRef === null ? null : { ref: box.imageRef, digest: box.imageDigest } };
+  };
+
+  const queuedOfClaude = async () => (await snapshotsOf()).filter((row) => row.agent === "claude-code" && row.state === "queued");
+
+  it("F-018/c3: on docker, the project's snapshot of Claude Code's tasks is built on a runner's Claude Code image at the version it has; a Claude Code box starts only from it, at its runner's version, and an OpenCode box only from the base image's", async () => {
+    // A runner without Claude Code builds the base image's snapshot; Claude Code's waits for a runner that has it ready.
+    const plain = await agentRunner([opencodeAgent], 8);
+    await work(await trigger("environment-changed"));
+    expect((await snapshotsOf()).map((row) => [row.agent, row.state, row.runnerId])).toEqual([
+      [null, "building", plain.runnerId],
+      ["claude-code", "queued", null],
+    ]);
+    const [base, own] = await snapshotsOf();
+    if (base === undefined || own === undefined) {
+      throw new Error("no builds");
+    }
+    await built(plain, base.id, "1");
+    expect(await requeueSnapshots(deps())).toEqual({ sent: 0 });
+
+    // A runner with Claude Code ready builds it, on its image, at the version it has.
+    const claude = await agentRunner([opencodeAgent, claudeAgent(CLAUDE, "7")], 4);
+    expect(await requeueSnapshots(deps())).toEqual({ sent: 1 });
+    const commands = await buildCommands();
+    expect(commands.map((command) => [command.runnerId, snapshotBuildBodySchema.parse(command.body).agent ?? null])).toEqual([
+      [plain.runnerId, null],
+      [claude.runnerId, { name: "claude-code", version: CLAUDE }],
+    ]);
+    expect(await test.db.snapshot.findUniqueOrThrow({ where: { id: own.id } })).toMatchObject({ state: "building", runnerId: claude.runnerId, agentVersion: CLAUDE });
+    await built(claude, own.id, "2");
+    // Each agent's snapshot replaces only its own: both are ready.
+    expect((await snapshotsOf()).map((row) => [row.agent, row.state])).toEqual([
+      [null, "ready"],
+      ["claude-code", "ready"],
+    ]);
+
+    // An OpenCode box starts from the base image's snapshot; a Claude Code box from Claude Code's.
+    const openTask = await dispatchedSpec(null);
+    expect(openTask.runnerId).toBe(plain.runnerId);
+    expect(openTask.spec.snapshot).toEqual({ kind: "image", snapshotId: base.id, imageRef: `ostra-snapshot/${world.projectId}:${base.id}`, digest: digest("1") });
+    const claudeTask = await dispatchedSpec(null, claudeWorld);
+    expect(claudeTask.runnerId).toBe(claude.runnerId);
+    expect(claudeTask.spec.snapshot).toEqual({ kind: "image", snapshotId: own.id, imageRef: `ostra-snapshot/${world.projectId}:${own.id}`, digest: digest("2") });
+
+    // The profile switches to OpenCode: its task starts from the base image's snapshot, never Claude Code's.
+    await test.db.agentProfile.update({ where: { id: claudeWorld.profileId }, data: { adapter: "opencode" } });
+    try {
+      const switched = await dispatchedSpec(null, claudeWorld);
+      expect(switched.runnerId).toBe(plain.runnerId);
+      expect(switched.spec.snapshot).toMatchObject({ kind: "image", snapshotId: base.id });
+    } finally {
+      await test.db.agentProfile.update({ where: { id: claudeWorld.profileId }, data: { adapter: "claude-code" } });
+    }
+
+    // The runner's Claude Code moved on: the snapshot at the old version is never used, and the task
+    // queues one at the new version, once, which goes to that runner.
+    await test.db.runner.update({ where: { id: claude.runnerId }, data: { agents: [opencodeAgent, claudeAgent(NEXT_CLAUDE, "8")] } });
+    const moved = await dispatchedSpec(null, claudeWorld);
+    expect(moved.runnerId).toBe(claude.runnerId);
+    expect(moved.spec.snapshot).toBeUndefined();
+    await dispatchedSpec(null, claudeWorld);
+    const [next, ...more] = await queuedOfClaude();
+    expect(more).toHaveLength(0);
+    expect(await requeueSnapshots(deps())).toEqual({ sent: 1 });
+    expect(await test.db.snapshot.findUniqueOrThrow({ where: { id: next?.id ?? "" } })).toMatchObject({ state: "building", runnerId: claude.runnerId, agentVersion: NEXT_CLAUDE });
+  });
+
+  it("F-018/c3: on kubernetes, the snapshot of Claude Code's tasks is built with BuildKit on Claude Code's image and pushed; a Claude Code box starts from it by digest at its runner's version, else from the agent image, and an OpenCode box from the base image's", async () => {
+    const registry = await test.db.registry.create({ data: { organizationId: world.organizationId, url: "registry.example.com", repositoryPrefix: "ostra", auth: "node" }, select: { id: true } });
+    const pushed = (snapshotId: string): string => `registry.example.com/ostra/${world.projectId}:${snapshotId}`;
+    const cluster = await agentRunner([opencodeAgent, claudeAgent(CLAUDE, "7")], 8, "kubernetes");
+    await work(await trigger("environment-changed"));
+    expect((await buildCommands()).map((command) => snapshotBuildBodySchema.parse(command.body)).map((body) => [body.builder, body.push?.ref ?? null, body.agent ?? null])).toEqual([
+      ["buildkit", expect.stringMatching(/^registry\.example\.com\/ostra\//), null],
+      ["buildkit", expect.stringMatching(/^registry\.example\.com\/ostra\//), { name: "claude-code", version: CLAUDE }],
+    ]);
+    const [base, own] = await snapshotsOf();
+    if (base === undefined || own === undefined) {
+      throw new Error("no builds");
+    }
+    await built(cluster, base.id, "1");
+    await built(cluster, own.id, "2");
+    expect(await test.db.snapshot.findUniqueOrThrow({ where: { id: own.id } })).toMatchObject({
+      state: "ready",
+      agent: "claude-code",
+      agentVersion: CLAUDE,
+      registryId: registry.id,
+      imageRef: pushed(own.id),
+      digest: digest("2"),
+    });
+
+    // Claude Code's box starts from Claude Code's snapshot, OpenCode's from the base image's, by digest.
+    expect(await dispatchedBox(claudeWorld)).toEqual({ runnerId: cluster.runnerId, image: { ref: pushed(own.id), digest: digest("2") } });
+    expect(await dispatchedBox(world)).toEqual({ runnerId: cluster.runnerId, image: { ref: pushed(base.id), digest: digest("1") } });
+
+    // At another version of Claude Code the old snapshot is never used: the box starts from the agent
+    // image the registry holds at that version, and the task queues Claude Code's snapshot at it.
+    await test.db.runner.update({ where: { id: cluster.runnerId }, data: { agents: [opencodeAgent, claudeAgent(NEXT_CLAUDE, "8")] } });
+    const agentRef = `registry.example.com/ostra/ostra-agent-claude-code:${NEXT_CLAUDE}-${"b".repeat(12)}`;
+    await test.db.agentImage.create({
+      data: { organizationId: world.organizationId, registryId: registry.id, agent: "claude-code", agentVersion: NEXT_CLAUDE, baseDigest: digest("b"), imageRef: agentRef, digest: digest("8"), state: "ready", builtAt: new Date() },
+    });
+    expect(await dispatchedBox(claudeWorld)).toEqual({ runnerId: cluster.runnerId, image: { ref: agentRef, digest: digest("8") } });
+    expect(await queuedOfClaude()).toHaveLength(1);
+    expect(await requeueSnapshots(deps())).toEqual({ sent: 1 });
+    expect(snapshotBuildBodySchema.parse((await buildCommands()).at(-1)?.body).agent).toEqual({ name: "claude-code", version: NEXT_CLAUDE });
   });
 });
