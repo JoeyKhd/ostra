@@ -97,7 +97,7 @@ export const runnerChoicesProcedure = projectProcedure("read", z.strictObject({ 
       if (!resolved.ok) {
         throw new TRPCError({ code: resolved.error === "forbidden" ? "FORBIDDEN" : "PRECONDITION_FAILED", message: resolved.message });
       }
-      const profile = await tx.agentProfile.findFirstOrThrow({ where: { id: resolved.profileId, organizationId }, select: { runnerLabels: true, adapter: true } });
+      const profile = await tx.agentProfile.findFirstOrThrow({ where: { id: resolved.profileId, organizationId }, select: { runnerLabels: true, adapter: true, paidBy: true } });
       const [serviceCount, size, served] = await Promise.all([
         tx.service.count({ where: { projectId, organizationId } }),
         projectSizeInTx(tx, organizationId, projectId),
@@ -147,7 +147,8 @@ export const runnerChoicesProcedure = projectProcedure("read", z.strictObject({ 
         { runnerIds: owned.map((row) => runnerIdSchema.parse(row.id)) },
         options,
       );
-      const providerAllowed = served.ok && served.allowOnPersonalRunners;
+      // Milestone 12 (F-018): the member's own Claude subscription is theirs to use on their own runner, as the start allows.
+      const providerAllowed = profile.paidBy === "member_subscription" || (served.ok && served.allowOnPersonalRunners);
       // Milestone 9 (Q340): a task with files goes only to a runner at protocol minor 8.
       const takesFiles = new Map(await Promise.all(owned.map(async (row) => [row.id, await runnerTakesFilesInTx(tx, row.id)] as const)));
       const personal = owned.flatMap((row) => {

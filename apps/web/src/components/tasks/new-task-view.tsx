@@ -1,6 +1,6 @@
 "use client";
 
-import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpIcon,
   CircleAlertIcon,
@@ -30,6 +30,9 @@ import type { ProjectId } from "@ostra/protocol";
 
 import { ProfilePicker, useStartProfile } from "@/components/agent-profiles/profile-picker";
 import type { StartProfile } from "@/components/agent-profiles/profile-picker";
+import { ClaudeLineNote, PaidByPicker, SubscriptionPaidByRow } from "@/components/claude/claude-line";
+import { lineBlocks, nextPaidText, pinToSend } from "@/components/claude/claude-line-words";
+import type { ClaudeLine, LineSubscriptionId } from "@/components/claude/claude-line-words";
 import { runnerStateText } from "@/components/runners/runner-words";
 import { PageFrame, PageHeading, PropGroup, PropRow, Section, SectionLink } from "@/components/shell/page-frame";
 import { projectColour } from "@/components/shell/project-colour";
@@ -72,6 +75,7 @@ type TicketBoard = NonNullable<RouterOutputs["projects"]["get"]["promptTicketBoa
 
 const NO_KEY_ID = "new-task-no-key";
 const BUDGET_WAIT_ID = "new-task-budget-wait";
+const CLAUDE_LINE_ID = "new-task-claude-line";
 type TaskSummary = RouterOutputs["tasks"]["list"][number]["tasks"][number];
 
 
@@ -191,9 +195,11 @@ const NextRow = ({ icon, children }: { readonly icon: ReactNode; readonly childr
   </li>
 );
 
-const WhatHappensNext = ({ project, agentName, runner, slug, files, ticketBoard }: {
+const WhatHappensNext = ({ project, agentName, runner, slug, files, ticketBoard, claudeLine }: {
   readonly project: ProjectSummary;
   readonly agentName: string;
+  /** Milestone 12 (F-018/c13): a profile paid by members' Claude subscriptions says what pays; `null` for a key's. */
+  readonly claudeLine: ClaudeLine | null;
   readonly runner: Runner | null;
   readonly slug: string | null;
   /** Milestone 9 (ticket 15): the tray's files, whose row comes second while it holds any. */
@@ -229,7 +235,7 @@ const WhatHappensNext = ({ project, agentName, runner, slug, files, ticketBoard 
           </NextRow>
         )}
         <NextRow icon={<GitBranchIcon aria-hidden />}>
-          {slug === null ? t("newTask.nextBranchEmpty", { agent: agentName }) : (
+          {claudeLine !== null ? <span data-testid="next-paid-by">{nextPaidText(claudeLine, agentName)}</span> : slug === null ? t("newTask.nextBranchEmpty", { agent: agentName }) : (
             <>
               {t("newTask.nextBranch", { agent: agentName })}{" "}
               <span className="font-mono text-ui text-text" data-testid="branch-preview">ostra/<span className="text-faint">…</span>-{slug}</span>
@@ -324,8 +330,10 @@ const PanelSkeleton = () => (
   </div>
 );
 
-const Properties = ({ project, profile, runner, boxSize, noKey, servingKey, files, takes, ticketBoard }: {
+const Properties = ({ project, profile, runner, boxSize, noKey, servingKey, files, takes, ticketBoard, claudeLine }: {
   readonly project: ProjectSummary;
+  /** Milestone 12 (F-018/c13): the Claude line for a profile paid by subscriptions; `null` for a key's profile. */
+  readonly claudeLine: ClaudeLine | null | undefined;
   /** F-097/c2: the board its ticket is made on as it starts (the `Ticket` row); `null` for none. */
   readonly ticketBoard: TicketBoard | null;
   /** Milestone 9 (ticket 15): the tray's files, for the `Attachments` group, against the limits. */
@@ -382,7 +390,13 @@ const Properties = ({ project, profile, runner, boxSize, noKey, servingKey, file
                 <><SparklesIcon aria-hidden /><span className="truncate">{profile.modelName}</span></>
               )}
             </PropRow>
-            {noKey !== null ? <KeyRow providerName={null} projectName={project.name} /> : servingKey === null ? null : <KeyRow providerName={servingKey} projectName={project.name} />}
+            {claudeLine !== null ? (
+              <SubscriptionPaidByRow line={claudeLine} />
+            ) : noKey !== null ? (
+              <KeyRow providerName={null} projectName={project.name} />
+            ) : servingKey === null ? null : (
+              <KeyRow providerName={servingKey} projectName={project.name} />
+            )}
             {takes === null ? null : <TakesRow input={takes} />}
           </>
         )}
@@ -445,6 +459,8 @@ export const NewTaskView = () => {
   const hint = useSubmitHint();
   const [now] = useState(() => Date.now());
   const textarea = useRef<HTMLTextAreaElement>(null);
+  // Milestone 12 (F-018/c13): Paid by's pin, `null` for Automatic. The line's own pin is what's sent.
+  const [pin, setPin] = useState<LineSubscriptionId | null>(null);
 
   const project = projects.data?.find((item) => item.id === picked) ?? projects.data?.[0];
   const projectId = project?.id;
@@ -465,6 +481,17 @@ export const NewTaskView = () => {
   const sizes = useQuery(trpc.boxSizes.list.queryOptions());
   const defaultSize = sizes.data?.find((size) => size.name === projectRunners.data?.defaultBoxSize) ?? null;
   const agentName = profile?.agentName ?? t("task.agent");
+  // Milestone 12 (F-018/c9, c11, c13, c16): a profile paid by members' Claude subscriptions has the
+  // member's own line under the box, and Paid by with two or more the project may use.
+  const subscriptionProfile = profile?.paidBy === "member-subscription" ? profile : null;
+  const claudeLineQuery = useQuery(
+    trpc.newTask.claudeLine.queryOptions(
+      projectId === undefined || subscriptionProfile === null ? skipToken : { projectId, profileId: subscriptionProfile.profileId, pin },
+      { placeholderData: keepPreviousData },
+    ),
+  );
+  const claudeLine: ClaudeLine | null | undefined = subscriptionProfile === null ? (profile === undefined ? undefined : null) : claudeLineQuery.data;
+  const lineStops = lineBlocks(claudeLine ?? undefined);
   const slug = prompt.trim() === "" ? null : branchSlugFor(titleFromPrompt(prompt.trim()));
   // Milestone 9 (ticket 15): the box's files, uploaded to the project it starts the task in.
   const files = useBoxFiles(projectId);
@@ -502,7 +529,7 @@ export const NewTaskView = () => {
     check.data?.kind === "wait" && check.data.reason === "no-provider" && project !== undefined
       ? { model: profile?.modelName ?? check.data.modelName, mono: profile?.modelName === null || profile?.modelName === undefined, projectName: project.name, provider: check.data.provider }
       : null;
-  const checking = check.isFetching;
+  const checking = check.isFetching || (subscriptionProfile !== null && claudeLine === undefined);
   // F-037: the budget gate's reason; the task still starts, queued (ADR 0055).
   const budgetWait: BudgetWait | null =
     check.data?.kind !== "wait" ? null : check.data.reason === "budget-reached" ? { reason: "budget-reached", scope: check.data.scope, month: check.data.month } : check.data.reason === "unpriced" ? { reason: "unpriced" } : null;
@@ -520,11 +547,13 @@ export const NewTaskView = () => {
   const filesBlock = sendState.kind === "empty" || sendState.kind === "blocked" || note?.kind === "runner";
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
-    if (projectId === undefined || prompt.trim() === "" || starting || blocked || noKey !== null || checking || filesBlock) return;
+    if (projectId === undefined || prompt.trim() === "" || starting || blocked || noKey !== null || lineStops || checking || filesBlock) return;
+    const pinned = pinToSend(claudeLine ?? undefined);
     const input = {
       projectId,
       prompt: prompt.trim(),
       ...(profile === undefined || profile === null ? {} : { agentProfileId: profile.profileId }),
+      ...(pinned === null ? {} : { claudeSubscriptionPinId: pinned }),
       ...(chosen === POOLS ? {} : { runnerId: runnerIdSchema.parse(chosen) }),
       ...(kind === "refine" ? { kind } : {}),
     };
@@ -549,7 +578,7 @@ export const NewTaskView = () => {
     <PageFrame
       crumbs={crumbs}
       wideProperties
-      properties={project === undefined ? <PanelSkeleton /> : <Properties project={project} profile={profile} runner={runner} boxSize={defaultSize} noKey={noKey} servingKey={check.data?.kind === "open" && check.data.providerName !== "" ? check.data.providerName : null} files={{ entries: attachments.items, limits: files.limits }} takes={takes} ticketBoard={ticketBoard} />}
+      properties={project === undefined ? <PanelSkeleton /> : <Properties project={project} profile={profile} runner={runner} boxSize={defaultSize} noKey={noKey} servingKey={check.data?.kind === "open" && check.data.providerName !== "" ? check.data.providerName : null} files={{ entries: attachments.items, limits: files.limits }} takes={takes} ticketBoard={ticketBoard} claudeLine={claudeLine} />}
     >
       <div>
         <PageHeading
@@ -621,6 +650,7 @@ export const NewTaskView = () => {
                 <ProjectPicker projects={projects.data} project={project} onPick={setPicked} disabled={starting} />
                 <ProfilePicker options={profiles.options} chosen={profiles.chosen} onPick={profiles.pick} disabled={starting} />
                 <RunOnPicker runners={runners.data} runner={runner} onPick={setRunOn} disabled={starting} choices={choices.data} project={project.name} />
+                {claudeLine?.state === "ready" && claudeLine.showPaidBy ? <PaidByPicker line={claudeLine} onPick={setPin} disabled={starting} now={now} /> : null}
               </>
             )}
             <span className="ml-auto flex items-center gap-3">
@@ -628,10 +658,18 @@ export const NewTaskView = () => {
               <Button
                 type="submit"
                 // No key: the outline button dimmed, not the primary fill (no-key-for-model.md, section 1).
-                variant={noKey === null ? "primary" : "outline"}
-                disabled={loading || starting || prompt.trim() === "" || blocked || noKey !== null || checking || filesBlock}
+                variant={noKey === null && !lineStops ? "primary" : "outline"}
+                disabled={loading || starting || prompt.trim() === "" || blocked || noKey !== null || lineStops || checking || filesBlock}
                 data-action="start-task"
-                {...(blocked && projectId !== undefined ? { "aria-describedby": repoBlockId(projectId) } : noKey !== null ? { "aria-describedby": NO_KEY_ID } : budgetWait === null ? {} : { "aria-describedby": BUDGET_WAIT_ID })}
+                {...(blocked && projectId !== undefined
+                  ? { "aria-describedby": repoBlockId(projectId) }
+                  : noKey !== null
+                    ? { "aria-describedby": NO_KEY_ID }
+                    : claudeLine !== null && claudeLine !== undefined && claudeLine.state !== "key"
+                      ? { "aria-describedby": CLAUDE_LINE_ID }
+                      : budgetWait === null
+                        ? {}
+                        : { "aria-describedby": BUDGET_WAIT_ID })}
               >
                 {sendState.kind === "waiting" ? (
                   <SendFace state={sendState} label="" />
@@ -649,6 +687,7 @@ export const NewTaskView = () => {
         {noKey === null || projectId === undefined ? null : (
           <NoKeyReason id={NO_KEY_ID} noKey={noKey} projectId={projectId} organizationAdmin={organizationAdmin} admins={admins} />
         )}
+        {claudeLine === null || claudeLine === undefined ? null : <ClaudeLineNote id={CLAUDE_LINE_ID} line={claudeLine} now={now} />}
         {budgetWait === null || project === undefined ? null : (
           <BudgetReason id={BUDGET_WAIT_ID} wait={budgetWait} projectName={project.name} organizationAdmin={organizationAdmin} />
         )}
@@ -667,7 +706,7 @@ export const NewTaskView = () => {
             {noKey === null ? (
               <>
                 <FilesNextRow entries={attachments.items} variant="line" className="md:hidden" />
-                <WhatHappensNext project={project} agentName={agentName} runner={runner} slug={slug} files={attachments.items} ticketBoard={ticketBoard} />
+                <WhatHappensNext project={project} agentName={agentName} runner={runner} slug={slug} files={attachments.items} ticketBoard={ticketBoard} claudeLine={claudeLine ?? null} />
               </>
             ) : (
               <Section title={t("newTask.nextTitle")} className="mt-8"><NoKeyNext noKey={noKey} /></Section>

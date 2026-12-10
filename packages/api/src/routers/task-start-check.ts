@@ -3,6 +3,7 @@ import {
   checkKeyBudget,
   modelNameText,
   noProviderMessage,
+  profilePaidBySubscriptionInTx,
   resolveProfileModelInTx,
   resolveStartProfileInTx,
 } from "@ostra/domain";
@@ -99,6 +100,11 @@ export const startCheckInTx = async (
       code: resolved.error === "forbidden" ? "FORBIDDEN" : "PRECONDITION_FAILED",
       message: resolved.message,
     });
+  }
+  // Milestone 12 (F-018/c9, Q365): a profile paid by members' Claude subscriptions needs no key and
+  // meets no budget, as the start doesn't look for one; New task's Claude line says whether it can pay.
+  if (await profilePaidBySubscriptionInTx(tx, organizationId, resolved.profileId)) {
+    return { kind: "open", providerName: "" };
   }
   // The same resolution as the dispatch: the profile's own provider when it names one, which the
   // project's list must allow (ADR 0065 amended 2026-11-20), else the list's provider for the name.

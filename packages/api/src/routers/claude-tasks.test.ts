@@ -263,6 +263,14 @@ describe("New task's Claude line (F-018/c9, c11, c13)", () => {
     const lees = JSON.stringify(await lineFor(asLee, openProject));
     expect(["Acme seat", "Home seat", "Northwind seat", acme, home, northwind, "0.8999", String(acmeReset)].filter((value) => lees.includes(value))).toEqual([]);
   });
+
+  it("F-018/c9: New task's start check and runner choices read a subscription profile as the start does: no key to find, and the member's own runner may run it", async () => {
+    // No provider serves Claude's models here, so a key's check would say "no key": a subscription needs none.
+    expect(await asSam.tasks.startCheck({ projectId: openProject, profileId: subscriptionProfile })).toEqual({ kind: "open", providerName: "" });
+    const runnerId = await seedPersonalRunner(harness, sam.id, "sams-laptop");
+    const choices = await asSam.tasks.runnerChoices({ projectId: openProject, profileId: subscriptionProfile });
+    expect(choices.personal.find((one) => one.runnerId === runnerId)?.reason).not.toBe("provider-not-allowed");
+  });
 });
 
 describe("a task on Sam's subscriptions, to Sam and to others (F-018/c9, c11, c13, c14)", () => {

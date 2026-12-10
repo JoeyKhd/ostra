@@ -106,9 +106,9 @@ describe("the start picker and the project's defaults", () => {
   });
 
   it("F-021, F-063: a profile's facts under its name: the model, plan first and its rules", () => {
-    expect(startFacts(offered({ planFirst: true, ruleCount: 3 }))).toBe("Claude Opus 5.5 · plan first · 3 rules");
-    expect(startFacts(offered({ ruleCount: 1 }))).toBe("Claude Opus 5.5 · 1 rule");
-    expect(startFacts(offered({ modelName: null }))).toBe("no model yet · no rules");
+    expect(startFacts(offered({ planFirst: true, ruleCount: 3, providerName: null }))).toBe("Claude Opus 5.5 · plan first · 3 rules");
+    expect(startFacts(offered({ ruleCount: 1, providerName: null }))).toBe("Claude Opus 5.5 · 1 rule");
+    expect(startFacts(offered({ modelName: null, providerName: null }))).toBe("no model yet · no rules");
   });
 
   it("F-021/c3: a project may default only to an active profile open to everyone, or the one it has", () => {

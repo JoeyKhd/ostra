@@ -2,16 +2,22 @@
 // Claude subscriptions, as the targets draw them: Northwind (kept to billing-platform), Work and
 // Personal, each with its own figures from "a reply" a few minutes ago, in that order. `scene`
 // picks the state: `three` (the default), `none` (nothing connected), `ending` (Work's sign-in ends
-// in thirteen days), `ended` (Work's ended yesterday). The token refs name no stored secret, so a
-// Disconnect deletes nothing from the store. The throwaway e2e database only.
+// in thirteen days), `ended` (Work's ended yesterday); for New task's line (ticket 15), `near` (Work
+// at 94% of its session), `one-near` (Work alone, at 94%) and `all-ended` (every sign-in ended).
+// `profile` also makes the organization's built-in "Claude Code" profile paid by subscriptions, as a
+// first connect does. The token refs name no stored secret, so a Disconnect deletes nothing from the
+// store. The throwaway e2e database only.
 // Run as `node e2e/seed-claude-world.ts '<json>'`; prints one JSON line with the IDs the spec opens.
 
 import { createDb } from "@ostra/db";
+import { ensureClaudeCodeSubscriptionProfile } from "@ostra/domain";
+import { organizationIdSchema } from "@ostra/protocol";
 import { z } from "zod";
 
 const argsSchema = z.strictObject({
   databaseUrl: z.string(),
-  scene: z.enum(["three", "none", "ending", "ended"]).optional(),
+  scene: z.enum(["three", "none", "ending", "ended", "near", "one-near", "all-ended"]).optional(),
+  profile: z.boolean().optional(),
 });
 const args = argsSchema.parse(JSON.parse(process.argv[2] ?? "{}"));
 const scene = args.scene ?? "three";
@@ -48,7 +54,8 @@ type Seed = {
   readonly endedAt?: Date;
 };
 
-const seeds: readonly Seed[] =
+const ended = { expiresAt: days(-1), endedAt: days(-1) };
+const all: readonly Seed[] =
   scene === "none"
     ? []
     : [
@@ -56,16 +63,17 @@ const seeds: readonly Seed[] =
         {
           name: "Work",
           email: "sam.rivera@acme.dev",
-          session: 0.62,
+          session: scene === "near" || scene === "one-near" ? 0.94 : 0.62,
           sessionResetIn: 60,
           week: 0.38,
           weekResetIn: 60 * 24 * 4,
           asOfAgo: 8,
           ...(scene === "ending" ? { expiresAt: days(13) } : {}),
-          ...(scene === "ended" ? { expiresAt: days(-1), endedAt: days(-1) } : {}),
+          ...(scene === "ended" ? ended : {}),
         },
         { name: "Personal", email: "sam.rivera@mail.example", session: 0.18, sessionResetIn: 150, week: 0.22, weekResetIn: 60 * 27, asOfAgo: 120 },
       ];
+const seeds: readonly Seed[] = scene === "one-near" ? all.filter((seed) => seed.name === "Work") : scene === "all-ended" ? all.map((seed) => ({ ...seed, ...ended })) : all;
 
 const ids: Record<string, string> = {};
 for (const [position, seed] of seeds.entries()) {
@@ -98,5 +106,7 @@ for (const [position, seed] of seeds.entries()) {
   ids[seed.name] = row.id;
 }
 
-process.stdout.write(`${JSON.stringify({ subscriptions: ids, billing })}\n`);
+const profileId = args.profile === true ? await ensureClaudeCodeSubscriptionProfile(db, organizationIdSchema.parse(organizationId)) : null;
+
+process.stdout.write(`${JSON.stringify({ subscriptions: ids, billing, profileId })}\n`);
 await db.$disconnect();

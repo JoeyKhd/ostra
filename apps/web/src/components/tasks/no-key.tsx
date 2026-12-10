@@ -147,13 +147,19 @@ export const NoKeyNext = ({ noKey }: { readonly noKey: NoKey }) => {
   );
 };
 
-/** The panel's `Key` row: the serving key in mono, or `None in {project}` in `--red`. */
+/**
+ * The panel's `Paid by` row for a profile a key pays (milestone 12 renamed `Key`, F-018/c13): the
+ * serving key in mono, then `· key`, or `None in {project}` in `--red`.
+ */
 export const KeyRow = ({ providerName, projectName }: { readonly providerName: string | null; readonly projectName: string }) => (
   <PropRow label={t("noKey.keyLabel")}>
     {providerName === null ? (
       <span className="truncate text-red" data-testid="task-key">{t("noKey.noneIn", { project: projectName })}</span>
     ) : (
-      <span className="truncate font-mono text-ui" data-testid="task-key">{providerName}</span>
+      <>
+        <span className="truncate font-mono text-ui" data-testid="task-key">{providerName}</span>
+        <span className="shrink-0 text-sm text-faint">{t("noKey.keySuffix")}</span>
+      </>
     )}
   </PropRow>
 );

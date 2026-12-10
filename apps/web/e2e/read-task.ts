@@ -20,6 +20,8 @@ const facts = {
   ticketId: task.ticketId,
   projectSlug: task.project.slug,
   sessions: task.sessions.length,
+  /** Milestone 12 (F-018/c13): the Claude subscription New task's Paid by pinned it to; `null` for Automatic. */
+  claudeSubscriptionPinId: task.claudeSubscriptionPinId,
   /** The agent profile it started with (F-021). */
   profileName: task.agentProfileId === null ? null : ((await db.agentProfile.findUnique({ where: { id: task.agentProfileId }, select: { name: true } }))?.name ?? null),
   projectBoards: await db.board.count({ where: { projectId: task.projectId } }),

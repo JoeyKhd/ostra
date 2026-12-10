@@ -20,10 +20,19 @@ import type { RouterOutputs } from "@/lib/trpc";
 
 export type StartProfile = RouterOutputs["agentProfiles"]["forStart"][number];
 
-/** `Claude Opus 5.5 · plan first · 3 rules`: what a profile does, in a few words. */
+/**
+ * `Claude Opus 5.5 · your Claude subscription · plan first · 3 rules`: what a profile does, in a few
+ * words, and what pays it after the model (milestone 12, F-018/c13): the member's own Claude
+ * subscription, or the key of the provider it names (none named: the project's list picks one).
+ */
 export const startFacts = (profile: StartProfile): string =>
   [
     profile.modelName ?? t("agentProfiles.picker.noModel"),
+    ...(profile.paidBy === "member-subscription"
+      ? [t("agentProfiles.picker.subscription")]
+      : profile.providerName === null
+        ? []
+        : [t("agentProfiles.picker.key", { provider: profile.providerName })]),
     ...(profile.planFirst ? [t("agentProfiles.picker.planFirst")] : []),
     profile.ruleCount === 0 ? t("agentProfiles.picker.noRules") : plural(profile.ruleCount, "agentProfiles.picker.rulesOne", "agentProfiles.picker.rulesMany"),
   ].join(" · ");

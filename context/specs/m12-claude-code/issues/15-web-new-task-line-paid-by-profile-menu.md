@@ -35,3 +35,12 @@ Spec: `../spec.md`, sections 4 and 13; targets `new-task-claude`, `new-task-clau
 - [ ] Committed as `✨ show the Claude line on New task`.
 
 ## Comments
+
+- 2026-12-10, web builder: built. The line, Paid by's trigger and menu, and the panel's row are in `apps/web/src/components/claude/claude-line.tsx` (pure parts in `claude-line-words.ts`); New task wires them in `components/tasks/new-task-view.tsx`. The menu's body (`PaidByMenuBody`) is the one ticket 16 opens from the task page.
+  - Tests: `claude-line.test.tsx` names `F-018/c9`, `c11`, `c13` (twice: Paid by, and the profile menu's facts) and `c16` (5 tests, all pass). The browser spec `apps/web/e2e/34-claude-new-task.spec.ts` (the seed's new scenes `near`, `one-near`, `all-ended` and its `profile` flag) covers the line's states, Start task dimmed, Paid by and a pin that reaches the task (`read-task.ts` now reads `claudeSubscriptionPinId`).
+  - Two API fixes the page needed, in `packages/api` (test `F-018/c9` in `claude-tasks.test.ts`): `tasks.startCheck` read a subscription profile as a key's and said "no key" for it, and `tasks.runnerChoices` refused the member's own runner for it ("provider not allowed"). Both now read it as the start does: no key to find, no budget, and the member's own runner may run it.
+  - Deliberate differences:
+    - The panel's `Paid by` for a key shows the provider's name in mono and `· key`, without the Anthropic mark: New task doesn't know the provider's kind, only its name.
+    - On a subscription profile, What happens next's branch row says what pays and drops the branch's name preview, as the target draws it.
+    - A reset on another day reads `resets Tue 15 Dec 01:10`, and a start on another day `on Monday 14 Dec at 09:00`.
+    - Paid by sits after Run on in the box, so at 1440 it wraps to the box's second row, as the target draws it; on the phone it takes its own row.
