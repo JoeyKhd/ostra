@@ -17,7 +17,7 @@ import { SafeMarkdown, countImages } from "./safe-markdown";
 const now = Date.UTC(2026, 10, 19, 12);
 const esc = (text: string): string => text.replaceAll("'", "&#x27;");
 const projectId = projectIdSchema.parse("01900000-0000-7000-8000-000000000010");
-const board = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b1"), name: "Calculator", key: "CALC", connection: null, paused: false, visibility: null };
+const board = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b1"), name: "Calculator", key: "CALC", connection: null, paused: false, visibility: null, labelFilter: null };
 
 const ticket: InboxTicket = {
   id: ticketIdSchema.parse("01900000-0000-7000-8000-0000000000d1"),

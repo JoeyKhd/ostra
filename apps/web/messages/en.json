@@ -3932,18 +3932,18 @@
       "title": "Connect a tracker",
       "lede": "Tickets then become tasks, and ostra keeps their status in step. Until then, tasks start from prompts, and nothing else waits on it.",
       "continue": "Continue",
-      "hint": "Pick one. You can connect more, of either kind, later."
+      "hint": "Pick one. You can connect more, of any kind, later."
     },
     "how": {
       "title": "How it works",
       "connect": "Connect",
-      "connectRest": "a Linear workspace or a Jira site, here, once per client.",
+      "connectRest": "a Linear workspace, a Jira site or a GitHub account, here, once per client.",
       "attach": "Attach",
-      "attachRest": "its teams or projects on a project's Boards, and map ostra's steps to their statuses.",
+      "attachRest": "its teams, projects or repos on a project's Boards, and map ostra's steps to their statuses.",
       "start": "Start",
       "startRest": "tasks from the Inbox's tickets. ostra moves each ticket, comments once and links the PR.",
       "keptTitle": "Kept apart",
-      "kept": "Each connection has its own token and webhook, in the secret store. A client's tickets only ever move through its own connection."
+      "kept": "Each connection reaches only its own workspace, site or account. A client's tickets only ever move through its own connection."
     },
     "panel": {
       "connection": "Connection",
@@ -3965,6 +3965,7 @@
       "moves": "Moves status",
       "byTransitions": "By workflow transitions",
       "directly": "Directly",
+      "directlyOneUpdate": "Directly, one update",
       "subTasks": "Sub-tasks",
       "subIssues": "Sub-issues",
       "yes": "Yes",
@@ -4498,8 +4499,10 @@
         "backstopBody": "Every attached repo is also read every {minutes} min, so a missed event is found.",
         "disconnect": "Disconnect",
         "disconnectBody": "Stops reading {account}'s issues and pauses its {boards}. Nothing changes on GitHub.",
+        "disconnectBodyNoBoards": "Stops reading {account}'s issues. Nothing changes on GitHub.",
         "disconnectTitle": "Disconnect {name}?",
         "disconnectConfirm": "Stops reading {account}'s issues and pauses its {boards}, which stay attached. Nothing changes on GitHub: the GitHub App keeps its access, which pull requests use too.",
+        "disconnectConfirmNoBoards": "Stops reading {account}'s issues. Nothing changes on GitHub: the GitHub App keeps its access, which pull requests use too.",
         "disconnecting": "Disconnecting…",
         "boards": { "one": "{n} board", "other": "{n} boards" },
         "openOnGitHub": "Open on GitHub"
@@ -5511,6 +5514,7 @@
     },
     "panel": {
       "openIn": "Open in {tracker}",
+      "openOnGitHub": "Open on GitHub",
       "theTracker": "the tracker",
       "status": "Status",
       "priority": "Priority",

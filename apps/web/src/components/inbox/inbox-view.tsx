@@ -62,21 +62,28 @@ export const TaskMark = ({ task }: { readonly task: NonNullable<InboxTicket["tas
 );
 
 /** One grid for every row, so each column starts at the same x. Board and Task columns come and go. */
-const rowGrid = (several: boolean, tasks: boolean) =>
+const rowGrid = (several: boolean, tasks: boolean, wide: boolean) =>
   cn(
     "grid min-h-10 w-full items-center gap-x-2.5 text-left",
     // A phone: two lines (phone-inbox.md), the priority, key and age over the title, 56px.
     // The key's column holds its 14px mark and 6px gap as well as the key (ticket-chips.md, "Inbox row").
-    "grid-cols-[16px_minmax(0,1fr)_auto] max-md:min-h-14 max-md:gap-y-0.5 max-md:py-2 md:grid-cols-[16px_96px_minmax(0,1fr)_112px_110px_36px]",
+    "grid-cols-[16px_minmax(0,1fr)_auto] max-md:min-h-14 max-md:gap-y-0.5 max-md:py-2",
+    wide ? "md:grid-cols-[16px_150px_minmax(0,1fr)_104px_104px_36px]" : "md:grid-cols-[16px_96px_minmax(0,1fr)_112px_110px_36px]",
     // With the Task column, the labels, status and task columns are narrower, so the title keeps room beside
     // the panel: the double sidebar leaves the page 70px less than the target's single one (inbox-bulk-start).
-    several && tasks
-      ? "xl:grid-cols-[16px_92px_minmax(0,1fr)_72px_92px_92px_136px_32px]"
-      : several
-        ? "xl:grid-cols-[16px_92px_minmax(0,1fr)_100px_92px_104px_32px]"
-        : tasks
-          ? "xl:grid-cols-[16px_92px_minmax(0,1fr)_72px_92px_136px_32px]"
-          : "xl:grid-cols-[16px_92px_minmax(0,1fr)_100px_104px_32px]",
+    // A list with GitHub's `owner/repo#N` keys (milestone 13) has no Board column: the key names the repo, and a
+    // team's or project's key its board, so the wider key column costs the title nothing more.
+    wide
+      ? tasks
+        ? "xl:grid-cols-[16px_150px_minmax(0,1fr)_72px_92px_104px_32px]"
+        : "xl:grid-cols-[16px_150px_minmax(0,1fr)_100px_104px_32px]"
+      : several && tasks
+        ? "xl:grid-cols-[16px_92px_minmax(0,1fr)_72px_92px_92px_136px_32px]"
+        : several
+          ? "xl:grid-cols-[16px_92px_minmax(0,1fr)_100px_92px_104px_32px]"
+          : tasks
+            ? "xl:grid-cols-[16px_92px_minmax(0,1fr)_72px_92px_136px_32px]"
+            : "xl:grid-cols-[16px_92px_minmax(0,1fr)_100px_104px_32px]",
   );
 
 /** F-107: a row's tick for a bulk start, and what a ticked parent's code start starts (F-077). */
@@ -122,7 +129,31 @@ export const OutsideChip = ({ repo }: { readonly repo: string }) => (
   </span>
 );
 
-export const TicketRow = ({ ticket, several, tasks = true, selected, onSelect, now, tick }: { readonly ticket: InboxTicket; readonly several: boolean; readonly tasks?: boolean; readonly selected: boolean; readonly onSelect: () => void; readonly now: number; readonly tick?: RowTick }) => (
+/**
+ * A row's labels, the first one or two: a repo board's label filter is left out, since every one of
+ * its issues carries it (app-targets/m13-github-issues, `inbox-github`).
+ */
+export const rowLabels = (ticket: InboxTicket): readonly string[] => {
+  const filter = ticket.board.labelFilter?.toLowerCase() ?? null;
+  return filter === null ? ticket.labels : ticket.labels.filter((label) => label.toLowerCase() !== filter);
+};
+
+const RowLabels = ({ ticket }: { readonly ticket: InboxTicket }) => {
+  const labels = rowLabels(ticket);
+  return (
+    <span className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
+      {labels.slice(0, 2).map((label) => (
+        <Chip key={label} className="max-w-[100px] truncate">{label}</Chip>
+      ))}
+      {labels.length > 2 ? <span className="text-xs text-faint">+{labels.length - 2}</span> : null}
+    </span>
+  );
+};
+
+/** A GitHub issue's key, `owner/repo#N`, is longer than a Linear or Jira key: a list holding one widens the key column for every row. */
+export const wideKeys = (tickets: readonly InboxTicket[]): boolean => tickets.some((ticket) => ticket.board.connection?.kind === "github_issues");
+
+export const TicketRow = ({ ticket, several, tasks = true, wide = false, selected, onSelect, now, tick }: { readonly ticket: InboxTicket; readonly several: boolean; readonly tasks?: boolean; readonly wide?: boolean; readonly selected: boolean; readonly onSelect: () => void; readonly now: number; readonly tick?: RowTick }) => (
   <li className="flex items-center border-b border-line" data-ticket={ticket.key} data-selected={selected} data-ticked={tick?.ticked === true}>
     {tick === undefined ? null : (
       <span className="grid w-9 shrink-0 place-items-center">
@@ -151,12 +182,17 @@ export const TicketRow = ({ ticket, several, tasks = true, selected, onSelect, n
           tick.onTick(false);
         }
       }}
-      className={cn(rowGrid(several, tasks), "min-w-0 flex-1 cursor-default rounded-md px-2 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted", (selected || tick?.ticked === true) && "bg-sel hover:bg-sel")}
+      className={cn(rowGrid(several, tasks, wide), "min-w-0 flex-1 cursor-default rounded-md px-2 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted", (selected || tick?.ticked === true) && "bg-sel hover:bg-sel")}
     >
-      <span title={priorityText(ticket.priority)} className="text-muted">
-        <PriorityIcon priority={ticket.priority} />
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5 font-mono text-ui text-faint">
+      {/* GitHub Issues has no priority: its cell stays empty, not "No priority". */}
+      {ticket.board.connection?.kind === "github_issues" ? (
+        <span aria-hidden />
+      ) : (
+        <span title={priorityText(ticket.priority)} className="text-muted">
+          <PriorityIcon priority={ticket.priority} />
+        </span>
+      )}
+      <span className={cn("flex min-w-0 items-center gap-1.5 font-mono text-faint", wide ? "text-xs" : "text-ui")} title={ticket.key}>
         {ticket.board.connection === null ? null : (
           // One colour, in the key's own `--faint`; its tooltip names the tracker and the connection
           // (ticket-chips.md, "Inbox row").
@@ -186,13 +222,8 @@ export const TicketRow = ({ ticket, several, tasks = true, selected, onSelect, n
           )
         ) : null}
       </span>
-      <span className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
-        {ticket.labels.slice(0, 2).map((label) => (
-          <Chip key={label} className="max-w-[100px] truncate">{label}</Chip>
-        ))}
-        {ticket.labels.length > 2 ? <span className="text-xs text-faint">+{ticket.labels.length - 2}</span> : null}
-      </span>
-      {several ? <span className="hidden truncate text-ui text-muted xl:block">{ticket.board.name}</span> : null}
+      <RowLabels ticket={ticket} />
+      {several && !wide ? <span className="hidden truncate text-ui text-muted xl:block">{ticket.board.name}</span> : null}
       <span className="hidden min-w-0 items-center gap-2 text-ui text-muted md:flex">
         <TicketStatusIcon category={ticket.status.category} className="shrink-0" />
         <span className="truncate">{ticket.status.name ?? "–"}</span>
@@ -350,7 +381,9 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
           <span className="truncate">{detail.key}</span>
         </span>
         <a href={detail.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-ui text-teal hover:underline">
-          {t("inbox.panel.openIn", { tracker: detail.board.connection === null ? t("inbox.panel.theTracker") : trackerName[detail.board.connection.kind] })}
+          {detail.board.connection?.kind === "github_issues"
+            ? t("inbox.panel.openOnGitHub")
+            : t("inbox.panel.openIn", { tracker: detail.board.connection === null ? t("inbox.panel.theTracker") : trackerName[detail.board.connection.kind] })}
           <ArrowUpRightIcon aria-hidden className="size-3 stroke-[1.75]" />
         </a>
       </div>
@@ -362,11 +395,15 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
             {detail.board.connection?.kind === "jira" ? <CategorySquare category={detail.status.category ?? "open"} /> : <TicketStatusIcon category={detail.status.category} />}
             {detail.status.name ?? "–"}
           </span>
-          <span aria-hidden className="text-faint">·</span>
-          <span className="inline-flex items-center gap-1.5">
-            <PriorityIcon priority={detail.priority} />
-            {priorityText(detail.priority)}
-          </span>
+          {detail.board.connection?.kind === "github_issues" ? null : (
+            <>
+              <span aria-hidden className="text-faint">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <PriorityIcon priority={detail.priority} />
+                {priorityText(detail.priority)}
+              </span>
+            </>
+          )}
           {detail.labels.map((label) => (
             <Chip key={label}>{label}</Chip>
           ))}
@@ -694,12 +731,14 @@ export const InboxView = ({ projectId, admin }: { readonly projectId: ProjectId;
     }),
   );
 
-  const statusOptions = [
+  const categories = [
     { value: "open", label: t("inbox.filter.open") },
     { value: "started", label: t("inbox.filter.started") },
     { value: "done", label: t("inbox.filter.done") },
-    ...(options.data?.statuses ?? []).map((status) => ({ value: status.id, label: status.name })),
   ];
+  // GitHub's Open state has the ID `open`, the category's own token: it's listed once, as the category.
+  const statusOptions = [...categories, ...(options.data?.statuses ?? []).filter((status) => !categories.some((category) => category.value === status.id)).map((status) => ({ value: status.id, label: status.name }))];
+  const wideList = wideKeys(tickets);
   const empty: "no-connection" | "no-boards" | "nothing-open" | null =
     source === undefined ? null : source.connections.length === 0 ? "no-connection" : source.boards.length === 0 ? "no-boards" : tickets.length === 0 && !filtered(filters) ? "nothing-open" : null;
   const parentOf = (ticket: { readonly subIssues: number; readonly codeStart: { readonly tasks: number; readonly overLimit: boolean }; readonly id: string }) =>
@@ -877,6 +916,7 @@ export const InboxView = ({ projectId, admin }: { readonly projectId: ProjectId;
                     ticket={ticket}
                     several={several}
                     tasks={withTasks || tickedList.some((one) => planOf(one, bulkKind).kind === "sub-issues")}
+                    wide={wideList}
                     selected={!selecting && ticket.id === selected?.id}
                     onSelect={() => { select(ticket); }}
                     now={now}

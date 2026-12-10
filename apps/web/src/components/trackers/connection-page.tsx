@@ -87,7 +87,12 @@ export const ConnectionPage = ({ connectionId, admin }: { readonly connectionId:
   const trpc = useTRPC();
   const [mounted] = useState(() => Date.now());
   const me = useQuery(trpc.me.get.queryOptions());
-  const detail = useQuery(trpc.trackers.get.queryOptions({ id: connectionId }));
+  // A GitHub Issues connection waiting for Issues access turns on by itself, as its page says: core
+  // marks it ready when GitHub tells it the owner accepted, and the page reads that back.
+  const detail = useQuery({
+    ...trpc.trackers.get.queryOptions({ id: connectionId }),
+    refetchInterval: (query) => (query.state.data?.kind === "github_issues" && query.state.data.githubIssues.access === "needs-issues-access" ? 10_000 : false),
+  });
   const data = detail.data;
   const now = detail.dataUpdatedAt === 0 ? mounted : detail.dataUpdatedAt;
   if (data?.kind === "linear") {

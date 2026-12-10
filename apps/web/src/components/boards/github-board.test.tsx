@@ -188,6 +188,10 @@ describe("a GitHub repo on a project's Boards", () => {
     expect(html).toContain(t("boards.github.statusesOn", { repo: "acme/calculator" }));
     expect(html).toContain(t("boards.github.stepLabel", { step: t("boards.mapping.started") }));
     expect(html).toContain(t("trackers.panel.notIn", { kind: "GitHub Issues" }));
+    // The repo's other labels stay out of the list: only the step labels the mapping uses show.
+    const panel = html.slice(html.indexOf(t("boards.github.statusesOn", { repo: "acme/calculator" })));
+    expect(panel).toContain("ostra: in progress");
+    expect(panel).not.toContain(`>${bug.name}<`);
   });
 });
 

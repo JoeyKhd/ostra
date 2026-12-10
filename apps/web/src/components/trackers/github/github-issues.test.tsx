@@ -207,6 +207,9 @@ describe("GitHub Issues in the picker and on its connection's page", () => {
     expect(html).toContain(t("trackers.github.access.noteText"));
     expect(html).toContain(t("trackers.github.access.waiting"));
     expect(html).toContain('data-testid="github-check-again"');
+    // A phone pins Check again and the next step's page on GitHub under the walk.
+    expect(html).toContain('data-testid="github-check-again-phone"');
+    expect(html.split(`href="${waiting.githubIssues.links?.appPermissions ?? "-"}"`)).toHaveLength(3);
     // Nothing to disconnect while it waits, and the panel says why ostra asks, with what's granted under Details.
     expect(html).not.toContain(t("trackers.github.ready.disconnect"));
     const panel = renderToStaticMarkup(<GitHubIssuesPanel detail={waiting} />);

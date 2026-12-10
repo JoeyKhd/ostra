@@ -95,7 +95,7 @@ export const BoardGroups = ({ connections }: { readonly connections: readonly At
             {connection.kind === "github_issues" ? (
               <>
                 <BookIcon aria-hidden />
-                <span className="truncate font-mono">{board.key}</span>
+                <span className="truncate font-mono text-[13.5px]">{board.key}</span>
               </>
             ) : (
               <>
@@ -155,8 +155,8 @@ export const RepoAttachForm = ({ picked, label, onLabel }: { readonly picked: Pi
   const trimmed = label.trim();
   return (
     <div data-testid="attach-repo">
-      <div className="mt-3 grid grid-cols-1 items-start gap-x-3 gap-y-1.5 sm:grid-cols-[82px_260px_minmax(0,1fr)]">
-        <label htmlFor="attach-label-filter" className="pt-1 text-ui text-text">
+      <div className="mt-3 grid grid-cols-1 items-start gap-x-3 gap-y-1.5 sm:grid-cols-[82px_222px_minmax(0,1fr)]">
+        <label htmlFor="attach-label-filter" className="pt-1 text-[13px] text-text">
           {t("boards.github.labelFilter")}
           <span className="block text-sm text-faint">{t("boards.github.optional")}</span>
         </label>
@@ -166,7 +166,7 @@ export const RepoAttachForm = ({ picked, label, onLabel }: { readonly picked: Pi
         </p>
       </div>
       {picked.visibility === "public" ? (
-        <p className="mt-3 flex max-w-[680px] items-start gap-2.5 rounded-[8px] border border-line-2 px-3.5 py-2.5 text-ui leading-normal text-muted" data-testid="attach-public">
+        <p className="mt-3 flex max-w-[680px] items-start gap-2.5 rounded-[8px] border border-line-2 px-3.5 py-2.5 text-[13.5px] leading-normal text-muted" data-testid="attach-public">
           <GlobeIcon aria-hidden className="mt-[3px] size-[14px] shrink-0 stroke-[1.75] text-muted" />
           <span>{tNodes("boards.github.publicLine", { repo: <span className="font-mono text-text">{picked.key}</span>, public: <b className="font-medium text-text">{t("boards.github.visibility.public")}</b> })}</span>
         </p>
@@ -199,17 +199,17 @@ export const AttachPicker = ({ connections, onAttach, onPick, pending, error }: 
           <SelectTrigger aria-label={t("boards.attach.label")} className="h-[30px] w-[300px]">
             <SelectValue placeholder={connections !== undefined && free.length === 0 ? t("boards.attach.none") : t("boards.attach.pick")}>
               {chosen === undefined ? undefined : (
-                <>
+                <span className="flex min-w-0 items-center gap-2">
                   <TrackerMark kind={chosen.kind} size={trackerMarkAt.boardSelect.size} label={false} />
                   {chosen.kind === "github_issues" ? (
-                    <span className="truncate font-mono">{chosen.key}</span>
+                    <span className="truncate font-mono text-[13.5px]">{chosen.key}</span>
                   ) : (
                     <>
                       <span className="truncate">{chosen.name}</span>
                       <span className="font-mono text-sm text-muted">· {chosen.key}</span>
                     </>
                   )}
-                </>
+                </span>
               )}
             </SelectValue>
           </SelectTrigger>

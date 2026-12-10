@@ -218,7 +218,7 @@ export const GitHubProjectBody = ({ board, answer, error, choice, canEdit, picki
                 onPick(next === undefined ? null : { number: next.number, nodeId: next.nodeId });
               }}
             >
-              <SelectTrigger aria-label={t("boards.github.project.project")} className="h-[34px] w-full max-w-[300px] max-sm:h-11">
+              <SelectTrigger aria-label={t("boards.github.project.project")} className="h-[34px] w-auto min-w-[200px] max-w-[300px] max-sm:h-11">
                 <SelectValue>
                   {choice === null ? (
                     <span className="text-faint">{t("boards.github.project.none")}</span>
@@ -289,7 +289,7 @@ export const GitHubProjectBody = ({ board, answer, error, choice, canEdit, picki
                   {...(step === "done" ? { effect: tNodes("boards.github.project.doneEffect", { itemClosed: <b className="font-medium text-text">{t("boards.github.project.itemClosed")}</b> }) } : {})}
                 >
                   <Select value={choice.options[step] ?? ""} disabled={!canEdit || field === undefined} onValueChange={(id) => { setStep(step, id); }}>
-                    <SelectTrigger aria-label={t(stepWords[step].name)} className="h-[34px] w-full max-w-[300px] max-sm:h-11">
+                    <SelectTrigger aria-label={t(stepWords[step].name)} className="h-[34px] w-full max-w-[240px] max-sm:h-11">
                       <SelectValue placeholder={t("boards.github.project.pickOption")}>
                         {field?.options.find((option) => option.id === choice.options[step])?.name}
                       </SelectValue>
@@ -324,6 +324,8 @@ export const useBoardProjects = (board: BoardView | undefined, projectNumber: nu
   return useQuery({
     ...trpc.boards.projects.queryOptions(!reads ? skipToken : { boardId: board.id, ...(projectNumber === undefined ? {} : { projectNumber }) }),
     placeholderData: (previous) => previous,
+    // The missing permission's line says the page notices by itself: it asks GitHub again now and then.
+    refetchInterval: (query) => (query.state.data?.availability === "needs-permission" ? 30_000 : false),
   });
 };
 

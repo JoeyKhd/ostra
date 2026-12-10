@@ -65,6 +65,8 @@ const ticketRowSchema = z.object({
     paused: z.boolean(),
     /** Milestone 13 (F-154): a repo board's visibility on GitHub (on a private repo nobody is outside); `null` elsewhere. */
     visibility: z.enum(boardVisibilities).nullable(),
+    /** Milestone 13 (F-154/c10): a repo board's label filter, which every one of its issues carries; `null` without one. */
+    labelFilter: z.string().nullable(),
   }),
   /**
    * Milestone 13 (F-154/c8): who wrote the ticket, as the tracker named them, and whether they're
@@ -361,6 +363,7 @@ const rowOf = (
       connection,
       paused: board === undefined ? false : isPaused(board),
       visibility: boardVisibilityOf(board?.visibility ?? null),
+      labelFilter: parseBoardMapping(board?.statusMap ?? null)?.labelFilter ?? null,
     },
     author: record.authorName === null ? null : { name: record.authorName, outside: isTicketAuthorOutside(record, linked) },
     status: { id: record.statusId, name: record.statusName, category: record.statusCategory },

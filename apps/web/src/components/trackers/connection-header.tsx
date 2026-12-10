@@ -87,57 +87,60 @@ export const ConnectionHeader = ({ connectionId, kind, name, site, lede, admin }
   };
 
   return (
-    <div className="mb-2 flex items-start gap-3" data-testid="connection-header">
-      <TrackerMark kind={kind} size={trackerMarkAt.connectionHeader.size} label={false} className="mt-0.5" />
-      <div className="min-w-0 flex-1">
-        <div className={pageKeyLine}>{connectionEyebrow(kind, site)}</div>
-        <div className="flex min-w-0 items-center gap-2.5">
-          {editing ? (
-            <form onSubmit={save} noValidate className="flex min-w-0 flex-1 items-center gap-1.5" aria-label={t("trackers.rename.label")}>
-              <input
-                aria-label={t("trackers.rename.label")}
-                data-testid="connection-name-input"
-                className={inputClass}
-                value={draft}
-                maxLength={60}
-                disabled={rename.isPending}
-                autoFocus
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  setRefusal(null);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    cancel();
-                  }
-                }}
-              />
-              <button type="submit" aria-label={t("trackers.rename.save")} disabled={rename.isPending} className="grid size-7 shrink-0 place-items-center rounded-sm text-teal hover:bg-hover disabled:opacity-50">
-                <CheckIcon aria-hidden className="size-4 stroke-2" />
-              </button>
-              <button type="button" aria-label={t("trackers.rename.cancel")} onClick={cancel} className="grid size-7 shrink-0 place-items-center rounded-sm text-faint hover:bg-hover hover:text-text">
-                <XIcon aria-hidden className="size-4 stroke-[1.75]" />
-              </button>
-            </form>
-          ) : (
-            <>
-              <h1 className="page-title min-w-0 break-words">{name}</h1>
-              {admin ? (
-                <button type="button" aria-label={t("trackers.rename.action", { name })} data-testid="connection-rename" onClick={start} className="grid size-6 shrink-0 place-items-center rounded-sm text-faint hover:bg-hover hover:text-text">
-                  <PencilIcon aria-hidden className="size-[15px] stroke-[1.75]" />
+    // The mark beside the eyebrow and the name; the lede under both, the page's full width (the targets).
+    <div className="mb-2" data-testid="connection-header">
+      <div className="flex items-start gap-3">
+        <TrackerMark kind={kind} size={trackerMarkAt.connectionHeader.size} label={false} className="mt-0.5" />
+        <div className="min-w-0 flex-1">
+          <div className={pageKeyLine}>{connectionEyebrow(kind, site)}</div>
+          <div className="flex min-w-0 items-center gap-2.5">
+            {editing ? (
+              <form onSubmit={save} noValidate className="flex min-w-0 flex-1 items-center gap-1.5" aria-label={t("trackers.rename.label")}>
+                <input
+                  aria-label={t("trackers.rename.label")}
+                  data-testid="connection-name-input"
+                  className={inputClass}
+                  value={draft}
+                  maxLength={60}
+                  disabled={rename.isPending}
+                  autoFocus
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    setRefusal(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancel();
+                    }
+                  }}
+                />
+                <button type="submit" aria-label={t("trackers.rename.save")} disabled={rename.isPending} className="grid size-7 shrink-0 place-items-center rounded-sm text-teal hover:bg-hover disabled:opacity-50">
+                  <CheckIcon aria-hidden className="size-4 stroke-2" />
                 </button>
-              ) : null}
-            </>
+                <button type="button" aria-label={t("trackers.rename.cancel")} onClick={cancel} className="grid size-7 shrink-0 place-items-center rounded-sm text-faint hover:bg-hover hover:text-text">
+                  <XIcon aria-hidden className="size-4 stroke-[1.75]" />
+                </button>
+              </form>
+            ) : (
+              <>
+                <h1 className="page-title min-w-0 break-words">{name}</h1>
+                {admin ? (
+                  <button type="button" aria-label={t("trackers.rename.action", { name })} data-testid="connection-rename" onClick={start} className="grid size-6 shrink-0 place-items-center rounded-sm text-faint hover:bg-hover hover:text-text">
+                    <PencilIcon aria-hidden className="size-[15px] stroke-[1.75]" />
+                  </button>
+                ) : null}
+              </>
+            )}
+          </div>
+          {refusal === null ? null : (
+            <p role="alert" data-testid="connection-rename-error" className="mt-1 text-sm text-red">
+              {refusal}
+            </p>
           )}
         </div>
-        {refusal === null ? null : (
-          <p role="alert" data-testid="connection-rename-error" className="mt-1 text-sm text-red">
-            {refusal}
-          </p>
-        )}
-        <p className="mt-1.5 max-w-[720px] text-lede text-muted">{lede}</p>
       </div>
+      <p className="mt-2 max-w-[720px] text-lede text-muted">{lede}</p>
     </div>
   );
 };

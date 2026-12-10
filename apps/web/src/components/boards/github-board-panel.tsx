@@ -32,7 +32,8 @@ const Sep = () => <div className="my-3.5 h-px bg-line" />;
 
 export const GitHubBoardProperties = ({ board, mapping, now, project = null }: { readonly board: BoardView; readonly mapping: Mapping | null; readonly now: number; readonly project?: ProjectNames | null }) => {
   const repo = board.key ?? board.name;
-  const groups = githubGroups(board);
+  // Open, the step labels the mapping uses and the closed reasons: the repo's other labels stay out.
+  const groups = githubGroups(board).map((group) => (group.kind === "label" ? { ...group, statuses: group.statuses.filter((status) => mappedStep(mapping, status.id) !== "–") } : group));
   const count = groups.reduce((n, group) => n + group.statuses.length, 0);
   return (
     <div data-testid="github-board-properties">

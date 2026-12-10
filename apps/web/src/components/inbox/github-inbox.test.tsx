@@ -13,7 +13,7 @@ import { t } from "@/lib/messages";
 import { BulkOutsideLine } from "./bulk-start";
 import { TicketPanel, TicketRow } from "./inbox-view";
 import type { StartFormProps } from "./inbox-view";
-import { isOutside, outsideCount } from "./inbox-words";
+import { isOutside, outsideCount, priorityText } from "./inbox-words";
 import type { InboxDetail, InboxSource, InboxTicket } from "./inbox-words";
 
 // Milestone 13, ticket 10 (F-154/c8's panel part, and c10's ticket words): GitHub issues in the
@@ -24,7 +24,7 @@ const esc = (text: string): string => text.replaceAll("'", "&#x27;");
 const plain = (html: string): string => html.replace(/<[^>]+>/g, "");
 
 const connection = { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c3"), kind: "github_issues" as const, name: "Acme Issues" };
-const board: InboxTicket["board"] = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b3"), name: "acme/calculator", key: "acme/calculator", connection, paused: false, visibility: "public" };
+const board: InboxTicket["board"] = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b3"), name: "acme/calculator", key: "acme/calculator", connection, paused: false, visibility: "public", labelFilter: "ostra" };
 
 const issue = (n: number, over: Partial<InboxTicket> = {}): InboxTicket => ({
   id: ticketIdSchema.parse(`01900000-0000-7000-8000-${String(n).padStart(12, "0")}`),
@@ -64,6 +64,8 @@ describe("GitHub issues in the Inbox (inbox-github)", () => {
     expect(html).toContain('data-tracker-mark="github_issues"');
     expect(html).toContain("acme/calculator#57");
     expect(html).toContain("3 sub-issues");
+    // GitHub has no priority: the row says nothing of one.
+    expect(html).not.toContain(`title="${priorityText(null)}"`);
     expect(subTicketWords("github_issues").count(1)).toBe("1 sub-issue");
     expect(ticketTracker("github_issues").name).toBe("GitHub Issues");
   });

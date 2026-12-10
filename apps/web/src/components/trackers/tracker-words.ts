@@ -160,7 +160,8 @@ export type CapabilityRow = { readonly label: string; readonly value: string; re
  * agent sessions, and `– not in Jira` where it doesn't, with nothing else of agent mode (choice 11).
  */
 export const capabilityRows = (kind: TrackerKind, capabilities: Pick<TrackerCapabilities, "transitions" | "subIssues" | "richText" | "agentSessions">, agentModeAt: number | null): readonly CapabilityRow[] => [
-  { label: t("trackers.panel.moves"), value: capabilities.transitions ? t("trackers.panel.byTransitions") : t("trackers.panel.directly"), faint: false },
+  // GitHub Issues writes an issue's state, reason and step labels in one update.
+  { label: t("trackers.panel.moves"), value: capabilities.transitions ? t("trackers.panel.byTransitions") : t(kind === "github_issues" ? "trackers.panel.directlyOneUpdate" : "trackers.panel.directly"), faint: false },
   ...(capabilities.subIssues ? [{ label: t(kind === "jira" ? "trackers.panel.subTasks" : "trackers.panel.subIssues"), value: t("trackers.panel.yes"), faint: false }] : []),
   { label: t("trackers.panel.richText"), value: capabilities.richText === "adf" ? t("trackers.panel.adf") : t("trackers.panel.markdown"), faint: false },
   capabilities.agentSessions

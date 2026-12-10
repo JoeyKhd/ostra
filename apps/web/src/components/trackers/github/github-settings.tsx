@@ -16,6 +16,7 @@ import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
 import { tNodes } from "@/lib/message-nodes";
 import { t } from "@/lib/messages";
+import type { MessageKey } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
 import { ConnectionBoards } from "../connection-boards";
@@ -33,7 +34,7 @@ import type { GitHubIssuesDetail } from "./github-words";
 // Check again or Disconnect. The body is pure, so every state is drawn in the tests.
 
 const KeyRow = ({ label, children, end, testId }: { readonly label: string; readonly children: ReactNode; readonly end?: ReactNode; readonly testId?: string }) => (
-  <li className="grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 py-2 sm:grid-cols-[172px_minmax(0,1fr)_auto] sm:py-0" data-testid={testId}>
+  <li className="grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 py-2 sm:grid-cols-[156px_minmax(0,1fr)_auto] sm:py-0" data-testid={testId}>
     <span className="col-span-2 text-sm text-muted sm:col-span-1 sm:text-body">{label}</span>
     <span className="flex min-w-0 items-center gap-2 text-body text-text">{children}</span>
     {end === undefined ? <span /> : <span className="flex shrink-0 items-center gap-3">{end}</span>}
@@ -162,13 +163,14 @@ const FoundOnGitHub = ({ detail, now }: { readonly detail: GitHubIssuesDetail; r
   );
 };
 
-const StepNumber = ({ n, done }: { readonly n: number; readonly done: boolean }) =>
+/** A step's number: ticked when done, drawn strong while it's the next one, quiet after it. */
+const StepNumber = ({ n, done, current }: { readonly n: number; readonly done: boolean; readonly current: boolean }) =>
   done ? (
     <span className="mt-px grid size-[22px] shrink-0 place-items-center rounded-full border border-green bg-green text-on-primary">
       <CheckIcon aria-label={t("checklist.done")} className="size-[13px] stroke-[2.25]" />
     </span>
   ) : (
-    <span className="mt-px grid size-[22px] shrink-0 place-items-center rounded-full border border-text font-mono text-xs text-text">{n}</span>
+    <span className={cn("mt-px grid size-[22px] shrink-0 place-items-center rounded-full border font-mono text-xs", current ? "border-text text-text" : "border-line-2 text-muted")}>{n}</span>
   );
 
 /** The walk: two steps on GitHub, ticked from what ostra reads back, and the wait with Check again. */
@@ -177,14 +179,17 @@ const Walk = ({ detail, ops }: { readonly detail: GitHubIssuesDetail; readonly o
   const steps = walkSteps(gh.missing ?? []);
   const app = gh.appName ?? t("trackers.github.app");
   const account = gh.account.login;
+  // The next step's page on GitHub, the phone's one primary action.
+  const nextHref = steps.appDone ? (gh.links?.installation ?? null) : (gh.links?.appPermissions ?? null);
+  const next = nextHref === null ? null : { href: nextHref, label: steps.appDone ? t("trackers.github.access.step2Link", { account }) : t("trackers.github.access.step1Link") };
   return (
     <Section title={t("trackers.github.access.allow")} note={t("trackers.github.access.of", { done: steps.done, total: 2 })} noteClassName="font-mono text-faint" className="mt-8">
       <ol className="border-t border-line" data-testid="github-walk">
         <li className="grid grid-cols-[22px_minmax(0,1fr)] gap-x-3 border-b border-line py-3.5" data-step="app" data-done={steps.appDone ? "true" : "false"}>
-          <StepNumber n={1} done={steps.appDone} />
+          <StepNumber n={1} done={steps.appDone} current={!steps.appDone} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <h3 className="text-body font-semibold text-text">{t("trackers.github.access.step1Title", { app })}</h3>
+              <h3 className="text-body font-medium text-text">{t("trackers.github.access.step1Title", { app })}</h3>
               <GitHubLink href={gh.links?.appPermissions ?? null} testId="link-app-permissions">
                 {t("trackers.github.access.step1Link")}
               </GitHubLink>
@@ -195,15 +200,12 @@ const Walk = ({ detail, ops }: { readonly detail: GitHubIssuesDetail; readonly o
               <>
                 <p className="mt-1 text-ui text-muted">{tNodes("trackers.github.access.step1Body", { app, pe: <b className="font-medium text-text">{t("trackers.github.access.step1Link")}</b> })}</p>
                 <div className="mt-3 max-w-[600px] rounded-[8px] border border-line-2 text-ui" data-testid="github-settings-box">
-                  <div className="grid min-h-10 grid-cols-1 items-center gap-x-4 gap-y-1 border-b border-line px-3 py-2 sm:grid-cols-[208px_minmax(0,1fr)]">
-                    <span className="flex items-center gap-1.5 text-muted">
-                      {t("trackers.github.access.repoPermissions")}
-                      <ChevronRightIcon aria-hidden className="size-[13px] stroke-[1.75] text-faint" />
-                      {t("trackers.github.access.issuesWord")}
-                    </span>
-                    <span>
-                      <GitHubWord>{t("trackers.github.ready.readWrite")}</GitHubWord>
-                    </span>
+                  {/* GitHub's path to the setting, then its value, on one line. */}
+                  <div className="flex min-h-10 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line px-3 py-2">
+                    <span className="text-muted">{t("trackers.github.access.repoPermissions")}</span>
+                    <ChevronRightIcon aria-hidden className="size-[13px] stroke-[1.75] text-faint" />
+                    <span className="text-muted">{t("trackers.github.access.issuesWord")}</span>
+                    <GitHubWord>{t("trackers.github.ready.readWrite")}</GitHubWord>
                   </div>
                   <div className="grid min-h-10 grid-cols-1 items-center gap-x-4 gap-y-1 border-b border-line px-3 py-2 sm:grid-cols-[208px_minmax(0,1fr)]">
                     <span className="text-muted">{t("trackers.github.access.subscribe")}</span>
@@ -223,10 +225,10 @@ const Walk = ({ detail, ops }: { readonly detail: GitHubIssuesDetail; readonly o
           </div>
         </li>
         <li className="grid grid-cols-[22px_minmax(0,1fr)] gap-x-3 border-b border-line py-3.5" data-step="owner" data-done={steps.ownerDone ? "true" : "false"}>
-          <StepNumber n={2} done={steps.ownerDone} />
+          <StepNumber n={2} done={steps.ownerDone} current={steps.appDone && !steps.ownerDone} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-              <h3 className="text-body font-semibold text-text">{t("trackers.github.access.step2Title", { account })}</h3>
+              <h3 className="text-body font-medium text-text">{t("trackers.github.access.step2Title", { account })}</h3>
               <GitHubLink href={gh.links?.installation ?? null} testId="link-installation">
                 {t("trackers.github.access.step2Link", { account })}
               </GitHubLink>
@@ -235,14 +237,31 @@ const Walk = ({ detail, ops }: { readonly detail: GitHubIssuesDetail; readonly o
           </div>
         </li>
       </ol>
-      <div className="mt-4 flex max-w-[640px] flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border border-line-2 px-3.5 py-2.5 text-ui" data-testid="github-waiting">
+      {/* On a phone the wait and its actions are pinned under the walk (`connection-github-issues-access-phone`). */}
+      <div
+        className="mt-4 flex max-w-[640px] flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border border-line-2 px-3.5 py-2.5 text-ui max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-4 max-sm:max-w-none max-sm:rounded-none max-sm:border-x-0 max-sm:border-b-0 max-sm:bg-bg max-sm:px-4 max-sm:pb-[max(12px,env(safe-area-inset-bottom))] max-sm:pt-3"
+        data-testid="github-waiting"
+      >
         <LoaderCircleIcon aria-hidden className="size-[15px] shrink-0 animate-spin stroke-[1.75] text-muted motion-reduce:animate-none" />
         <span className="min-w-0 flex-1">
           <span className="text-text">{t("trackers.github.access.waiting")}</span> <span className="text-muted">{t("trackers.github.access.waitingBody", { name: detail.name, account })}</span>
         </span>
-        <LinkAction onClick={ops.recheck.run} disabled={ops.recheck.pending} testId="github-check-again">
-          {ops.recheck.pending ? t("trackers.github.ready.checking") : t("trackers.github.ready.checkAgain")}
-        </LinkAction>
+        <span className="max-sm:hidden">
+          <LinkAction onClick={ops.recheck.run} disabled={ops.recheck.pending} testId="github-check-again">
+            {ops.recheck.pending ? t("trackers.github.ready.checking") : t("trackers.github.ready.checkAgain")}
+          </LinkAction>
+        </span>
+        <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] gap-2 pt-2 sm:hidden">
+          <Button size="lg" className="h-11 px-6" onClick={ops.recheck.run} disabled={ops.recheck.pending} data-testid="github-check-again-phone">
+            {ops.recheck.pending ? t("trackers.github.ready.checking") : t("trackers.github.ready.checkAgain")}
+          </Button>
+          {next === null ? null : (
+            <a href={next.href} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: "primary", size: "lg" }), "h-11 min-w-0")}>
+              <span className="truncate">{next.label}</span>
+              <ArrowUpRightIcon aria-hidden className="size-[15px] shrink-0 stroke-[1.75]" />
+            </a>
+          )}
+        </div>
       </div>
       {ops.recheck.error === null ? null : (
         <p role="alert" className="mt-2 text-sm text-red">
@@ -312,6 +331,12 @@ const ReadyDetails = ({ detail }: { readonly detail: GitHubIssuesDetail }) => {
   );
 };
 
+/** What Disconnect does: the boards it pauses, and no word of boards while it has none. */
+const disconnectWords = (detail: GitHubIssuesDetail, withBoards: MessageKey, noBoards: MessageKey): string =>
+  detail.boards.length === 0
+    ? t(noBoards, { account: detail.githubIssues.account.login })
+    : t(withBoards, { account: detail.githubIssues.account.login, boards: boardsWord(detail.boards.length) });
+
 /** The page's sections under the header: Connection (with the walk while it waits), then Disconnect. */
 export const GitHubIssuesBody = ({ detail, now, canManage, justConnected, ops }: GitHubIssuesBodyProps) => {
   const view = githubIssuesView(detail);
@@ -355,14 +380,14 @@ export const GitHubIssuesBody = ({ detail, now, canManage, justConnected, ops }:
         <Section title={t("trackers.github.ready.disconnect")}>
           <ul className="rows">
             <li className="flex min-h-12 flex-wrap items-center justify-between gap-3 py-2">
-              <span className="min-w-0 text-body text-text">{t("trackers.github.ready.disconnectBody", { account: detail.githubIssues.account.login, boards: boardsWord(detail.boards.length) })}</span>
+              <span className="min-w-0 text-body text-muted">{disconnectWords(detail, "trackers.github.ready.disconnectBody", "trackers.github.ready.disconnectBodyNoBoards")}</span>
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button disabled={ops.disconnect.pending}>{ops.disconnect.pending ? t("trackers.github.ready.disconnecting") : t("trackers.github.ready.disconnect")}</Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent
                   title={t("trackers.github.ready.disconnectTitle", { name: detail.name })}
-                  body={t("trackers.github.ready.disconnectConfirm", { account: detail.githubIssues.account.login, boards: boardsWord(detail.boards.length) })}
+                  body={disconnectWords(detail, "trackers.github.ready.disconnectConfirm", "trackers.github.ready.disconnectConfirmNoBoards")}
                   cancel={t("common.cancel")}
                   action={t("trackers.github.ready.disconnect")}
                   onAction={ops.disconnect.run}

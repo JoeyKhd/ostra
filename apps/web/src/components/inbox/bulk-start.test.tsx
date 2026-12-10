@@ -25,7 +25,7 @@ const ticket = (n: number, over: Partial<InboxTicket> = {}): InboxTicket => ({
   key: `CALC-${String(n)}`,
   title: `Ticket ${String(n)}`,
   url: `https://linear.app/acme/issue/CALC-${String(n)}`,
-  board: { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b1"), name: "Calculator", key: "CALC", connection: null, paused: false, visibility: null },
+  board: { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b1"), name: "Calculator", key: "CALC", connection: null, paused: false, visibility: null, labelFilter: null },
   author: null,
   status: { id: "s-todo", name: "Todo", category: "open" },
   priority: null,
@@ -45,6 +45,7 @@ const boardOn = (kind: "linear" | "jira"): InboxTicket["board"] => ({
   key: kind === "jira" ? "OJ" : "CALC",
   connection: { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c1"), kind, name: kind === "jira" ? "Globex Jira" : "Acme Linear" },
   visibility: null,
+  labelFilter: null,
   paused: false,
 });
 

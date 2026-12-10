@@ -108,6 +108,8 @@ export type FakeIssues = {
   readonly labelsOf: (repo: string) => readonly string[];
   /** Adds labels to a repo, as a person does in its settings. */
   readonly addLabels: (repo: string, names: readonly string[]) => void;
+  /** Deletes labels from a repo and from its issues, as a person does in its settings. */
+  readonly removeLabels: (repo: string, names: readonly string[]) => void;
   /** Writes keep their state and body but drop every label, as GitHub does for a writer without push access. */
   readonly dropLabels: (drop: boolean) => void;
   /** A GitHub Enterprise Server without the sub-issues routes: they answer 404. */
@@ -764,6 +766,13 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     labelsOf: (repo) => [...repoLabels(repo)],
     addLabels: (repo, names) => {
       ensureLabels(repo, names);
+    },
+    removeLabels: (repo, names) => {
+      const gone = (label: string): boolean => names.some((name) => name.toLowerCase() === label.toLowerCase());
+      labels.set(repo, repoLabels(repo).filter((label) => !gone(label)));
+      for (const issue of issues) {
+        if (issue.repo === repo && issue.labels.some(gone)) issue.labels = issue.labels.filter((label) => !gone(label));
+      }
     },
     dropLabels: (drop) => {
       dropping = drop;

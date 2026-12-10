@@ -16,10 +16,62 @@ import { repoFullNameSchema } from "@ostra/protocol";
 import { z } from "zod";
 import type { FakeJira, FakeLinear, FakeResendApi } from "@ostra/adapter-sdk/testing";
 
-import { e2eChangesHeads, e2eFakeControlPort, e2eGitHubMember, e2eGitHubOrgB, e2eModelToken, e2eOpenAiStubPort, e2eRepo, e2eSkillsRepo, e2eStubModels, e2eStubPort } from "./settings.ts";
+import { e2eChangesHeads, e2eFakeControlPort, e2eGitHubMember, e2eGitHubOrgB, e2eIssuesRepo, e2eModelToken, e2eOpenAiStubPort, e2eRepo, e2eSkillsRepo, e2eStubModels, e2eStubPort } from "./settings.ts";
 
 /** `POST /github/app-events`'s body: the events the fake App subscribes to. */
 const appEventsSchema = z.strictObject({ events: z.array(z.string().min(1).max(64)).max(64) });
+
+/** `POST /github/issues`' body (milestone 13). */
+const issuesControlSchema = z.strictObject({ action: z.enum(["world", "reset", "grant-issues", "grant-projects"]) });
+
+/** What `world` made: the issues by title, with their numbers, and the Project. */
+export type IssuesWorld = {
+  readonly issues: readonly { readonly id: number; readonly number: number; readonly title: string; readonly labels: readonly string[]; readonly author: { readonly id: string; readonly login: string; readonly outside: boolean } }[];
+  readonly project: { readonly number: number; readonly title: string };
+};
+
+/**
+ * The public repo's issues as the GitHub Issues spec and the targets draw them: each labelled
+ * `ostra` (the board's label filter), two opened by `octo-reader`, who has no access to the repo,
+ * one with two outside comments among its four; and the organization's `Calculator roadmap` Project.
+ */
+const seedIssuesWorld = (github: FakeGitHub): IssuesWorld => {
+  const repo = `${e2eRepo.owner}/${e2eIssuesRepo}`;
+  const user = (id: number, login: string) => ({ id, login, type: "User" as const });
+  const outsider = user(6_001, "octo-reader");
+  const dana = user(6_002, "dana-ortiz");
+  const marcus = user(6_003, "mlee-gh");
+  const stranger = user(6_004, "passer-by");
+  github.issues.addLabels(repo, ["bug", "enhancement", "feature", "design", "documentation", "ostra"]);
+  const seeds = [
+    { title: "Document the build steps for Windows", labels: ["documentation"], author: dana, association: "MEMBER" as const },
+    { title: "Crash when pasting a 40-digit number", labels: ["bug"], author: marcus, association: "COLLABORATOR" as const },
+    { title: "History list is hard to read in the dark theme", labels: ["design"], author: outsider, association: "NONE" as const },
+    { title: "Percent key rounds 0.5 the wrong way", labels: ["bug"], author: dana, association: "MEMBER" as const },
+    { title: "Scientific mode: sin, cos and tan", labels: ["feature"], author: marcus, association: "MEMBER" as const },
+    {
+      title: "Add a keyboard shortcut to clear the history",
+      labels: ["enhancement"],
+      author: outsider,
+      association: "NONE" as const,
+      body: "Pressing Esc twice could clear the history list, the way most desktop calculators do. Right now the only way is the trash icon, which needs the mouse.",
+      comments: [
+        { body: "Esc is already taken by the dialog.", author: dana, association: "MEMBER" as const },
+        { body: "+1, I'd use this every day.", author: stranger, association: "NONE" as const },
+        { body: "Ctrl+L, like a terminal?", author: marcus, association: "MEMBER" as const },
+        { body: "Any update on this?", author: stranger, association: "NONE" as const },
+      ],
+    },
+  ];
+  const issues = seeds.map((seed) => {
+    const labels = [...seed.labels, "ostra"];
+    const made = github.issues.seed({ repo, ...seed, labels });
+    // Outside, as the adapter reads it on a public repo: no owner's, member's or collaborator's association.
+    return { id: made.id, number: made.number, title: seed.title, labels, author: { id: String(seed.author.id), login: seed.author.login, outside: seed.association === "NONE" } };
+  });
+  const project = github.projects.add({ org: e2eRepo.owner, title: "Calculator roadmap", statuses: ["Todo", "In progress", "In review", "Done", "Later"] });
+  return { issues, project: { number: project.number, title: "Calculator roadmap" } };
+};
 
 /** A control request's JSON body; `null` when it isn't JSON. */
 const readJson = async (request: IncomingMessage): Promise<unknown> => {
@@ -129,6 +181,9 @@ export const startFakes = async (): Promise<E2eFakes> => {
       },
       // F-098 (ticket 39): a second repo of the same installation, for a project with several repos.
       { id: 4_003, owner: e2eRepo.owner, name: "test2", defaultBranch: "main", branches: ["main"], files: { "README.md": "# test2\n" } },
+      // Milestone 13 (F-154, `33-github-issues.spec.ts`): a public repo whose issues a board takes,
+      // some opened by people outside it. Its issues are added by `POST /github/issues`.
+      { id: 4_004, owner: e2eRepo.owner, name: e2eIssuesRepo, defaultBranch: "main", branches: ["main"], files: { "README.md": "# calculator\n" }, visibility: "public" },
       // F-145 (ticket 31): the skills repos the trees above hold, public and private.
       { id: 4_010, owner: e2eSkillsRepo.owner, name: e2eSkillsRepo.name, defaultBranch: "main", branches: ["main"], files: {}, private: false },
       { id: 4_011, owner: e2eSkillsRepo.owner, name: "private-skills", defaultBranch: "main", branches: ["main"], files: {} },
@@ -148,6 +203,8 @@ export const startFakes = async (): Promise<E2eFakes> => {
   // Milestone 3 (ticket 45): a fake Resend API, whose key the email settings spec types into the panel.
   const resend = await startFakeResendApi();
 
+  let issuesWorld: IssuesWorld | undefined;
+
   // F-145 (ticket 31): the fakes' control, on loopback: `POST /skills/push` moves the skills repo's
   // `main` on (`movedSkillTree`: the PDF skill changed and a file added), as a push upstream would,
   // so core's update check finds it. F-006/c4: `POST /github/app-events` sets the events the App
@@ -156,6 +213,46 @@ export const startFakes = async (): Promise<E2eFakes> => {
     if (request.method === "POST" && request.url === "/skills/push") {
       const sha = trees.commit(repoFullNameSchema.parse(`${e2eSkillsRepo.owner}/${e2eSkillsRepo.name}`), "main", movedSkillTree);
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sha }));
+      return;
+    }
+    // Milestone 13 (F-154): `world` gives the public repo its labels, issues and comments (once) and
+    // the organization a Project; `reset` is the App's owner dropping Issues write, its events and
+    // organization Projects again, and the repo's step labels deleted, so a run on a reused stack
+    // starts from the walk and the step labels' offer; `grant-issues`
+    // and `grant-projects` are the App's owner asking for Issues write (and its events) or
+    // organization Projects, and the installation's owner accepting: they answer the body of the
+    // `installation.new_permissions_accepted` delivery GitHub then sends, for the spec to deliver.
+    if (request.method === "POST" && request.url === "/github/issues") {
+      void readJson(request).then((body) => {
+        const parsed = issuesControlSchema.safeParse(body);
+        if (!parsed.success) {
+          response.writeHead(400).end();
+          return;
+        }
+        switch (parsed.data.action) {
+          case "world":
+            issuesWorld ??= seedIssuesWorld(github);
+            response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(issuesWorld));
+            return;
+          case "reset":
+            github.revokeIssuesWrite();
+            github.revokeProjectsWrite();
+            // The step labels an earlier run's Create step labels made (the domain's `ostraStepLabels`).
+            github.issues.removeLabels(`${e2eRepo.owner}/${e2eIssuesRepo}`, ["ostra: in progress", "ostra: in review"]);
+            response.writeHead(204).end();
+            return;
+          case "grant-issues":
+            github.requestIssuesWrite();
+            response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ delivery: github.approvePermissions() }));
+            return;
+          case "grant-projects":
+            github.requestProjectsWrite();
+            response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ delivery: github.approvePermissions() }));
+            return;
+          default:
+            parsed.data.action satisfies never;
+        }
+      });
       return;
     }
     if (request.method === "POST" && request.url === "/github/app-events") {

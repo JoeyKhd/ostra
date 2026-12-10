@@ -67,6 +67,8 @@ export const e2eStubBaseUrl = `http://127.0.0.1:${String(e2eStubPort)}/v1`;
 export const e2eCorePort = basePort + 2;
 export const e2eCoreUrl = externalCoreUrl ?? `http://127.0.0.1:${String(e2eCorePort)}`;
 export const e2eRepo = { owner: "fake-org", name: "test1" } as const;
+/** Milestone 13 (F-154): the fake org's public repo whose issues a GitHub Issues board takes (`fakes.ts`). */
+export const e2eIssuesRepo = "calculator";
 /**
  * Milestone 3's ticket 46 (F-027, F-072): two heads of a task's branch on `test1` that the fake
  * GitHub compares with `main` (`fakes.ts`), for the Changes tab: the first with a rename, a binary

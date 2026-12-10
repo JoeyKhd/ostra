@@ -52,7 +52,7 @@ export const SelectItem = ({ className, children, ...props }: ComponentProps<typ
     {...props}
   >
     <SelectPrimitive.ItemText asChild>
-      <span className="flex min-w-0 items-center gap-2">{children}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
     </SelectPrimitive.ItemText>
     <SelectPrimitive.ItemIndicator className="absolute right-2 inline-flex">
       <CheckIcon aria-hidden />

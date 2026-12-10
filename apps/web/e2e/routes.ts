@@ -86,6 +86,8 @@ export const memberRoutes = (world: RoutesWorld): readonly PanelRoute[] => {
     { pattern: "/organization/linear", path: "/organization/linear" },
     { pattern: "/organization/trackers", path: "/organization/trackers" },
     { pattern: "/organization/trackers/[connection-id]", path: `/organization/trackers/${world.trackerConnectionId}` },
+    // Milestone 13 (F-154/c10): connecting GitHub Issues, from the accounts the GitHub App is installed on.
+    { pattern: "/organization/trackers/new/github-issues", path: "/organization/trackers/new/github-issues" },
     { pattern: "/organization/members", path: "/organization/members" },
     { pattern: "/organization/memory", path: "/organization/memory" },
     { pattern: "/organization/memory/new", path: "/organization/memory/new" },

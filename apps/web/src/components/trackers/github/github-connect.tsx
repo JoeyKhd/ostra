@@ -38,13 +38,15 @@ const Avatar = ({ login }: { readonly login: string }) => (
 
 /** The static head of a page that has no connection yet: the mark, `GitHub Issues · connecting`, the title and the lede. */
 const ConnectHeader = ({ lede }: { readonly lede: string }) => (
-  <div className="mb-2 flex items-start gap-3" data-testid="connection-header">
-    <TrackerMark kind="github_issues" size={trackerMarkAt.connectionHeader.size} label={false} className="mt-0.5" />
-    <div className="min-w-0 flex-1">
-      <div className={pageKeyLine}>{`${t("trackers.kind.github_issues")} · ${t("trackers.github.connecting")}`}</div>
-      <h1 className="page-title min-w-0 break-words">{t("trackers.github.connectTitle")}</h1>
-      <p className="mt-1.5 max-w-[720px] text-lede text-muted">{lede}</p>
+  <div className="mb-2" data-testid="connection-header">
+    <div className="flex items-start gap-3">
+      <TrackerMark kind="github_issues" size={trackerMarkAt.connectionHeader.size} label={false} className="mt-0.5" />
+      <div className="min-w-0 flex-1">
+        <div className={pageKeyLine}>{`${t("trackers.kind.github_issues")} · ${t("trackers.github.connecting")}`}</div>
+        <h1 className="page-title min-w-0 break-words">{t("trackers.github.connectTitle")}</h1>
+      </div>
     </div>
+    <p className="mt-2 max-w-[720px] text-lede text-muted">{lede}</p>
   </div>
 );
 
