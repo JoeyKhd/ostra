@@ -195,10 +195,12 @@ export type RulesSectionProps = {
   readonly onChange: (rules: readonly RuleDraft[]) => void;
   readonly onOpen: (key: string | null) => void;
   readonly onPreset: (preset: ApprovalRulePreset) => void;
+  /** The presets' rules have loaded: until then a preset has nothing to add, so it waits, disabled. */
+  readonly presetsReady: boolean;
   readonly onCustom: () => void;
 };
 
-export const RulesSection = ({ rules, openKey, readOnly, coverage, onChange, onOpen, onPreset, onCustom }: RulesSectionProps) => {
+export const RulesSection = ({ rules, openKey, readOnly, coverage, onChange, onOpen, onPreset, presetsReady, onCustom }: RulesSectionProps) => {
   const used = new Set(rules.flatMap((rule) => (rule.preset === null ? [] : [rule.preset])));
   return (
     <EditorSection title={t("agentProfiles.editor.rules")} count={rules.length} note={t("agentProfiles.editor.rulesNote")}>
@@ -210,8 +212,8 @@ export const RulesSection = ({ rules, openKey, readOnly, coverage, onChange, onO
               <button
                 type="button"
                 key={preset}
-                disabled={done}
-                aria-disabled={done}
+                disabled={done || !presetsReady}
+                aria-disabled={done || !presetsReady}
                 onClick={() => { onPreset(preset); }}
                 className={cn(
                   "inline-flex h-[26px] items-center gap-1.5 rounded-sm border border-control-line px-2.5 text-sm [&_svg]:size-[13px]",

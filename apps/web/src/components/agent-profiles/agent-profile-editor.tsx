@@ -627,6 +627,7 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
               onChange={(rules) => { update({ ...current, rules }); }}
               onOpen={setOpenKey}
               onPreset={addPreset}
+              presetsReady={presets.data !== undefined}
               onCustom={addCustom}
             />
             <p className="mt-[22px] flex items-start gap-2 text-ui text-muted">
