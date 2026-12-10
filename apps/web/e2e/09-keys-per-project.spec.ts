@@ -149,7 +149,7 @@ test("F-135/c11: New task shows no key with Start disabled", async ({ page }) =>
   await expect(page.getByTestId("task-key")).toHaveText("None in nokey");
   // The same project with a key: Start is offered again.
   await page.getByTestId("pick-project").click();
-  await page.getByRole("listbox", { name: "Pick the project" }).getByRole("button", { name: "calculator", exact: true }).click();
+  await page.getByRole("listbox", { name: "Pick the project" }).getByRole("button", { name: "calculator-a", exact: true }).click();
   await expect(page.getByTestId("no-key")).toHaveCount(0);
   await expect(page.getByTestId("task-key")).toHaveText("client-a");
   await expect(start).toBeEnabled();

@@ -77,7 +77,9 @@ const project = async (name: string, providerIds: readonly string[]) => {
   return row.id;
 };
 
-const calculator = await project("calculator", [clientA.providerId]);
+// Client A's project has a name of its own: the thread worlds each add an open `calculator` to the
+// organization, so by the phone project's run New task's picker lists twenty of them.
+const calculator = await project("calculator-a", [clientA.providerId]);
 const portal = await project("portal", [clientB.providerId]);
 const vault = await project("nokey", []);
 await db.projectMember.upsert({
