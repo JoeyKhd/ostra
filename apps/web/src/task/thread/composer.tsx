@@ -260,7 +260,8 @@ export const Composer = ({ interrupt, onSend, reopen = false, words = null, next
                 onClick={() => { send(true); }}
                 disabled={blocked}
                 data-action="interrupt-and-send"
-                className="h-8 gap-1.5 rounded-lg border-line-2 px-2.5 text-sm disabled:opacity-45 [&_svg]:size-[14px] max-md:hidden"
+                // The outline's own `--control-line` edge, as every button's (F-081: 3:1); `--line-2` is a row's hairline.
+                className="h-8 gap-1.5 rounded-lg px-2.5 text-sm disabled:opacity-45 [&_svg]:size-[14px] max-md:hidden"
               >
                 <PauseIcon aria-hidden /> {t("task.composer.interruptAndSend")}
               </Button>
