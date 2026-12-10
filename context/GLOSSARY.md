@@ -174,9 +174,14 @@ One point an AI review raises about a PR, with a file and a line: blocking, or a
 _Avoid_: comment (people write those), issue
 
 **Reviewer**:
-A member asked to review a task's PR, taken from the PR's requested reviewers or CODEOWNERS.
+A member asked to review a task's PR, taken from the PR's requested reviewers or CODEOWNERS, or asked from the panel with Ask for a review (F-156).
 _Avoid_: approver
 _Not_: an agent's review, which is a review task
+
+**Pull request bar**:
+The one line above a code task's message box, once it has a pull request, that says the step its pull requests are furthest behind on (checks, the AI review, people's reviews, the merge) and gives one button, which names GitHub whenever it goes there (F-155). Its chevron opens the **review summary**: a sentence, the Checks, Approvals and Comments meters, the reviewers with their states, and the rule that the agent never merges.
+_Avoid_: PR card (the thread's old card), PR box, status bar
+_Not_: the status line, the task's header
 
 **Diff comment**:
 A member's comment on a line of a task's diff in the panel. It stays a draft until its member sends their drafts to the agent together, as one prompt, and it shows as outdated when a later turn changes its line.
@@ -575,8 +580,12 @@ The line that says what the agent does this second while a turn runs, with the t
 _Avoid_: status line (that's the task's header), spinner, progress bar
 
 **Result line**:
-One line, with an icon, for one thing a turn made, after its prose: a push, the PR (its card), a posted review, a draft, the preview shown, a memory proposed.
+One line, with an icon, for one thing a turn made, after its prose: a push, the PR opened (`Opened pull request #483`, whose state the pull request bar keeps), a posted review, a draft, the preview shown, a memory proposed.
 _Avoid_: event row, system row (a result isn't bookkeeping)
+
+**Details** (of the properties panel):
+The one disclosure at the foot of a task's properties panel, folded by default and remembered per member, that holds everything beyond its few plain rows: the task's facts, its cost, its code, its runner and box, its tries, and a link to the Event log (F-151).
+_Avoid_: advanced, more info, debug panel
 
 **Receipt**:
 A settled needs-you item in its block's place, on one line: who answered and with what (`Sam Rivera answered Replace the display`, `Plan approved by Alex Kim, with edits`). An answer is a receipt, never a member's bubble.
