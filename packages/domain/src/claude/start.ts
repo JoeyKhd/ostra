@@ -1,5 +1,6 @@
 import type { Tx } from "@ostra/db";
-import type { ClaudeSubscriptionId, MemberId, OrganizationId, ProjectId } from "@ostra/protocol";
+import { claudeSubscriptionIdSchema, memberIdSchema, projectIdSchema } from "@ostra/protocol";
+import type { ClaudeSubscriptionId, MemberId, OrganizationId, ProjectId, TaskId } from "@ostra/protocol";
 
 import { catalogEntry, offeredSubscriptionModel } from "../agents/catalog.ts";
 import { modelNameOfColumns } from "../providers/model-name.ts";
@@ -37,6 +38,44 @@ export const SUBSCRIPTION_PROFILE_WORDS = subscriptionUnavailableWords("no-payer
 /** Whether a profile is paid by members' subscriptions. */
 export const profilePaidBySubscriptionInTx = async (tx: Pick<Tx, "agentProfile">, organizationId: OrganizationId, profileId: string): Promise<boolean> =>
   (await tx.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { paidBy: true } }))?.paidBy === "member_subscription";
+
+/** A session's payer columns on a profile paid by members' subscriptions. */
+export type SubscriptionSessionColumns = { readonly paidByMemberId: MemberId; readonly claudeSubscriptionId: ClaudeSubscriptionId | null; readonly subscriptionModel: string | null };
+
+/**
+ * The new session's payer at a reopen (ticket 11, F-018/c9): on a profile paid by members'
+ * subscriptions the task's starter pays, whoever reopens it, on the subscription the choice gives
+ * or waits for. None that can pay leaves the subscription unset: the gate holds the turn, and the
+ * dispatch takes the choice's once one can. `null` on a key's profile, and for a task no member
+ * started (an automation's, which never runs on a subscription: Q366).
+ */
+export const reopenSubscriptionColumnsInTx = async (
+  tx: Tx,
+  input: { readonly organizationId: OrganizationId; readonly taskId: TaskId; readonly profileId: string | null; readonly now: number },
+): Promise<SubscriptionSessionColumns | null> => {
+  if (input.profileId === null) {
+    return null;
+  }
+  const profile = await tx.agentProfile.findFirst({
+    where: { id: input.profileId, organizationId: input.organizationId },
+    select: { paidBy: true, adapter: true, modelCatalogId: true, modelCustomName: true },
+  });
+  const task = await tx.task.findFirst({
+    where: { id: input.taskId, organizationId: input.organizationId },
+    select: { projectId: true, creatorMemberId: true, origin: true, claudeSubscriptionPinId: true },
+  });
+  if (profile?.paidBy !== "member_subscription" || task === null || task.origin === "automation" || task.creatorMemberId === null) {
+    return null;
+  }
+  const payer = memberIdSchema.parse(task.creatorMemberId);
+  const choice = await chooseForTaskInTx(
+    tx,
+    input.organizationId,
+    { payer, pinId: task.claudeSubscriptionPinId === null ? null : claudeSubscriptionIdSchema.parse(task.claudeSubscriptionPinId), projectId: projectIdSchema.parse(task.projectId) },
+    input.now,
+  );
+  return { paidByMemberId: payer, claudeSubscriptionId: choice.kind === "unavailable" ? null : choice.subscriptionId, subscriptionModel: subscriptionModelIdOf(profile) };
+};
 
 export const subscriptionStartInTx = async (
   tx: Tx,

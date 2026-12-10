@@ -1,5 +1,5 @@
 import type { Db } from "@ostra/db";
-import { CLAUDE_TOKEN_EXPIRY_CRON, claudeTokenExpiryPass } from "@ostra/domain";
+import { CLAUDE_TOKEN_EXPIRY_CRON, claudeTokenExpiryPass, continueAfterLimitInTx } from "@ostra/domain";
 import type { AuditLog, ChangeNotices, Clock, CommandOutbox, JobQueue } from "@ostra/domain";
 import type { JobHandler, Jobs } from "@ostra/jobs";
 
@@ -24,6 +24,20 @@ export const claudeTokenExpiryHandler =
   async (context) => {
     const pass = await claudeTokenExpiryPass(deps);
     context.logger.info("claude.token-expiry", { ending: pass.ending, ended: pass.ended });
+  };
+
+/**
+ * `claude.continue` (ticket 11, F-018/c12): a task's wait at its subscriptions' limits reached its
+ * reset, or a payer's subscription became usable. The choice runs again in the task's lock: the
+ * next turn on the warm session or in a fresh box from the saved work, a queued task offered again,
+ * a new wait, or none left. The log line carries the task's ID and the outcome only.
+ */
+export const claudeContinueHandler =
+  (deps: Omit<ClaudeJobDeps, "emailDelaySeconds">): JobHandler<"claude.continue"> =>
+  async (context) => {
+    const { payload } = context;
+    const outcome = await deps.db.$transaction((tx) => continueAfterLimitInTx(deps, tx, { organizationId: payload.organizationId, taskId: payload.taskId }));
+    context.logger.info("claude.continue", { taskId: payload.taskId, outcome });
   };
 
 /** The daily pass's schedule: one tick a day however many replicas run. */

@@ -422,6 +422,11 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
       ? await checkBudget(tx, { organizationId: organization, projectId: project, modelId: modelId === null ? null : modelIdSchema.parse(modelId), origin: "dispatch", now, payment: { taskId: task.id } })
       : null;
   if (budget?.kind === "held") {
+    // Milestone 12 (F-018/c12): a queued subscription task at its limits starts at the reset, when
+    // its own choice finds one (the continuation, once per task and reset).
+    if (budget.reason === "usage-limit") {
+      await deps.jobs.enqueueInTx(tx, "claude.continue", { organizationId: organization, taskId: task.id, at: budget.resetAt }, { startAfterMs: Math.max(0, budget.resetAt - now) });
+    }
     return noRunner(budgetWaitOf(budget));
   }
   if (bySubscription && app === undefined) {

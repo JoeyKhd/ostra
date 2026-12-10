@@ -2,11 +2,25 @@ import { randomUUID } from "node:crypto";
 
 import type { DbEnum, Tx } from "@ostra/db";
 import { claudeLimitWindowFromDb } from "@ostra/db";
-import { claudeSubscriptionIdSchema, clientMessageIdSchema, leaseEpochSchema, memberIdSchema, organizationIdSchema, projectIdSchema, runnerIdSchema, runnerLimits, sessionIdSchema, taskIdSchema } from "@ostra/protocol";
-import type { ClaudeSubscriptionId, ClientMessageId, LeaseEpoch, MemberId, OrganizationId, ProjectId, SessionId, SubscriptionWindow, TaskEventOf, TaskId } from "@ostra/protocol";
+import {
+  claudeSubscriptionIdSchema,
+  clientMessageIdSchema,
+  leaseEpochSchema,
+  memberIdSchema,
+  organizationIdSchema,
+  projectIdSchema,
+  runnerIdSchema,
+  runnerLimits,
+  sessionIdSchema,
+  taskEventSchema,
+  taskIdSchema,
+} from "@ostra/protocol";
+import type { ClaudeSubscriptionId, ClientMessageId, LeaseEpoch, MemberId, MessageIntent, OrganizationId, ProjectId, SessionId, SubscriptionWindow, TaskEventOf, TaskId } from "@ostra/protocol";
 
 import type { Ports } from "../ports.ts";
+import { loadMemberScopeInTx } from "../starts/bulk.ts";
 import { createNeedsYouItemInTx, resolveNeedsYouItemsInTx } from "../use-cases/needs-you-items.ts";
+import { reopenTask } from "../use-cases/reopen.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
 import { chooseForTaskInTx, chooseSubscription, choiceSubscriptionOf, memberSubscriptionRowsInTx, memberSubscriptionsOnInTx } from "./choice.ts";
 import type { SubscriptionChoice, SubscriptionUnavailableReason } from "./choice.ts";
@@ -348,6 +362,44 @@ export const subscriptionConnectedInTx = async (deps: Pick<MovesDeps, "jobs" | "
   }
 };
 
+/** The tasks whose session a member's subscription pays and which is live: the switch's dialog counts them. */
+export const liveSubscriptionSessionsInTx = (tx: Tx, organizationId: OrganizationId) =>
+  tx.session.findMany({
+    where: { organizationId, paidByMemberId: { not: null }, state: { in: [...LIVE_SESSION_STATES] } },
+    select: { state: true, task: { select: taskFactsSelect } },
+    take: 1000,
+  });
+
+/**
+ * The organization's switch turned (spec section 5.6, F-018/c10). Off: a session between turns
+ * waits now with the needs-you (`noSubscriptionLeft`, switch-off); a turn going finishes, and waits
+ * after it (ingest's `afterSubscriptionTurnInTx`); a queued one is held by the gate. Nobody's tokens
+ * are touched. On: every task that waits for a subscription is looked at again by the continuation.
+ */
+export const subscriptionsSwitchedInTx = async (deps: MovesDeps, tx: Tx, organizationId: OrganizationId, on: boolean): Promise<void> => {
+  const now = deps.clock.now();
+  if (!on) {
+    for (const session of await liveSubscriptionSessionsInTx(tx, organizationId)) {
+      const task = taskFactsOf(session.task);
+      if (session.state === "idle" && (await tx.needsYouItem.count({ where: { taskId: task.id, reason: "subscription_unavailable", state: "open" } })) === 0) {
+        await noSubscriptionLeftInTx(deps, tx, task, "switch-off");
+      }
+    }
+    return;
+  }
+  const waiting = await tx.task.findMany({
+    where: {
+      organizationId,
+      OR: [{ needsYouItems: { some: { reason: "subscription_unavailable", state: "open" } } }, { state: "queued", dispatchWait: { path: ["code"], equals: "subscription-unavailable" } }],
+    },
+    select: { id: true },
+    take: 1000,
+  });
+  for (const task of waiting) {
+    await deps.jobs.enqueueInTx(tx, "claude.continue", { organizationId, taskId: taskIdSchema.parse(task.id), at: now });
+  }
+};
+
 // ---------- at a limit ----------
 
 /** The reset a limit binds until: the reply's, else the subscription's latest for that window, else an hour (spec section 5.6). */
@@ -485,7 +537,7 @@ const releaseUsageHeldTurnsInTx = async (deps: MovesDeps, tx: Tx, task: TaskFact
     }
     await deps.outbox.enqueueInTx(tx, task.organizationId, runnerIdSchema.parse(lease.runnerId), {
       kind: "steer",
-      body: { sessionId, clientMessageId: message.clientMessageId, text: message.text.slice(0, runnerLimits.steerTextMaxChars), delivery: "queue", intent: "message" },
+      body: { sessionId, clientMessageId: message.clientMessageId, text: message.text.slice(0, runnerLimits.steerTextMaxChars), delivery: "queue", intent: message.intent },
       notAfter: now + runnerLimits.offerTimeoutMs,
       task: { taskId: task.id, projectId: task.projectId },
     });
@@ -494,23 +546,58 @@ const releaseUsageHeldTurnsInTx = async (deps: MovesDeps, tx: Tx, task: TaskFact
   return sent;
 };
 
-/** A held member message's text and ID, from its stored event. */
-const heldMessageOf = (payload: unknown): { readonly clientMessageId: ClientMessageId; readonly text: string } | null => {
-  if (typeof payload !== "object" || payload === null || !("kind" in payload) || payload.kind !== "user.message" || !("text" in payload) || !("clientMessageId" in payload)) {
+/** A held member message's text, ID and intent (a PR comment, keep working, ...), from its stored event. */
+const heldMessageOf = (payload: unknown): { readonly clientMessageId: ClientMessageId; readonly text: string; readonly intent: MessageIntent } | null => {
+  const parsed = taskEventSchema.safeParse(payload);
+  if (!parsed.success || parsed.data.kind !== "user.message") {
     return null;
   }
-  const id = clientMessageIdSchema.safeParse(payload.clientMessageId);
-  return id.success && typeof payload.text === "string" ? { clientMessageId: id.data, text: payload.text } : null;
+  return { clientMessageId: parsed.data.clientMessageId, text: parsed.data.text, intent: parsed.data.intent ?? "message" };
 };
 
-export type ContinueOutcome = "continued" | "still-waiting" | "none-left" | "queued" | "nothing-to-do";
+export type ContinueOutcome = "continued" | "reopened" | "reopen-refused" | "still-waiting" | "none-left" | "queued" | "nothing-to-do";
+
+/**
+ * The continuation when the warm box stopped meanwhile (its idle rule, spec section 4): the task
+ * reopens as its payer from the session's saved work, in a fresh box, with the held turns' messages
+ * replayed, else ostra's continue line. A task that only had none left, with nothing held, had
+ * nothing cut short: it waits for a member as before.
+ */
+const reopenFromSavedWorkInTx = async (deps: MovesDeps, tx: Tx, task: TaskFacts, waited: boolean): Promise<ContinueOutcome> => {
+  const now = deps.clock.now();
+  const held = await tx.usageLimitHeldTurn.count({ where: { taskId: task.id, releasedAt: null } });
+  await tx.usageLimitHeldTurn.updateMany({ where: { taskId: task.id, releasedAt: null }, data: { releasedAt: new Date(now) } });
+  const scope = task.payer === null ? null : await loadMemberScopeInTx(tx, task.organizationId, task.payer);
+  if ((!waited && held === 0) || scope === null) {
+    await noticeInTx(deps, tx, task);
+    return "continued";
+  }
+  const reopened = await reopenTask(
+    {
+      tx,
+      scope,
+      jobs: deps.jobs,
+      notices: deps.notices,
+      audit: deps.audit,
+      clock: deps.clock,
+      carryOn: { text: CONTINUE_AFTER_RESET_LINE },
+      keepDriver: true,
+      credit: false,
+      readTicketChanges: false,
+    },
+    { taskId: task.id, clientMessageId: clientMessageIdSchema.parse(randomUUID()) },
+  );
+  await noticeInTx(deps, tx, task);
+  return reopened.ok ? "reopened" : "reopen-refused";
+};
 
 /**
  * `claude.continue` (spec section 5.6): at the reset, or when a payer's subscription became usable,
  * the choice runs again. `use` → the wait cleared, the needs-you resolved, the session on the chosen
- * one (back on Work once Work has reset), and the next turn: the held messages, else ostra's line,
- * in the live session; a queued task is offered again. `wait` → a new wait (never a loop faster
- * than a reset). `unavailable` → none left.
+ * one (back on Work once Work has reset), and the next turn: the held turns, else ostra's line after
+ * a limit, in the live session, or in a fresh box from the saved work when the box stopped; a queued
+ * task is offered again. `wait` → a new wait (never a loop faster than a reset). `unavailable` →
+ * none left.
  */
 export const continueAfterLimitInTx = async (deps: MovesDeps, tx: Tx, input: { readonly organizationId: OrganizationId; readonly taskId: TaskId }): Promise<ContinueOutcome> => {
   const now = deps.clock.now();
@@ -544,6 +631,7 @@ export const continueAfterLimitInTx = async (deps: MovesDeps, tx: Tx, input: { r
     default:
       return choice satisfies never;
   }
+  const waited = row.limitResetAt !== null;
   await tx.task.update({ where: { id: task.id }, data: { limitResetAt: null, limitWindow: null } });
   await resolveNeedsYouItemsInTx(deps, tx, { taskId: task.id, reason: "subscription_unavailable" }, { state: "dismissed", at: new Date(now), byMemberId: null });
   if (queued !== null) {
@@ -558,14 +646,13 @@ export const continueAfterLimitInTx = async (deps: MovesDeps, tx: Tx, input: { r
     return "queued";
   }
   if (session === null) {
-    // The box stopped meanwhile: the next message reopens it from its saved work (F-047).
-    await noticeInTx(deps, tx, task);
-    return "continued";
+    return reopenFromSavedWorkInTx(deps, tx, task, waited);
   }
   const from = session.claudeSubscriptionId === null ? null : claudeSubscriptionIdSchema.parse(session.claudeSubscriptionId);
   await useSubscriptionInTx(deps, tx, task, session.id, session.claudeSubscriptionId, choice.subscriptionId);
   await lineInTx(tx, task, now, { change: "continued", from, to: choice.subscriptionId, window: null, resetAt: null, unavailable: null });
-  if (row.limitResetAt !== null && !(await releaseUsageHeldTurnsInTx(deps, tx, task, sessionIdSchema.parse(session.id)))) {
+  // The held turns go first, whichever wait held them; after a limit cut a turn short, ostra's line.
+  if (!(await releaseUsageHeldTurnsInTx(deps, tx, task, sessionIdSchema.parse(session.id))) && waited) {
     await startNextTurnInTx(deps, tx, task, sessionIdSchema.parse(session.id), CONTINUE_AFTER_RESET_LINE);
   }
   await noticeInTx(deps, tx, task);

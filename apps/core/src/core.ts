@@ -72,7 +72,7 @@ import type { NotifyDeps } from "./notifications/index.ts";
 import { accountMailSendHandler } from "./reactions/account-mail.ts";
 import { runnerJoinNoticeHandler } from "./notifications/runner-notices.ts";
 import { budgetCheckHandler, budgetNewMonthHandler, budgetReleaseHandler, ensureBudgetNewMonthSchedule } from "./reactions/budgets.ts";
-import { claudeTokenExpiryHandler, ensureClaudeTokenExpirySchedule } from "./reactions/claude.ts";
+import { claudeContinueHandler, claudeTokenExpiryHandler, ensureClaudeTokenExpirySchedule } from "./reactions/claude.ts";
 import { ensureInsightsSchedule, insightsComputeHandler } from "./reactions/insights.ts";
 import { enqueueSearchBackfill, searchBackfillHandler } from "./search/backfill.ts";
 import { linkRelatedHandler } from "./reactions/related-prs.ts";
@@ -764,6 +764,8 @@ export const startCore = async (
     { localConcurrency: 1 },
   );
   await ensureClaudeTokenExpirySchedule(jobs);
+  // Milestone 12 (F-018/c12): a task's wait at its Claude subscriptions' limits, continued at the reset.
+  await jobs.work("claude.continue", claudeContinueHandler({ db, jobs, outbox: postgresCommandOutbox, notices, audit: postgresAuditLog, clock: systemClock }), { localConcurrency: 2 });
   // Milestone 4 (ticket 14): Insights, recomputed from ostra's own tables on a schedule.
   await jobs.work("insights.compute", insightsComputeHandler({ db, clock: systemClock }), { localConcurrency: 1 });
   await ensureInsightsSchedule(jobs, settings.insightsIntervalMinutes);

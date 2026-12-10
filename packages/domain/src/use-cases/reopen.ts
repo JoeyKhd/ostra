@@ -17,6 +17,7 @@ import {
 import type { BlobRef, BoxId, MemberId, NeedsYouItemId, PendingMessage, SessionId, TaskId, TaskSeq, TurnOrigin, UserMessageFile } from "@ostra/protocol";
 import { z } from "zod";
 
+import { reopenSubscriptionColumnsInTx } from "../claude/start.ts";
 import { addNewProjectReposInTx } from "../repos/project-repos.ts";
 import { appendMemberMessageInTx, defaultMessageFilesDeps, filesToBindInTx, promptFilesOfMessage, uploadsOfInTx } from "../files/message-files.ts";
 import type { MessageFilesDeps, TicketFilesToBind } from "../files/message-files.ts";
@@ -185,6 +186,13 @@ export type ReopenTaskDeps = Pick<Ports, "jobs" | "notices" | "audit" | "clock">
    * sends the dispatch, instead of the dispatch itself. On unless `false`.
    */
   readonly readTicketChanges?: boolean | undefined;
+  /**
+   * Milestone 12 (F-018, ticket 11): ostra's own continuation at a Claude usage limit's reset, in a
+   * fresh box from the saved work when the warm one stopped meanwhile. No member's words are needed:
+   * the held messages are replayed, else `text` is the payer's message. The driver stays, nobody is
+   * credited, no person acted, and the audit entry is the system's.
+   */
+  readonly carryOn?: { readonly text: string } | undefined;
 };
 
 /**
@@ -244,7 +252,7 @@ export const reopenTask: ReopenTask = async (deps, input) => {
     return refused("not-reopenable", "The task is still working: there's nothing to reopen");
   }
   const fileIds = input.fileIds ?? [];
-  if (input.text === undefined && fileIds.length === 0 && !oneClick(task)) {
+  if (input.text === undefined && fileIds.length === 0 && !oneClick(task) && deps.carryOn === undefined) {
     return refused("text-required", "Say what the agent should do next");
   }
   // Milestone 9 (F-148): the files are the member's own unsent uploads of the project, checked
@@ -315,8 +323,10 @@ export const reopenTask: ReopenTask = async (deps, input) => {
   const owed = (await unansweredMessagesInTx(tx, task.id)).filter((message) => !message.replayed);
 
   const profileId = reopenProfile.profileId;
+  // Milestone 12 (F-018/c9): on a profile paid by members' subscriptions, the starter pays whoever reopens.
+  const paid = await reopenSubscriptionColumnsInTx(tx, { organizationId: organization, taskId: task.id, profileId, now });
   const created = await tx.session.create({
-    data: { organizationId, projectId, taskId: task.id, agentProfileId: profileId, origin: "new", state: "starting" },
+    data: { organizationId, projectId, taskId: task.id, agentProfileId: profileId, origin: "new", state: "starting", ...(paid ?? {}) },
     select: { id: true },
   });
   const sessionId = sessionIdSchema.parse(created.id);
@@ -343,7 +353,7 @@ export const reopenTask: ReopenTask = async (deps, input) => {
   }
   // The member's message, or the one-click reopen's words, unless a replayed message already says
   // it. Milestone 9: files alone make a message, with no words.
-  const text = input.text ?? (fileIds.length > 0 || (deps.ticketFiles?.stored.length ?? 0) > 0 ? "" : owed.length > 0 ? null : reopenCarryOnText);
+  const text = input.text ?? (fileIds.length > 0 || (deps.ticketFiles?.stored.length ?? 0) > 0 ? "" : owed.length > 0 ? null : (deps.carryOn?.text ?? reopenCarryOnText));
   let messageSeq: TaskSeq | null = null;
   if (text !== null) {
     const files = await filesToBindInTx(tx, organization, deps.files ?? defaultMessageFilesDeps, {
@@ -369,11 +379,14 @@ export const reopenTask: ReopenTask = async (deps, input) => {
   }
 
   // Milestone 5 (F-067): a reopen is a new place in the queue, taken when it's queued (`queueTask`).
-  await tx.task.update({ where: { id: task.id }, data: { ...(deps.keepDriver === true ? {} : { driverMemberId: scope.memberId }), queuedAt: null } });
-  // F-078 (ADR 0040): the member whose message reopened it is a co-author of what follows.
-  await creditSenderInTx(deps.jobs, tx, deps.credit, { organizationId: organization, projectId, taskId: task.id, memberId: scope.memberId });
-  // Milestone 6 (ADR 0041, F-101): a person reopened it, so the automatic turns count from nothing again.
-  await recordPersonActionInTx(tx, task.id, new Date(now));
+  const carryOn = deps.carryOn !== undefined;
+  await tx.task.update({ where: { id: task.id }, data: { ...(deps.keepDriver === true || carryOn ? {} : { driverMemberId: scope.memberId }), queuedAt: null } });
+  if (!carryOn) {
+    // F-078 (ADR 0040): the member whose message reopened it is a co-author of what follows.
+    await creditSenderInTx(deps.jobs, tx, deps.credit, { organizationId: organization, projectId, taskId: task.id, memberId: scope.memberId });
+    // Milestone 6 (ADR 0041, F-101): a person reopened it, so the automatic turns count from nothing again.
+    await recordPersonActionInTx(tx, task.id, new Date(now));
+  }
   await moveTaskInTx(moveDeps, task, reopenInput);
   const freshBranches = mergedRepoIds.length === 0 ? [] : await freshBranchesInTx(tx, task, new Date(now));
   // The reopen answers what the task needed: a limit, a crash, no changes.
@@ -381,7 +394,7 @@ export const reopenTask: ReopenTask = async (deps, input) => {
     deps,
     tx,
     { taskId: task.id, reasonNotIn: ["restore_conflict", "files_outside_repos"] },
-    { state: "answered", at: new Date(now), byMemberId: scope.memberId },
+    { state: "answered", at: new Date(now), byMemberId: carryOn ? null : scope.memberId },
   );
   if (gate.kind === "held") {
     await holdTurnInTx(deps, tx, { organizationId: organization, projectId, taskId: task.id, sessionId, held: gate, pendingMessageSeq: messageSeq, now, queued: true });
@@ -405,7 +418,7 @@ export const reopenTask: ReopenTask = async (deps, input) => {
   await deps.audit.recordInTx(tx, {
     organizationId: organization,
     projectId,
-    actor: { kind: "member", id: scope.memberId },
+    actor: carryOn ? { kind: "system", id: null } : { kind: "member", id: scope.memberId },
     action: "task.reopened",
     entity: "task",
     entityId: task.id,

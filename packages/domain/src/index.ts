@@ -319,3 +319,4 @@ export * from "./claude/pin.ts";
 export * from "./claude/setup.ts";
 export * from "./claude/start.ts";
 export * from "./claude/subscriptions.ts";
+export * from "./claude/switch.ts";
