@@ -641,8 +641,9 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
         { label: t("shell.tasks"), href: `/projects/${data.projectId}` },
         { label: heading.crumb },
       ]}
-      // A phone's top bar: the title over `CALC-192 · ● Running` (app-shell.md, "Phone").
-      phoneTitle={{ title: heading.title, line: <>{heading.key} · <Status tone={stateTone(data.state)} className="min-w-0 gap-1.5"><span className="truncate">{phoneStateText}</span></Status></> }}
+      // A phone's top bar: the title over `CALC-192 · ● Running` (app-shell.md, "Phone"), the status in
+      // the sans face, as `task-review-simpler`'s phone target draws it (in mono it read as code).
+      phoneTitle={{ title: heading.title, line: <>{heading.key} · <Status tone={stateTone(data.state)} className="min-w-0 gap-1.5 font-sans text-[12.5px]"><span className="truncate">{phoneStateText}</span></Status></> }}
       actions={
         <TaskTopBar
           task={data}

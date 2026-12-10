@@ -509,8 +509,9 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
             {canSend || canReopen ? (
               // parts.md part 1: the box sits right under the thread's 10px end, the composer as wide as the column.
               // s6.md: at a phone's width the dock spans the page, 10px in (the column's 16px sides undone).
-              <div data-dock className={cn("shrink-0 max-md:-mx-4", dock.box, dock.gap)}>
-                {bar}
+              <div data-dock className={cn("shrink-0 max-md:-mx-4", dock.box, dock.gap, bar !== null && "max-md:[&>[data-part=composer-dock]]:border-t-0 max-md:[&>[data-part=composer-dock]]:pt-0")}>
+                {/* F-155/c9: on a phone the bar sits 10px in like the message box, the dock's line over it. */}
+                {bar === null ? null : <div className="max-md:border-t max-md:border-line max-md:bg-bg max-md:px-2.5 max-md:pt-2" data-part="dock-bar">{bar}</div>}
                 <Composer interrupt={showsInterrupt({ canSend, running, canInterrupt })} onSend={sendText} reopen={!canSend} words={composerWords} nextTurn={composerNextTurn} phoneMenu={composerPhoneMenu} files={composerFiles} />
               </div>
             ) : instead !== undefined ? (

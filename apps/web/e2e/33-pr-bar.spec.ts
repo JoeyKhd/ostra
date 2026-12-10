@@ -211,6 +211,9 @@ test("F-155/c9: on a phone the bar is a 48px row that opens a sheet with the sum
   await expect(row).toBeVisible();
   await expect(row).toHaveAttribute("aria-label", "Pull request #483: Waiting for Alex Kim to review on GitHub. Show the summary");
   expect((await boxOf(page, "[data-part='pr-bar-row']")).height).toBeGreaterThanOrEqual(48);
+  // At the thread's end, as the target draws it: the row right over the message box.
+  await page.locator("[data-part='composer']").evaluate((element) => { element.scrollIntoView({ block: "end" }); });
+  await expect(row).toBeInViewport();
   await shoot(page, "phone");
   await openPrSummary(page);
   const sheet = page.locator("[data-part='pr-sheet']");

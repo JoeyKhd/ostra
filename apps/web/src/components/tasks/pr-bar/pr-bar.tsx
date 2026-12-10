@@ -486,7 +486,8 @@ const MoreMenu = ({ props, primaryOpens, sheet = false }: { readonly props: PrBa
   };
   return (
     <DropdownMenu onOpenChange={(open) => { if (!open) setCopied(false); }}>
-      <DropdownMenuTrigger className={cn(ghost, sheet && "size-11 [&_svg]:size-5")} aria-label={t("task.prBar.more")} data-action="pr-more">
+      {/* In the bar, outlined beside its one button as the targets draw it; plain in the phone's sheet. */}
+      <DropdownMenuTrigger className={cn(ghost, sheet ? "size-11 [&_svg]:size-5" : "border border-control-line bg-surface")} aria-label={t("task.prBar.more")} data-action="pr-more">
         <EllipsisVerticalIcon aria-hidden />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side={sheet ? "bottom" : "top"} className="w-[260px] p-1.5 [&_[role=menuitem]]:h-9 [&_[role=menuitem]]:gap-2.5 [&_[role=menuitem]]:text-[14px] [&_[role=menuitem]_svg]:size-[15px]">
