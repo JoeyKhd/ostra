@@ -290,8 +290,11 @@ const world = async (input: Extract<z.infer<typeof argsSchema>, { readonly scena
   await storeEvents(place, oldTask.taskId, oldTask.sessionId, [message("Keep the last 50 results.", ago(15)), ...turn("Which order should the results keep?", ago(14))]);
 
   // 4. Tasks from a Linear ticket: what the agent got, in four ways.
+  // A Linear row with no token, so core's `ticket.read-changes` can't read these made-up tickets and
+  // the seed's `round` is the answer: in a full run another spec's seed has connected the
+  // organization's Linear to the fake for real, and core's read of that would answer first.
   const linear =
-    (await db.connection.findFirst({ where: { organizationId, kind: "linear" } })) ??
+    (await db.connection.findFirst({ where: { organizationId, kind: "linear", state: { not: "revoked" }, accessTokenSecretRef: null } })) ??
     (await db.connection.create({ data: { organizationId, kind: "linear", appId: `e2e-files-linear-${input.tag}`, state: "active", credentialKind: "api_key", externalWorkspaceKey: "ostra-test" } }));
   const board = await db.board.create({
     data: { ...place, connectionId: linear.id, externalId: `files-team-${input.tag}`, name: "Calculator", key: "CALC", statusMap: { open: ["s-todo"], started: "s-progress", inReview: "s-review", done: "s-done", doneBy: "ostra", magicWord: "Closes" } },
