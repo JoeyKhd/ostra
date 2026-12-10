@@ -47,7 +47,13 @@ test(
     // The run never reaches the real Linear: a link or a redirect there fails, and so does the case.
     await page.context().route(/^https:\/\/([a-z0-9-]+\.)*linear\.app\//, (route) => route.abort());
     await signIn(page, world.username);
+    // Milestone 11 (F-152/c1): Organization › Linear's old address leads to Trackers while there's no
+    // Linear connection, and Trackers' picker starts one at its step 1.
     await page.goto("/organization/linear");
+    await page.waitForURL((url) => url.pathname === "/organization/trackers");
+    await page.locator('[data-kind="linear"]').click();
+    await page.getByRole("button", { name: "Continue with Linear" }).click();
+    await page.waitForURL((url) => url.pathname.startsWith("/organization/trackers/") && url.searchParams.get("new") === "1");
 
     // Core's address is loopback, which Linear can't reach: the page says it polls, before anything is made.
     await expect(page.getByText(/This server's address isn't public/).first()).toBeVisible();
@@ -76,7 +82,8 @@ test(
 
     // Step 3: Authorize: Linear's consent (the fake's, which agrees at once) sends the admin back.
     await page.getByRole("button", { name: "Authorize in Linear" }).click();
-    await page.waitForURL((url) => url.pathname === "/organization/linear" && url.searchParams.get("connected") === "1");
+    // Linear's callback lands on the connection's own page (`api/linear/callback/route.ts`).
+    await page.waitForURL((url) => url.pathname.startsWith("/organization/trackers/") && url.searchParams.get("connected") === "1");
     const connection = page.getByTestId("linear-connection");
     await expect(connection).toContainText("Connected");
     await expect(connection).toContainText("Just connected");
