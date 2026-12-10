@@ -1,10 +1,10 @@
 "use client";
 
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, ShieldCheckIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, ShieldCheckIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { libraryItemIdSchema, modelIdSchema } from "@ostra/protocol";
 import type { AgentProfileId, ApprovalRulePreset } from "@ostra/protocol";
@@ -12,8 +12,7 @@ import type { AgentProfileId, ApprovalRulePreset } from "@ostra/protocol";
 import { PageFrame, pageKeyLine, pageTitleGap } from "@/components/shell/page-frame";
 import { AlertDialog, AlertDialogContent } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Input, Textarea } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Chip } from "@/components/ui/status";
 import { cn } from "@/lib/cn";
@@ -22,16 +21,20 @@ import { formatAge } from "@/lib/format";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
+import { AgentModelFields } from "./agent-model-fields";
+import type { ProviderOption } from "./agent-model-fields";
 import { EditorSection } from "./editor-section";
-import { EffortField, effortChoiceOf } from "./effort-field";
-import { draftFromDetail, draftProblem, isDirty, modelsOfProvider, newDraft, nextKey, sameModel, saveInputOf, withProvider } from "./editor-draft";
-import type { ModelName, ProfileDraft, SkillDraft } from "./editor-draft";
+import { effortChoiceOf } from "./effort-field";
+import type { EffortChoice } from "./effort-field";
+import { draftFromDetail, draftProblem, isDirty, modelsOfProvider, newDraft, nextKey, sameModel, saveInputOf } from "./editor-draft";
+import type { ProfileDraft, SkillDraft } from "./editor-draft";
 import { McpSection } from "./mcp-section";
-import { ModelInProjects, ModelPicker } from "./model-picker";
+import { ModelInProjects } from "./model-picker";
 import type { ModelOption } from "./model-picker";
+import { showsPaidBy, subscriptionModelOf } from "./paid-by";
+import type { MemberSubscriptionsLine } from "./paid-by-field";
 import { EditorPanel } from "./profile-editor-panel";
 import type { ProfileDetail } from "./profile-types";
-import type { RouterOutputs } from "@/lib/trpc";
 import { dayText, modelName } from "./profile-words";
 import { draftToRules, emptyRule, groupRules } from "./rule-drafts";
 import { RulesSection } from "./rules-section";
@@ -46,9 +49,6 @@ import { AttachPicker, CountOfLimit, LibraryCountsGroup, LibraryGroups, LimitRef
 // One agent profile's editor (F-021, F-026, F-063; agent-profile.md): the main column holds the
 // agent and model, instructions, skills, MCP servers and approval rules; the panel holds plan
 // first, who may use it, the defaults and archive. "Save profile" saves it all at once.
-
-/** One of the organization's providers, with each project's allowance (F-135, ADR 0065 amended 2026-11-20). */
-type ProviderOption = RouterOutputs["agentProfiles"]["providerOptions"][number];
 
 const newId = (): string => crypto.randomUUID();
 
@@ -118,24 +118,9 @@ const Instructions = ({ value, readOnly, onChange }: { readonly value: string; r
   );
 };
 
-/** The words of a model by name: a catalog ID or a custom model's endpoint ID. */
-const modelText = (name: ModelName): string => (name.kind === "catalog" ? name.catalogId : name.endpointModelId);
-
-/** `globex-shop doesn't allow Client B…`, or `2 projects don't…`; `null` when every project allows it. */
-const notAllowedText = (provider: ProviderOption | undefined): string | null => {
-  const blocked = (provider?.projects ?? []).filter((project) => !project.allowed);
-  const [only] = blocked;
-  if (provider === undefined || only === undefined) return null;
-  return blocked.length === 1
-    ? t("agentProfiles.editor.providerNotAllowedIn", { projects: only.name, provider: provider.name })
-    : t("agentProfiles.editor.providerNotAllowedInMany", { n: blocked.length, provider: provider.name });
-};
-
 /**
- * Agent and model (agent-profile-model.md, ADR 0065 amended 2026-11-20): Name, Agent and Provider
- * in one row, then the Model the provider lists, then its Effort (one per line below 900px). The
- * provider comes first: "you should first select the provider and then you get to see which models
- * are available under that provider" (the maintainer, 2026-11-20).
+ * Agent and model, with the editor's queries: the agents (`agents.list`), the effort levels of the
+ * chosen model on its provider's row, and what the fields render (`AgentModelFields`).
  */
 const AgentAndModel = ({ draft, readOnly, detail, options, providers, onChange, onHighlight }: {
   readonly draft: ProfileDraft;
@@ -147,126 +132,48 @@ const AgentAndModel = ({ draft, readOnly, detail, options, providers, onChange, 
   readonly onChange: (draft: ProfileDraft) => void;
   readonly onHighlight: (option: ModelOption | null) => void;
 }) => {
-  const id = useId();
   const trpc = useTRPC();
-  const agents = useQuery(trpc.agentProfiles.agents.queryOptions());
-  const provider = providers?.find((entry) => entry.providerId === draft.providerId);
-  // Only the chosen provider's models, with its own listing of each (none before a provider is picked).
-  const offered = useMemo(() => (options === undefined ? undefined : modelsOfProvider(options, draft.providerId)), [options, draft.providerId]);
-  const chosen = offered?.find((option) => sameModel(option.name, draft.model));
-  const chosenKey = chosen?.text ?? null;
+  const agents = useQuery(trpc.agents.list.queryOptions());
+  const agent = agents.data?.find((entry) => entry.adapter === draft.adapter);
+  const agentName = agent?.name ?? detail?.agentName ?? draft.adapter;
+  const bySubscription = showsPaidBy(agent) && draft.paidBy === "member-subscription";
+  // Paid by's line: the saved profile's own, or, for a new one, the switch from Models › Keys.
+  const me = useQuery(trpc.me.get.queryOptions());
+  const switchView = useQuery(trpc.models.subscriptions.get.queryOptions(undefined, { enabled: detail === null && !readOnly && showsPaidBy(agent) }));
+  const line: MemberSubscriptionsLine | null =
+    detail?.memberSubscriptions ??
+    (switchView.data === undefined
+      ? null
+      : { on: switchView.data.on, membersConnected: switchView.data.membersConnected, members: switchView.data.members, organizationName: me.data?.organization?.name ?? "" });
+  const chosen = useMemo(
+    () => (options === undefined ? undefined : modelsOfProvider(options, draft.providerId).find((option) => sameModel(option.name, draft.model))),
+    [options, draft.providerId, draft.model],
+  );
   // F-137: the levels the agent offers on the chosen model, on its provider's row, rebuilt as either changes.
-  const effortModelId = chosen?.providers[0]?.modelId ?? detail?.model?.id ?? null;
+  const effortModelId = bySubscription ? null : (chosen?.providers[0]?.modelId ?? detail?.model?.id ?? null);
   const effort = useQuery(
     trpc.agentProfiles.effortLevels.queryOptions(effortModelId === null ? skipToken : { adapter: draft.adapter, modelId: modelIdSchema.parse(effortModelId) }),
   );
-  const label = "mb-1.5 block text-sm font-medium text-muted";
-  const savedModelText = draft.model === null ? "" : detail?.model !== null && detail?.model !== undefined && sameModel(draft.model, detail.modelName) ? modelName(detail.model) : modelText(draft.model);
-  // A profile saved before the profile's provider: it names none yet, and the editor asks for one.
-  const unset = draft.providerId === null && detail !== null && detail.provider === null && draft.model !== null;
-  const notListed = provider !== undefined && offered !== undefined && draft.model !== null && chosen === undefined;
-  const blocked = readOnly ? null : notAllowedText(provider);
-
+  const subscriptionModel = subscriptionModelOf(agent, draft);
+  const modelWords = bySubscription ? (subscriptionModel?.displayName ?? "") : chosen === undefined ? (detail?.model === null || detail?.model === undefined ? "" : modelName(detail.model)) : chosen.displayName;
+  // A subscription's model has no row whose levels the API could give (milestone 12): its tasks
+  // run at the model's default, as the API's own effort port says of Claude Code on any model.
+  const effortChoice: EffortChoice = bySubscription
+    ? { kind: "agent-none", agentName }
+    : effortChoiceOf(effort.data, { model: modelWords, agent: agentName }, readOnly || effortModelId === null ? null : `/organization/models?model=${effortModelId}`);
   return (
-    <EditorSection title={t("agentProfiles.editor.agentAndModel")}>
-      <div className="grid gap-3 min-[900px]:grid-cols-[212px_190px_minmax(0,1fr)]">
-        <div className="min-w-0">
-          <label htmlFor={`${id}-name`} className={label}>{t("agentProfiles.editor.name")}</label>
-          {readOnly ? <p className="flex h-8 items-center text-body">{draft.name}</p> : (
-            <Input id={`${id}-name`} value={draft.name} maxLength={100} onChange={(event) => { onChange({ ...draft, name: event.target.value }); }} className="h-8" data-testid="profile-name" />
-          )}
-        </div>
-        <div className="min-w-0">
-          <label id={`${id}-agent`} className={label}>{t("agentProfiles.editor.agent")}</label>
-          {readOnly ? <p className="flex h-8 items-center text-body">{detail?.agentName ?? draft.adapter}</p> : (
-            <Select value={draft.adapter} onValueChange={(adapter) => { onChange({ ...draft, adapter }); }}>
-              <SelectTrigger className="h-8 w-full bg-surface" aria-labelledby={`${id}-agent`}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {(agents.data ?? [{ adapter: draft.adapter, name: detail?.agentName ?? draft.adapter }]).map((agent) => (
-                  <SelectItem key={agent.adapter} value={agent.adapter}>{agent.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-        <div className="min-w-0">
-          <label id={`${id}-provider`} className={label}>{t("agentProfiles.editor.provider")}</label>
-          {readOnly ? (
-            <p className="flex h-8 min-w-0 items-center text-body" data-testid="profile-provider">
-              {detail?.provider === null || detail?.provider === undefined ? (
-                <span className="truncate text-muted">{t("agentProfiles.editor.providerNone", { model: savedModelText })}</span>
-              ) : (
-                <span className="truncate">{detail.provider.name}</span>
-              )}
-            </p>
-          ) : providers === undefined ? (
-            <Skeleton className="h-8 w-full" />
-          ) : (
-            <Select
-              value={draft.providerId ?? ""}
-              onValueChange={(value) => {
-                const next = providers.find((entry) => entry.providerId === value);
-                if (next !== undefined) onChange(withProvider(draft, next.providerId, options ?? []));
-              }}
-            >
-              <SelectTrigger className="h-8 w-full bg-surface" aria-labelledby={`${id}-provider`} data-testid="profile-provider">
-                <SelectValue placeholder={t("agentProfiles.editor.pickProviderPlaceholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                {providers.map((entry) => (
-                  <SelectItem key={entry.providerId} value={entry.providerId} data-provider={entry.name}>{entry.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-        <div className="min-w-0 min-[900px]:col-span-3 min-[900px]:max-w-[520px]">
-          <label id={`${id}-model`} className={label}>{t("agentProfiles.editor.model")}</label>
-          {readOnly ? (
-            <p className="flex h-8 items-center text-body">{detail?.model === null || detail?.model === undefined ? <span className="text-red">{t("agentProfiles.noModel")}</span> : modelName(detail.model)}</p>
-          ) : draft.providerId === null ? (
-            <button type="button" disabled className="flex h-8 w-full items-center rounded-[7px] border border-line-2 bg-surface px-2.5 text-left text-faint" data-testid="profile-model">
-              {draft.model === null ? t("agentProfiles.editor.pickProviderFirst") : savedModelText}
-            </button>
-          ) : (
-            <ModelPicker
-              options={offered}
-              chosenKey={chosenKey}
-              loading={offered === undefined}
-              labelledBy={`${id}-model`}
-              provider={provider === undefined ? null : { name: provider.name }}
-              onHighlight={onHighlight}
-              onPick={(option) => { onChange({ ...draft, model: option.name }); }}
-            />
-          )}
-          {notListed ? (
-            <p className="mt-1.5 text-[12.5px] text-red" data-testid="profile-model-not-listed">{t("agentProfiles.editor.modelPicker.notListedNow", { provider: provider.name, model: savedModelText })}</p>
-          ) : null}
-        </div>
-      </div>
-      {unset ? (
-        <p className="mt-2.5 flex items-start gap-1.5 text-[13px] text-muted" data-testid="profile-provider-unset">
-          <TriangleAlertIcon aria-hidden className="mt-[3px] size-[13px] shrink-0 stroke-[1.75]" />
-          {t("agentProfiles.editor.providerUnset", { model: savedModelText })}
-        </p>
-      ) : null}
-      {blocked === null ? null : <p className="mt-2.5 text-[12.5px] text-muted" data-testid="profile-provider-blocked">{blocked}</p>}
-      {draft.model === null ? null : (
-        <EffortField
-          choice={effortChoiceOf(
-            effort.data,
-            {
-              model: chosen === undefined ? savedModelText : chosen.displayName,
-              agent: agents.data?.find((agent) => agent.adapter === draft.adapter)?.name ?? detail?.agentName ?? draft.adapter,
-            },
-            readOnly || effortModelId === null ? null : `/organization/models?model=${effortModelId}`,
-          )}
-          value={draft.effort}
-          readOnly={readOnly}
-          onChange={(level) => { onChange({ ...draft, effort: level }); }}
-        />
-      )}
-    </EditorSection>
+    <AgentModelFields
+      draft={draft}
+      readOnly={readOnly}
+      detail={detail}
+      agents={agents.data}
+      options={options}
+      providers={providers}
+      memberSubscriptions={line}
+      effort={effortChoice}
+      onChange={onChange}
+      onHighlight={onHighlight}
+    />
   );
 };
 
@@ -573,7 +480,8 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
           onArchive={readOnly || builtIn ? null : () => { setConfirmArchive(true); }}
           libraryGroup={loading ? undefined : <LibraryCountsGroup counts={library.counts} />}
           modelGroup={
-            current.providerId === null ? (
+            // A profile paid by members' subscriptions uses no project's key: no group.
+            current.paidBy === "member-subscription" ? undefined : current.providerId === null ? (
               <ModelInProjects option={highlighted ?? modelOptions.data?.find((option) => sameModel(option.name, current.model))} organizationAdmin={admin} />
             ) : (
               <ModelInProjects option={undefined} organizationAdmin={admin} provider={providerOptions.data?.find((provider) => provider.providerId === current.providerId)} />
@@ -585,7 +493,9 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
       <div className="max-w-[760px]" data-testid="profile-editor">
         <Heading eyebrow={eyebrowOf(data, savedAt)} title={title} builtIn={builtIn} loading={loading} />
         {savedAt !== null && !dirty ? (
-          <p role="status" className="mt-2 flex items-center gap-1.5 text-ui text-green"><CheckIcon aria-hidden className="size-[14px]" /> {saved?.providerId !== null && saved?.providerId !== undefined
+          <p role="status" className="mt-2 flex items-center gap-1.5 text-ui text-green"><CheckIcon aria-hidden className="size-[14px]" /> {saved?.paidBy === "member-subscription"
+            ? t("agentProfiles.editor.saved")
+            : saved?.providerId !== null && saved?.providerId !== undefined
               ? savedNotAllowed.length === 0 || savedProvider === undefined
                 ? t("agentProfiles.editor.saved")
                 : t("agentProfiles.editor.modelPicker.savedNotAllowed", { projects: savedNotAllowed.join(", "), provider: savedProvider.name })

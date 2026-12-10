@@ -20,7 +20,7 @@ import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
 import type { ProfileRow } from "./profile-types";
-import { dayText, defaultEntry, defaultsLine, kindTasksWord, lastChangeText, membersWord, modelName, narrowFacts, phoneFacts, profileRules, shortMatchText } from "./profile-words";
+import { dayText, defaultEntry, defaultsLine, kindTasksWord, lastChangeText, membersWord, modelName, narrowFacts, phoneFacts, profileModelText, profileRules, shortMatchText } from "./profile-words";
 
 /** The 18px initials of a listed member, overlapping the one before by 4px with a `--bg` ring. */
 export const MemberDot = ({ name, overlap = false, size = 18 }: { readonly name: string; readonly overlap?: boolean; readonly size?: 18 | 20 }) => (
@@ -76,21 +76,22 @@ const DefaultsCell = ({ profile }: { readonly profile: ProfileRow }) => {
   );
 };
 
-const AgentModel = ({ profile }: { readonly profile: ProfileRow }) => (
+const AgentModel = ({ profile, modelText }: { readonly profile: ProfileRow; readonly modelText: string | null }) => (
   <span className="flex min-w-0 items-center gap-1.5">
     <span className="shrink-0 text-muted">{profile.agentName}</span>
     <span aria-hidden className="text-faint">·</span>
-    {profile.model === null ? (
+    {modelText === null ? (
       <span className="truncate text-red">{t("agentProfiles.noModel")}</span>
     ) : (
-      <span className="truncate text-text">{modelName(profile.model)}</span>
+      <span className="truncate text-text">{modelText}</span>
     )}
   </span>
 );
 
 /** One profile's row: the whole row selects it; double-click or Enter opens its editor. */
-const ProfileTableRow = ({ profile, selected, onSelect, onOpen }: {
+const ProfileTableRow = ({ profile, modelText, selected, onSelect, onOpen }: {
   readonly profile: ProfileRow;
+  readonly modelText: string | null;
   readonly selected: boolean;
   readonly onSelect: () => void;
   readonly onOpen: () => void;
@@ -125,9 +126,9 @@ const ProfileTableRow = ({ profile, selected, onSelect, onOpen }: {
           {profile.builtIn ? <Chip className="shrink-0">{t("agentProfiles.builtIn")}</Chip> : null}
         </button>
         <span className="hidden truncate pl-[25px] text-sm text-faint sm:max-[899px]:block">{narrowFacts(profile)}</span>
-        <span className="block truncate pl-[25px] text-sm text-faint sm:hidden" data-testid="phone-facts">{phoneFacts(profile)}</span>
+        <span className="block truncate pl-[25px] text-sm text-faint sm:hidden" data-testid="phone-facts">{phoneFacts(profile, modelText)}</span>
       </td>
-      <td className="hidden pr-3 sm:table-cell"><AgentModel profile={profile} /></td>
+      <td className="hidden pr-3 sm:table-cell"><AgentModel profile={profile} modelText={modelText} /></td>
       <td className="hidden pr-3 min-[900px]:table-cell">
         {profile.planFirst ? <span className="text-text">{t("agentProfiles.on")}</span> : <span className="text-faint">{t("agentProfiles.dash")}</span>}
       </td>
@@ -140,8 +141,9 @@ const ProfileTableRow = ({ profile, selected, onSelect, onOpen }: {
   );
 };
 
-const ProfilesTable = ({ profiles, selectedId, onSelect, onOpen }: {
+const ProfilesTable = ({ profiles, modelTextOf, selectedId, onSelect, onOpen }: {
   readonly profiles: readonly ProfileRow[];
+  readonly modelTextOf: (profile: ProfileRow) => string | null;
   readonly selectedId: string | null;
   readonly onSelect: (profile: ProfileRow) => void;
   readonly onOpen: (profile: ProfileRow) => void;
@@ -162,6 +164,7 @@ const ProfilesTable = ({ profiles, selectedId, onSelect, onOpen }: {
         <ProfileTableRow
           key={profile.id}
           profile={profile}
+          modelText={modelTextOf(profile)}
           selected={profile.id === selectedId}
           onSelect={() => { onSelect(profile); }}
           onOpen={() => { onOpen(profile); }}
@@ -175,7 +178,13 @@ const ProfilesTable = ({ profiles, selectedId, onSelect, onOpen }: {
 const PanelValue = ({ children }: { readonly children: ReactNode }) => <span className="truncate">{children}</span>;
 
 /** The properties panel for the selected profile (agent-profiles.md, "Properties panel"). */
-export const ProfilePanel = ({ profile, admin, now }: { readonly profile: ProfileRow; readonly admin: boolean; readonly now?: number }) => {
+export const ProfilePanel = ({ profile, admin, now, modelText = profile.model === null ? null : modelName(profile.model) }: {
+  readonly profile: ProfileRow;
+  readonly admin: boolean;
+  readonly now?: number;
+  /** The model's name; on a profile paid by members' subscriptions, its agent's name for it (milestone 12). */
+  readonly modelText?: string | null;
+}) => {
   const rules = profileRules(profile);
   const archived = profile.archivedAt !== null;
   return (
@@ -191,7 +200,7 @@ export const ProfilePanel = ({ profile, admin, now }: { readonly profile: Profil
       <PropGroup title={t("agentProfiles.panel.setup")}>
         <PropRow label={t("agentProfiles.panel.agent")}><PanelValue>{profile.agentName}</PanelValue></PropRow>
         <PropRow label={t("agentProfiles.panel.model")}>
-          {profile.model === null ? <span className="truncate text-red">{t("agentProfiles.noModel")}</span> : <PanelValue>{modelName(profile.model)}</PanelValue>}
+          {modelText === null ? <span className="truncate text-red">{t("agentProfiles.noModel")}</span> : <PanelValue>{modelText}</PanelValue>}
         </PropRow>
         <PropRow label={t("agentProfiles.panel.planFirst")}><PanelValue>{profile.planFirst ? t("agentProfiles.on") : t("agentProfiles.off")}</PanelValue></PropRow>
         <PropRow label={t("agentProfiles.panel.skills")}>
@@ -200,7 +209,7 @@ export const ProfilePanel = ({ profile, admin, now }: { readonly profile: Profil
         <PropRow label={t("agentProfiles.panel.mcpServers")}>
           {profile.mcpServers.length === 0 ? <span className="text-faint">{t("agentProfiles.none")}</span> : <span className="truncate font-mono text-ui">{profile.mcpServers.map((server) => server.name).join(", ")}</span>}
         </PropRow>
-        {profile.model === null ? (
+        {modelText === null ? (
           <p className="mt-1 text-sm text-red">
             {t("agentProfiles.panel.noModelLine")}
             {profile.builtIn && admin ? <> <Link href="/organization/models" className="text-teal hover:underline">{t("agentProfiles.panel.pickModel")}</Link></> : null}
@@ -294,6 +303,8 @@ export const AgentProfilesView = () => {
   const me = useQuery(trpc.me.get.queryOptions());
   const admin = me.data?.organization?.role === "admin";
   const profiles = useQuery(trpc.agentProfiles.list.queryOptions({ includeArchived: admin }));
+  const agents = useQuery(trpc.agents.list.queryOptions());
+  const modelTextOf = (profile: ProfileRow): string | null => profileModelText(profile, agents.data ?? []);
   const [showArchived, setShowArchived] = useState(false);
 
   const selectedId = params.get("profile");
@@ -321,7 +332,7 @@ export const AgentProfilesView = () => {
   ) : selected === undefined ? (
     <p className="text-ui text-faint">{t("agentProfiles.pickHint")}</p>
   ) : (
-    <ProfilePanel profile={selected} admin={admin} />
+    <ProfilePanel profile={selected} admin={admin} modelText={modelTextOf(selected)} />
   );
 
   return (
@@ -343,7 +354,7 @@ export const AgentProfilesView = () => {
           {profiles.isPending ? (
             <SkeletonRows rows={5} height="h-10" bars={["w-[15px]", "w-[140px]", "w-[200px]", "w-[60px]"]} />
           ) : (
-            <ProfilesTable profiles={active} selectedId={selectedId} onSelect={select} onOpen={open} />
+            <ProfilesTable profiles={active} modelTextOf={modelTextOf} selectedId={selectedId} onSelect={select} onOpen={open} />
           )}
           {profiles.data !== undefined && active.length === 1 && active[0]?.builtIn === true ? (
             <p className="mt-3.5 text-ui text-muted">
@@ -369,7 +380,7 @@ export const AgentProfilesView = () => {
       )}
       {showArchived && archived.length > 0 ? (
         <Section title={t("agentProfiles.archived")} count={archived.length}>
-          <ProfilesTable profiles={archived} selectedId={selectedId} onSelect={select} onOpen={select} />
+          <ProfilesTable profiles={archived} modelTextOf={modelTextOf} selectedId={selectedId} onSelect={select} onOpen={select} />
         </Section>
       ) : null}
     </PageFrame>

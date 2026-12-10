@@ -1,5 +1,5 @@
 import { blobIdSchema } from "@ostra/protocol";
-import type { AgentProfileId, EffortLevel, MemberId, ProviderId } from "@ostra/protocol";
+import type { AgentPaidBy, AgentProfileId, EffortLevel, MemberId, ProviderId } from "@ostra/protocol";
 
 import type { MessageKey } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
@@ -37,9 +37,20 @@ export type ServerDraft =
   | { readonly key: string; readonly transport: "http"; readonly name: string; readonly url: string; readonly headers: readonly HeaderDraft[]; readonly readOnly: boolean }
   | { readonly key: string; readonly transport: "stdio"; readonly name: string; readonly command: string; readonly args: string; readonly env: readonly EnvDraft[]; readonly readOnly: boolean };
 
+/** An agent's own options, as `agents.list` names their fields (milestone 12). */
+export type AgentOptions = ProfileDetail["agentOptions"];
+
 export type ProfileDraft = {
   readonly name: string;
   readonly adapter: string;
+  /**
+   * Milestone 12 (F-018/c5, F-021): a provider's `key`, or each starting member's own subscription
+   * (`member-subscription`, only on an agent with `memberSubscription`: no provider, and the model
+   * one of the agent's `subscriptionModels`).
+   */
+  readonly paidBy: AgentPaidBy;
+  /** The agent's own options (Claude Code's `stripExperimentalBetas`); another agent starts with none. */
+  readonly agentOptions: AgentOptions;
   /**
    * F-135, F-021 (ADR 0065 amended 2026-11-20): the provider whose key its tasks use, picked before
    * the model. `null` on a profile saved before: each project's own key serves the model by name.
@@ -88,7 +99,7 @@ export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** What stops "Save profile", in the order the page shows it, or `null`. */
 export const draftProblem = (draft: ProfileDraft): MessageKey | null => {
   if (draft.name.trim() === "") return "agentProfiles.editor.name";
-  if (draft.providerId === null) return "agentProfiles.editor.pickProviderPlaceholder";
+  if (draft.paidBy === "key" && draft.providerId === null) return "agentProfiles.editor.pickProviderPlaceholder";
   if (draft.model === null) return "agentProfiles.editor.pickModelPlaceholder";
   if (draft.access === "listed" && draft.members.length === 0) return "agentProfiles.props.nobodyListed";
   for (const rule of draft.rules) {
@@ -177,6 +188,8 @@ export const commandLine = (server: Extract<ServerDraft, { transport: "stdio" }>
 export const draftFromDetail = (detail: ProfileDetail): ProfileDraft => ({
   name: detail.name,
   adapter: detail.adapter,
+  paidBy: detail.paidBy,
+  agentOptions: detail.agentOptions,
   providerId: detail.provider?.providerId ?? null,
   model: detail.modelName,
   effort: detail.effort,
@@ -218,6 +231,8 @@ export const draftFromDetail = (detail: ProfileDetail): ProfileDraft => ({
 export const newDraft = (adapter: string, model: ModelName | null, providerId: ProviderId | null = null): ProfileDraft => ({
   name: "",
   adapter,
+  paidBy: "key",
+  agentOptions: {},
   providerId,
   model,
   effort: "default",
@@ -245,7 +260,10 @@ export const saveInputOf = (draft: ProfileDraft, profileId: AgentProfileId | nul
   adapter: draft.adapter,
   modelId: null,
   modelName: draft.model,
-  providerId: draft.providerId,
+  // A subscription's profile names no provider (milestone 12): the starting member's plan pays.
+  providerId: draft.paidBy === "member-subscription" ? null : draft.providerId,
+  paidBy: draft.paidBy,
+  agentOptions: draft.agentOptions,
   instructions: draft.instructions.trim() === "" ? null : draft.instructions,
   approvalRules: [...draftsToRules(draft.rules, newId)],
   planFirst: draft.planFirst,

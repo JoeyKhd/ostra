@@ -1,0 +1,124 @@
+import { execFile } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { z } from "zod";
+
+import { expectNoHorizontalScroll, readStack, signIn } from "./helpers.ts";
+import { e2eAdmin } from "./settings.ts";
+
+// Milestone 12 (F-018; tickets 17 to 21): the admin's Claude screens against the seeded world
+// (`seed-claude-admin-world.ts`): the profile editor's Paid by and Claude's models, a key's Anthropic
+// providers, and an automation's picker. `OSTRA_E2E_SHOTS` names a folder for the screenshots
+// compared with `app-targets/m12-claude-code/`, dark and light.
+
+test.describe.configure({ mode: "serial" });
+
+const run = promisify(execFile);
+const shots = process.env["OSTRA_E2E_SHOTS"];
+
+const seededSchema = z.object({ subscriptionProfileId: z.string(), keyProfileId: z.string(), projectId: z.string() });
+let seeded: z.infer<typeof seededSchema> | null = null;
+
+const seed = async (): Promise<z.infer<typeof seededSchema>> => {
+  if (seeded !== null) return seeded;
+  const { databaseUrl } = await readStack();
+  const { stdout } = await run(process.execPath, [path.join(import.meta.dirname, "seed-claude-admin-world.ts"), JSON.stringify({ databaseUrl, password: e2eAdmin.password })], {
+    cwd: path.resolve(import.meta.dirname, ".."),
+  });
+  seeded = seededSchema.parse(JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}"));
+  return seeded;
+};
+
+/** The page as the target draws it, dark then light (the theme set for the picture only). */
+const shoot = async (page: Page, name: string): Promise<void> => {
+  if (shots === undefined) return;
+  await mkdir(shots, { recursive: true });
+  await page.mouse.move(0, 0);
+  const phone = (page.viewportSize()?.width ?? 1440) < 640;
+  const file = (theme: string): string => path.join(shots, `m12-${name}${phone ? "-phone" : ""}${theme}.png`);
+  await page.screenshot({ path: file("") });
+  await page.evaluate(() => { document.documentElement.setAttribute("data-theme", "light"); });
+  await page.screenshot({ path: file("-light") });
+  await page.evaluate(() => { document.documentElement.setAttribute("data-theme", "dark"); });
+};
+
+test("F-018/c5: a Claude Code profile paid by members' subscriptions: Paid by, Claude's models and no Provider", { tag: "@desktop-only" }, async ({ page }) => {
+  const { subscriptionProfileId } = await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page);
+  await page.goto(`/organization/agent-profiles/${subscriptionProfileId}`);
+  const paidBy = page.getByTestId("profile-paid-by");
+  await expect(paidBy).toHaveAttribute("data-value", "member-subscription");
+  await expect(paidBy).toContainText("Claude Code only: OpenCode profiles are paid by a key.");
+  await expect(paidBy).toContainText("Each member's own Claude subscriptions");
+  await expect(page.getByTestId("paid-by-connected")).toHaveText(/^\d+ of \d+ members have connected one$/);
+  await expect(page.getByTestId("paid-by-key-body")).toHaveText("One of your providers pays, as for any profile: Acme gateway or Anthropic. It counts toward spend and budgets.");
+  await expect(page.getByTestId("profile-provider")).toHaveCount(0);
+  await expect(page.getByTestId("profile-subscription-model")).toContainText("Claude Opus 5.5");
+  await expect(page.getByTestId("panel-paid-by")).toHaveText("Members' subscriptions");
+  await expectNoHorizontalScroll(page);
+  await shoot(page, "profile-claude");
+
+  // Claude's models, under their heading; Sonnet is saved and stays.
+  await page.getByTestId("profile-subscription-model").getByRole("combobox").click();
+  const menu = page.getByRole("listbox");
+  await expect(menu).toContainText("Claude's models");
+  await expect(menu.getByRole("option")).toHaveText(["Claude Opus 5.5", "Claude Sonnet 5.5", "Claude Haiku 5.5"]);
+  await shoot(page, "profile-claude-models");
+  await menu.getByRole("option", { name: "Claude Sonnet 5.5" }).click();
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByTestId("profile-editor").getByRole("status")).toHaveText("Saved.");
+  await page.reload();
+  await expect(page.getByTestId("profile-subscription-model")).toContainText("Claude Sonnet 5.5");
+});
+
+test("F-018/c5: a Claude Code profile on a key offers only the providers that speak Anthropic's API, and the option under Details", { tag: "@desktop-only" }, async ({ page }) => {
+  const { keyProfileId } = await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page);
+  await page.goto(`/organization/agent-profiles/${keyProfileId}`);
+  await expect(page.getByTestId("profile-paid-by")).toHaveAttribute("data-value", "key");
+  await expect(page.getByTestId("profile-key-fields")).toBeVisible();
+  await page.getByTestId("profile-provider").click();
+  await expect(page.getByRole("option")).toHaveText(["Acme gateway", "Anthropic"]);
+  await page.keyboard.press("Escape");
+  const details = page.getByTestId("profile-agent-options");
+  await expect(details).toContainText("Claude Code's advanced settings");
+  await details.getByRole("button").click();
+  await expect(details.getByRole("switch")).not.toBeChecked();
+  await shoot(page, "profile-claude-key");
+
+  // Switching to subscriptions: the Provider goes and Claude's own model comes; the option goes too.
+  await page.getByTestId("profile-paid-by").getByRole("radio").first().click();
+  await expect(page.getByTestId("profile-provider")).toHaveCount(0);
+  await expect(page.getByTestId("profile-subscription-model")).toContainText("Claude Sonnet 5.5");
+  await expect(page.getByTestId("profile-agent-options")).toHaveCount(0);
+});
+
+test("F-018/c5: an OpenCode profile has no Paid by; switching its agent to Claude Code brings it", { tag: "@desktop-only" }, async ({ page }) => {
+  await seed();
+  await signIn(page);
+  await page.goto("/organization/agent-profiles/new");
+  await expect(page.getByTestId("profile-name")).toBeVisible();
+  await expect(page.getByTestId("profile-paid-by")).toHaveCount(0);
+  await page.getByTestId("profile-agent").click();
+  await page.getByRole("option", { name: "Claude Code" }).click();
+  await expect(page.getByTestId("profile-paid-by")).toBeVisible();
+  await expect(page.getByTestId("profile-paid-by")).toHaveAttribute("data-value", "key");
+});
+
+test("F-018/c5, F-018/c9: an automation's profile picker shows a subscription profile disabled, with the reason", { tag: "@desktop-only" }, async ({ page }) => {
+  const { projectId } = await seed();
+  await signIn(page);
+  await page.goto(`/projects/${projectId}/automations/new?starts=schedule`);
+  await page.getByRole("combobox", { name: "Agent profile" }).click();
+  const option = page.getByRole("option", { name: /^Claude Code A task no member started/ });
+  await expect(option).toHaveAttribute("data-disabled", "");
+  await expect(option).toContainText("A task no member started can't use a profile paid by members' Claude subscriptions.");
+  await expect(page.getByRole("option", { name: "Project default" })).not.toHaveAttribute("data-disabled", "");
+  await shoot(page, "automation-profile-picker");
+});

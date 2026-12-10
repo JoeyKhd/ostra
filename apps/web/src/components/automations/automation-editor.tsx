@@ -37,6 +37,7 @@ import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
 import { useFilterNames } from "./automation-data";
+import { AutomationProfileItem } from "./automation-profile-item";
 import { applyPreset, draftOf, emptyCondition, emptyPayloadRow, filterOf, newDraft, payloadRowProblem, poolLabelOk, presetOf, sameDraft, settingsOf } from "./automation-draft";
 import type { Authors, Condition, ConditionField, Draft, PayloadRow, Preset, Starts } from "./automation-draft";
 import { bulkReasonText, categoryWord, clockText, dryCountText, dryOutcomeText, labelsNoRunnerCarries, occurrenceText } from "./automation-words";
@@ -563,9 +564,7 @@ const EditorForm = ({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="default">{t("automations.defaultProfile")}</SelectItem>
-                  {(profiles.data ?? []).map((profile) => (
-                    <SelectItem key={profile.profileId} value={profile.profileId}>{profile.name}</SelectItem>
-                  ))}
+                  {(profiles.data ?? []).map((profile) => <AutomationProfileItem key={profile.profileId} profile={profile} />)}
                   {draft.agentProfileId !== null && profiles.data?.some((one) => one.profileId === draft.agentProfileId) !== true ? (
                     <SelectItem value={draft.agentProfileId}>{automation?.agentProfile?.name ?? draft.agentProfileId}</SelectItem>
                   ) : null}

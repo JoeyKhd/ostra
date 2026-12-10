@@ -6324,6 +6324,35 @@
         "setInModels": "Set it in Models",
         "agentNone": "{agent} doesn't take an effort level. Tasks run at the model's default."
       },
+      "paidBy": {
+        "label": "Paid by",
+        "only": "{agent} only: {others} profiles are paid by a key.",
+        "onlyAlone": "{agent} only: other agents' profiles are paid by a key.",
+        "and": " and ",
+        "or": " or ",
+        "subscription": "Each member's own Claude subscriptions",
+        "subscriptionBody": "Whoever starts a task pays with their own Claude plan. Members connect theirs in {where}.",
+        "subscriptionWhere": "Account › Claude",
+        "connected": "{n} of {total} members have connected one",
+        "off": "Off for {organization}: an admin turns members' subscriptions on in {where}.",
+        "offWhere": "Models",
+        "key": "A provider's key",
+        "keyBody": "One of your providers pays, as for any profile: {providers}. It counts toward spend and budgets.",
+        "keyBodyNone": "One of your providers pays, as for any profile. It counts toward spend and budgets.",
+        "models": "Claude's models",
+        "pickModel": "Pick one of Claude's models",
+        "modelHelp": "The models a Claude plan includes. With a provider's key, you pick from that provider's models instead.",
+        "noProvider": "None of your providers can serve {agent} yet: it needs one that speaks Anthropic's API. Add one in {where}.",
+        "modelFormat": "{provider} can't serve {agent}: it needs a provider that speaks Anthropic's API.",
+        "members": "Members' subscriptions",
+        "advanced": "{agent}'s advanced settings",
+        "options": {
+          "stripExperimentalBetas": {
+            "label": "Leave out Claude Code's experimental features",
+            "help": "For a provider that refuses them, such as some gateways. Anthropic's own API takes them, so most profiles leave this off."
+          }
+        }
+      },
       "modelPicker": {
         "search": "Search models",
         "group": "Models any key lists",

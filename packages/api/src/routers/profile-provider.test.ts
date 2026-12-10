@@ -95,6 +95,8 @@ describe("the profile's provider through the API", () => {
     // The editor's provider options: every key by name, with each project's allowance.
     const options = await admin.agentProfiles.providerOptions();
     expect(options.map((option) => option.name)).toEqual(["Client B", "World models"]);
+    // Milestone 12 (F-021): each with the API it speaks, so the editor offers Claude Code only Anthropic's.
+    expect(options.find((option) => option.name === "Client B")?.apiFormat).toBe("anthropic-messages");
     await expect((await harness.as(harness.fixture.a.member)).agentProfiles.providerOptions()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 

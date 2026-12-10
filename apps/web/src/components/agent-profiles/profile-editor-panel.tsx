@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import type { MemberId } from "@ostra/protocol";
 
+import { ClaudeMark } from "@/components/claude/claude-mark";
 import { effortLabel, offersChoice } from "@/components/effort/effort-words";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -148,6 +149,12 @@ export const EditorPanel = ({ detail, loading, draft, readOnly, builtIn, members
                 <span data-testid="used-by">{plural(detail.usedBy, "agentProfiles.props.tasksOne", "agentProfiles.props.tasksMany")}</span>
               ))}
             </Row>
+            {draft.paidBy === "member-subscription" ? (
+              <Row label={t("agentProfiles.editor.paidBy.label")}>
+                <ClaudeMark size={15} />
+                <span className="truncate" data-testid="panel-paid-by">{t("agentProfiles.editor.paidBy.members")}</span>
+              </Row>
+            ) : null}
             <Row label={t("agentProfiles.editor.effort.label")}>
               {value(detail === null ? null : (
                 <span data-testid="panel-effort">{effortLabel(offersChoice(detail.effortOptions.levels.map((view) => view.level)) ? detail.effort : "default")}</span>

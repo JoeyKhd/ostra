@@ -4,6 +4,8 @@ import { formatAge } from "@/lib/format";
 import { plural, t } from "@/lib/messages";
 import type { MessageKey } from "@/lib/messages";
 
+import { sameModel } from "./editor-draft";
+import type { AgentView } from "./paid-by";
 import { groupRules, shortMatch } from "./rule-drafts";
 import type { MatchWords, RuleDraft } from "./rule-drafts";
 import type { ProfileDefault, ProfileRow } from "./profile-types";
@@ -72,10 +74,10 @@ export const narrowFacts = (profile: ProfileRow): string => {
 };
 
 /** `Claude Opus 5.5 · plan first · 3 rules`: the phone row's second line (agent-profiles.md, "Phone"). */
-export const phoneFacts = (profile: ProfileRow): string => {
+export const phoneFacts = (profile: ProfileRow, modelText: string | null = profile.model === null ? null : modelName(profile.model)): string => {
   const rules = profileRules(profile).length;
   return [
-    profile.model === null ? t("agentProfiles.noModel") : modelName(profile.model),
+    modelText ?? t("agentProfiles.noModel"),
     ...(profile.planFirst ? [t("agentProfiles.narrowFacts.planFirst")] : []),
     ...(rules === 0 ? [] : [plural(rules, "agentProfiles.narrowFacts.rulesOne", "agentProfiles.narrowFacts.rulesMany")]),
   ].join(" · ");
@@ -95,3 +97,15 @@ export const lastChangeText = (profile: Pick<ProfileRow, "lastEdit" | "createdAt
 
 /** The model's name as the panel shows it: its display name, else the endpoint's ID. */
 export const modelName = (model: { readonly displayName: string | null; readonly endpointModelId: string }): string => model.displayName ?? model.endpointModelId;
+
+/**
+ * The model a profile's row and panel name: its model row's name, or, on a profile paid by members'
+ * subscriptions (no row, milestone 12), its agent's name for it (`Claude Opus 5.5`), else the name
+ * it saved. `null`: it names none.
+ */
+export const profileModelText = (profile: Pick<ProfileRow, "model" | "modelName" | "paidBy" | "adapter">, agents: readonly AgentView[]): string | null => {
+  if (profile.model !== null) return modelName(profile.model);
+  if (profile.paidBy !== "member-subscription" || profile.modelName === null) return null;
+  const offered = agents.find((agent) => agent.adapter === profile.adapter)?.subscriptionModels.find((model) => sameModel(model.name, profile.modelName));
+  return offered?.displayName ?? (profile.modelName.kind === "catalog" ? profile.modelName.catalogId : profile.modelName.endpointModelId);
+};

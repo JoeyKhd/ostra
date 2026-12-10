@@ -924,6 +924,8 @@ export const agentProfilesRouter = router({
         z.object({
           providerId: providerIdSchema,
           name: z.string(),
+          /** Milestone 12 (F-021): the API its models speak, so the editor offers an agent only the providers it takes. */
+          apiFormat: apiFormatSchema,
           projects: z.array(z.object({ projectId: projectIdSchema, name: z.string(), allowed: z.boolean() })),
         }),
       ),
@@ -932,13 +934,14 @@ export const agentProfilesRouter = router({
       const { db } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
       const [providers, projects] = await Promise.all([
-        db.modelProvider.findMany({ where: { organizationId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+        db.modelProvider.findMany({ where: { organizationId }, select: { id: true, name: true, apiFormat: true }, orderBy: { name: "asc" } }),
         db.project.findMany({ where: { organizationId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
       ]);
       const lists = await Promise.all(projects.map(async (project) => ({ project, state: await loadProviderList(db, organizationId, projectIdSchema.parse(project.id)) })));
       return providers.map((provider) => ({
         providerId: providerIdSchema.parse(provider.id),
         name: provider.name,
+        apiFormat: apiFormatFromDb[provider.apiFormat],
         projects: lists.map(({ project, state }) => ({
           projectId: projectIdSchema.parse(project.id),
           name: project.name,
