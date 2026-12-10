@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { expect, test } from "@playwright/test";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 import { z } from "zod";
 
 import { checkContrast, prepareA11y, walkByTab } from "./a11y/checks.ts";
@@ -119,6 +119,18 @@ const expectDrawn = async (page: Page): Promise<void> => {
     .toBe(true);
 };
 
+/** Opens every closed run of the thread (milestone 10), waiting for each, so none is toggled twice. */
+const openRuns = async (thread: Locator): Promise<void> => {
+  const lines = thread.locator("[data-nav='run-line']");
+  const count = await lines.count();
+  for (let index = 0; index < count; index += 1) {
+    const line = lines.nth(index);
+    if ((await line.getAttribute("aria-expanded")) === "true") continue;
+    await line.click();
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+  }
+};
+
 let world: World;
 
 test.beforeAll(async ({ browser }) => {
@@ -131,37 +143,50 @@ test("F-121/c4,c5,c7: a turn's screenshots and recording show in the thread afte
   await page.setViewportSize({ width: 1440, height: 956 });
   await signIn(page, world.username);
   await page.goto(`/tasks/${world.historyTaskId}`);
+  const thread = page.locator("[data-part='thread']");
 
-  // The turn's run of three screenshots, at its place, then the recording, then where they're kept.
-  const runs = page.locator("[data-part='attachments']");
-  await expect(runs).toHaveCount(3);
-  const shotsRun = runs.filter({ has: page.locator("[data-verb]", { hasText: "Captured" }) }).filter({ hasText: "3 screenshots of" });
+  // Milestone 10 (F-151/c8): a turn's pictures are a strip under the line of the run that took them,
+  // each captioned with its width and route: the first turn's shot, then this turn's three, then its recording.
+  const strips = thread.locator("[data-part='captures']");
+  await expect(strips).toHaveCount(3);
+  const shotsRun = strips.filter({ has: page.getByRole("button", { name: /^Screenshot of \/history at 768 wide/ }) });
+  await expect(shotsRun).toHaveAttribute("data-kind", "screenshot");
   await expect(shotsRun.getByTestId("attachment-thumb")).toHaveCount(3);
   await expect(shotsRun.getByTestId("attachment-thumb").locator("span.font-mono")).toHaveText(["1280 · /history", "768", "390"]);
-  await expect(shotsRun.getByTestId("attachment-browser")).toContainText("Taken in Chromium 131.0.6778.85");
-  const recordingRun = runs.filter({ has: page.locator("[data-verb]", { hasText: "Recorded" }) });
-  await expect(recordingRun).toContainText("Add, reload, reuse a result");
-  await expect(recordingRun).toContainText("0:02 · 4 steps");
-  await expect(recordingRun.getByTestId("attachments-where")).toContainText("In the description of PR #486, and kept with the task");
-  // The agent's picture calls are folded into the rows: no tool row of theirs.
+  expect(await shotsRun.evaluate((strip) => strip.closest("[data-item-kind]")?.previousElementSibling?.textContent ?? "")).toContain("took 3 screenshots, recorded a video");
+  const recordingRun = strips.filter({ has: page.getByRole("button", { name: /^Recording of \/ at 1280 wide/ }) });
+  await expect(recordingRun).toHaveAttribute("data-kind", "recording");
+  await expect(recordingRun.getByRole("button", { name: /^Recording of/ })).toContainText("0:02");
+  await expect(recordingRun.getByTestId("attachment-thumb")).toContainText("1280 · recording");
+  // The run that took them names each capture as a step: the agent's picture calls are folded into
+  // them, with no tool step of their own.
+  await openRuns(thread);
+  const took = thread.locator("[data-part='run']", { hasText: "took 3 screenshots, recorded a video" });
+  await expect(took.locator("li[data-step='capture']")).toHaveText([/Captured\s*3 screenshots of\s*\/history/, /Captured\s*a recording of\s*\//]);
   await expect(page.getByText("ostra_take_screenshot")).toHaveCount(0);
-  // The box stopped since (the session ended): the pictures are drawn from their files all the same.
-  await expect(page.locator("[data-part='session-end']")).toHaveCount(1);
+  // The box stopped since: the pictures are drawn from their files all the same.
+  await expect(page.getByTestId("task-doing").locator("[data-part='status-box']")).toHaveText("box stopped");
   await expectDrawn(page);
-  await expect(page.getByTestId("attachments-group")).toContainText("4 screenshots · 1 recording");
 
-  // A failed start of the API is a red line with its log's tail.
-  const failed = page.locator("[data-part='app-process'][data-state='exited']");
-  await expect(failed).toContainText("api exited 1");
-  await failed.getByRole("button", { name: "Show log" }).click();
-  await expect(failed.getByTestId("app-log-tail")).toContainText("EADDRINUSE");
+  // A failed start of the API is a step of the turn's first run, in its words. (The compact thread's
+  // `info` step has no log to open: milestone 8's "Show log" under it went with milestone 10.)
+  await expect(thread.locator("li[data-step='info']", { hasText: "api exited 1" })).toBeVisible();
 
   await shotsRun.scrollIntoViewIfNeeded();
   await shoot(page, "thread");
 
   // After a reload: the same.
   await page.reload();
-  await expect(page.locator("[data-part='attachments']")).toHaveCount(3);
+  await expect(page.locator("[data-part='captures']")).toHaveCount(3);
+  await expectDrawn(page);
+
+  // Where they're kept: the properties' Attachments group, beside the preview's place.
+  await page.goto(`/tasks/${world.historyTaskId}?pane=properties`);
+  const kept = page.getByTestId("attachments-group");
+  await expect(kept).toContainText("4 screenshots · 1 recording");
+  await expect(kept).toContainText("The blob store, with the task");
+  await expect(kept.getByRole("link", { name: "#486" })).toBeVisible();
+  await page.goto(`/tasks/${world.historyTaskId}`);
   await expectDrawn(page);
 
   // The viewer: the first screenshot, the turn's four in its filmstrip, ← and →, Compare, Escape.
@@ -314,7 +339,7 @@ test("the pages at phone width, for the by-eye check", async ({ page }) => {
   await shoot(page, "app-390");
   await page.goto(`/tasks/${world.historyTaskId}`);
   await expectDrawn(page);
-  await page.locator("[data-part='attachments']").first().scrollIntoViewIfNeeded();
+  await page.locator("[data-part='captures']").first().scrollIntoViewIfNeeded();
   await shoot(page, "thread-390");
   await page.setViewportSize({ width: 1440, height: 956 });
   await page.goto(`/projects/${world.projectId}/environment?tab=app`);
