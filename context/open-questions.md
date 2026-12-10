@@ -577,6 +577,10 @@ The seven questions `specs/m13-trackers-github-issues/spec.md` raised. Each was 
 
 ## Open
 
+### Raised by the maintainer (2026-12-10)
+
+**Q388 🔬 What should Supermemory support cover, and does it land before the launch?** (F-157; ADR 0044; ADR 0025). The maintainer, 2026-12-10: "make a note that we need to integrate supermemory support". ostra keeps project memory as notes that members approve, in Postgres with full-text search (ADR 0044, F-109 to F-111), and its research names Supermemory only by its license (`research/project-memory.md`). *Options:* (a) a memory store behind an adapter, with Supermemory as one: approved notes are written to it and the agent's memory search reads from it, with Postgres staying the default; (b) Supermemory as an entry in the skills and MCP library (F-145), through its own MCP server if research confirms one, so an agent reads and writes a Supermemory account beside ostra's memory; (c) importing a Supermemory account's memories as proposals (F-111). *Recommendation:* a research pass first (its API, self-hosting, how it handles data, the license of its server), then (a) if a team should be able to keep ostra's memory in Supermemory, or (b) if agents only need to reach it. Either way it's optional, so a fresh install works without it, and it's keyed per organization or per client's project, never sharing one client's account with another. After v1 unless the maintainer says it's needed before the launch.
+
 ### Raised by the pre-launch security review (2026-12-09)
 
 What the review's network, deploy and proxy findings left after their fixes (ADR 0030 and ADR 0031, amended 2026-12-09). Each has the lead's default; none blocks the launch.
