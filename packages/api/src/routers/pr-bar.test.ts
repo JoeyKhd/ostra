@@ -132,5 +132,8 @@ describe("the AI review as the bar reads it", () => {
     expect(prBarAiReviewOf(view("running", { round: 1, state: "running", blocking: 0, nits: 0 }))).toEqual({ state: "running", blocking: 0 });
     expect(prBarAiReviewOf(view("done", { round: 1, state: "posted", blocking: 2, nits: 1 }))).toEqual({ state: "done", blocking: 2 });
     expect(prBarAiReviewOf(view("running", { round: 1, state: "posted", blocking: 0, nits: 1 }))).toEqual({ state: "done", blocking: 0 });
+    // A posted round whose review task is gone is still the result; with neither, there's none.
+    expect(prBarAiReviewOf({ ...view(null, { round: 2, state: "posted", blocking: 0, nits: 1 }), taskId: null })).toEqual({ state: "done", blocking: 0 });
+    expect(prBarAiReviewOf({ ...view(null, null), taskId: null })).toEqual({ state: "none", blocking: 0 });
   });
 });

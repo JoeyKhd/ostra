@@ -202,6 +202,9 @@ describe("the pull request bar (F-155)", () => {
     const team: PrBarReviewer = { kind: "team", memberId: null, name: null, login: null, teamSlug: "frontend", state: "waiting" };
     const others = draw(barOf(facts({ prs: [prFacts({ reviewers: [team, person(null, null, "waiting", "dana-wu")] })] })), { summaryOpen: true });
     expect(textAt(others, 'data-reviewer="Frontend team"')).toBe("Frontend team @acme/frontend Waiting");
+    // CODEOWNERS names a team with its organization: it isn't named twice.
+    const owners = draw(barOf(facts({ prs: [prFacts({ reviewers: [{ ...team, teamSlug: "acme/frontend" }] })] })), { summaryOpen: true });
+    expect(textAt(owners, 'data-reviewer="Frontend team"')).toBe("Frontend team @acme/frontend Waiting");
     expect(textAt(others, 'data-reviewer="dana-wu"')).toBe("D dana-wu not linked to a member Waiting");
     // The viewer asked to review reads it as theirs.
     const mine = draw(barOf(facts({ viewer: alex, prs: [prFacts({ reviewers: [person(alex, "Alex Kim")] })] })), { summaryOpen: true, meId: alex });
@@ -266,7 +269,7 @@ describe("the pull request bar (F-155)", () => {
     expect(html).toContain('title="Waiting for Alex Kim to review on GitHub"');
     phone.on = true;
     const row = elementAt(draw(waitingForAlex()), 'data-part="pr-bar-row"');
-    expect(row).toContain("min-h-12");
+    expect(row).toMatch(/class="(?:[^"]* )?h-12[ "]/);
     expect(wordsOf(row)).toBe("PR #483 Waiting for Alex Kim on GitHub");
     expect(row).toContain(`aria-label="${t("task.prBar.phoneRow", { n: 483, headline: "Waiting for Alex Kim to review on GitHub" })}"`);
   });

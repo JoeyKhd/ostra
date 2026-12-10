@@ -196,9 +196,11 @@ const rowStateClass = (sheet: boolean): string => (sheet ? "text-[14px]" : "text
 
 const ReviewerRow = ({ pr, reviewer, meId, sheet }: { readonly pr: PrBarPr; readonly reviewer: PrBarReviewer; readonly meId: string | null; readonly sheet: boolean }) => {
   const owner = ownerOf(pr.url);
+  // A CODEOWNERS team is stored as `org/slug`, a requested one as its slug: `@org/slug` either way.
+  const handle = (slug: string): string => (slug.includes("/") || owner === null ? `@${slug}` : `@${owner}/${slug}`);
   const note =
     reviewer.kind === "team"
-      ? reviewer.teamSlug === null ? null : `@${owner === null ? "" : `${owner}/`}${reviewer.teamSlug}`
+      ? reviewer.teamSlug === null ? null : handle(reviewer.teamSlug)
       : reviewer.memberId === null
         ? t("task.prBar.unlinked")
         : pr.driverApprovals.includes(reviewer.memberId)
@@ -581,9 +583,10 @@ const PhoneBar = ({ props, ask }: { readonly props: PrBarProps; readonly ask: { 
         onClick={() => { setOpen(true); }}
         aria-haspopup="dialog"
         aria-label={bar.prs.length > 1 ? t("task.prBar.phoneRowMany", { n: bar.prs.length, headline }) : t("task.prBar.phoneRow", { n: pr.number, headline })}
+        // 48px tall: a set height, as the touch screen's 44px floor (globals.css) overrides a min-height.
         data-part="pr-bar-row"
         data-step={bar.step}
-        className="mb-2 flex min-h-12 w-full items-center gap-[9px] whitespace-nowrap rounded-xl border border-line-2 bg-bg pl-[13px] pr-2.5 text-left text-[14.5px] focus-visible:outline-2 focus-visible:outline-teal"
+        className="mb-2 flex h-12 w-full items-center gap-[9px] whitespace-nowrap rounded-xl border border-line-2 bg-bg pl-[13px] pr-2.5 text-left text-[14.5px] focus-visible:outline-2 focus-visible:outline-teal"
       >
         <GitHubMark className="size-4 text-text" />
         <b className="shrink-0 font-medium text-text">{label}</b>

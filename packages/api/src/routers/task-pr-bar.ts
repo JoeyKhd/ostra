@@ -71,8 +71,8 @@ const prStateOfRow = (state: DbEnum.PullRequestState): "open" | "merged" | "clos
  */
 export const prBarAiReviewOf = (view: AiReviewView | null): PrBarAiReview => {
   if (view === null) return { state: "none", blocking: 0 };
-  if (view.taskId === null || view.state === null) return { state: "none", blocking: 0 };
   if (view.run?.state === "posted") return { state: "done", blocking: view.run.blocking };
+  if (view.taskId === null || view.state === null) return { state: "none", blocking: 0 };
   switch (view.state) {
     case "awaiting_approval":
     case "queued":
