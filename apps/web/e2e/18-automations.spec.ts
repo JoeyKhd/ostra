@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
-import { expectNoHorizontalScroll, signIn } from "./helpers.ts";
+import { expectNoHorizontalScroll, hydrated, signIn } from "./helpers.ts";
 import { signedInPage } from "./m4.ts";
 import { chooseTheme, seedAutomationsWorld, seedPausedRule, shootM6 } from "./m6.ts";
 import { contextPanel } from "./shell.ts";
@@ -201,8 +201,13 @@ test.describe("at phone width", () => {
     await expectNoHorizontalScroll(page);
     await shootM6(page, "automation-edit");
     await page.goto(`/projects/${world.projectId}/automations`);
+    // The panel follows the chosen row: its Open history is the first row's until the choice lands,
+    // and a row takes the click only once React has it.
+    await hydrated(page.locator('[data-automation="Triage bugs"]'));
     await page.locator('[data-automation="Triage bugs"]').click();
+    await expect(page.locator('[data-automation="Triage bugs"]')).toHaveAttribute("aria-selected", "true");
     await page.getByRole("link", { name: "Open history" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Triage bugs");
     await expect(page.getByTestId("history-table")).toBeVisible();
     await expectNoHorizontalScroll(page);
     await shootM6(page, "automation-history");
