@@ -729,6 +729,34 @@ _Avoid_: code channel (Slack's own beta feature, excluded from v1)
 The Slack `(installationId, channelId, threadTs)` tied to one ostra task, holding its one milestone-edited status card, optional Slack agent session status, steering and reopen replies, and needs-you Block Kit cards.
 _Avoid_: Slack session (a session is the agent's conversation in ostra)
 
+**Connectors gallery**:
+The curated tab in Organization › Library listing verified hosted `streamable-http` remote MCP connectors (Notion and Google Docs first) with bundled local SVG logos and guided team-shared setup.
+_Avoid_: marketplace (that's the search across external skills.sh and MCP registries)
+
+**Connector connection**:
+One named, team-shared instance of a gallery or custom MCP server in an organization's library (such as `notion-acme` and `notion-globex`), with its own credentials, health state, project scope and profile attachments. Never per member.
+_Avoid_: user connection, personal connector
+
+**Connector project scope**:
+Whether a library MCP connector is usable by **all projects** in the organization (default) or only **selected projects** (one client's projects per ADR 0065), enforced at dispatch, credentials/refresh issuance, and turn start / box release.
+_Avoid_: connector ACL
+
+**OAuth broker**:
+Core's MCP `2025-11-25`/`2026-07-28` OAuth 2.1 client that handles RFC 9728/8414 discovery, CIMD/DCR/pre-registered registration, PKCE `S256`, RFC 8707/9207/7009, distributed refresh locking and `SecretRef`-only token storage so refresh tokens never enter runners or boxes.
+_Avoid_: token proxy (the sidecar's MCP proxy is what injects access tokens in the box)
+
+**Client ID Metadata Document (CIMD)**:
+Ostra's public HTTPS JSON metadata document (`/api/oauth/mcp-client.json`) used as an OAuth `client_id` URL when `OSTRA_PUBLIC_URL` is public HTTPS and an authorization server advertises `client_id_metadata_document_supported`.
+_Avoid_: DCR (that's RFC 7591 dynamic registration)
+
+**Linked document**:
+A Notion page or Google Doc URL referenced in a ticket, trusted comment, issue command, Slack prompt or panel message that core pre-fetches as a bounded, untrusted-fenced Markdown snapshot into `.ostra/docs/<slug>.md` when the task's project allows a matching connector.
+_Avoid_: attachment (attachments are uploaded files on a ticket or message)
+
+**Tool-list hash**:
+The canonical SHA-256 digest of a connector's sorted `tools/list` definitions recorded at connect and verified on daily and manual checks to detect silent tool changes (rug pulls).
+_Avoid_: skill hash (that's the `skills` CLI's `computedHash`)
+
 **Adapter**:
 ostra's connection to one specific tracker, code host, agent, model provider, executor, notification channel, secret store or blob store, behind the interface all of its kind share.
 _Avoid_: plugin, connector, driver

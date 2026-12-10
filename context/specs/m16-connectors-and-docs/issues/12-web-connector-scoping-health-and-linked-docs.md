@@ -1,0 +1,32 @@
+# 12: Web: connector scoping, health, tool-change diff and What the agent got
+
+Status: ready-for-agent
+Builder: web
+Blocked by: 09, 10 approved
+Features: F-173 (c4), F-175 (c1, c5), F-176 (c4), F-177 (c4), F-178 (c4), F-179 (c1, c3)
+Packages: `apps/web`
+Spec: `../spec.md`, section 13; ADR 0079
+
+## What to build
+
+**Load the `ui-taste` skill first (`AGENTS.md`),** then read `context/brand/brief.md`, `context/brand/app-design.md`, and the approved targets in `context/brand/app-targets/m16-connectors-and-docs/` (`connector-detail-scoping`, `connector-health-and-tools-diff`, `what-the-agent-got-linked-docs`).
+
+- **Connector detail & ADR 0065 project scoping (`F-173/c4`, `F-175/c1`, `c5`):**
+  - Show connection name, local logo, health state badge (`Connected`, `Needs reconnect`, `Tools changed`), workspace/service-account identity, authorizing admin & timestamp, and multiple named connections clearly separated.
+  - **Project access** editor (org admins only; members read-only): toggle between **All projects** and **Selected projects** with a project checklist matching ADR 0065's Models and keys pattern, warning when removing a project releases idle boxes.
+  - **Read-only / Write opt-in** toggle (`F-176/c4`, `F-177/c4`) explaining that plan mode stays read-only and write tools obey profile approval rules.
+  - **Details** disclosure holding technical OAuth metadata (issuer, registration mode, granted scopes, canonical `toolListHash`) and never any token value; **Check health** and **Disconnect** actions with confirmation.
+- **Attention states (`F-179/c1`, `c3`):**
+  - `Needs reconnect` banner with one-click **Reconnect** (showing requested step-up scopes when `403 insufficient_scope` occurred) and a calm note that tasks keep running with this connector skipped until reconnected.
+  - `Tools changed` card showing added, removed, and changed tool names with **Accept new tools** and **Dismiss**, plus the pause notice when the organization uses `librarySourceRule: listed`.
+- **"What the agent got" linked docs (`F-178/c4`):**
+  - Update `apps/web/src/components/tasks/attachments/ticket-context-message.tsx` (and prompt context view) to display pre-fetched linked Notion and Google Docs with local mini-logos, doc title, `.ostra/docs/<slug>.md` path badge, optional tab label, truncation badge when capped at 256 KiB, and quiet skip notes when a link was inaccessible or belonged to another client's connector.
+
+## Done when
+
+- [ ] Playwright spec tests `F-173/c4`, `F-175/c1`, `F-175/c5`, `F-176/c4`, `F-177/c4`, `F-178/c4`, `F-179/c1`, `F-179/c3` against the fakes.
+- [ ] Keyboard walk and contrast checks pass on the connector detail page and "What the agent got".
+- [ ] `pnpm typecheck`, `pnpm lint`, `pnpm test`, and the new Playwright spec pass on `apps/web`.
+- [ ] Committed as `✨ build connector scoping, health UI and linked-docs context`.
+
+## Comments

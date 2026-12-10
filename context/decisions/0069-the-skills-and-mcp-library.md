@@ -9,6 +9,8 @@
 - **Why this is safe enough as a default.** What protects a team was never the list alone. Each install is still pinned to a commit or a registry version, with the `skills` CLI's hash. Its files and scripts are shown before an admin installs it. Nothing updates until an admin reads its diff and accepts it. The list stays for an organization that wants it.
 - **No team is affected.** v1 is unreleased, so the migration (`20261210300000_library_any_source`) sets every existing organization to any source and search on, and keeps each list as it was.
 
+**Amended 2026-12-11 by ADR 0079 (milestone 16, `specs/m16-connectors-and-docs/`):** lifts Q321's "no OAuth sign-in yet" with core's MCP OAuth 2.1 broker, adds the curated Connectors gallery tab first in Organization › Library (24 hosted `streamable-http` servers with bundled local SVGs, Notion and Google Docs first), adds multiple named connections per connector with organization or per-client project scoping (ADR 0065), and adds `toolListHash` rug-pull checks.
+
 **Not this ADR:** whether a task loads a repo's own `.agents/skills` and `.claude/skills`, and which skill wins when a profile's and a repo's share a name (research §1.4, §7.2, questions 2 and 3). That's being built separately (the `repo-skills` work, 2026-11-21) and lands as its own amendment to ADR 0049. The library follows whatever rule it sets for a library skill against a repo skill.
 
 ## Why
