@@ -47,7 +47,7 @@
         CC.subRow("work", { pos: 2 }),
         CC.subRow("personal", { pos: 3 }),
       ])}
-      <div class="foot-note">${ic("lock")}<span>Claude reports each one's figures with its replies to your ostra tasks, so they change only while your tasks run on it. They count your use of that account everywhere, not only ostra's, so only you see them. Admins see ostra's turns and tokens, never these.</span></div>`;
+      <div class="foot-note">${ic("lock")}<span>The figures update while your tasks run, and count all your use of each Claude account, not only ostra's.</span></div>`;
     document.getElementById("props").innerHTML = CC.acctPanelMulti();
   } else {
     const steps = view === "code" ? [CC.step1("done"), CC.step2("cur")] : [CC.step1("cur"), CC.step2("later")];
@@ -57,7 +57,7 @@
         <div class="shead"><h3>Connect your subscription</h3><span class="n">${view === "code" ? "2" : "1"} of 2</span></div>
         <div class="steps">${steps.join("")}</div>
       </div>
-      <div class="foot-note" style="margin-top:16px">${ic("info")}<span>Until you connect, profiles paid by members' subscriptions can't start a task for you. New task says so, and profiles paid by a key work as before.</span></div>`;
+      <div class="foot-note" style="margin-top:16px">${ic("info")}<span>Until you connect one, Claude Code profiles paid by subscriptions can't start tasks for you. Other profiles work as before.</span></div>`;
     document.getElementById("props").innerHTML = CC.connectPanel();
   }
   document.getElementById("page").innerHTML = body;

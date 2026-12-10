@@ -25,21 +25,21 @@ window.CCT = (() => {
     `<div class="notice">${ic("circle-play")}<span>Continued at ${mono("15:40")}, when the 5-hour session reset.</span><span class="m">· waited ${held}</span></div>`;
   /** Q366: the payer's subscription is gone; the task needs that member, in amber. */
   const goneNy = ({ last = false } = {}) => last
-    ? `<div class="ny" role="group" aria-label="Needs you"><div class="t">${ic("key-round")}Needs you · subscription</div>
-      <div class="q">You disconnected the last Claude subscription calculator may use, so Claude Code can't take another turn on this task you started.</div>
-      <div class="acts"><span class="btn sm amber">${mark(14, true)}Connect one in Account › Claude</span><span class="btn sm">Reopen on a profile paid by a key</span></div>
-      <div class="foot">The work so far is saved. The task continues once a subscription calculator may use is connected.</div></div>`
-    : `<div class="ny" role="group" aria-label="Needs you"><div class="t">${ic("key-round")}Needs you · subscription</div>
-      <div class="q">Your Claude subscription was disconnected, so Claude Code can't take another turn on this task you started.</div>
-      <div class="acts"><span class="btn sm amber">${mark(14, true)}Connect it in Account › Claude</span><span class="btn sm">Reopen on a profile paid by a key</span></div>
-      <div class="foot">The work so far is saved. The task continues on your subscription once you connect it again.</div></div>`;
+    ? `<div class="ny" role="group" aria-label="Needs you"><div class="t">${ic("key-round")}Needs you</div>
+      <div class="q">Claude Code can't continue: none of your Claude subscriptions can be used for calculator now.</div>
+      <div class="acts"><span class="btn sm amber">${mark(14, true)}Connect one in Account › Claude</span><span class="btn sm">Reopen on another profile</span></div>
+      <div class="foot">The work so far is saved. It continues once you connect one for calculator.</div></div>`
+    : `<div class="ny" role="group" aria-label="Needs you"><div class="t">${ic("key-round")}Needs you</div>
+      <div class="q">Claude Code can't continue: your Claude subscription was disconnected.</div>
+      <div class="acts"><span class="btn sm amber">${mark(14, true)}Connect it in Account › Claude</span><span class="btn sm">Reopen on another profile</span></div>
+      <div class="foot">The work so far is saved. It continues once you connect it again.</div></div>`;
 
   // ── Several subscriptions (the maintainer, 2026-12-09) ──────────────────────────────────
   /** The common case: one reached a limit, and the next turn moves down the list. Nothing waits. */
   const switchLine = ({ from = "Work", to = "Personal", at = "14:52", others = false, ended = false } = {}) =>
     `<div class="notice">${ic("circle-arrow-right")}<span>${others
       ? "Reached a 5-hour limit; continuing on another of Sam's Claude subscriptions."
-      : ended ? `${from}'s token ended; continuing on ${to}.` : `${from} reached its 5-hour limit; continuing on ${to}.`}</span><span class="m">· ${mono(at)}</span></div>`;
+      : ended ? `${from}'s sign-in ended; continuing on ${to}.` : `${from} reached its 5-hour limit; continuing on ${to}.`}</span><span class="m">· ${mono(at)}</span></div>`;
   /** It waits only when every one it may use is at a limit: until the earliest reset, with Stop. */
   const allLine = ({ week = false, stop = true } = {}) =>
     `<div class="notice limit">${ic("circle-pause")}<span>${week
@@ -79,28 +79,50 @@ window.CCT = (() => {
     ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: week ? "held until Monday" : "held until 15:40" })}`;
 
   const seg = `<span class="seg"><span>${ic("app-window")} Preview</span><span class="on">${ic("panel-right")} Properties</span></span><span class="ib">${ic("link")}</span>`;
-  const driverSR = `${av("SR")}Sam Rivera<span class="faint">· you</span>`;
-  const props = ({ week = false, viewer = "you" } = {}) => [
-    group("Properties", [
-      prop("Status", `${dot("grey")}Waiting · usage limit`),
-      prop("Driver", viewer === "you" ? driverSR : `${av("SR")}Sam Rivera`),
-      prop("Agent", "Claude Code"), prop("Model", "Claude Opus 5.5"), prop("Profile", "Claude Code"),
-      CC.paidBy(viewer === "you" ? "you" : "Sam"),
-      prop("Effort", "High"), prop("Runner", mono("build-fleet-03")),
+  // ── The panel (revised 2026-12-10 for product people) ─────────────────────────────────────
+  // The simpler task panel of `../../task-review-simpler/` (approved 2026-12-10): Pull request,
+  // Driven by, Agent with its model as a tag, Time, then a folded Details. Paid by sits after Time,
+  // in the slot Cost takes on a key's task near its budget: a task on members' subscriptions costs
+  // the organization nothing, so Cost never shows there, and Paid by is the payer's one control on
+  // it. A task on a key has no Paid by row: its key is in Details, beside the model, as today.
+  // Everything the old panel's Usage and Session groups said moved to Details' Cost and Runner.
+  const tokensOf = { limit: "1.31M in · 92.4k out", moveon: "1.35M in · 94.1k out", all: "1.37M in · 95.5k out" };
+  /**
+   * Details' groups for a task on subscriptions. `pay`: what the payer reads under Cost: the one
+   * paying now, a wait, or nothing (to anyone else, or with one subscription and no wait).
+   */
+  const subGroups = ({ figures = "moveon", pay = null, several = true, viewer = "you", box = "Running · turn 15", saved = "After turn 14 · 211 kB", turns = "15" } = {}) => [
+    group("Task", [prop("Started by", `${av("SR")}Sam Rivera`), prop("Model", "Claude Opus 5.5"), prop("Effort", "High"), prop("Profile", "Claude Code")]),
+    group("Cost", [
+      prop("So far", `None<span class="faint">· ${several ? "subscriptions" : "a subscription"}</span>`),
+      ...(viewer === "you" && pay !== null ? [pay] : []),
+      prop("Tokens", mono(tokensOf[figures])), prop("Reasoning", mono("22.6k")), prop("Agent time", mono("41 min")),
     ]),
-    group("Usage", [
-      prop("Tokens", mono("1.31M in · 92.4k out")), prop("Reasoning", mono("21.7k")),
-      prop("Spend", `None<span class="faint">· a subscription</span>`), prop("Time", mono("52 min")),
-    ]),
-    group("Code", [prop("Repo", mono("acme/calculator-web")), prop("Branch", mono("ostra/calc-204-history-search")), prop("PR", faint("None yet"))]),
-    group("Session", [
-      prop("Waits until", week ? `Mon 14 Dec, ${mono("09:00")}` : mono("15:40")),
-      prop("Box", `Idle<span class="faint">· stops in 11 min</span>`),
-      prop("Saved work", `After turn 14<span class="faint mono">· 211 kB</span>`), prop("Turns", mono("14")),
+    group("Code", [prop("Repo", mono("acme/calculator-web")), prop("Branch", mono("ostra/calc-204-history-search"))]),
+    group("Runner", [
+      prop("Runs on", mono("build-fleet-03")), prop("Kind", `Pool<span class="faint">· Docker</span>`),
+      prop("Box", `${box.split(" · ")[0]}<span class="faint">· ${box.split(" · ")[1]}</span>`),
+      prop("Saved work", `${saved.split(" · ")[0]}<span class="faint mono">· ${saved.split(" · ")[1]}</span>`), prop("Turns", mono(turns)),
     ]),
   ].join("");
+  const payingNow = () => prop("Paying now", `${CC.mark(14, true)}Personal<span class="faint">· since ${mono("14:52")}</span>`);
+  const waitsUntil = (note = "Work resets first") => prop("Waits until", `${mono("15:40")}${note ? `<span class="faint">· ${note}</span>` : ""}`);
+  /** The rows, Paid by, and Details (folded unless `open`). */
+  const subPanel = ({ viewer = "you", several = true, mode = "Automatic", time = "54 min", open = false, groups = {} } = {}) => {
+    const paid = several
+      ? CC.paidBy(viewer === "you" ? "you" : "Sam", { mode, edit: viewer === "you" })
+      : CC.paidBy(viewer === "you" ? "you" : "Sam");
+    return RB.panel(
+      { prs: ['<span class="f">None yet</span>'], driven: RB.person("SR", "Sam Rivera", viewer === "you"), agent: "Claude Code", model: "Opus 5.5", time },
+      { extra: paid, open, groups: subGroups({ several, viewer, ...groups }) },
+    );
+  };
+  const props = ({ week = false, viewer = "you" } = {}) =>
+    subPanel({ viewer, several: false, time: "52 min", groups: { figures: "limit", pay: prop("Waits until", week ? `Mon 14 Dec, ${mono("09:00")}` : mono("15:40")), box: "Idle · stops in 11 min", turns: "14" } });
+  // The header says what's happening, as the simpler page's does; when it started and where it
+  // runs are the panel's (Time, and Details' Runner).
   const status = ({ week = false } = {}) =>
-    `<span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">${week ? `continues Monday 14 Dec at <span class="mono">09:00</span>` : `continues at <span class="mono">15:40</span>`}</span><span class="sep">·</span><span class="muted">Started 52 min ago on <span class="mono">build-fleet-03</span></span>`;
+    `<span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">${week ? `continues Monday 14 Dec at <span class="mono">09:00</span>` : `continues at <span class="mono">15:40</span>`}</span>`;
   const theComposer = ({ week = false } = {}) => composer({
     ph: "Message Claude Code…", model: "Claude Opus 5.5",
     hint: week ? "Claude's weekly limit is reached. Send holds your message until Monday, 09:00." : `Claude's limit is reached. Send holds your message until ${"15:40"}.`,
@@ -109,7 +131,7 @@ window.CCT = (() => {
   const scene = ({ week = false } = {}) => () => ({
     key: "CALC-204 · from a prompt", title: "Search the history panel", viewer: "SR",
     status: status({ week }),
-    tabs: [["Activity", ""], ["Changes", "4"], ["Checks", ""], ["Event log", "212"]],
+    tabs: [["Activity", ""], ["Changes", "4"], ["Checks", ""]],
     bar: `${seg}<span class="btn sm">${ic("square-terminal")} Take it local</span><span class="btn sm">${ic("square")} Stop</span>`,
     thread: thread({ week }),
     composer: theComposer({ week }),
@@ -137,33 +159,17 @@ window.CCT = (() => {
     ${run15p}
     ${allLine()}
     ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "held until 15:40" })}`;
-  const props2 = ({ waiting = false, viewer = "you" } = {}) => [
-    group("Properties", [
-      prop("Status", waiting ? `${dot("grey")}Waiting · usage limit` : `${dot("teal")}Running`),
-      prop("Driver", viewer === "you" ? driverSR : `${av("SR")}Sam Rivera`),
-      prop("Agent", "Claude Code"), prop("Model", "Claude Opus 5.5"), prop("Profile", "Claude Code"),
-      CC.paidBy(viewer === "you" ? "you" : "Sam", { mode: "Automatic", edit: viewer === "you" }),
-      prop("Effort", "High"), prop("Runner", mono("build-fleet-03")),
-    ]),
-    group("Usage", [
-      prop("Tokens", mono(waiting ? "1.37M in · 95.5k out" : "1.35M in · 94.1k out")), prop("Reasoning", mono("22.6k")),
-      prop("Spend", `None<span class="faint">· subscriptions</span>`), prop("Time", mono(waiting ? "61 min" : "54 min")),
-    ]),
-    group("Code", [prop("Repo", mono("acme/calculator-web")), prop("Branch", mono("ostra/calc-204-history-search")), prop("PR", faint("None yet"))]),
-    group("Session", waiting ? [
-      prop("Waits until", `${mono("15:40")}<span class="faint">· Work resets first</span>`),
-      prop("Box", `Idle<span class="faint">· stops in 11 min</span>`),
-      prop("Saved work", `After turn 15<span class="faint mono">· 214 kB</span>`), prop("Turns", mono("15")),
-    ] : [
-      prop("Paying now", `${CC.mark(14, true)}Personal<span class="faint">· since ${mono("14:52")}</span>`),
-      prop("Box", `Running<span class="faint">· turn 15</span>`),
-      prop("Saved work", `After turn 14<span class="faint mono">· 211 kB</span>`), prop("Turns", mono("15")),
-    ]),
-  ].join("");
+  const props2 = ({ waiting = false, viewer = "you", open = false } = {}) => subPanel({
+    viewer, time: waiting ? "61 min" : "54 min", open,
+    groups: waiting
+      ? { figures: "all", pay: waitsUntil(), box: "Idle · stops in 11 min", saved: "After turn 15 · 214 kB" }
+      : { figures: "moveon", pay: payingNow() },
+  });
+  const tabs3 = [["Activity", ""], ["Changes", "4"], ["Checks", ""]];
   m10.scenes.moveon = () => ({
     key: "CALC-204 · from a prompt", title: "Search the history panel", viewer: "SR",
-    status: `<span class="st">${dot("teal")}Running</span><span class="sep">·</span><span class="muted">Running <span class="mono">pnpm test history</span></span><span class="sep">·</span><span class="muted">Started 54 min ago on <span class="mono">build-fleet-03</span></span>`,
-    tabs: [["Activity", ""], ["Changes", "4"], ["Checks", ""], ["Event log", "219"]],
+    status: `<span class="st">${dot("teal")}Running</span><span class="sep">·</span><span class="muted">Running <span class="mono">pnpm test history</span></span>`,
+    tabs: tabs3,
     bar: `${seg}<span class="btn sm">${ic("square-terminal")} Take it local</span><span class="btn sm">${ic("square")} Stop</span>`,
     thread: moveonThread(), bottom: true,
     composer: composer({ ph: "Message Claude Code…", model: "Claude Opus 5.5", interrupt: true, hint: "Send reaches Claude Code at its next step. Interrupt and send stops the turn first." }),
@@ -172,8 +178,8 @@ window.CCT = (() => {
   });
   m10.scenes.all = () => ({
     key: "CALC-204 · from a prompt", title: "Search the history panel", viewer: "SR",
-    status: `<span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">continues at <span class="mono">15:40</span> on Work</span><span class="sep">·</span><span class="muted">Started 61 min ago on <span class="mono">build-fleet-03</span></span>`,
-    tabs: [["Activity", ""], ["Changes", "4"], ["Checks", ""], ["Event log", "231"]],
+    status: `<span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">continues at <span class="mono">15:40</span> on Work</span>`,
+    tabs: tabs3,
     bar: `${seg}<span class="btn sm">${ic("square-terminal")} Take it local</span><span class="btn sm">${ic("square")} Stop</span>`,
     thread: allThread(),
     composer: composer({ ph: "Message Claude Code…", model: "Claude Opus 5.5", hint: "Your Claude subscriptions are at their limits. Send holds your message until 15:40." }),
@@ -182,5 +188,5 @@ window.CCT = (() => {
   });
 
   return { subFoot, limitLine, resumedLine, goneNy, run14, run14w, run15p, thread, props, props2, status, ask, prCard, sep,
-    switchLine, allLine, pinnedLine, resumedOn };
+    switchLine, allLine, pinnedLine, resumedOn, subPanel, subGroups, payingNow, waitsUntil };
 })();

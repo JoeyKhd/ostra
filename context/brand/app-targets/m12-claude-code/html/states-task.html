@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="../../m8/html/m8.css">
 <link rel="stylesheet" href="../../m9/html/m9.css">
 <link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../task-review-simpler/html/rb.css">
 <link rel="stylesheet" href="cc.css">
 <style>
   .sheet { height: auto; min-height: 956px; }
@@ -30,6 +31,8 @@
   .cell .menu .ml { font: 500 12px var(--sans); color: var(--faint); padding: 7px 8px 3px; }
   .cell .paymenu { margin: 4px 0 0 104px; }
   .cell .props .prop.two { padding: 5px 0 4px; }
+  .cell .props.tp { padding-top: 0; }
+  .cell .props.tp .tp-details { margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -37,6 +40,7 @@
 <script src="../../m8/html/app-fixture.js"></script>
 <script src="../../m9/html/m9.js"></script>
 <script src="../../m10-thread/html/m10.js"></script>
+<script src="../../task-review-simpler/html/rb.js"></script>
 <script src="cc.js"></script>
 <script src="task-scenes.js"></script>
 <script>
@@ -60,29 +64,32 @@
     cell(4, "When the reset comes: the line in the past tense, on the one that reset; the held message is sent", `
       ${CCT.resumedOn()}
       ${um("Sam Rivera", "15:02", "<p>When it continues, also clear the search on Esc.</p>", { tag: "sent at 15:40" })}`),
-    cell(5, "A token ended mid-task: skipped, as at a limit", `${CCT.switchLine({ ended: true, at: "11:20" })}`),
+    cell(5, "A sign-in ended mid-task: skipped, as at a limit", `${CCT.switchLine({ ended: true, at: "11:20" })}`),
     cell(6, "Status, waiting and queued: grey, never failed; each names the one it continues on", `
       <p class="doing"><span class="st">${dot("grey")}Waiting · usage limit</span><span class="sep">·</span><span class="muted">continues at <span class="mono">15:40</span> on Work</span></p>
       <p class="doing"><span class="st">${dot("grey")}Queued</span><span class="sep">·</span><span class="muted">starts at <span class="mono">15:40</span>, when Work's session resets</span></p>
       <div class="live" style="margin-top:8px"><span class="st"><span class="dot grey"></span></span><span class="t">Search the history panel</span><span class="d">CALC-204 · Waiting · usage limit</span></div>`),
     cell(7, "Q366: the last subscription it may use is gone. A needs-you for that member, in amber; the work is saved", `${CCT.goneNy({ last: true })}`),
   ];
+  const none = '<span class="f">None yet</span>';
   const colB = [
-    cell(8, "Paid by can be changed in the panel, from the next turn", `
-      <aside class="props">${group("Properties", [prop("Profile", "Claude Code"), CC.paidBy("you", { mode: "Automatic", edit: true }), prop("Effort", "High")])}</aside>
+    cell(8, "Paid by, after Time, in the slot Cost takes on a key's task. Its starter changes it from the next turn", `
+      <aside class="props tp">${prop("Time", mono("54 min"))}${CC.paidBy("you", { mode: "Automatic", edit: true })}</aside>
       ${CC.payMenu({ note: "turn" })}`),
     cell(9, "A turn's numbers: tokens, and the subscription that paid, never a cost", `
       <div class="ttip" style="margin-top:2px"><div class="h">Turn 14 · 14:41 to 14:52</div>${kv("Effort", "High")}${kv("Tokens", mono("118k in · 8.9k out"))}${kv("Reasoning", mono("2.4k"))}${kv("Paid by", "Work, your subscription")}${kv("Saved", `archive ${mono("211 kB")}`)}</div>`),
-    cell(10, "The same task to others: whose subscriptions pay, never which one or its figures", `
-      <aside class="props">${group("Properties", [prop("Status", `${dot("teal")}Running`), prop("Driver", `${av("SR")}Sam Rivera`), CC.paidBy("Sam", { mode: "Automatic" })])}${group("Usage", [prop("Tokens", mono("1.35M in · 94.1k out")), prop("Spend", `None<span class="faint">· subscriptions</span>`)])}</aside>
+    cell(10, "The same task to others: whose subscriptions pay, never which one, how it picks, or its figures", `
+      <aside class="props tp">${CCT.subPanel({ viewer: "others" })}</aside>
       ${gfoot(["Turn 14", "High", "118k in", "8.9k out", "2.4k reasoning", "on Sam's Claude subscription"])}
       ${CCT.switchLine({ others: true })}`),
     cell(11, "With one subscription, as approved: its own limit, by the window", `
       ${CCT.limitLine()}
       ${CCT.limitLine({ week: true })}`),
-    cell(12, "A Claude Code task on a key, for comparison: the provider pays, and the turn has a cost", `
-      <aside class="props">${group("Properties", [prop("Agent", "Claude Code"), prop("Model", "Claude Sonnet 5.5"), CC.paidBy("key")])}</aside>
+    cell(12, "A Claude Code task on a key, for comparison: no Paid by row; the key is in Details beside the model, and the turn has a cost", `
+      <aside class="props tp">${RB.rows({ prs: [none], driven: RB.person("SR", "Sam Rivera", true), agent: "Claude Code", model: "Sonnet 5.5", time: "12 min" })}${RB.details({ open: true, groups: group("Task", [prop("Model", `Claude Sonnet 5.5<span class="faint">key</span><span class="mono">Anthropic</span>`)]) + group("Cost", [prop("So far", `${mono("$0.62")}<span class="muted">of $25.00</span>`)]) })}</aside>
       ${gfoot(["Turn 3", "High", "41.2k in", "6.3k out", "2.1k reasoning", "$0.62 so far"])}`),
+    cell(13, "Details open, to the payer: Cost says a subscription pays, and which one pays now", `
+      <aside class="props tp">${CCT.props2({ open: true })}</aside>`),
   ];
   document.getElementById("sheet").innerHTML = `<div class="bcap">The task page<span class="faint">a task paid by a member's own Claude subscriptions</span></div><div class="colm">${colA.join("")}</div><div class="colm">${colB.join("")}</div>`;
   window.addEventListener("load", () => {

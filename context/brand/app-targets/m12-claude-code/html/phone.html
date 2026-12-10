@@ -121,7 +121,7 @@
         <div class="l1"><span class="pos">${pos}</span><span class="nm">${u.name}</span><span class="st"><span class="dot green"></span>Ready</span><span class="ib" title="Move up, move down, rename, disconnect">${ic("ellipsis")}</span></div>
         <div class="l2">${u.email}<span class="asof">${ic("clock")}As of ${m(u.asOf)}</span></div>
         <div class="pmm">${pm2("5-hour session", u.s, `resets ${m(u.sr)}`)}${pm2("This week", u.w, `resets ${u.wrD}, ${m(u.wrT)}`)}</div>
-        <div class="l5">Use for<span class="select">${u.use === "all" ? "All projects" : CC.pj(u.use[0])}<i data-lucide="chevron-down" class="chev"></i></span><span class="share">ostra: ${m(u.turns)} turns · ${m(u.tok)}</span></div>
+        <div class="l5">Use for<span class="select">${u.use === "all" ? "All projects" : CC.pj(u.use[0])}<i data-lucide="chevron-down" class="chev"></i></span><span class="share">ostra this week: ${m(u.turns)} turns</span></div>
       </div>`;
     };
     html = `${top(`<span>Account</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<b>Claude</b>`)}
@@ -130,7 +130,7 @@
         <div class="shead"><h3>Subscriptions</h3><span class="sec-note">in the order tasks try them</span></div>
         <div class="psubs">${psub("northwind", 1)}${psub("work", 2)}${psub("personal", 3)}</div>
         <span class="btn paddsub">${ic("plus")}Connect another subscription</span>
-        <div class="foot-note">${ic("lock")}<span>Each one's figures, from Claude's replies to your tasks on it. Only you see them.</span></div>
+        <div class="foot-note">${ic("lock")}<span>The figures update while your tasks run. Only you see them.</span></div>
       </div>`;
   }
   if (scene === "code") {

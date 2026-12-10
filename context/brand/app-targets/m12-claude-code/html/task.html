@@ -9,7 +9,8 @@
        ?scene=all     task-claude-wait: Personal reached its limit too; CALC-204 waits for 15:40.
        ?scene=limit   the wait with one subscription, as approved (on task-claude-states).
        &theme=light   the light tokens.
-     Loads milestone 8's tokens, shell and demo app and milestones 9 and 10's thread. Demo data. -->
+     Loads milestone 8's tokens, shell and demo app, milestones 9 and 10's thread, and the simpler
+     task panel of ../../task-review-simpler/ (revised 2026-12-10 for product people). Demo data. -->
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
@@ -18,6 +19,7 @@
 <link rel="stylesheet" href="../../m8/html/m8.css">
 <link rel="stylesheet" href="../../m9/html/m9.css">
 <link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../task-review-simpler/html/rb.css">
 <link rel="stylesheet" href="cc.css">
 </head>
 <body data-space="projects" data-panel="project" data-active="tasks" data-live="calc-192">
@@ -35,9 +37,14 @@
 <script src="../../m8/html/app-fixture.js"></script>
 <script src="../../m9/html/m9.js"></script>
 <script src="../../m10-thread/html/m10.js"></script>
+<script src="../../task-review-simpler/html/rb.js"></script>
 <script src="cc.js"></script>
 <script src="task-scenes.js"></script>
-<script>m10.mount(new URLSearchParams(location.search).get("scene") ?? "moveon");</script>
+<script>
+  m10.mount(new URLSearchParams(location.search).get("scene") ?? "moveon");
+  // The simpler panel (../../task-review-simpler/): its rows, Paid by, and a folded Details.
+  document.querySelector("aside.props").classList.add("tp");
+</script>
 <script src="../../m8/html/shell.js"></script>
 </body>
 </html>

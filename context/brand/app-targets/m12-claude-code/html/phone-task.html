@@ -97,8 +97,7 @@
   document.getElementById("thread").innerHTML = `
     ${prose("<p>The search box filters as you type, <b>/</b> focuses it, and an empty match shows “No results”. <code>pnpm test history</code> passes.</p>")}
     ${um("Sam Rivera", "14:41", "<p>Highlight the matched part of the expression too, not only the row.</p>")}
-    ${fold("Edited 2 files", { at: "14:41", open: true })}
-    ${CCT.run14w}
+    ${fold("Edited 2 files", { at: "14:41" })}
     ${CCT.switchLine()}
     ${fold("Ran 1 command, edited 1 file", { at: "14:52", open: true })}
     ${CCT.run15p}

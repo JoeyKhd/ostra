@@ -124,42 +124,37 @@ window.CC = (() => {
   const connectPanel = () => `
     <div class="group">
       <h5>What it's for</h5>
-      <p class="pnote">Claude Code profiles paid by each member's own subscription. Acme Corp has 2: <span style="color:var(--text-2)">Claude Code</span> and <span style="color:var(--text-2)">Claude Code · plan first</span>.</p>
+      <p class="pnote">At Acme Corp, the profiles <span style="color:var(--text-2)">Claude Code</span> and <span style="color:var(--text-2)">Claude Code · plan first</span> run on each member's own Claude subscription. Connect yours to start tasks on them.</p>
     </div>
     <div class="group">
-      <h5>What ostra reads</h5>
+      <h5>What ostra sees</h5>
       <ul class="plist2">
-        <li>${ic("at-sign")}<span>Your Claude account's email, from the <span class="nw">sign-in</span></span></li>
-        <li>${ic("calendar")}<span>When the token ends</span></li>
-        <li>${ic("gauge")}<span>Your 5-hour and weekly use, from Claude's replies to your tasks, for this page and New task</span></li>
+        <li>${ic("at-sign")}<span>Your Claude account's email</span></li>
+        <li>${ic("gauge")}<span>How much of your 5-hour and weekly limits is used, while your tasks run</span></li>
+        <li>${ic("calendar")}<span>When your sign-in needs renewing, about a year from now</span></li>
       </ul>
     </div>
-    <div class="group">
-      <h5>Where the token goes</h5>
-      <ul class="plist2">
-        <li>${ic("lock")}<span>Encrypted in ostra's secret store, as model keys are. Nobody can read it back, admins included.</span></li>
-        <li>${ic("server")}<span>Only the runner of a task you started gets it, for its key proxy. The agent sees a placeholder.</span></li>
-      </ul>
-    </div>`;
+    ${whoSees()}
+    ${panelDetails()}`;
 
   // The two connect steps: Claude's own sign-in in a new tab, then the code it shows.
   const step1 = (look) => look === "done"
     ? `<div class="stp settled"><span class="tick done">${ic("check")}</span><div><div class="st1">Sign in with Claude<span class="r">Open it again ${ic("arrow-up-right")}</span></div><div class="sb">claude.ai's sign-in opened in a new tab at ${m("13:02")}.</div></div></div>`
     : `<div class="stp"><span class="tick cur">1</span><div>
         <div class="st1">Sign in with Claude</div>
-        <div class="sb">Claude's own sign-in opens in a new tab: the one <code>claude setup-token</code> uses. ostra never sees your password.</div>
-        <div class="hand"><span class="btn primary">${mark(15, true)}Sign in with Claude${ic("arrow-up-right")}</span><span class="or">or</span><span class="teal">Paste a token from <span class="mono" style="font-size:13px">claude setup-token</span></span></div>
+        <div class="sb">Claude's sign-in opens in a new tab. ostra never sees your password.</div>
+        <div class="hand"><span class="btn primary">${mark(15, true)}Sign in with Claude${ic("arrow-up-right")}</span><span class="or">or</span><span class="teal">paste a token instead</span></div>
       </div></div>`;
   const step2 = (look, { refused = false, dup = false } = {}) => look === "later"
     ? `<div class="stp"><span class="tick later">2</span><div><div class="st1" style="color:var(--muted)">Paste the code Claude shows</div></div></div>`
     : `<div class="stp"><span class="tick ${refused || dup ? "fail" : "cur"}">2</span><div>
         <div class="st1">Paste the code Claude shows</div>
-        <div class="sb">Once you approve ostra at claude.ai, Claude shows a code. It works once.</div>
+        <div class="sb">Approve ostra at claude.ai, then copy the code Claude shows. It works once.</div>
         <div class="form codefield">
-          <div class="fl"><span class="lb">Code<span class="f">from claude.ai, after you approve</span></span><span class="inp ${refused || dup ? "err" : "focus"}"><span class="val">Vt8kQ2mZr4pLx7NwHc3BfY9sKd2qR6tJ0uMeXa5Wg1#a91c7e4f0b6d2c8e1f5a3b7d9c0e4f2a6b8d</span>${refused || dup ? "" : '<span class="caret"></span>'}</span></div>
-          ${refused ? `<div class="redline">${ic("circle-x")}<span>Anthropic refused the code: it was used already, or it expired. Sign in with Claude again for a new one.</span></div>` : ""}
-          ${dup ? `<div class="redline">${ic("circle-x")}<span>This Claude account is already connected, as <b>Work</b>. Switch accounts at claude.ai, then sign in with Claude again.</span></div>` : ""}
-          <div class="acts-row"><span class="btn ${refused || dup ? "" : "primary"}">Connect</span><span class="help">ostra trades it for Claude Code's long-lived token, then shows the account it belongs to.</span></div>
+          <div class="fl"><span class="lb">Code</span><span class="inp ${refused || dup ? "err" : "focus"}"><span class="val">Vt8kQ2mZr4pLx7NwHc3BfY9sKd2qR6tJ0uMeXa5Wg1#a91c7e4f0b6d2c8e1f5a3b7d9c0e4f2a6b8d</span>${refused || dup ? "" : '<span class="caret"></span>'}</span></div>
+          ${refused ? `<div class="redline">${ic("circle-x")}<span>Claude didn't accept the code: it was used already, or it expired. Sign in with Claude again for a new one.</span></div>` : ""}
+          ${dup ? `<div class="redline">${ic("circle-x")}<span>This Claude account is already connected as <b>Work</b>. To add another, sign out at claude.ai, then sign in with Claude again.</span></div>` : ""}
+          <div class="acts-row"><span class="btn ${refused || dup ? "" : "primary"}">Connect</span></div>
         </div>
       </div></div>`;
   const pasteStep = () => `<div class="stp"><span class="tick cur">1</span><div>
@@ -174,12 +169,12 @@ window.CC = (() => {
   // ── New task: the line under the box, by state ─────────────────────────────────────────────
   const subLine = (state = "ok") => {
     switch (state) {
-      case "ok": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Your Claude:</span> 62% of this session<span class="sep faint"> · </span>resets ${m("15:40")}</span></div>`;
+      case "ok": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Your Claude:</span> 62% of this session used<span class="sep faint"> · </span>resets ${m("15:40")}</span></div>`;
       case "near": return `<div class="subl warn">${ic("gauge")}<span><span class="w">Nearly used:</span> this task may pause until ${m("15:40")}<span class="faint"> · 94% of this session</span></span></div>`;
       case "limit": return `<div class="subl hold">${ic("pause")}<span><span class="w">Limit reached:</span> the task starts at ${m("15:40")}, when this session resets.</span></div>`;
       case "week": return `<div class="subl hold">${ic("pause")}<span><span class="w">Weekly limit reached:</span> the task starts on Monday 14 Dec at ${m("09:00")}.</span></div>`;
       case "none": return `<div class="subl">${mark(14, true)}<span>Connect your Claude subscription to use this profile.</span><span class="teal">Connect it →</span></div>`;
-      case "expired": return `<div class="subl">${mark(14, true)}<span>Your Claude token ended on 9 Dec. Sign in with Claude again to use this profile.</span><span class="teal">Renew it →</span></div>`;
+      case "expired": return `<div class="subl">${mark(14, true)}<span>Your Claude sign-in ended on 9 Dec. Sign in again to use this profile.</span><span class="teal">Renew it →</span></div>`;
       case "off": return `<div class="subl">${ic("ban")}<span>Acme Corp turned members' Claude subscriptions off. Pick a profile paid by a key.</span></div>`;
       default: throw new Error(state);
     }
@@ -190,6 +185,11 @@ window.CC = (() => {
    * `mode` is "Automatic" or the pinned one's name, and `edit` adds the chevron of a row that opens a menu.
    */
   const paidBy = (who = "you", { k = "Paid by", mode = null, edit = false, order = false } = {}) => {
+    // Revised 2026-12-10: to anyone but the payer, the payer's name only (ticket 16): "Automatic"
+    // told them nothing they could act on.
+    if (mode !== null && who !== "key" && who !== "you") {
+      return `<div class="prop"><span class="k">${k}</span><span class="v">${mark(15)}<span title="Sam Rivera's Claude subscriptions">${who}'s Claude subscriptions</span></span></div>`;
+    }
     if (mode !== null && who !== "key") {
       // Several: the payer on the first line; Automatic (and the order) or the pinned one under it.
       // The task page's panel leaves about 180px for a value, so the first line drops "Claude": the mark carries it.
@@ -237,8 +237,8 @@ window.CC = (() => {
       case "limit": return `<span class="sst">${ic("circle-pause")}At its limit until ${m(sub.sr)}</span>`;
       case "week": return `<span class="sst">${ic("circle-pause")}At its weekly limit until ${sub.wrD}</span>`;
       case "extra": return `<span class="sst"><span class="dot grey"></span>Using extra usage</span>`;
-      case "expiring": return `<span class="sst"><span class="redi">${ic("triangle-alert")}</span>Token ends 23 Dec</span>`;
-      case "expired": return `<span class="sst"><span class="dot red"></span>Token ended 9 Dec</span>`;
+      case "expiring": return `<span class="sst"><span class="redi">${ic("triangle-alert")}</span>Sign-in ends 23 Dec</span>`;
+      case "expired": return `<span class="sst"><span class="dot red"></span>Sign-in ended 9 Dec</span>`;
       case "off": return `<span class="sst"><span class="dot grey"></span>Turned off by Acme Corp</span>`;
       default: throw new Error(state);
     }
@@ -257,16 +257,18 @@ window.CC = (() => {
     const state = o.state ?? "ready";
     const pos = o.pos === undefined ? null : o.pos;
     const named = o.unnamed !== true && !o.naming;
-    const head = pos === null ? "" : `<div class="sgrip"><span class="grip${o.lifted ? " lifted" : ""}" role="button" aria-label="Move ${sub.name}" aria-roledescription="sortable">${ic("grip-vertical")}</span><span class="pos">${pos}</span></div>`;
+    const head = pos === null ? "" : `<div class="sgrip"><span class="grip${o.lifted ? " lifted" : ""}" role="button" aria-label="Move ${sub.name}" aria-roledescription="sortable" title="Drag to change the order, or press Space, then ↑ or ↓">${ic("grip-vertical")}</span><span class="pos">${pos}</span></div>`;
     const title = o.naming
       ? `<span class="nmf"><span class="inp focus"><span class="selx">${sub.email}</span><span class="caret"></span></span></span><span class="btn sm">Save</span>`
       : o.pasted ? `<span class="nm">${sub.name}</span><span class="ren" title="Rename">${ic("pencil")}</span>`
       : named ? `<span class="nm">${sub.name}</span><span class="ren" title="Rename">${ic("pencil")}</span>`
       : `<span class="nm em">${sub.email}</span><span class="ren" title="Name it">${ic("pencil")}</span>`;
-    const facts = (o.pasted ? ["pasted token, no account shown", `token until ${sub.until}`] : [
+    // Revised 2026-12-10 for product people: the account and the plan only when Claude names it. The
+    // page is about Claude subscriptions, so "Claude subscription" on every row said nothing, and the
+    // sign-in's end shows only when it's near (the row's state, `Sign-in ends 23 Dec`).
+    const facts = (o.pasted ? ["no account shown"] : [
       named || o.naming ? m(sub.email) : null,
-      o.plan ? `<span class="chip plan">${o.plan}</span>` : "Claude subscription",
-      `token until ${sub.until}`,
+      o.plan ? `<span class="chip plan">${o.plan}</span>` : null,
     ]).filter((x) => x !== null).join('<span class="sep">·</span>');
     const showMeters = o.msg === undefined && !o.fresh && !o.compact;
     const wk = sub.w >= 100 ? `Limit reached · resets ${sub.wrD}, ${m(sub.wrT)}` : `resets ${sub.wrD}, ${m(sub.wrT)}`;
@@ -274,15 +276,16 @@ window.CC = (() => {
       ? `<div class="snone">${ic("gauge")}<span>Usage shows after its first task.</span></div>`
       : showMeters ? `<div class="smeters">
         ${urow("5-hour session", sub.s, sub.s >= 100 ? `Limit reached · resets ${m(sub.sr)}` : `resets ${m(sub.sr)}`, { full: sub.s >= 100 })}
-        ${urow("This week (all models)", sub.w, wk, { full: sub.w >= 100 })}
-        ${state === "extra" ? `<div class="urow ext"><span class="lb">Extra usage</span><span class="v"><span class="ex">Past its 5-hour limit, so Claude bills you for what you use on it, ostra's tasks included. Tasks stay on it, and don't move down the list. You turn it off at claude.ai.</span></span></div>` : ""}
+        ${urow("This week", sub.w, wk, { full: sub.w >= 100 })}
+        ${state === "extra" ? `<div class="urow ext"><span class="lb">Extra usage</span><span class="v"><span class="ex">Past its 5-hour limit, Claude bills you for extra use on it, ostra's tasks included. Tasks stay on it. You turn it off at claude.ai.</span></span></div>` : ""}
       </div>` : `<p class="smsg">${o.msg}</p>`;
-    const share = o.share === false ? "" : `<span class="share">ostra in this week's window<span class="mono">${sub.turns}</span>turns<span class="sep">·</span><span class="mono">${sub.tok}</span>tokens</span>`;
-    const l5 = o.compact ? "" : o.naming ? `<div class="l5"><span class="help">Name it for New task and the task page, such as <span class="q">Personal</span>. It's the email until you do.</span></div>`
+    // ostra's share of this one's week, in turns; the tokens on hover (an engineer's figure).
+    const share = o.share === false ? "" : `<span class="share" title="${sub.tok} tokens since this week's window began">ostra this week<span class="mono">${sub.turns}</span>turns</span>`;
+    const l5 = o.compact ? "" : o.naming ? `<div class="l5"><span class="help">Name it, such as <span class="q">Personal</span>. Until then, it shows as its email.</span></div>`
       : `<div class="l5"><span class="lb">Use for</span><span class="select${o.useOpen ? " open" : ""}">${useLabel(o.use ?? sub.use)}<i data-lucide="${o.useOpen ? "chevron-up" : "chevron-down"}" class="chev"></i></span>${share}</div>`;
     return `<div class="srow${pos === null ? " solo" : ""}${o.lifted ? " lifted" : ""}${o.dim ? " dim" : ""}">${head}<div class="sb2">
       <div class="l1">${title}${o.naming ? "" : subState(state, sub)}${o.naming ? "" : subAct(state)}</div>
-      <div class="l2">${facts}${showMeters ? `<span class="asof">${ic("clock")}As of ${m(sub.asOf)}</span>` : ""}</div>
+      ${facts === "" && !showMeters ? "" : `<div class="l2">${facts}${showMeters ? `<span class="asof">${ic("clock")}As of ${m(sub.asOf)}</span>` : ""}</div>`}
       ${meters}
       ${l5}
     </div></div>`;
@@ -292,8 +295,8 @@ window.CC = (() => {
     <div class="section first">
       <div class="shead"><h3>Subscriptions</h3><span class="n">${n}</span><span class="sec-note">in the order tasks try them</span></div>
       <div class="subs">${rows.join("")}</div>
-      ${add ? `<div class="addsub"><span class="btn sm">${ic("plus")}Connect another subscription</span><span class="help">Claude's own sign-in again, with another Claude account.</span></div>
-      <p class="ohint">A task starts on the first one its project may use that isn't at a limit, and moves down the list when that one reaches a limit. Drag a subscription by its handle, or focus the handle and press ↑ or ↓, to change the order.</p>` : ""}
+      ${add ? `<div class="addsub"><span class="btn sm">${ic("plus")}Connect another subscription</span><span class="help">Sign in with another Claude account.</span></div>
+      <p class="ohint">Tasks try them from the top, and move down at a limit. Drag a handle to change the order.</p>` : ""}
     </div>`;
   /** The Use for menu: every project, or the ones chosen. */
   const useMenu = () => `
@@ -309,35 +312,40 @@ window.CC = (() => {
       <div class="mnote">Tasks in other projects never use Northwind, even when your others are at their limits.</div>
     </div>`;
 
-  const acctPanelMulti = () => `
+  // Revised 2026-12-10 for product people: the panel says how a task picks one and who sees what,
+  // in plain words; how ostra keeps a sign-in (the secret store, the runner's key proxy) is under a
+  // folded Details, as the task page keeps its internals. The counts and "Running on them now" went:
+  // the list's head counts them, and the Disconnect dialog names the tasks when it matters.
+  const whoSees = () => `
     <div class="group">
-      <h5>Your subscriptions</h5>
-      <div class="prop k96"><span class="k">Connected</span><span class="v"><span class="mono">3</span><span class="faint">· by Sign in with Claude</span></span></div>
-      <div class="prop k96"><span class="k">Profiles</span><span class="v">2 are paid by them</span></div>
-    </div>
-    <div class="group">
-      <h5>Running on them now</h5>
-      <div class="prop k96"><span class="k mono">CALC-204</span><span class="v">${mark(14, true)}Work</span></div>
-      <div class="prop k96"><span class="k mono">BIL-88</span><span class="v">${mark(14, true)}Northwind</span></div>
-      <div class="plink"><span class="teal">All your tasks this week →</span></div>
-    </div>
+      <h5>Who sees what</h5>
+      <ul class="plist2">
+        <li>${ic("eye")}<span>Only you see this page: your limits, and your subscriptions' names and accounts.</span></li>
+        <li>${ic("users")}<span>Admins see how much ostra used, never your limits or your sign-in.</span></li>
+      </ul>
+    </div>`;
+  /** The panel's Details, folded by default; open, how ostra keeps a sign-in. */
+  const panelDetails = (open = false) => `
+    <div class="group pdet${open ? " open" : ""}">
+      <span class="pdt" role="button" aria-expanded="${open}">${ic("chevron-right")}Details</span>
+      ${open ? `<ul class="plist2">
+        <li>${ic("lock")}<span>Each sign-in is a token, encrypted in ostra's secret store as model keys are. Nobody can read it back, admins included.</span></li>
+        <li>${ic("server")}<span>Only the runner of a task you started gets the token paying for it, for its key proxy. The agent sees a placeholder.</span></li>
+        <li>${ic("refresh-cw")}<span>A token lasts about a year. ostra reminds you two weeks before one ends.</span></li>
+      </ul>` : ""}
+    </div>`;
+  const acctPanelMulti = ({ details = false } = {}) => `
     <div class="group">
       <h5>How a task picks one</h5>
       <ul class="plist2">
-        <li>${ic("list-ordered")}<span>It starts on the first in your list that its project may use and that isn't at a limit.</span></li>
-        <li>${ic("circle-arrow-right")}<span>At a limit, its next turn moves to the next one. It doesn't wait.</span></li>
-        <li>${ic("circle-pause")}<span>When every one it may use is at a limit, it waits for the earliest reset.</span></li>
-        <li>${ic("pin")}<span>Pinned to one in New task, it uses only that one, and waits at its limit.</span></li>
+        <li>${ic("list-ordered")}<span>It starts on the first one in your list that its project may use.</span></li>
+        <li>${ic("circle-arrow-right")}<span>At a limit, it moves to the next one.</span></li>
+        <li>${ic("circle-pause")}<span>When all of them are at a limit, it waits for the first to reset.</span></li>
+        <li>${ic("pin")}<span>Pinned to one in New task, it uses only that one.</span></li>
       </ul>
     </div>
-    <div class="group">
-      <h5>Where the tokens go</h5>
-      <ul class="plist2">
-        <li>${ic("lock")}<span>Encrypted in ostra's secret store, as model keys are. Nobody can read them back, admins included.</span></li>
-        <li>${ic("server")}<span>Only the runner of a task you started gets the token paying for it, for its key proxy.</span></li>
-        <li>${ic("refresh-cw")}<span>Each lasts about a year. ostra reminds you two weeks before one ends.</span></li>
-      </ul>
-    </div>`;
+    ${whoSees()}
+    ${panelDetails(details)}`;
 
   /** New task's Paid by, in the box: Automatic in the list's order, or one pinned. */
   const payTrig = (mode = "auto", { open = false } = {}) => `<span class="trig payt${open ? " open" : ""}">${mark(15, true)}${
@@ -363,10 +371,10 @@ window.CC = (() => {
   /** The line under the box with several subscriptions: who pays now, and its nearer window. */
   const subLine2 = (state = "auto") => {
     switch (state) {
-      case "auto": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Work:</span> 62% of this session<span class="sep faint"> · </span>resets ${m("15:40")}</span></div>`;
-      case "next": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Personal:</span> 18% of this session<span class="sep faint"> · </span>resets ${m("17:10")}<span class="faint"> · Work is at its limit until ${m("15:40")}</span></span></div>`;
-      case "near-auto": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Work:</span> 94% of this session<span class="faint"> · moves to Personal at the limit</span></span></div>`;
-      case "pin": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Pinned to Personal:</span> 18% of this session<span class="sep faint"> · </span>resets ${m("17:10")}</span></div>`;
+      case "auto": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Work:</span> 62% of this session used<span class="sep faint"> · </span>resets ${m("15:40")}</span></div>`;
+      case "next": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Personal:</span> 18% of this session used<span class="sep faint"> · </span>resets ${m("17:10")}<span class="faint"> · Work is at its limit until ${m("15:40")}</span></span></div>`;
+      case "near-auto": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Starts on Work:</span> 94% of this session used<span class="faint"> · moves to Personal at the limit</span></span></div>`;
+      case "pin": return `<div class="subl">${mark(14, true)}<span><span class="w" style="font-weight:400;color:var(--text-2)">Pinned to Personal:</span> 18% of this session used<span class="sep faint"> · </span>resets ${m("17:10")}</span></div>`;
       case "near-pin": return `<div class="subl warn">${ic("gauge")}<span><span class="w">Nearly used:</span> pinned to Work, this task may pause until ${m("15:40")}<span class="faint"> · 94% of this session</span></span></div>`;
       case "pin-limit": return `<div class="subl hold">${ic("pause")}<span><span class="w">Personal is at its limit:</span> the task starts at ${m("17:10")}.<span class="faint"> Automatic would start it now, on Work.</span></span></div>`;
       case "all": return `<div class="subl hold">${ic("pause")}<span><span class="w">All at their limits:</span> the task starts at ${m("15:40")}, when Work's session resets.</span></div>`;
@@ -375,6 +383,6 @@ window.CC = (() => {
     }
   };
 
-  return { ic, m, mark, anthropic, me, settingsNav, head, connRow, usageRows, asOf, usageSection, shareSection, acctPanel, connectPanel, step1, step2, pasteStep, subLine, paidBy, payRows, bar,
+  return { ic, m, mark, anthropic, me, settingsNav, head, connRow, usageRows, asOf, usageSection, shareSection, acctPanel, connectPanel, step1, step2, pasteStep, whoSees, panelDetails, subLine, paidBy, payRows, bar,
     SUBS, pj, subRow, subsSection, useMenu, acctPanelMulti, payTrig, payMenu, subLine2 };
 })();

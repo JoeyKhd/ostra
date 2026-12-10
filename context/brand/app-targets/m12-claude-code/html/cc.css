@@ -393,3 +393,14 @@ table.t.mem tr.sum td.num { color: var(--text-2); }
 .prop .v2 .v.how .faint { font-size: 12.5px; }
 .prop .v.pv .pchev { width: 13px; height: 13px; color: var(--faint); margin-left: -2px; }
 .notice .m .mono { color: var(--faint); font-size: 12.5px; }
+
+/* Revised 2026-12-10 for product people (tickets 14 to 16). Account › Claude's panel keeps how ostra
+   keeps a sign-in under a folded Details, as the task page's panel does (task-review-simpler). */
+.group.pdet { padding-top: 8px; }
+.pdet .pdt { display: flex; align-items: center; gap: 6px; height: 30px; margin-left: -6px; padding: 0 6px; width: fit-content; border-radius: 6px; font: 500 13.5px var(--sans); color: var(--muted); }
+.pdet .pdt svg.lucide { width: 15px; height: 15px; color: var(--faint); }
+.pdet.open .pdt svg.lucide { transform: rotate(90deg); }
+.pdet .plist2 { margin-top: 4px; }
+/* The task page's simpler panel: Paid by in Cost's slot, after Time, in two lines. */
+.tp .prop.two { min-height: 30px; padding: 5px 0 4px; }
+.tp .prop.two .k { line-height: 20px; padding-top: 0; }

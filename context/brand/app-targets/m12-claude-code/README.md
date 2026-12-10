@@ -174,6 +174,62 @@ After the set was approved, the maintainer asked: "a member should be able to co
 | 32 | **What others see** | Nothing of which: `Sam's subscriptions` / `Automatic` in Paid by (`Sam Rivera's Claude subscriptions` on hover), `on Sam's Claude subscription` in a footer, and `Reached a 5-hour limit; continuing on another of Sam's Claude subscriptions.` No names, accounts, counts or figures | The subscriptions' names to the project's members |
 | 33 | **Admins** | Unchanged. Insights sums ostra's turns and tokens per member across all of their subscriptions; Models › Keys and the profile editor stay as drawn (in the build, the editor's `Each member's own Claude subscription` row reads `Each member's own Claude subscriptions`, and `A task is paid by the subscriptions of the member who started it`). No per-account detail anywhere an admin looks | A breakdown per subscription for admins (it would show which client seats a member holds) |
 
+## Revised 2026-12-10 for product people (tickets 14–16)
+
+After the approval, the maintainer said: "PRODUCT PEOPLE WILL USE THIS STUFF AS WELL, SO IT NEEDS TO FEEL CLEAN" (2026-12-10). The brief's audience now lists product people first, and its voice is "words a product manager understands without a glossary" (`../../brief.md`). This pass went over the screens tickets 14, 15 and 16 build: Account › Claude, New task's line and the task page, dark, light and phone. It is a wording, decluttering and alignment pass. The layout and every settled choice above stay. **Where this section and "The copy" differ, this section wins.**
+
+**How:** the `ui-taste` skill was loaded first, with its distill, polish and product-screen (`operate`) playbooks. The Uizze reference MCP isn't connected, so there were no outside references. The changed pages were re-rendered with `html/render.mjs` and `html/to-webp.py`, and each render was inspected by eye in both themes and on the phone. One batch of fixes followed: the order hint and the turned-off note each left a word or two alone on a last line, and the panel's "It doesn't wait." broke across lines. Then those were rendered and inspected again. The test was "would someone who has never opened a terminal understand every word?"
+
+**Account › Claude** (`claude-connected`, `claude-connect`, `claude-code`, `claude-states`, `claude-connected-phone`, `claude-code-phone`, each `-light` where drawn):
+
+- **One word per thing.** The page used "token" for two things: the sign-in ostra keeps, and the units Claude counts. The sign-in is now a **sign-in** on every default surface: `Sign-in ends 23 Dec` (was `Token ends`), `Sign-in ended 9 Dec`, `Its sign-in ended on 9 Dec. Tasks skip Work and use Personal until you sign in again.`, `Work's sign-in ends on 23 Dec. Renew it to keep using it; tasks use it as before until then.`, and on New task `Your Claude sign-in ended on 9 Dec. Sign in again to use this profile.` "Token" stays only where it is literally what a person handles: the paste fallback (`claude setup-token` prints one) and the panel's Details.
+- **A row says less.** Its second line is the account's email, and the plan's chip only when Claude names it. `Claude subscription` (on every row of a page about Claude subscriptions) and `token until 9 Dec 2027` (true for a year, so it said nothing) are gone. The end shows only when it's near, as the row's state. A pasted one is named `Pasted token` (the domain's `PASTED_TOKEN_NAME`) with `no account shown`.
+- **The meters:** `This week` (was `This week (all models)`, which hedged for windows ostra can't read). `5-hour session` stays: it is Claude's own word.
+- **ostra's share:** `ostra this week 26 turns`, with the tokens on hover (was `ostra in this week's window 26 turns · 1.97M tokens`). Tokens are an engineer's figure, so they're one hover away.
+- **Under the list:** `Connect another subscription` · `Sign in with another Claude account.`, then `Tasks try them from the top, and move down at a limit. Drag a handle to change the order.` The keyboard's way (Space, then ↑ or ↓) moved to the handle's tooltip and its accessible description, where a keyboard user meets it. The foot note: `The figures update while your tasks run, and count all your use of each Claude account, not only ostra's.`
+- **The panel** drops what the list already says or what a member rarely needs. The counts (`Connected 3`, `Profiles 2 are paid by them`) and `Running on them now` are gone: the list's head counts them, and the Disconnect dialog names the running tasks when it matters. Three groups are left:
+  - `How a task picks one`, four short lines;
+  - `Who sees what`: `Only you see this page: your limits, and your subscriptions' names and accounts.` · `Admins see how much ostra used, never your limits or your sign-in.`;
+  - a folded `Details`, as on the task page. It holds the secret store, the runner's key proxy and the year's length, for whoever asks.
+- **Connecting:**
+  - Step 1 reads `Claude's sign-in opens in a new tab. ostra never sees your password.`, with `or paste a token instead`.
+  - Step 2 reads `Approve ostra at claude.ai, then copy the code Claude shows. It works once.`
+  - The field's hint and Connect's help (`ostra trades it for Claude Code's long-lived token…`) are gone.
+  - The refusal reads `Claude didn't accept the code: …` (was `Anthropic refused the code`), naming the product the member signed in to.
+  - A duplicate reads `This Claude account is already connected as Work. To add another, sign out at claude.ai, then sign in with Claude again.`
+  - The not-connected panel's groups: `What it's for` names the profiles, `What ostra sees` has three plain lines, `Who sees what`, and the folded `Details`.
+- **Smaller words:**
+  - Naming: `Connected as sam.rivera@mail.example. Tasks try it after Work.`, with `Name it, such as Personal. Until then, it shows as its email.`
+  - Extra usage: `Past its 5-hour limit, Claude bills you for extra use on it, ostra's tasks included. Tasks stay on it. You turn it off at claude.ai.`
+  - Turned off: `… Yours stay here, unused, until it's turned on again.`
+  - Disconnect: `ostra forgets this sign-in. …` and `To end it at Claude too, revoke it at claude.ai ↗` (was `The token itself still works until you revoke it`). The last one's dialog: `… or reopen them on another profile`.
+
+**New task** (`new-task-claude`, `-light`, and `new-task-claude-states`; the phone's amber line is unchanged): the line adds `used`, so 62% can't read as what's left: `Starts on Work: 62% of this session used · resets 15:40` (and the other states the same way), and `Your Claude: 62% of this session used`. The ended line is above. Nothing else changed: the line, Paid by in the box and its menu already read plainly.
+
+**The task page** (`task-claude-limit`, `task-claude-wait`, `task-claude-states`, `task-claude-limit-phone`, each `-light` where drawn):
+
+- **The simpler panel** of `../task-review-simpler/` (approved 2026-12-10) replaces this set's four groups. Its rows are Pull request (`None yet`), Driven by, Agent with the model as a tag, Time, then **Paid by**, then a folded Details. Details' groups:
+  - Task: Started by, Model, Effort, Profile.
+  - Cost: `So far` `None · subscriptions` (`· a subscription` with one); for the payer `Paying now` `Personal · since 14:52` or `Waits until` `15:40 · Work resets first`; then Tokens, Reasoning, Agent time.
+  - Code: Repo, Branch.
+  - Runner: Runs on, Kind, Box, Saved work, Turns.
+  
+  Event log is a link at Details' end, not a tab.
+- **The header** says what's happening (`Waiting · usage limit · continues at 15:40 on Work`). `Started 54 min ago on build-fleet-03` left it: Time and Details' Runner say that.
+- **To anyone but the payer,** Paid by is the payer's name only: `Sam's Claude subscriptions`, with the full name on hover. `Automatic` told them nothing they could act on (ticket 16: "the payer's name only").
+- **Q366's needs-you** in plain words: `Needs you` (was `Needs you · subscription`), `Claude Code can't continue: none of your Claude subscriptions can be used for calculator now.`, then `Connect one in Account › Claude` and **`Reopen on another profile`** (was `Reopen on a profile paid by a key`, a word a PM doesn't have). The profile picker it opens lists only the profiles a key pays. Its foot: `The work so far is saved. It continues once you connect one for calculator.` With one subscription: `Claude Code can't continue: your Claude subscription was disconnected.` · `Connect it in Account › Claude` · `It continues once you connect it again.`
+- **A sign-in ended mid-task:** `Work's sign-in ended; continuing on Personal.`
+- **On the phone,** the first turn's run is folded, so one footer shows instead of two.
+- **Unchanged:** the move line, the wait line with Stop, the held message, the pinned line, the turn's footer and tooltip, and the composer's words. Each is one plain sentence already.
+
+### Where Paid by lives in the simpler panel
+
+**Chosen: a row after Time, in the slot Cost takes.** The simpler panel's rows are five at most, plus Cost from 80% of the budget. A task on members' subscriptions costs the organization nothing, so Cost never shows on it, and Paid by takes that slot. The panel is never longer than a key's task near its budget. It stays in view because it's the one fact about the member's own plan, and the starter's one control on the task (Automatic or one pinned, from the next turn). It reads `Your subscriptions` / `Automatic ⌄` (or `Personal · pinned ⌄`) to the payer, `Your Claude subscription` with one, and `Sam's Claude subscriptions` to anyone else. A task on a key has **no** Paid by row: its key shows in Details' Task, beside the model (`Claude Sonnet 5.5 key Anthropic`), as the panel does today. Its cost joins the rows at 80%, as for any task.
+
+**The alternative:** Paid by only under Details, in its Cost group, with the pin's menu there. That keeps the rows identical for every task. But it hides the member's own plan, and the one control a starter has, behind a fold. The wait line's `Switch to Automatic` and the thread's move lines would then be the only visible clues to what pays.
+
+**Files re-rendered** (the others are unchanged): `claude-connected`, `claude-connect`, `claude-code` (each `-light`), `claude-connected-phone`, `claude-code-phone`, `new-task-claude`, `task-claude-limit`, `task-claude-wait`, `task-claude-limit-phone` (each `-light`), and the boards `claude-states` (now 2765 CSS px tall, with a cell for the panel's Details), `new-task-claude-states` and `task-claude-states` (now 2302, with a cell for Details open). The sources: `html/cc.js`, `cc.css`, `account.html`, `states.html`, `phone.html`, `task.html` and `states-task.html` (both load `../task-review-simpler/html/rb.css` and `rb.js` for the panel), `task-scenes.js` and `phone-task.html`.
+
 ## What the build needs beyond the pictures
 
 1. **The connection:** the PKCE sign-in behind `claude setup-token` (§8.6): ostra builds the authorize URL, the member approves at claude.ai and pastes the code, core exchanges it for the one-year token and keeps the email it returns; the paste fallback checks the token with Claude and keeps no email. Several per member, each in the secret store, never read back, with its name, its place in the member's order, its Use for (all projects or a set) and its end date; the needs-you two weeks before each one ends. Connecting refuses an account the member has already connected (by the email the exchange returns; a pasted token by the token itself).

@@ -112,27 +112,27 @@
             CC.subRow("work", { pos: 1, state: "limit", sub: { s: 100 }, share: false }),
             CC.subRow("personal", { pos: 2, state: "limit", sub: { s: 100, asOf: "14:58" }, share: false }))}
             <div class="quiet">${ic("circle-pause")}<span>Your Claude Code tasks wait until ${m("15:40")}, when Work resets, then continue on it.</span></div>`),
-          cell("one ended", "An ended token is skipped, and tasks use the others. Sign in with Claude is the page's one primary.", rows(
-            CC.subRow("work", { pos: 1, state: "expired", msg: "Its token ended on 9 Dec. Tasks skip Work and use Personal until you sign in again." }),
+          cell("one ended", "An ended sign-in is skipped, and tasks use the others. Sign in with Claude is the page's one primary.", rows(
+            CC.subRow("work", { pos: 1, state: "expired", msg: "Its sign-in ended on 9 Dec. Tasks skip Work and use Personal until you sign in again." }),
             CC.subRow("personal", { pos: 2, compact: true }))),
-          cell("ends soon", "Two weeks before a token ends: a red icon on its row, Renew, and a needs-you for the member.", `${rows(CC.subRow("work", { pos: 1, state: "expiring", compact: true }))}
-            <p class="help2">Work's token ends on 23 Dec. Sign in with Claude again to renew it; tasks use it as before until then.</p>`),
+          cell("ends soon", "Two weeks before a sign-in ends: a red icon on its row, Renew, and a needs-you for the member.", `${rows(CC.subRow("work", { pos: 1, state: "expiring", compact: true }))}
+            <p class="help2">Work's sign-in ends on 23 Dec. Renew it to keep using it; tasks use it as before until then.</p>`),
           cell("only one", "One subscription: no handle and no number, nothing to order. Until it's named, its email is its name.", rows(CC.subRow("work", { unnamed: true }))),
-          cell("plan known", "When Claude names the plan, it's a chip in place of <i>Claude subscription</i>.", rows(CC.subRow("work", { pos: 2, plan: "Max 20x", compact: true }))),
-          cell("pasted", "A token pasted from <code>claude setup-token</code> carries no email: it's named <i>Claude subscription</i> until renamed.", rows(
-            CC.subRow("personal", { pos: 3, pasted: true, fresh: true, sub: { name: "Claude subscription" }, share: false }))),
-          cell("turned off", "An admin turned members' subscriptions off: every token stays, unused.", `${rows(
+          cell("plan known", "When Claude names the plan, it's a chip after the email.", rows(CC.subRow("work", { pos: 2, plan: "Max 20x", compact: true }))),
+          cell("pasted", "A token pasted from <code>claude setup-token</code> carries no email: it's named <i>Pasted token</i> until renamed.", rows(
+            CC.subRow("personal", { pos: 3, pasted: true, fresh: true, sub: { name: "Pasted token" }, share: false }))),
+          cell("turned off", "An admin turned members' subscriptions off: every sign-in stays, unused.", `${rows(
             CC.subRow("northwind", { pos: 1, state: "off", compact: true }),
             CC.subRow("work", { pos: 2, state: "off", compact: true }),
             CC.subRow("personal", { pos: 3, state: "off", compact: true }))}
-            <p class="help2">Acme Corp turned members' Claude subscriptions off. Your tokens stay here, unused, until an admin turns them on again or you disconnect them.</p>`),
-          cell("refused", "Anthropic refused the code: used already, or expired.", `<div class="steps">${CC.step1("done")}${CC.step2("cur", { refused: true })}</div>`),
+            <p class="help2">Acme Corp turned members' Claude subscriptions off. Yours stay here, unused, until it's turned on again.</p>`),
+          cell("refused", "Claude didn't accept the code: used already, or expired.", `<div class="steps">${CC.step1("done")}${CC.step2("cur", { refused: true })}</div>`),
         ),
         col(
           cell("already connected", "Connect another, under the list: the same two steps. Core reads the account the code belongs to and refuses one that's already in the list.",
             `<div class="steps">${CC.step1("done")}${CC.step2("cur", { dup: true })}</div>`),
           cell("just connected", "The new one goes last, its name field open with the email in it, ready to type over.", `
-            <div class="okline2">${ic("circle-check")}<span class="t">Connected as ${m("sam.rivera@mail.example")} · Claude subscription. Tasks try it after Work.</span></div>
+            <div class="okline2">${ic("circle-check")}<span class="t">Connected as ${m("sam.rivera@mail.example")}. Tasks try it after Work.</span></div>
             <div style="margin-top:10px;border-top:1px solid var(--line)">${rows(CC.subRow("personal", { pos: 3, naming: true, fresh: true }))}</div>`),
           cell("Use for chosen projects", "Kept to the projects chosen: tasks elsewhere never use it, even when your others are at their limits.",
             `${rows(CC.subRow("northwind", { pos: 1, useOpen: true }))}${CC.useMenu()}`),
@@ -145,18 +145,19 @@
           cell("disconnect one", "Each row has its own Disconnect. It asks first, and says where the tasks running on it go.", `
             <div class="dlg">
               <h4>Disconnect Work?</h4>
-              <p>ostra deletes its token. ${m("CALC-204")}, running on it, moves to Personal from its next turn.</p>
-              <p>The token itself still works until you revoke it at <span class="teal">claude.ai ${ic("arrow-up-right")}</span></p>
+              <p>ostra forgets this sign-in. ${m("CALC-204")}, running on it, moves to Personal from its next turn.</p>
+              <p>To end it at Claude too, revoke it at <span class="teal">claude.ai ${ic("arrow-up-right")}</span></p>
               <div class="acts"><span class="btn">Keep it</span><span class="btn danger">Disconnect</span></div>
             </div>`),
           cell("disconnect the last", "The last one a task may use: its tasks wait with Q366's needs-you, on the task page.", `
             <div class="dlg">
               <h4>Disconnect your last Claude subscription?</h4>
-              <p>ostra deletes its token. ${m("CALC-204")} and ${m("BIL-88")}, running on it, wait until you connect one again or reopen them on a profile paid by a key.</p>
-              <p>The token itself still works until you revoke it at <span class="teal">claude.ai ${ic("arrow-up-right")}</span></p>
+              <p>ostra forgets this sign-in. ${m("CALC-204")} and ${m("BIL-88")}, running on it, wait until you connect one again or reopen them on another profile.</p>
+              <p>To end it at Claude too, revoke it at <span class="teal">claude.ai ${ic("arrow-up-right")}</span></p>
               <div class="acts"><span class="btn">Keep it</span><span class="btn danger">Disconnect</span></div>
             </div>`),
           cell("paste a token", "The fallback, from step 1's link: the token <code>claude setup-token</code> prints.", `<div class="steps">${CC.pasteStep()}</div>`),
+          cell("the panel's Details", "Folded by default: how ostra keeps a sign-in, for whoever asks.", `<aside class="props" style="padding:0;border:0">${CC.panelDetails(true)}</aside>`),
         ),
       ],
     }),
