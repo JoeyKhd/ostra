@@ -317,13 +317,19 @@ const makeLink = async (page: Page, input: boolean): Promise<string> => {
 
 const visitorPages: Page[] = [];
 
-/** A signed-out browser on a link's page, its requests kept. */
+/**
+ * A signed-out browser on a link's page, its requests to the network kept. A frame the viewer
+ * draws from a `blob:` URL (`preview-frame.tsx`) never leaves the browser, so it isn't one.
+ */
 const visit = async (browser: Browser, address: string, clock = false): Promise<{ readonly page: Page; readonly requests: string[] }> => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 956 } });
   const page = await context.newPage();
   visitorPages.push(page);
   const requests: string[] = [];
-  page.on("request", (request) => { requests.push(new URL(request.url()).pathname); });
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.protocol === "http:" || url.protocol === "https:") requests.push(url.pathname);
+  });
   if (clock) await page.clock.install();
   await page.goto(address);
   await expect(page.getByTestId("preview-viewer")).toBeVisible();
