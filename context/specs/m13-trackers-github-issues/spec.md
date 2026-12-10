@@ -325,7 +325,7 @@ A condition's key is its sentence's place in F-154's "done when" (`features.md`)
 | The sub-issues REST routes on a given GHES (`§13`) | probed per connection | 04, 08 |
 | `author_association` for a private organization member (`§10`) | linked members first; nobody is outside on a private or internal repo | 07 |
 
-**Open questions this spec raises** (in `context/open-questions.md`, each with its default; nothing waits on them): Q367 (the Projects permission in the manifest), Q368 (GitHub's issue statuses), Q369 (files after the spike), Q370 (mentions by linked login), Q371 (`@ostra` in an issue comment), Q372 (a read-only connection), Q373 (checking organization membership through the API).
+**Open questions this spec raises** (in `context/open-questions.md`, each with its default; nothing waits on them): Q367 (the Projects permission in the manifest), Q368 (GitHub's issue statuses), Q369 (files after the spike), Q370 (mentions by linked login), Q371 (`@ostra` in an issue comment), Q372 (a read-only connection), Q373 (checking organization membership through the API). *Settled 2026-12-10, each by the lead on its recommendation, in ADR 0076; Q369 as `images` on github.com.*
 
 ## 12. Builders and their tickets
 

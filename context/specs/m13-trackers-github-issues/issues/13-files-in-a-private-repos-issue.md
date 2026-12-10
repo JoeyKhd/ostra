@@ -1,6 +1,6 @@
 # 13: A private repo's files, if the spike allows
 
-Status: needs-info (waits for ticket 06's finding: `ready-for-agent` if it allows `images` or `all`, `wontfix` if not)
+Status: ready-for-agent (ticket 06's finding allows `images` on github.com: Q369, settled 2026-12-10; build the `images` branch only, and non-media files stay links)
 Builder: adapters
 Blocked by: 04, 06
 Features: F-154 (c6), F-149

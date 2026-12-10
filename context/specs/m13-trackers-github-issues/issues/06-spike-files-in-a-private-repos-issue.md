@@ -1,6 +1,6 @@
 # 06: Spike: files in a private repo's issue
 
-Status: needs-info (steps 2 and 3 ran on a private repo; a non-media file, a public repo and the decision wait for the maintainer)
+Status: done (steps 2 and 3 ran on a private repo; Q369 settled on 2026-12-10 for images on github.com: see Comments)
 Builder: adapters
 Blocked by: none
 Features: F-154 (c6), F-149
@@ -32,3 +32,6 @@ Record the finding in `research/github-issues.md` §12 (what was asked, what Git
   - **Not run, and what it needs:** step 1's `.docx` (`gh` attaches media only: the maintainer drags one into #322, ticket 16), then `node spikes/github-issue-files/spike.ts ostra-test/test1 322` again; step 4 needs a public repo in `ostra-test` (none exists, and making one was refused to this builder: the maintainer's), then `node spikes/github-issue-files/spike.ts ostra-test/<public repo> <n> --public`. GHES has no test host.
   - **The decision isn't taken:** images work on github.com, which Q369's recommendation (b) asks of github.com and GHES, so `ticketFiles` stays `none` and ticket 13 stays `needs-info` until the maintainer settles Q369.
   - **For the maintainer:** `GITHUB_APP_INSTALLATION_ID` in `~/.config/ostra-dev/github.env` names no installation of the test App (GitHub answers 404). The App's installation on `ostra-test` is `183411793`; the spike finds it by the repo's owner.
+- 2026-12-10, the lead: **the decision.** Q369 is settled by the lead on its recommendation, 2026-12-10, under the maintainer's standing word ("whatever is best", 2026-12-09), and lives on in ADR 0076, section 6: option (b), for images on github.com. `ticketFiles` becomes `images`: an issue's and its comments' images come from `body_html`'s signed `private-user-images` URLs, read again for a fresh one when a file is fetched and fetched with no credential; nothing in `user-attachments` is fetched. A non-media file stays named in the prompt as a link the agent can't open, so step 1's `.docx` isn't needed for the decision.
+  - **Limits recorded, not run:** a public repo and GitHub Enterprise Server. The launch gate's live demo (milestone 7's ticket 32) checks the images live on the test organization; the public-repo and `.docx` runs stay possible with the commands above, whenever the maintainer drags a file in or makes a public test repo (ticket 16).
+  - Ticket 13 is `ready-for-agent`, for `images` only.
