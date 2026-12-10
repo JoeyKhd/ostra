@@ -6,3 +6,4 @@ export * from "./queue.ts";
 export * from "./choose.ts";
 export * from "./versions.ts";
 export * from "./registry.ts";
+export * from "./agents.ts";

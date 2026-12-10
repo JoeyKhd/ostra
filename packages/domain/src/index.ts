@@ -52,6 +52,7 @@ export * from "./use-cases/fleet-rows.ts";
 export * from "./use-cases/follow-up-runners.ts";
 export * from "./use-cases/fleet-settings.ts";
 export * from "./use-cases/runner-report.ts";
+export * from "./use-cases/runner-agents.ts";
 export * from "./use-cases/hold-provider.ts";
 export * from "./use-cases/ingest-events.ts";
 export * from "./use-cases/issue-task-credentials.ts";

@@ -104,6 +104,7 @@ import { handleDraftEndpoint } from "./runner-http/draft.ts";
 import { activitySendHandler, ensureHeartbeatSchedule, heartbeatHandler } from "./linear/agent-mode/outbox.ts";
 import { applyBoxLostRunnerEvent } from "./dispatch/box-lost.ts";
 import { applyBoxUnscheduledRunnerEvent } from "./dispatch/box-unscheduled.ts";
+import { applyAgentRunnerEvent } from "./dispatch/runner-agents.ts";
 import { applyBoxRunnerEvent } from "./dispatch/box-waits.ts";
 import { handleSnapshotEndpoint } from "./snapshots/endpoints.ts";
 import { registryCheckHandler } from "./registry/check.ts";
@@ -318,6 +319,10 @@ export const startCore = async (
           return;
         }
         if (await applyBoxUnscheduledRunnerEvent({ db, jobs, notices, clock: systemClock, logger }, runner, frame)) {
+          return;
+        }
+        // Milestone 12 (F-018): an agent prepared on the runner, or not.
+        if (await applyAgentRunnerEvent({ db, jobs, notices, audit: postgresAuditLog, clock: systemClock, logger }, runner, frame)) {
           return;
         }
         await applySnapshotRunnerEvent(snapshotDeps, runner, frame);

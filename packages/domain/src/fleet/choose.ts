@@ -1,6 +1,8 @@
 import type { BoxSizeName, PoolId, ProjectId, RunnerId, TaskId } from "@ostra/protocol";
 
 import type { DispatchWait } from "../dispatch-wait.ts";
+import { agentReadiness } from "./agents.ts";
+import type { TaskAgent } from "./agents.ts";
 import { couldEverFit, fits, projectUseOfPool, poolUse, runnerRoom } from "./capacity.ts";
 import type { FleetBox, FleetRunner, Resources, Room } from "./capacity.ts";
 import { labelsMatch } from "./labels.ts";
@@ -17,6 +19,12 @@ import { labelsMatch } from "./labels.ts";
 //   free slot and, where sizes apply, room for the box's whole footprint. The project's share
 //   and the pool's cap apply on top. Among candidates: the most free room, then the runner
 //   holding the project's ready snapshot, then the one offered least recently, then the ID.
+// - Milestone 12 (F-018, ticket 10): a task whose agent the runner doesn't bundle goes only to a
+//   runner that has it `ready`, or failing that can prepare it. A runner below minor 11, one whose
+//   preparation failed (`unsupported` included) or one that declined it is never chosen. With none
+//   ready, a runner preparing it holds the task ("Preparing Claude Code on this runner"); with none
+//   preparing, one that has it `available` is offered it, and prepares it (`OSTRA_AGENT_PREPARE=auto`).
+//   A pool with no runner that can run it waits `agent-missing`.
 // - When nothing fits anywhere, the task waits with the nearest miss across the pools. The checks
 //   run in the order ADR 0059 lists the reasons (a registry, services, labels, the size, the
 //   share, the pool's cap, a runner online) and then the room now (`queued`). A pool's miss is
@@ -40,6 +48,8 @@ export type ChooseTask = {
    * project names none (slots only).
    */
   readonly size: { readonly name: BoxSizeName; readonly footprint: Resources } | null;
+  /** Milestone 12 (F-018): its profile's agent. Missing: a bundled one (OpenCode), which every runner runs. */
+  readonly agent?: TaskAgent;
 };
 
 /** The project's pools in its order, each with its share, and its ready snapshot's runner. */
@@ -115,6 +125,9 @@ const compareCandidates =
 
 type PoolOutcome = { readonly kind: "runner"; readonly runnerId: RunnerId } | { readonly kind: "miss"; readonly miss: Miss };
 
+/** Whether the task's agent isn't one every runner bundles. */
+const needsAgent = (task: ChooseTask): task is ChooseTask & { readonly agent: TaskAgent } => task.agent !== undefined && !task.agent.bundled;
+
 const choosePool = (input: ChooseInput, pool: ChoosePool, share: number | null): PoolOutcome => {
   const { task } = input;
   const need = task.size?.footprint ?? null;
@@ -139,24 +152,40 @@ const choosePool = (input: ChooseInput, pool: ChoosePool, share: number | null):
   if (bigEnough.length === 0 && task.size !== null) {
     return { kind: "miss", miss: { step: 4, reason: { code: "size-too-large", size: task.size.name } } };
   }
+  // Milestone 12 (F-018): a runner that has the task's agent, or can prepare it.
+  const able = bigEnough.filter((runner) => agentReadiness(runner.agents, task.agent) !== "unable");
+  if (able.length === 0 && needsAgent(task)) {
+    return { kind: "miss", miss: { step: 5, reason: { code: "agent-missing", agent: task.agent.displayName } } };
+  }
   // The project's share and the pool's cap, counted from `Box` rows.
   if (share !== null && projectUseOfPool(task.projectId, pool.id, input.runners, input.boxes) >= share) {
-    return { kind: "miss", miss: { step: 5, reason: { code: "project-share-reached", poolId: pool.id, cap: share } } };
+    return { kind: "miss", miss: { step: 6, reason: { code: "project-share-reached", poolId: pool.id, cap: share } } };
   }
   if (poolUse(pool, input.runners, input.boxes).full) {
-    return { kind: "miss", miss: { step: 6, reason: { code: "pool-full", poolId: pool.id } } };
+    return { kind: "miss", miss: { step: 7, reason: { code: "pool-full", poolId: pool.id } } };
   }
   // Online now, and with room now.
-  const online = bigEnough.filter((runner) => runner.state === "online");
+  const online = able.filter((runner) => runner.state === "online");
   if (online.length === 0) {
-    return { kind: "miss", miss: { step: 7, reason: { code: "no-runner-online" } } };
+    return { kind: "miss", miss: { step: 8, reason: { code: "no-runner-online" } } };
   }
   const candidates = online.map((runner) => ({ runner, room: runnerRoom(runner, input.boxes) })).filter((candidate) => fits(candidate.room, need));
-  const best = [...candidates].sort(compareCandidates(input.project.snapshotRunnerId))[0];
-  if (best === undefined) {
-    return { kind: "miss", miss: { step: 8, reason: { code: "queued", poolId: pool.id, place: input.places?.get(pool.id) ?? 1 } } };
+  const order = compareCandidates(input.project.snapshotRunnerId);
+  const best = candidates.filter((candidate) => agentReadiness(candidate.runner.agents, task.agent) === "ready").sort(order)[0];
+  if (best !== undefined) {
+    return { kind: "runner", runnerId: best.runner.id };
   }
-  return { kind: "runner", runnerId: best.runner.id };
+  if (needsAgent(task)) {
+    // None has it ready with room: one preparing it holds the task; else one that can prepare it takes the offer.
+    if (online.some((runner) => agentReadiness(runner.agents, task.agent) === "preparing")) {
+      return { kind: "miss", miss: { step: 10, reason: { code: "agent-preparing", agent: task.agent.displayName } } };
+    }
+    const preparer = candidates.filter((candidate) => agentReadiness(candidate.runner.agents, task.agent) === "available").sort(order)[0];
+    if (preparer !== undefined) {
+      return { kind: "runner", runnerId: preparer.runner.id };
+    }
+  }
+  return { kind: "miss", miss: { step: 9, reason: { code: "queued", poolId: pool.id, place: input.places?.get(pool.id) ?? 1 } } };
 };
 
 /** The personal runner a member picked: that runner only. */
@@ -167,6 +196,17 @@ const choosePersonal = (input: ChooseInput, runnerId: RunnerId): ChooseResult =>
   }
   if (input.task.needsServices && !startsServices(runner)) {
     return { kind: "waits", reason: { code: "needs-services" } };
+  }
+  // Milestone 12 (F-018): its agent there, or being prepared there; one it can prepare takes the offer.
+  const { task } = input;
+  if (needsAgent(task)) {
+    const readiness = agentReadiness(runner.agents, task.agent);
+    if (readiness === "unable") {
+      return { kind: "waits", reason: { code: "agent-missing", agent: task.agent.displayName } };
+    }
+    if (readiness === "preparing") {
+      return { kind: "waits", reason: { code: "agent-preparing", agent: task.agent.displayName } };
+    }
   }
   return fits(runnerRoom(runner, input.boxes), input.task.size?.footprint ?? null)
     ? { kind: "runner", runnerId: runner.id, poolId: null }

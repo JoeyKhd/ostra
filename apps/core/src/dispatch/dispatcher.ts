@@ -147,7 +147,8 @@ export const applyOfferResultsInTx = async (
     }
     const outcome = await acceptOffer(
       { tx, jobs: deps.jobs, notices: deps.notices, clock: deps.clock, logger: deps.logger },
-      { runnerId: runner.runnerId, commandId: result.commandId, seq: result.seq, result: result.result },
+      // Milestone 12 (F-018): why it declined, so `agent-missing` moves the task on.
+      { runnerId: runner.runnerId, commandId: result.commandId, seq: result.seq, result: result.result, reason: result.reason },
     );
     deps.logger.info("task.offer-answered", {
       runnerId: runner.runnerId,

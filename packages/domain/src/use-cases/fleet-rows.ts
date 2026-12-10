@@ -2,6 +2,7 @@ import type { Tx } from "@ostra/db";
 import { boxSizeNameSchema, poolIdSchema, projectIdSchema, runnerCapabilitiesSchema, runnerIdSchema, runnerLimits } from "@ostra/protocol";
 import type { BoxSizeName, OrganizationId, PoolId, ProjectId, RunnerCapabilities, RunnerId } from "@ostra/protocol";
 
+import { fleetAgentsOf, runnerAgentsFromDb } from "../fleet/agents.ts";
 import { boxFootprint, slotHoldingBoxStates } from "../fleet/capacity.ts";
 import type { FleetBox, FleetBoxState, FleetRunner, Resources } from "../fleet/capacity.ts";
 import type { ChoosePool, ChooseProject } from "../fleet/choose.ts";
@@ -85,6 +86,7 @@ const runnerSelect = {
   capabilities: true,
   minor: true,
   lastOfferedAt: true,
+  agents: true,
   pool: { select: { requiresApproval: true } },
   presence: { select: { minor: true, disconnectedAt: true, lastSeenAt: true } },
 } as const;
@@ -105,6 +107,7 @@ type RunnerRow = {
   readonly capabilities: unknown;
   readonly minor: number | null;
   readonly lastOfferedAt: Date | null;
+  readonly agents: unknown;
   readonly pool: { readonly requiresApproval: boolean } | null;
   readonly presence: { readonly minor: number; readonly disconnectedAt: Date | null; readonly lastSeenAt: Date } | null;
 };
@@ -157,6 +160,8 @@ export const fleetRunnerOf = (row: RunnerRow, options: FleetReadOptions): FleetR
     labels: row.labels,
     capabilities: reported?.success === true ? reported.data : olderCapabilities(row.executor, minor),
     lastOfferedAt: row.lastOfferedAt?.getTime() ?? null,
+    // Milestone 12 (F-018): its agents, none below minor 11.
+    agents: fleetAgentsOf(runnerAgentsFromDb(row.agents, minor)),
   };
 };
 

@@ -14,6 +14,7 @@ import {
   resolveStartProfileInTx,
   runnerRoom,
   runnerTakesFilesInTx,
+  taskAgentOf,
 } from "@ostra/domain";
 import type { ChooseTask, DispatchWait, FleetRunner } from "@ostra/domain";
 import { agentProfileIdSchema, modelIdSchema, poolIdSchema, projectIdSchema, runnerIdSchema, taskIdSchema } from "@ostra/protocol";
@@ -109,6 +110,8 @@ export const runnerChoicesProcedure = projectProcedure("read", z.strictObject({ 
         startedByMember: true,
         requiredLabels: [...new Set(profile.runnerLabels)].sort(),
         needsServices: serviceCount > 0,
+        // Milestone 12 (F-018): the profile's agent, so a pool without it says so here as the dispatch does.
+        agent: taskAgentOf(profile.adapter),
         size: size === null ? null : { name: size.name, footprint: boxFootprint(size.limits, Array.from({ length: serviceCount }, () => null)) },
       };
       const options = { now, personalSlots: DEFAULT_PERSONAL_RUNNER_SLOTS };

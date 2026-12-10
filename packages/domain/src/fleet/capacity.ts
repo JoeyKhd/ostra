@@ -1,5 +1,7 @@
 import type { BoxSizeName, ExecutorKind, PoolId, ProjectId, RunnerCapabilities, RunnerId } from "@ostra/protocol";
 
+import type { FleetAgent } from "./agents.ts";
+
 // Capacity (F-067, F-095, ADR 0059): what a runner offers, what its boxes hold, and the room
 // left. Pure functions over rows, with no I/O: core reads the rows in the admitting transaction
 // and passes them in, so the count and the choice see the same snapshot (ADR 0037).
@@ -83,6 +85,11 @@ export type FleetRunner = {
   readonly capabilities: RunnerCapabilities | null;
   /** Epoch ms of its last offer, or `null` for never. */
   readonly lastOfferedAt: number | null;
+  /**
+   * Milestone 12 (F-018): the agents it has or can prepare, as it last reported them. Missing or
+   * empty for a runner below minor 11, which runs OpenCode only.
+   */
+  readonly agents?: readonly FleetAgent[];
 };
 
 /** A box as capacity reads it. */

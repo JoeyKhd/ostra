@@ -3,13 +3,15 @@ import { Prisma, processContainmentToDb } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import { PROTOCOL_MINOR } from "@ostra/protocol";
 import { previewSupportSchema } from "@ostra/protocol";
-import type { ExecutorKind, PreviewSupport, ProcessContainment } from "@ostra/protocol";
+import type { ExecutorKind, PreviewSupport, ProcessContainment, RunnerAgent } from "@ostra/protocol";
 import { z } from "zod";
 
+import { AGENTS_MINOR, mergeReportedAgents, runnerAgentsFromDb, sameRunnerAgents } from "../fleet/agents.ts";
 import { runnerLabels } from "../fleet/labels.ts";
 import { runnerVersionState } from "../fleet/versions.ts";
 import type { RunnerVersionState, VersionFacts } from "../fleet/versions.ts";
 import { enqueueRunnerAdmissionInTx } from "./admission.ts";
+import { wakeRunnerTasksInTx } from "./runner-agents.ts";
 import type { Ports } from "../ports.ts";
 import type { RecordRunnerReport, RunnerReport } from "./m5-signatures.ts";
 
@@ -48,6 +50,13 @@ export type RunnerReportWithContainment = RunnerReport & {
    * said. Missing or `null`: it said nothing, and `isPreviewable` gives it no view.
    */
   readonly preview?: PreviewSupport | null;
+  /**
+   * Milestone 12 (protocol minor 11, F-018): its agents, as `hello` or `status` said. Missing: it
+   * said nothing of them, and the row keeps what it had; a runner below minor 11 has none.
+   */
+  readonly agents?: readonly RunnerAgent[];
+  /** Whether the report is a `hello`: a runner that connected again may prepare what it declined before. */
+  readonly hello?: boolean;
 };
 
 /** A flat JSON object's text with its keys sorted: Postgres's `jsonb` keeps its own key order. */
@@ -77,6 +86,7 @@ export const recordRunnerReport = async (
       capabilities: true,
       processContainment: true,
       preview: true,
+      agents: true,
     },
   });
   if (row === null) {
@@ -104,6 +114,16 @@ export const recordRunnerReport = async (
   const preview = report.minor >= 7 ? (report.preview ?? null) : null;
   const kept = previewSupportSchema.safeParse(row.preview);
   const previewChanged = canonical(kept.success ? kept.data : null) !== canonical(preview);
+  // Minor 11 (F-018): its agents, each with what core kept of it (a failure's reason, a decline).
+  const storedAgents = runnerAgentsFromDb(row.agents, AGENTS_MINOR);
+  const agents =
+    report.minor < AGENTS_MINOR ? [] : report.agents === undefined ? storedAgents : mergeReportedAgents(storedAgents, report.agents, { hello: report.hello === true });
+  const agentsChanged = !sameRunnerAgents(storedAgents, agents);
+  // An agent it has now that it didn't, or that it can prepare again: the tasks waiting for it look again.
+  const agentsGrew = agents.some((agent) => {
+    const before = storedAgents.find((entry) => entry.name === agent.name);
+    return agent.state !== "failed" && (before?.state !== agent.state || before.declined !== agent.declined);
+  });
   const changed =
     row.executor !== executor ||
     row.capacity !== capacity ||
@@ -116,7 +136,8 @@ export const recordRunnerReport = async (
     row.memoryMiB !== memoryMiB ||
     row.processContainment !== containment ||
     capabilitiesChanged ||
-    previewChanged;
+    previewChanged ||
+    agentsChanged;
   const versionState = runnerVersionState(deps.server ?? { minor: PROTOCOL_MINOR, version: null }, { minor: report.minor, version: report.version });
   if (!changed) {
     return { ok: true, labels, droppedLabels: dropped, versionState };
@@ -136,6 +157,7 @@ export const recordRunnerReport = async (
       processContainment: containment,
       capabilities: report.capabilities ?? Prisma.DbNull,
       preview: preview ?? Prisma.DbNull,
+      ...(agentsChanged ? { agents: agents.map((agent) => ({ ...agent })) } : {}),
     },
   });
   const grew =
@@ -144,9 +166,11 @@ export const recordRunnerReport = async (
     (cpuMillis ?? 0) > (row.cpuMillis ?? 0) ||
     (memoryMiB ?? 0) > (row.memoryMiB ?? 0) ||
     !sameList(row.labels, labels) ||
-    capabilitiesChanged;
+    capabilitiesChanged ||
+    agentsGrew;
   if (grew && deps.jobs !== undefined) {
-    await enqueueRunnerAdmissionInTx({ jobs: deps.jobs }, tx, report.organizationId, report.runnerId);
+    // A personal runner whose agent changed has no pool: its own queued tasks look again (F-018).
+    await (agentsGrew ? wakeRunnerTasksInTx : enqueueRunnerAdmissionInTx)({ jobs: deps.jobs }, tx, report.organizationId, report.runnerId);
   }
   await deps.notices.emitInTx(tx, { organizationId: report.organizationId, projectId: null, entity: "runner", entityId: report.runnerId });
   return { ok: true, labels, droppedLabels: dropped, versionState };

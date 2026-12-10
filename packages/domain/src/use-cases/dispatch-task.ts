@@ -1,7 +1,7 @@
 import type { Logger } from "@ostra/adapter-sdk";
 import { apiFormatFromDb, mapModel, mapTask } from "@ostra/db";
 import type { Tx } from "@ostra/db";
-import { blobIdSchema, boxIdSchema, modelIdSchema, organizationIdSchema, projectIdSchema, runnerIdSchema, runnerLimits, sha256HexSchema } from "@ostra/protocol";
+import { agentNameSchema, blobIdSchema, boxIdSchema, modelIdSchema, organizationIdSchema, projectIdSchema, runnerIdSchema, runnerLimits, sha256HexSchema } from "@ostra/protocol";
 import type { BlobRef, BoxId, CommandId, LeaseEpoch, MemberId, OrganizationId, PoolId, RunnerId, TaskId } from "@ostra/protocol";
 
 import type { JobPayload } from "../jobs.ts";
@@ -26,6 +26,7 @@ import { boxFootprint } from "../fleet/capacity.ts";
 import { queuePriorityFor } from "../fleet/queue.ts";
 import { requiredLabelsInTx } from "../starts/origin-labels.ts";
 import type { FleetRunner } from "../fleet/capacity.ts";
+import { taskAgentOf } from "../fleet/agents.ts";
 import { chooseRunner } from "../fleet/choose.ts";
 import type { ChooseResult, ChooseTask } from "../fleet/choose.ts";
 import { fleetInTx, lockPoolsInTx, lockRunnerInTx, poolsInTx, projectPoolsInTx, projectSizeInTx, snapshotRunnerInTx } from "./fleet-rows.ts";
@@ -565,6 +566,8 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
     // A task no member started (milestone 6's rules, schedules and agent mode) goes to pools only.
     startedByMember: task.creatorMemberId !== null && !task.poolOnly,
     requiredLabels,
+    // Milestone 12 (F-018): its profile's agent, which a runner must have ready or be able to prepare.
+    agent: taskAgentOf(profile.adapter),
     needsServices,
     size:
       size === null
@@ -811,6 +814,9 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
   });
   await tx.task.update({ where: { id: task.id }, data: { leaseEpoch: input.leaseEpoch, ...dispatchWaitColumns(null) } });
   await tx.session.update({ where: { id: session.id }, data: { boxId, origin: plan.step } });
+  // Minor 11 (F-018): the spec's agent on every offer, so a runner without it ready declines
+  // `agent-missing` before it fetches the spec; a minor-10 runner is sent none (the outbox encodes down).
+  const agentName = agentNameSchema.safeParse(profile.adapter);
   const command = await deps.outbox.enqueueInTx(tx, organizationId, runnerId, {
     kind: "dispatch",
     body: {
@@ -824,6 +830,7 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
       ...(boxSize === null && image === null ? {} : { box: { size: boxSize, image } }),
       // Minor 7 (Q300): start the app, and launch no agent.
       ...(app === undefined ? {} : { purpose: "app" as const }),
+      ...(agentName.success ? { agent: agentName.data } : {}),
     },
     notAfter: now + runnerLimits.offerTimeoutMs,
     task: { taskId: task.id, projectId },

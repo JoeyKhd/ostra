@@ -186,6 +186,8 @@ export const createConnections = (context: GatewayContext, options: ConnectionsO
     ...(status.processContainment === undefined ? {} : { processContainment: status.processContainment }),
     // Minor 7 (F-141): what it can show of a preview; `isPreviewable` reads it from the row.
     preview: status.preview ?? null,
+    // Minor 11 (F-018): its agents, each with its state.
+    ...(status.agents === undefined ? {} : { agents: status.agents }),
   });
 
   const reportDeps = (tx: Tx) => ({
@@ -317,6 +319,9 @@ export const createConnections = (context: GatewayContext, options: ConnectionsO
         arch: null,
         ...(hello.executor === undefined ? {} : { executor: hello.executor }),
         preview: hello.preview ?? null,
+        // Minor 11 (F-018): its agents; a reconnected runner may prepare what it declined before.
+        ...(hello.agents === undefined ? {} : { agents: hello.agents }),
+        hello: true,
       });
       if (state?.state === "online") {
         await enqueueRunnerAdmissionInTx({ jobs: context.ports.jobs }, tx, runner.organizationId, runner.runnerId);

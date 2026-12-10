@@ -2,10 +2,24 @@ import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { CodeHostAdapter, CodeHostAppCredentials, Logger, SecretStoreAdapter } from "@ostra/adapter-sdk";
 import { apiFormatFromDb, effortLevelFromDb, mapModel } from "@ostra/db";
 import type { Db } from "@ostra/db";
-import { buildMemoryBlock, INSTALLATION_NOT_LINKED, installationStateSelect, installationUsable, modelEffort, modelTokenPrices, sessionRowAllowedInTx, spendCapFor, taskCoAuthorsInTx, taskTokensInTx } from "@ostra/domain";
-import type { AgentEffortLevels, MemoryLimits, SpendCapSettings, TaskSpecFilesCaps } from "@ostra/domain";
-import { gitPersonSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, taskIdSchema, taskSpecSchema } from "@ostra/protocol";
-import type { GitPerson, LeaseEpoch, OrganizationId, RunnerId, TaskId, TaskSpec } from "@ostra/protocol";
+import {
+  buildMemoryBlock,
+  catalogEntry,
+  INSTALLATION_NOT_LINKED,
+  installationStateSelect,
+  installationUsable,
+  modelEffort,
+  modelNameOfColumns,
+  modelTokenPrices,
+  offeredSubscriptionModel,
+  sessionRowAllowedInTx,
+  spendCapFor,
+  taskCoAuthorsInTx,
+  taskTokensInTx,
+} from "@ostra/domain";
+import type { AgentEffortLevels, EffortModel, MemoryLimits, SpendCapSettings, TaskSpecFilesCaps } from "@ostra/domain";
+import { agentOptionsSchema, gitPersonSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, taskIdSchema, taskSpecSchema } from "@ostra/protocol";
+import type { AgentOptions, ApiFormat, GitPerson, InputModality, LeaseEpoch, OrganizationId, ProjectId, RunnerId, TaskId, TaskSpec, TokenPrices } from "@ostra/protocol";
 import { agentEffortLevels } from "../agents/effort-levels.ts";
 import type { BlobService } from "../blobs/blob-service.ts";
 import { agentInstructions } from "./agent-instructions.ts";
@@ -78,7 +92,8 @@ export type SpecDeps = {
 export const specLimits = async (
   deps: Pick<SpecDeps, "db" | "settings">,
   task: { readonly id: string; readonly spentMicroUsd: number },
-  model: Parameters<typeof modelTokenPrices>[0],
+  /** The model's prices; `null` (no prices, or a member's subscription) caps the task in tokens. */
+  prices: TokenPrices | null,
 ): Promise<Record<string, unknown>> => {
   if (deps.settings === undefined) {
     return { turnMaxMinutes: TURN_MAX_MINUTES };
@@ -87,8 +102,97 @@ export const specLimits = async (
   return {
     turnMaxMinutes: TURN_MAX_MINUTES,
     idleMinutes: deps.settings.idleMinutes,
-    spendCap: spendCapFor(deps.settings.spendCap, modelTokenPrices(model), { microUsd: task.spentMicroUsd, tokens }),
+    spendCap: spendCapFor(deps.settings.spendCap, prices, { microUsd: task.spentMicroUsd, tokens }),
   };
+};
+
+/** The session's model as the spec carries it. */
+type SpecModel = {
+  /** A member's Claude subscription pays (`paidBy: member-subscription`): no provider, no model row. */
+  readonly bySubscription: boolean;
+  readonly providerId: string | null;
+  readonly modelId: string | null;
+  readonly endpointModelId: string;
+  readonly apiFormat: ApiFormat;
+  readonly effort: EffortModel;
+  readonly inputModalities: readonly InputModality[];
+  readonly prices: TokenPrices | null;
+};
+
+/**
+ * What a subscription session's model reads (F-018): Claude's own ID, the format Claude Code speaks
+ * at Anthropic's endpoint, no reasoning controls or limits of a row, and text and images, which
+ * every model a Claude subscription offers takes.
+ */
+const SUBSCRIPTION_INPUTS: readonly InputModality[] = ["text", "image"];
+
+/** The session's model: its subscription's (F-018), or its own row, while its provider is on the project's list (F-135). */
+const specModelOf = async (
+  db: Db,
+  input: {
+    readonly organizationId: OrganizationId;
+    readonly projectId: ProjectId;
+    readonly session: { readonly providerId: string | null; readonly modelId: string | null; readonly paidByMemberId: string | null; readonly subscriptionModel: string | null };
+    readonly profile: { readonly adapter: string; readonly modelCatalogId: string | null; readonly modelCustomName: string | null };
+  },
+): Promise<{ readonly ok: true; readonly model: SpecModel } | SpecFailure> => {
+  const { session } = input;
+  if (session.paidByMemberId !== null) {
+    const entry = catalogEntry(input.profile.adapter);
+    const endpointModelId = session.subscriptionModel ?? (entry === null ? null : (offeredSubscriptionModel(entry, modelNameOfColumns(input.profile))?.endpointModelId ?? null));
+    if (endpointModelId === null) {
+      return { ok: false, error: "not-found", message: "the task's session has no model its subscription offers" };
+    }
+    return {
+      ok: true,
+      model: {
+        bySubscription: true,
+        providerId: null,
+        modelId: null,
+        endpointModelId,
+        apiFormat: "anthropic-messages",
+        effort: { catalogReasoning: null, adminReasoning: null, endpointModelId, contextWindow: null, maxOutputTokens: null },
+        inputModalities: SUBSCRIPTION_INPUTS,
+        prices: null,
+      },
+    };
+  }
+  const row = session.modelId === null ? null : await db.model.findFirst({ where: { id: session.modelId, organizationId: input.organizationId }, include: { provider: true } });
+  if (row === null || session.providerId === null) {
+    return { ok: false, error: "not-found", message: "the task's session has no agent profile with a model" };
+  }
+  if (!(await sessionRowAllowedInTx(db, { organizationId: input.organizationId, projectId: input.projectId, providerId: session.providerId, modelId: row.id }))) {
+    return { ok: false, error: "provider-not-allowed", message: "the session's model provider isn't on its project's list" };
+  }
+  return {
+    ok: true,
+    model: {
+      bySubscription: false,
+      providerId: row.providerId,
+      modelId: row.id,
+      endpointModelId: row.endpointModelId,
+      apiFormat: apiFormatFromDb[row.provider.apiFormat],
+      effort: mapModel(row),
+      inputModalities: specInputModalities(row),
+      prices: modelTokenPrices(row),
+    },
+  };
+};
+
+/**
+ * The profile's options for its agent (minor 11), as its adapter's schema reads them; `null` for an
+ * agent the runner bundles (OpenCode), or none.
+ */
+const specAgentOptions = (profile: { readonly adapter: string; readonly agentOptions: unknown }): AgentOptions | null => {
+  const entry = catalogEntry(profile.adapter);
+  if (entry === null || entry.install.kind === "bundled") {
+    return null;
+  }
+  const parsed = agentOptionsSchema.safeParse(profile.agentOptions);
+  if (!parsed.success || Object.keys(parsed.data).length === 0) {
+    return null;
+  }
+  return entry.optionsSchema.safeParse(parsed.data).success ? parsed.data : null;
 };
 
 const appCredentials = async (
@@ -130,18 +234,19 @@ export const buildTaskSpec = async (
   const session = await db.session.findFirst({ where: { taskId: task.id, boxId: lease.boxId }, orderBy: { startedAt: "desc" } });
   const profileId = session?.agentProfileId ?? null;
   const profile = profileId === null ? null : await db.agentProfile.findFirst({ where: { id: profileId, organizationId } });
-  // Milestone 4 (F-135, ADR 0065): the session's own model row, which its start resolved through the
-  // project's list; the profile names the model only by name. The spend cap's prices are this row's.
-  const model =
-    session?.modelId === null || session === null
-      ? null
-      : await db.model.findFirst({ where: { id: session.modelId, organizationId }, include: { provider: true } });
-  if (session === null || profile === null || model === null || session.providerId === null) {
+  if (session === null || profile === null) {
     return { ok: false, error: "not-found", message: "the task's session has no agent profile with a model" };
   }
-  if (!(await sessionRowAllowedInTx(db, { organizationId, projectId: projectIdSchema.parse(task.projectId), providerId: session.providerId, modelId: model.id }))) {
-    return { ok: false, error: "provider-not-allowed", message: "the session's model provider isn't on its project's list" };
+  // Milestone 12 (F-018, ADR 0062): a session its payer's Claude subscription pays has no provider
+  // and no model row: its model is the vendor's own ID, and its spend cap counts tokens (Q377).
+  // Milestone 4 (F-135, ADR 0065): any other session's own model row, which its start resolved
+  // through the project's list; the profile names the model only by name. The spend cap's prices
+  // are this row's.
+  const specModel = await specModelOf(db, { organizationId, projectId: projectIdSchema.parse(task.projectId), session, profile });
+  if (!specModel.ok) {
+    return specModel;
   }
+  const model = specModel.model;
 
   const taskRepos = await db.taskRepo.findMany({
     where: { taskId: task.id },
@@ -262,8 +367,11 @@ export const buildTaskSpec = async (
   // Milestone 4 (F-137, ADR 0066): the task's level clamped to the model's levels, with the
   // model's controls and real limits. Every session's spec reads the task's level the same way, so
   // a reopen in a fresh box or on the template starts at it too.
-  const apiFormat = apiFormatFromDb[model.provider.apiFormat];
-  const effort = modelEffort(deps.effortLevels ?? agentEffortLevels, { adapter: profile.adapter, apiFormat, model: mapModel(model), level: effortLevelFromDb[task.effort] });
+  const apiFormat = model.apiFormat;
+  const effort = modelEffort(deps.effortLevels ?? agentEffortLevels, { adapter: profile.adapter, apiFormat, model: model.effort, level: effortLevelFromDb[task.effort] });
+  // Milestone 11 (F-018): the profile's options for an agent the runner doesn't bundle, and who pays;
+  // an OpenCode task on a key carries neither, so a minor-10 runner can still take it.
+  const options = specAgentOptions(profile);
   const spec = taskSpecSchema.parse({
     taskId: task.id,
     sessionId: session.id,
@@ -284,9 +392,11 @@ export const buildTaskSpec = async (
       profileId: profile.id,
       adapter: profile.adapter,
       providerId: model.providerId,
-      modelId: model.id,
+      modelId: model.modelId,
       endpointModelId: model.endpointModelId,
       apiFormat,
+      ...(options === null ? {} : { options }),
+      ...(model.bySubscription ? { paidBy: "member-subscription" } : {}),
       instructions: agentInstructions(
         profile.instructions,
         taskRepos.map(({ repo, branchName: repoBranch }) => ({
@@ -311,7 +421,7 @@ export const buildTaskSpec = async (
       limits: effort.limits,
       ...(repoSkillsOff ? { repoSkills: false } : {}),
       // Milestone 9 (F-148, Q335): the model's inputs, for the agent's config; a minor-7 runner isn't sent them.
-      inputModalities: specInputModalities(model),
+      inputModalities: model.inputModalities,
     },
     firstTurnMode: parts.firstTurnMode,
     environment: {
@@ -332,7 +442,7 @@ export const buildTaskSpec = async (
     },
     gitIdentity,
     coAuthors,
-    limits: await specLimits(deps, task, model),
+    limits: await specLimits(deps, task, model.prices),
     ...(checks.length === 0 ? {} : { checks }),
     ...(services.length === 0 ? {} : { services }),
     ...(snapshot === undefined ? {} : { snapshot }),

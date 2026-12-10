@@ -4,6 +4,8 @@ import { PROTOCOL_MINOR, poolIdSchema, projectIdSchema, runnerIdSchema, snapshot
 import type { PoolId, ProjectId, RunnerCapabilities, RunnerId } from "@ostra/protocol";
 import { describe, expect, it } from "vitest";
 
+import { agentReadiness, fleetAgentsOf, mergeReportedAgents, runnerAgentsFromDb, withAgentDeclined, withAgentEvent } from "./agents.ts";
+import type { FleetAgent, StoredRunnerAgent, TaskAgent } from "./agents.ts";
 import { boxFootprint, couldEverFit, defaultFootprintLimits, fits, poolUse, projectUseOfPool, runnerRoom } from "./capacity.ts";
 import type { FleetBox, FleetRunner, Resources } from "./capacity.ts";
 import { chooseRunner } from "./choose.ts";
@@ -438,5 +440,71 @@ describe("the registry's names", () => {
       detail: "push refused for ostra-dev/",
     });
     expect(registryCheckFromDb({ result: "maybe" })).toBeNull();
+  });
+});
+
+describe("choosing by agent (F-018, milestone 12)", () => {
+  const claudeCode: TaskAgent = { name: "claude-code", displayName: "Claude Code", bundled: false };
+  const withClaude = (state: FleetAgent["state"], declined = false): readonly FleetAgent[] => [
+    { name: "opencode", version: "1.0.0", state: "ready", declined: false },
+    { name: "claude-code", version: "0.116.0", state, declined },
+  ];
+  const claudeTask = (overrides: Partial<ChooseTask> = {}): ChooseTask => task({ agent: claudeCode, size: null, ...overrides });
+
+  it("F-018/c4: a runner with Claude Code ready first, then one preparing it holds the task, then one that can prepare it takes the offer", () => {
+    const ready = runner({ agents: withClaude("ready") });
+    const available = runner({ agents: withClaude("available") });
+    const preparing = runner({ agents: withClaude("preparing") });
+    expect(chooseRunner(input({ task: claudeTask(), runners: [available, ready] }))).toEqual({ kind: "runner", runnerId: ready.id, poolId: poolA });
+    // Ready but full: one preparing it holds the task, rather than a second preparation.
+    expect(chooseRunner(input({ task: claudeTask(), runners: [{ ...ready, slots: 0 }, preparing, available] }))).toEqual({
+      kind: "waits",
+      reason: { code: "agent-preparing", agent: "Claude Code" },
+    });
+    expect(chooseRunner(input({ task: claudeTask(), runners: [{ ...ready, slots: 0 }, available] }))).toEqual({ kind: "runner", runnerId: available.id, poolId: poolA });
+    // A later pool's ready runner wins over a first pool that would have to prepare it.
+    const later = runner({ poolId: poolB, agents: withClaude("ready") });
+    expect(chooseRunner(input({ task: claudeTask(), runners: [preparing, later] }))).toEqual({ kind: "runner", runnerId: later.id, poolId: poolB });
+  });
+
+  it("F-018/c4: a minor-10 runner, one whose Claude Code failed, and one that declined it are never chosen: the pool waits agent-missing; an OpenCode task is unchanged", () => {
+    const older = runner({ agents: [] });
+    const unsupported = runner({ agents: withClaude("failed") });
+    const declined = runner({ agents: withClaude("available", true) });
+    expect(chooseRunner(input({ task: claudeTask(), runners: [older, unsupported, declined] }))).toEqual({
+      kind: "waits",
+      reason: { code: "agent-missing", agent: "Claude Code" },
+    });
+    // OpenCode is bundled: every runner runs it, its agents said or not.
+    expect(chooseRunner(input({ task: task({ size: null }), runners: [older] }))).toMatchObject({ kind: "runner", runnerId: older.id });
+    expect(chooseRunner(input({ task: task({ size: null, agent: { name: "opencode", displayName: "OpenCode", bundled: true } }), runners: [unsupported] }))).toMatchObject({ kind: "runner", runnerId: unsupported.id });
+  });
+
+  it("F-018/c4: a member's personal runner without Claude Code waits agent-missing; preparing it waits; one that can prepare it is offered it", () => {
+    const personal = (agents: readonly FleetAgent[]) => runner({ kind: "personal", poolId: null, executor: "host", resources: null, slots: 2, capabilities: hostCapabilities, agents });
+    const pick = (on: FleetRunner) => chooseRunner(input({ task: claudeTask({ personalRunnerId: on.id }), runners: [on] }));
+    expect(pick(personal([]))).toEqual({ kind: "waits", reason: { code: "agent-missing", agent: "Claude Code" } });
+    expect(pick(personal(withClaude("failed")))).toEqual({ kind: "waits", reason: { code: "agent-missing", agent: "Claude Code" } });
+    expect(pick(personal(withClaude("preparing")))).toEqual({ kind: "waits", reason: { code: "agent-preparing", agent: "Claude Code" } });
+    const available = personal(withClaude("available"));
+    expect(pick(available)).toEqual({ kind: "runner", runnerId: available.id, poolId: null });
+  });
+
+  it("F-018/c3: a report keeps a failure's reason while it's still failed, and a decline until the runner says hello again", () => {
+    const failure = { reason: "unsupported", detail: "a managed Claude Code policy" } as const;
+    const stored: readonly StoredRunnerAgent[] = [{ name: "claude-code", version: "0.116.0", state: "failed", image: null, failure }];
+    expect(mergeReportedAgents(stored, [{ name: "claude-code", version: "0.116.0", state: "failed", image: null }], { hello: false })).toEqual(stored);
+    // Another version, or another state, drops it.
+    expect(mergeReportedAgents(stored, [{ name: "claude-code", version: "0.117.0", state: "failed", image: null }], { hello: false })[0]?.failure).toBeUndefined();
+    expect(mergeReportedAgents(stored, [{ name: "claude-code", version: "0.116.0", state: "available", image: null }], { hello: false })[0]?.failure).toBeUndefined();
+    const declined = withAgentDeclined([{ name: "claude-code", version: "0.116.0", state: "available", image: null }], "claude-code");
+    expect(declined[0]?.declined).toBe(true);
+    expect(mergeReportedAgents(declined, [{ name: "claude-code", version: "0.116.0", state: "available", image: null }], { hello: false })[0]?.declined).toBe(true);
+    expect(mergeReportedAgents(declined, [{ name: "claude-code", version: "0.116.0", state: "available", image: null }], { hello: true })[0]?.declined).toBeUndefined();
+    // An event replaces the agent's entry; a runner below minor 11 has none.
+    expect(withAgentEvent(declined, { kind: "agent.preparing", agent: "claude-code", version: "0.116.0" })).toEqual([{ name: "claude-code", version: "0.116.0", state: "preparing", image: null }]);
+    expect(runnerAgentsFromDb(stored, 10)).toEqual([]);
+    expect(runnerAgentsFromDb([{ name: "claude-code", version: "0.116.0", state: "ready", image: null, token: "never" }], 11)).toEqual([]);
+    expect(agentReadiness(fleetAgentsOf(declined), claudeCode)).toBe("unable");
   });
 });

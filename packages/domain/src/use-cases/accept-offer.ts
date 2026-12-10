@@ -2,6 +2,7 @@ import type { Logger } from "@ostra/adapter-sdk";
 import { mapTask } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import {
+  BUNDLED_AGENT_NAME,
   commandIdSchema,
   commandResultSchema,
   commandSeqSchema,
@@ -18,6 +19,7 @@ import { endAppLeaseInTx } from "../previews/app-lease.ts";
 import type { Ports } from "../ports.ts";
 import type { UseCaseResult } from "./common.ts";
 import { moveTaskInTx } from "./moves.ts";
+import { declineAgentInTx } from "./runner-agents.ts";
 
 // ADR 0034: a runner's answer to a dispatch offer, from its `command-ack`. `accepted` makes the lease
 // accepted and the task `preparing`; `rejected` ends the lease and requeues the task. An answer to a
@@ -28,6 +30,11 @@ export const acceptOfferInputSchema = z.strictObject({
   commandId: commandIdSchema,
   seq: commandSeqSchema,
   result: commandResultSchema,
+  /**
+   * Milestone 12 (F-018): why the runner declined, as its `command-ack` said. `agent-missing`: the
+   * offer's agent isn't ready there; one it didn't start preparing isn't offered there again.
+   */
+  reason: z.string().max(200).nullable().optional(),
 });
 export type AcceptOfferInput = z.infer<typeof acceptOfferInputSchema>;
 
@@ -87,7 +94,18 @@ export const acceptOffer: AcceptOffer = async (deps, input) => {
       }
       // The lease ends and the task goes back to the queue, for the next epoch's dispatch.
       await tx.lease.update({ where: { id: lease.id }, data: { state: "ended", endedAt: new Date(deps.clock.now()), endReason: "rejected" } });
-      await tx.box.updateMany({ where: { id: lease.boxId, state: "creating" }, data: { state: "failed", failedReason: "the runner declined the offer" } });
+      // Milestone 12 (F-018): declined for its agent. A runner that began preparing it said so
+      // first (`agent.preparing`); one still `available` won't (`manual`), so it's left out of the
+      // choice until it says otherwise, and the task moves on to another runner, or waits.
+      const agentMissing = input.reason === "agent-missing";
+      if (agentMissing) {
+        await declineAgentInTx(tx, { organizationId: organizationIdSchema.parse(command.organizationId), runnerId: input.runnerId, agent: offer.agent ?? BUNDLED_AGENT_NAME });
+        deps.logger?.info("dispatch.agent-missing", { taskId: task.id, runnerId: input.runnerId, agent: offer.agent ?? BUNDLED_AGENT_NAME });
+      }
+      await tx.box.updateMany({
+        where: { id: lease.boxId, state: "creating" },
+        data: { state: "failed", failedReason: agentMissing ? "the runner doesn't have the task's agent ready" : "the runner declined the offer" },
+      });
       await tx.task.update({ where: { id: task.id }, data: dispatchWaitColumns({ code: "offer-declined" }) });
       await deps.jobs.enqueueInTx(tx, "task.dispatch", {
         organizationId: organizationIdSchema.parse(task.organizationId),

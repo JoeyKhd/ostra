@@ -29,6 +29,7 @@ import { leaseEpochSchema, memberIdSchema, organizationIdSchema, projectIdSchema
 import type { AgentProfileId, ClaudeSubscriptionId, OrganizationId, ProjectId, RunnerId, SessionId, TaskId } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { buildTaskSpec } from "../dispatch/task-spec.ts";
 import type { RunnerRef } from "../gateway/context.ts";
 import { createIngest } from "../ingest/ingest.ts";
 import type { Ingest } from "../ingest/ingest.ts";
@@ -342,6 +343,33 @@ describe("the token in use, to the runner (F-018/c8)", () => {
     const stored = await storedRows();
     for (const token of fake.issued) {
       expect(stored).not.toContain(token);
+    }
+  });
+
+  it("F-018/c8: a subscription session's task spec says who pays and names Claude's model, with no provider, no model row and no token, and caps the task in tokens", async () => {
+    const sam = await newMember("sam-spec");
+    const work = await connect(sam, FAKE_CLAUDE_ACCOUNTS.work);
+    const task = await subscriptionTask(sam, work);
+    await test.db.taskRepo.create({ data: { organizationId, projectId, taskId: task.taskId, repoId: world.repoId, branchName: `ostra/${randomBytes(4).toString("hex")}-spec`, baseBranch: "main" } });
+    const built = await buildTaskSpec(
+      { db: test.db, codeHost, secretStore, settings: { idleMinutes: 30, spendCap: { capMicroUsd: 5_000_000, capTokens: 2_000_000 } } },
+      { taskId: task.taskId, runnerId: runner.runnerId, leaseEpoch: leaseEpochSchema.parse(1) },
+    );
+    if (!built.ok) {
+      throw new Error(built.message);
+    }
+    expect(built.spec.agent).toMatchObject({
+      adapter: "claude-code",
+      paidBy: "member-subscription",
+      providerId: null,
+      modelId: null,
+      endpointModelId: "claude-opus-5-5",
+      apiFormat: "anthropic-messages",
+    });
+    expect(built.spec.limits.spendCap).toEqual({ capTokens: 2_000_000, spentTokens: 0 });
+    const text = JSON.stringify(built.spec);
+    for (const token of fake.issued) {
+      expect(text).not.toContain(token);
     }
   });
 });
