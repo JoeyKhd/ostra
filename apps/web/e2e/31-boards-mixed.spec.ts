@@ -26,6 +26,9 @@ const worldSchema = z.object({
   projectId: z.string(),
   linearConnectionId: z.string(),
   jiraConnectionId: z.string(),
+  // As the panel names them: another spec may have connected the organization's Linear first.
+  linearConnectionName: z.string(),
+  jiraConnectionName: z.string(),
   linearTeam: z.object({ name: z.string(), key: z.string(), externalId: z.string() }),
   jiraProject: z.object({ name: z.string(), key: z.string(), externalId: z.string() }),
 });
@@ -95,8 +98,8 @@ test("F-152/c4, F-008/c5, F-008/c7: a Linear team and a Jira project from two co
   await page.getByRole("combobox", { name: "Attach" }).click();
   await expect(page.getByRole("option", { name: new RegExp(`^${world.linearTeam.name}`) })).toBeVisible();
   await expect(page.getByRole("option", { name: new RegExp(`^${world.jiraProject.name}`) })).toBeVisible();
-  await expect(page.getByText("Acme Linear")).toBeVisible();
-  await expect(page.getByText("Globex Jira")).toBeVisible();
+  await expect(page.getByText(world.linearConnectionName)).toBeVisible();
+  await expect(page.getByText(world.jiraConnectionName)).toBeVisible();
   await page.keyboard.press("Escape");
 
   await attach(page, world.linearTeam.name);
@@ -110,8 +113,8 @@ test("F-152/c4, F-008/c5, F-008/c7: a Linear team and a Jira project from two co
   const rows = page.getByTestId("boards");
   await expect(rows.locator('[data-tracker-mark="linear"]')).toHaveCount(1);
   await expect(rows.locator('[data-tracker-mark="jira"]')).toHaveCount(1);
-  await expect(rows).toContainText("Acme Linear · team");
-  await expect(rows).toContainText("Globex Jira · project");
+  await expect(rows).toContainText(`${world.linearConnectionName} · team`);
+  await expect(rows).toContainText(`${world.jiraConnectionName} · project`);
 
   // F-008/c5: the Jira board's mapping names each step's transition, and the status no route leaves.
   await rowOf(page, world.jiraProject.name).click();
@@ -146,9 +149,9 @@ test("F-152/c5: a disconnected connection's board is paused, read only, with its
   const row = page.getByTestId("boards").locator('[data-paused="true"]');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("Connection failed");
-  await expect(row).toContainText("Globex Jira · project");
+  await expect(row).toContainText(`${world.jiraConnectionName} · project`);
   const pause = page.getByTestId("board-pause");
-  await expect(pause).toContainText("Globex Jira failed on");
+  await expect(pause).toContainText(`${world.jiraConnectionName} failed on`);
   await expect(pause).toContainText("nothing moves on Jira");
   await expect(pause.getByRole("link", { name: "Reconnect on Trackers" })).toHaveAttribute("href", "/organization/trackers");
 
@@ -168,8 +171,8 @@ test("boards-mixed.md: on a phone each board is a card and the mapping stacks", 
   await attach(page, world.jiraProject.name);
 
   const rows = page.getByTestId("boards");
-  await expect(rows).toContainText("Acme Linear · team");
-  await expect(rows).toContainText("Globex Jira · project");
+  await expect(rows).toContainText(`${world.linearConnectionName} · team`);
+  await expect(rows).toContainText(`${world.jiraConnectionName} · project`);
   await rowOf(page, world.jiraProject.name).click();
   await expect(page.getByTestId("mapping")).toContainText("by Start progress, from Backlog or To Do");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

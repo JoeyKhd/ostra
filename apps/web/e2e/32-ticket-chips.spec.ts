@@ -88,11 +88,11 @@ test("F-152/c4, F-008/c6: a Linear and a Jira ticket each name their tracker in 
   const linearRow = page.locator('[data-ticket="CALC-170"]');
   await expect(linearRow.locator('[data-tracker-mark="linear"]')).toBeVisible();
   await expect(linearRow.locator('[data-tracker-mark="linear"]')).toHaveAttribute("data-treatment", "mono");
-  await expect(linearRow.locator('[title="Linear · Acme Linear"]')).toBeVisible();
+  await expect(linearRow.locator(`[title="Linear · ${world.linearConnection}"]`)).toBeVisible();
   const jiraRow = page.locator('[data-ticket="PROJ-12"]');
   await expect(jiraRow.locator('[data-tracker-mark="jira"]')).toBeVisible();
   await expect(jiraRow.locator('[data-tracker-mark="jira"]')).toHaveAttribute("data-treatment", "mono");
-  await expect(jiraRow.locator('[title="Jira · Globex Jira"]')).toBeVisible();
+  await expect(jiraRow.locator(`[title="Jira · ${world.jiraConnection}"]`)).toBeVisible();
   // F-008/c6: the Jira parent counts its sub-tasks, in Jira's word.
   await expect(jiraRow.locator('[title="1 sub-task"]')).toBeVisible();
   await shoot(page, "ticket-chips-inbox");
@@ -108,7 +108,7 @@ test("F-152/c4, F-008/c6: a Linear and a Jira ticket each name their tracker in 
   // Board, and Sub-tasks with its done share.
   const panel = page.getByTestId("task-properties");
   await expect(panel).toContainText("Tracker");
-  await expect(panel).toContainText("Globex Jira");
+  await expect(panel).toContainText(world.jiraConnection);
   await expect(panel.locator('[data-tracker-mark="jira"]').first()).toBeVisible();
   await expect(panel.locator(".jira-cat-started")).toBeVisible();
   await expect(panel).toContainText("Sub-tasks");
@@ -131,7 +131,7 @@ test("F-152/c4, F-008/c6: a Linear and a Jira ticket each name their tracker in 
   const result = page.getByTestId("search-result").first();
   await expect(result.locator('[data-tracker-mark="jira"]')).toBeVisible();
   await expect(result).toContainText("PROJ-12");
-  await expect(result).toContainText("Globex Jira");
+  await expect(result).toContainText(world.jiraConnection);
 
   // New task: the board's tracker in its brand colour, before its name.
   await page.goto(`/tasks/new?project=${world.projectId}`);

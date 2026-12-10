@@ -21,7 +21,7 @@ import type { SecretRowStore } from "@ostra/adapter-sdk";
 import { LinearAdapter } from "@ostra/adapter-linear";
 import { BuiltinSecretStore, parseSecretsKey } from "@ostra/adapter-secret-store-builtin";
 import { createDb } from "@ostra/db";
-import { seedMember } from "@ostra/domain";
+import { defaultConnectionName, seedMember } from "@ostra/domain";
 import { organizationIdSchema } from "@ostra/protocol";
 import { z } from "zod";
 
@@ -65,9 +65,19 @@ const secretStore = async (): Promise<BuiltinSecretStore> => {
   return new BuiltinSecretStore({ rows: secretRows, key: key.value }, { logger: silentLogger, clock: systemClock });
 };
 
-/** The organization's Linear: the stack's fake, with its admin's API key in the server's secret store. */
+/**
+ * A connection's name as the panel shows it. In a full run another spec's seed may have connected
+ * the organization's Linear first, unnamed, so the panel names it after its workspace.
+ */
+const shownName = (connection: { readonly kind: "linear" | "jira"; readonly name: string | null; readonly externalWorkspaceName: string | null }): string =>
+  connection.name ?? defaultConnectionName(connection.kind, connection.externalWorkspaceName);
+
+/**
+ * The organization's Linear: the stack's fake, with its admin's API key in the server's secret store.
+ * One that lists teams: `seed-files-world.ts` may have made a Linear row with no token first.
+ */
 const linearConnection = async () =>
-  (await db.connection.findFirst({ where: { organizationId, kind: "linear", state: { not: "revoked" } } })) ??
+  (await db.connection.findFirst({ where: { organizationId, kind: "linear", state: { not: "revoked" }, accessTokenSecretRef: { not: null } } })) ??
   (await (async () => {
     const store = await secretStore();
     const token = await store.put({ organizationId: organizationIdSchema.parse(organizationId), purpose: "linear-access-token" }, args.stack.linear.apiKey);
@@ -146,6 +156,8 @@ const world = async (input: Extract<z.infer<typeof argsSchema>, { readonly scena
     projectId: project.id,
     linearConnectionId: linear.id,
     jiraConnectionId: jira.id,
+    linearConnectionName: shownName({ ...linear, kind: "linear" }),
+    jiraConnectionName: shownName({ ...jira, kind: "jira" }),
     linearTeam: { name: team.name, key: team.key, externalId: team.externalId },
     jiraProject: { name: input.stack.jira.projectName, key: input.stack.jira.projectKey, externalId: input.stack.jira.projectId },
   };
@@ -249,8 +261,8 @@ const chips = async (input: Extract<z.infer<typeof argsSchema>, { readonly scena
     freshUsername,
     projectId: project.id,
     taskId: task.id,
-    linearConnection: linear.name,
-    jiraConnection: jira.name,
+    linearConnection: shownName({ ...linear, kind: "linear" }),
+    jiraConnection: shownName({ ...jira, kind: "jira" }),
     jiraProjectName: jiraBoard.name,
   };
 };
