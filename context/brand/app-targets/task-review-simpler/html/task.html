@@ -1,0 +1,49 @@
+<!doctype html>
+<!-- A simpler task page (../README.md): CALC-192's page with the pull request bar above the composer
+     and the properties panel cut to five plain rows, Details folded at its foot.
+       ?scene=ci        pr-bar-checks-running   1. checks running on GitHub
+       ?scene=waiting   pr-bar-waiting          2. waiting for a person on GitHub (the main screen), closed
+       ?scene=open      pr-bar-waiting-open     2b. the same, the summary open
+       ?scene=ask       pr-bar-ask              3. no one asked yet, the Ask for a review menu open
+       ?scene=you       pr-bar-you              4. Alex Kim views: he's the one asked; ⋮ open
+       ?scene=changes   pr-bar-changes          5. Alex Kim asked for changes, OpenCode works on them
+       ?scene=approved  pr-bar-approved         6. approved, ready to merge on GitHub
+       ?scene=merged    pr-bar-merged           7. merged: one line
+       ?scene=two       pr-bar-two-prs          8. CALC-205, two pull requests on two repos
+       ?scene=details   task-panel-details      9. the panel with Details open
+       &theme=light     the light tokens.
+     Loads milestone 8's tokens, shell and demo app and milestones 9 and 10's thread. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · a simpler task page</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="rb.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="calc-192">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b id="crumb">CALC-192</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m8/html/app-fixture.js"></script>
+<script src="../../m9/html/m9.js"></script>
+<script src="../../m10-thread/html/m10.js"></script>
+<script src="rb.js"></script>
+<script>
+  const scene = new URLSearchParams(location.search).get("scene") ?? "waiting";
+  m10.mount(scene);
+  document.querySelector("aside.props").classList.add("tp");
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

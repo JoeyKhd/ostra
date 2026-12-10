@@ -1,0 +1,135 @@
+<!doctype html>
+<!-- A simpler task page on a phone, 390×844 (../README.md, "Phone"): milestone 10's phone thread on
+     CALC-192, waiting for Alex Kim on GitHub. The pull request bar is one row above the composer;
+     tapping it opens a sheet with the summary and the one action.
+       (default)       pr-bar-phone: the row.
+       ?sheet=1        pr-bar-phone-sheet: the sheet open.
+       &theme=light    the light tokens.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ostra · a simpler task page · phone</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="rb.css">
+<style>
+  html, body { width: 390px; height: 844px; overflow: hidden; }
+  .ph { position: relative; width: 390px; height: 844px; display: flex; flex-direction: column; background: var(--bg); }
+  .ph .top { height: 54px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .ph .top .ib { width: 44px; height: 44px; color: var(--muted); position: relative; }
+  .ph .top .ib svg.lucide { width: 20px; height: 20px; }
+  .ph .top .t2 { display: flex; flex-direction: column; min-width: 0; }
+  .ph .top .t2 .a { font: 600 15px/20px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ph .top .t2 .b { display: flex; align-items: center; gap: 6px; font: 400 12.5px/16px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; }
+  .ph .top .t2 .b .mono { font-size: 12px; color: var(--faint); }
+  .ph .top .r { margin-left: auto; display: flex; }
+  .segw { padding: 8px 12px; border-bottom: 1px solid var(--line); flex: none; }
+  .segw .seg { display: flex; width: 100%; }
+  .segw .seg > span { flex: 1; justify-content: center; height: 34px; font-size: 14px; }
+  .ph .chatwrap { padding: 0 16px; }
+  .ph .chat { padding: 4px 0 8px; }
+  .ph .bubble { max-width: 88%; font-size: 15px; }
+  .ph .prose { font-size: 15px; }
+  .ph .fold { display: block; min-height: 44px; padding-top: 11px; padding-bottom: 9px; font-size: 14.5px; white-space: normal; line-height: 1.45; margin-top: 0; margin-bottom: 0; }
+  .ph .fold > .tx { overflow: visible; }
+  .ph .fold .chev { display: inline-block; vertical-align: -2px; margin-left: 3px; }
+  .ph .fold .at { margin-left: 8px; }
+  .ph .fold.result > svg.lucide:first-child { margin-right: 6px; vertical-align: -2px; }
+  /* The dock: the pull request's row, then the composer. 44px targets. */
+  .dock { flex: none; padding: 8px 10px 12px; border-top: 1px solid var(--line); background: var(--bg); }
+  .dock .cbox { min-height: 50px; padding: 4px 4px 4px 2px; align-items: center; border-radius: 14px; }
+  .dock .cbox .clip { width: 44px; height: 42px; }
+  .dock .cbox .clip svg.lucide { width: 19px; height: 19px; }
+  .dock .cbox .fld { font-size: 15.5px; padding: 0 2px; }
+  .dock .cbox .sendb { width: 40px; height: 40px; border-radius: 10px; }
+  .dock .cunder { margin-top: 6px; font-size: 12px; }
+  /* The pull request's row: one 48px button, the pull request and its headline; it opens the sheet. */
+  .prrow { display: flex; align-items: center; gap: 9px; min-height: 48px; margin-bottom: 8px; padding: 0 10px 0 13px; border: 1px solid var(--line-2); border-radius: 12px; font-size: 14.5px; white-space: nowrap; }
+  .prrow .gh { width: 16px; height: 16px; color: var(--text); flex: none; }
+  .prrow b { font-weight: 500; flex: none; }
+  .prrow .w { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .prrow .up { width: 18px; height: 18px; margin-left: auto; color: var(--faint); flex: none; }
+  /* The sheet: the summary, stacked; the one action full width at its foot. */
+  .scrim { z-index: 20; }
+  .bsheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; padding: 8px 16px 18px; background: var(--raise); border-top: 1px solid var(--line-2); border-radius: 16px 16px 0 0; box-shadow: var(--shadow-palette); }
+  .bsheet .grab { width: 36px; height: 4px; margin: 0 auto 10px; border-radius: 2px; background: var(--line-3); }
+  .bsheet .sh { display: grid; grid-template-columns: 20px minmax(0, 1fr) 44px 44px; column-gap: 8px; align-items: start; }
+  .bsheet .sh .gh { width: 18px; height: 18px; margin-top: 3px; color: var(--text); }
+  .bsheet .sh .t { font: 600 16px/24px var(--sans); }
+  .bsheet .sh .s { display: flex; gap: 8px; font-size: 14px; line-height: 20px; color: var(--muted); }
+  .bsheet .sh .s .diff { font: 400 12.5px/20px var(--mono); }
+  .bsheet .sh .s .diff .a { color: var(--green); margin-right: 5px; }
+  .bsheet .sh .s .diff .d { color: var(--red); }
+  .bsheet .sh .ib { width: 44px; height: 44px; margin-top: -10px; color: var(--muted); justify-self: end; }
+  .bsheet .sh .ib svg.lucide { width: 20px; height: 20px; }
+  .bsheet .prb-body { padding: 16px 0 6px; }
+  .bsheet .prb-sum .h { font-size: 15.5px; }
+  .bsheet .prb-sum .s { font-size: 14px; }
+  .bsheet .prb-meters, .bsheet .prb-rv, .bsheet .prb-note { margin-left: 0; }
+  .bsheet .prb-meters { margin-top: 14px; }
+  .bsheet .prb-meters .mt { padding: 10px 12px 12px; }
+  .bsheet .prb-meters .ml { font-size: 13.5px; }
+  .bsheet .prb-rv .rh { height: 30px; font-size: 12.5px; }
+  .bsheet .prb-rv .rh .lnk { min-height: 44px; font-size: 14px; }
+  .bsheet .prb-rv .rr { min-height: 44px; font-size: 15px; }
+  .bsheet .prb-rv .rr .rs { font-size: 14px; }
+  .bsheet .prb-note { font-size: 13.5px; line-height: 1.5; }
+  .bsheet .full { display: flex; width: 100%; height: 44px; margin-top: 12px; font-size: 15px; border-radius: 8px; gap: 6px; }
+  .bsheet .full svg.lucide { width: 15px; height: 15px; }
+</style>
+</head>
+<body>
+<div class="ph" id="ph">
+  <div class="top">
+    <span class="ib" title="Open navigation"><i data-lucide="menu"></i></span>
+    <span class="t2"><span class="a">Add a history panel</span><span class="b"><span class="mono">CALC-192</span><span class="dot green"></span>Waiting for Alex Kim on GitHub</span></span>
+    <span class="r"><span class="ib" title="More: details, the pull request, the event log"><i data-lucide="ellipsis"></i></span></span>
+  </div>
+  <div class="segw"><span class="seg"><span class="on"><i data-lucide="messages-square"></i> Chat</span><span><i data-lucide="app-window"></i> Preview</span></span></div>
+  <div class="chatwrap"><div class="chat"><div class="col" id="thread"></div></div></div>
+  <div class="dock" id="dock"></div>
+</div>
+<script src="../../m8/html/app-fixture.js"></script>
+<script src="../../m9/html/m9.js"></script>
+<script src="../../m10-thread/html/m10.js"></script>
+<script src="rb.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const { composer } = m10.parts;
+  const { ic, gh, mark, sum, meters, M, rr, R, aiRow, reviewers, note, AK, PS, f, opened, reviewed, priya, PH } = RB;
+  document.getElementById("thread").innerHTML = `${opened()}${reviewed()}${priya()}`;
+  const row = `<div class="prrow" role="button" aria-haspopup="dialog" aria-label="Pull request #483: waiting for Alex Kim to review on GitHub. Show the summary">${gh()}<b>PR #483</b>${mark("wait")}<span class="w">Waiting for Alex Kim on GitHub</span>${ic("chevron-up").replace("<i ", '<i class="up" ')}</div>`;
+  document.getElementById("dock").innerHTML = `${row}${composer({ ph: PH, hint: "OpenCode is idle.", model: "Sonnet 5.5" })}`;
+  if (q.get("sheet")) {
+    document.getElementById("ph").insertAdjacentHTML("beforeend", `
+      <div class="scrim"></div>
+      <div class="bsheet" role="dialog" aria-label="Pull request #483">
+        <div class="grab"></div>
+        <div class="sh">${gh(18)}<span><div class="t">Pull request #483</div><div class="s"><span>Add a history panel</span><span class="diff"><span class="a">+214</span><span class="d">−18</span></span></div></span><span class="ib" title="More">${ic("ellipsis-vertical")}</span><span class="ib" title="Close">${ic("x")}</span></div>
+        <div class="prb-body">
+          ${sum("wait", "Waiting for Alex Kim to review on GitHub", "Priya Shah approved. Once Alex Kim approves, it's ready to merge.")}
+          ${meters(M.checksOk(), M.approvals(1, 2))}
+          ${reviewers([rr(AK, "Alex Kim", R.wait()), rr(PS, "Priya Shah", R.ok()), aiRow(`Nothing to fix ${f("· 1 suggestion")}`)])}
+          ${note()}
+        </div>
+        <span class="btn primary full" role="link">Open on GitHub${ic("arrow-up-right")}</span>
+      </div>`);
+  }
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.fonts.ready.then(() => {
+      const chat = document.querySelector(".chat");
+      chat.scrollTop = chat.scrollHeight;
+      document.body.dataset.ready = "1";
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!doctype html>
+<!-- A simpler task page's states (../README.md, "States"): the pull request box and the panel, each
+     at its real size on the panel's tokens.
+       ?sheet=box     pr-bar-states: the bar's other states, alone.
+       ?sheet=panel   task-panel-states: the simplified panel for each kind of task, and Details open.
+       &theme=light   the light tokens.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · a simpler task page · states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="rb.css">
+<style>
+  body { height: auto; }
+  .sheet { height: auto; min-height: 956px; }
+  .sheet .bcap { grid-column: 1 / -1; margin-bottom: 18px; font: 600 17px var(--sans); color: var(--text); }
+  .sheet .bcap .faint { font-weight: 400; font-size: 14px; margin-left: 8px; }
+  .cell .frame { padding: 4px 0 4px 14px; }
+  .cell .prb { margin: 0; }
+  .cell .prb + .prb { margin-top: 10px; }
+  .cell .ny { margin: 0 0 10px; }
+  /* The panel board: four 320px panels a row, each as the page draws it. */
+  .sheet.panels { grid-template-columns: repeat(4, 320px); column-gap: 24px; row-gap: 26px; padding: 28px 40px 40px; }
+  .sheet.panels .cell .frame { padding: 0; border-left: 0; }
+  .sheet.panels .props { width: 320px; height: auto; border: 1px solid var(--line); border-radius: 10px; overflow: visible; }
+  .sheet.panels .cap { min-height: 38px; align-items: flex-start; }
+</style>
+</head>
+<body>
+<div class="sheet" id="sheet"></div>
+<script src="../../m8/html/app-fixture.js"></script>
+<script src="../../m9/html/m9.js"></script>
+<script src="../../m10-thread/html/m10.js"></script>
+<script src="rb.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const { mono, av, prop, group } = m10.parts;
+  const { ic, f, ext, lin, bar, done, sum, meters, M, R, rr, aiRow, reviewers, note, moreMenu, AK, PS, SR, rows, details, detailGroups, person, pr, prLine, agentRow } = RB;
+  const cell = (n, cap, body) => `<div class="cell"><div class="cap"><b>${n}</b><span>${cap}</span></div><div class="frame">${body}</div></div>`;
+  const team = `<span class="av team">${ic("users")}</span>`;
+
+  const boxSheet = () => {
+    const colA = [
+      cell(1, "Checks running on GitHub. AI review is off for this project, so nothing about it shows", bar({ state: "run", headline: "Checks running on GitHub" })),
+      cell(2, "A check failed, and OpenCode fixes it by itself: the summary names the check and the try, the meter turns red", bar({ open: true, body: `${sum("bad", "A check failed · OpenCode is fixing it", `<span class="mono" style="font-size:12.5px">test (ubuntu)</span> failed on GitHub. Try 1 of 2: when OpenCode pushes, the checks run again.`)}${meters(M.checksBad(), M.approvals(0, 2))}${note()}` })),
+      cell(3, "Still failing after 2 tries: OpenCode stops, and the thread's amber block above it says what's needed", bar({ state: "bad", headline: "A check still fails · OpenCode needs you" })),
+      cell(4, "AI review is on (or someone asked for it): it's a reviewer row among the people, and runs before they review", bar({ open: true, body: `${sum("run", "AI review running", "It reads the changes before people do. Alex Kim and Priya Shah review after it.")}${meters(M.checksOk(), M.approvals(0, 2))}${reviewers([rr(AK, "Alex Kim", R.wait()), rr(PS, "Priya Shah", R.wait()), aiRow(`<span class="spin" style="width:11px;height:11px"></span>Running`)])}${note()}` })),
+      cell(5, "The AI review found issues: they go to OpenCode, and the checks run again when it pushes", bar({ state: "run", headline: "Fixing 2 issues the AI review found" })),
+      cell(6, "Two people asked, neither has reviewed", bar({ headline: "Waiting for 2 people to review on GitHub" })),
+      cell(7, "Merged, and closed without merging: one line, with no summary, and it stays", `${done()}${done({ closed: true, at: "Tue 8 Dec" })}`),
+    ];
+    const colB = [
+      cell(8, "A team is asked (from CODEOWNERS): anyone in it can review", bar({ open: true, body: `${sum("wait", "Waiting for the frontend team to review on GitHub", "GitHub asked them from the repo's code owners. Anyone in the team can approve.")}${meters(M.checksOk(), M.approvals(0, 1))}${reviewers([rr(team, "Frontend team", R.wait(), { note: "@acme/frontend" })])}${note()}` })),
+      cell(9, "Someone is asked who hasn't linked GitHub in ostra: their GitHub name, and why their approval won't count yet", bar({ open: true, body: `${sum("wait", "Waiting for mchen to review on GitHub", "mchen hasn't linked GitHub in ostra, so their approval won't count here until they do.")}${meters(M.checksOk(), M.approvals(0, 1))}${reviewers([rr(av("MC"), "mchen", R.wait(), { note: "not linked to a member" })])}${note()}` })),
+      cell(10, "Asking failed: GitHub refused the request. The reason, in red, under the bar", bar({ headline: "No one is asked to review yet", go: "ask", extra: `<div class="prb-err">GitHub didn't accept Dana Wu as a reviewer: she can't see acme/calculator-web.</div>` })),
+      cell(11, "The only approval is from the member who drove the task: GitHub may allow it, ostra's independent check doesn't", bar({ open: true, body: `${sum("wait", "Needs an approval from someone else", "Sam Rivera approved, but the one who drove the task can't be its only approval.")}${meters(M.checksOk(), M.approvals(1, 2))}${reviewers([rr(SR, "Sam Rivera", R.ok(), { note: "drove the task" })])}${note()}` })),
+      cell(12, "GitHub blocks the merge for its own reason (a conflict, a rule on the repo): the action says where to see why", bar({ state: "bad", headline: "Approved, but GitHub can't merge it yet", go: "why" })),
+      cell(13, "AI review is off and none ran: Review with AI is a quiet item under ⋮, with the other secondary actions", `<div style="height:142px"></div>${bar({ headline: "Waiting for Alex Kim to review on GitHub", moreOpen: true, extra: moreMenu([["scan-search", "Review with AI", ""], ["file-diff", "Read the changes", "in ostra"], ["link", "Copy link", ""]]) })}`),
+      cell(14, "From the keyboard: the bar is a region named for its pull request; Tab reaches the toggle, the action, then ⋮", bar({ focus: true, headline: "Waiting for Alex Kim to review on GitHub" })),
+    ];
+    return `<div class="bcap">The pull request bar<span class="faint">every other state, at 644px wide: a narrower composer, as on a 1280 window, drops the size first</span></div><div class="colm">${colA.join("")}</div><div class="colm">${colB.join("")}</div>`;
+  };
+
+  const panelSheet = () => {
+    const panelOf = (html) => `<aside class="props tp">${html}</aside>`;
+    const mine = rows();
+    const other = rows({ driven: person("PS", "Priya Shah") });
+    const files = `<div class="group files" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)"><h5>Files</h5><div class="fl">${ic("image")}<span class="tx">settings-mock.png</span><span class="f">from Linear</span></div><div class="fl">${ic("file-text")}<span class="tx">version-spec.md</span><span class="f">from Linear</span></div></div>`;
+    const memory = `<div class="group mem" style="margin-top:12px"><h5>Memory</h5><div class="fl">${ic("book-open")}<span class="tx">The API's version comes from the image tag</span></div></div>`;
+    const ticket = rows({ ticket: `${lin()}${ext("CALC-205")}`, driven: person("PS", "Priya Shah", true), prs: [`${ext("#512")}${f("calculator-web")}`, `${ext("#96")}${f("calculator-api")}`], time: "1 h 2 min" });
+    const nearRows = rows({ time: "3 h 12 min", cost: ["$21.40", "$25.00"] });
+    const merged = rows({ prs: [pr(483, "Merged", true)], time: "1 h 58 min" });
+    const reviewRows = [
+      prop("Reviews", `${ext("PR #483")}${f("· CALC-192")}`),
+      prop("Result", `Nothing to fix${f("· 1 suggestion")}`),
+      prop("Driven by", person("SR", "Sam Rivera", true)),
+      prop("Agent", agentRow("OpenCode", "Opus 5")),
+      prop("Time", mono("9 min")),
+    ].join("") + `<div class="prop"><span class="k"></span><span class="v"><span class="teal">Open the review</span></span></div>`;
+    const reviewDetails = [
+      group("Review", [prop("Round", mono("1")), prop("To fix", mono("0")), prop("Suggestions", mono("1")), prop("Profile", "Review")]),
+      group("Cost", [prop("Spend", `${mono("$0.84")}<span class="muted">of $10.00</span>`), prop("Tokens", mono("96k in · 8.2k out")), prop("Reasoning", mono("3.1k")), prop("Agent time", mono("7 min"))]),
+      group("Runner", [prop("Runs on", mono("build-fleet-07")), prop("Box", "Released"), prop("Turns", mono("1"))]),
+    ].join("");
+    const refineRows = [
+      prop("Ticket", `${lin()}${ext("CALC-210")}`),
+      prop("Draft", `Version 3${f("· sent to Linear")}`),
+      prop("Driven by", person("DW", "Dana Wu")),
+      prop("Agent", agentRow()),
+      prop("Time", mono("22 min")),
+    ].join("");
+    const cells = [
+      cell(1, "A code task from a prompt, to its driver: four rows, then Details, folded", panelOf(`${mine}${details()}`)),
+      cell(2, "To another member: Driven by names who sends OpenCode messages", panelOf(`${other}${details()}`)),
+      cell(3, "From a ticket, with two pull requests, files and memory: those groups show only when the task has some", panelOf(`${ticket}${files}${memory}${details()}`)),
+      cell(4, "At 80% of its budget or more, Cost joins the rows, in amber; below that it stays in Details", panelOf(`${nearRows}${details()}`)),
+      cell(5, "Merged: the pull request says so in green, and the time stops", panelOf(`${merged}${details()}`)),
+      cell(6, "An AI review task: what it reviews, its result in plain words, and the link to the review", panelOf(`${reviewRows}${details()}`)),
+      cell(7, "A refine task: the ticket and its draft stay in view", panelOf(`${refineRows}${details()}`)),
+      cell(8, "Details open on a code task: today's rows, for the developer, in plainer groups", panelOf(`${mine}${details({ open: true })}`)),
+      cell(9, "Details open on an AI review task: the round, what it found, the profile", panelOf(`${reviewRows}${details({ open: true, groups: reviewDetails })}`)),
+    ];
+    return `<div class="bcap">The properties panel<span class="faint">five plain rows at most; everything else under Details, remembered per member</span></div>${cells.join("")}`;
+  };
+
+  const sheet = document.getElementById("sheet");
+  if (q.get("sheet") === "panel") {
+    sheet.classList.add("panels");
+    sheet.innerHTML = panelSheet();
+  } else {
+    sheet.innerHTML = boxSheet();
+  }
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.fonts.ready.then(() => { document.body.dataset.ready = "1"; });
+  });
+})();
+</script>
+</body>
+</html>

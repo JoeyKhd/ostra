@@ -1,0 +1,189 @@
+/*
+ * A simpler task page (../README.md): the pull request bar above the composer, with its summary
+ * under a chevron, and the properties panel cut to five plain rows with a Details disclosure.
+ * Loaded after milestone 8's `../../m8/html/m8.css` (tokens for both themes, fonts, the shell) and
+ * milestones 9 and 10's thread CSS. Tokens only: no new colour. Every class is prefixed `prb-` or
+ * `tp-`, and the state classes sit under them, so nothing collides with milestones 9 and 10
+ * (m9 styles a bare `.skip`). Every size is a CSS px the build copies. Demo data.
+ */
+
+/* ── The pull request bar: one line above the composer ──────────────────────────────────────────
+   It answers "where is the code, what's happening, what can I do" in one line, like the branch bars
+   above the composer in Claude Code and GitHub's Agents tab: the pull request, its size, a plain
+   headline, and one button whose label follows the state. It sits in the composer's column (720px
+   at most), 8px above it, on the page's own background with the control border, so it reads as a
+   part of the dock and not as a card in the thread. It updates in place. */
+.prb { position: relative; margin: 0 0 8px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg); }
+.prb-bar { display: flex; align-items: center; gap: 6px; height: 46px; padding: 0 8px 0 4px; white-space: nowrap; }
+/* The toggle: everything left of the button opens the summary. */
+.prb-tg { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 38px; padding: 0 6px 0 8px; border-radius: 8px; font-size: 13.5px; color: var(--text-2); }
+.prb-tg.focus { outline: 2px solid var(--teal); outline-offset: 0; }
+.prb-tg .cv { width: 15px; height: 15px; color: var(--faint); flex: none; transition: transform .12s; }
+.prb.open .prb-tg .cv { transform: rotate(90deg); color: var(--muted); }
+.prb-tg .gh { width: 16px; height: 16px; flex: none; color: var(--text); }
+.prb-tg b { font-weight: 500; color: var(--text); flex: none; }
+.prb-tg .diff { display: inline-flex; gap: 5px; flex: none; margin-right: 4px; font: 400 12px var(--mono); }
+.prb-tg .diff .a { color: var(--green); }
+.prb-tg .diff .d { color: var(--red); }
+.prb-tg .sep { flex: none; color: var(--faint); }
+.prb-tg .hl { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--text); }
+.prb-tg .hl .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.prb-tg .hl .mono { font-size: 12.5px; color: var(--faint); }
+.prb-tg .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.prb-go { position: relative; display: inline-flex; flex: none; }
+.prb-go .btn { height: 30px; }
+.prb-go .btn svg.lucide { width: 14px; height: 14px; }
+.prb-bar .more { width: 30px; height: 30px; color: var(--muted); }
+.prb-bar .more.on { background: var(--sel); color: var(--text); }
+
+/* The state's mark: a machine at work spins, a person we wait for is a still ring, the viewer's
+   turn is an amber dot, done is a green check, a problem is red, merged is the merge mark. */
+.si { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.si svg.lucide { width: 15px; height: 15px; }
+.si .spin { width: 12px; height: 12px; }
+.si .dot { width: 8px; height: 8px; }
+.si.wait svg.lucide { color: var(--muted); }
+.si.done svg.lucide, .si.merged svg.lucide { color: var(--green); }
+.si.bad svg.lucide { color: var(--red); }
+.si.shut svg.lucide { color: var(--faint); }
+
+/* ── The summary, under the chevron: GitHub's new Overview, distilled ───────────────────────────
+   One headline and one sentence; the meters (Checks, Approvals, and Comments only when there are
+   some); the reviewers with each one's state, the AI review a row among them only when it's on or
+   has run; then the one rule, quietly. */
+.prb.open .prb-bar { border-bottom: 1px solid var(--line); }
+.prb-body { padding: 14px 16px 12px 16px; }
+.prb-sum { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 10px; align-items: start; }
+.prb-sum .si { width: 22px; height: 22px; }
+.prb-sum .si svg.lucide { width: 18px; height: 18px; }
+.prb-sum .si .spin { width: 14px; height: 14px; }
+.prb-sum .h { font-size: 15px; line-height: 22px; font-weight: 500; color: var(--text); }
+.prb-sum .s { margin-top: 1px; font-size: 13.5px; line-height: 20px; color: var(--muted); }
+.prb-meters { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 12px 0 0 32px; border: 1px solid var(--line); border-radius: 8px; }
+.prb-meters .mt { padding: 9px 12px 11px; }
+.prb-meters .mt + .mt { border-left: 1px solid var(--line); }
+.prb-meters .ml { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); }
+.prb-meters .ml b { font-weight: 500; color: var(--text); }
+.prb-meters .ml svg.lucide { width: 13px; height: 13px; margin-left: auto; color: var(--faint); }
+.prb-meters .mb { display: flex; gap: 2px; height: 4px; margin-top: 8px; border-radius: 2px; overflow: hidden; }
+.prb-meters .mb i { display: block; height: 100%; }
+.prb-meters .mb .g { background: var(--green); }
+.prb-meters .mb .a { background: var(--amber); }
+.prb-meters .mb .x { background: var(--red); }
+.prb-meters .mb .r0 { background: var(--line-2); }
+.prb-rv { margin: 12px 0 0 32px; }
+.prb-rv .rh { display: flex; align-items: center; height: 24px; font: 500 12px var(--sans); color: var(--faint); }
+.prb-rv .rh .lnk { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font: 400 13px var(--sans); color: var(--teal); }
+.prb-rv .rh .lnk svg.lucide { width: 13px; height: 13px; }
+.prb-rv .rr { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 14px; color: var(--text-2); }
+.prb-rv .rr .av { width: 22px; height: 22px; font-size: 9px; }
+.prb-rv .rr .av.ai { background: transparent; border: 1px solid var(--line-2); color: var(--muted); }
+.prb-rv .rr .av.ai svg.lucide { width: 12px; height: 12px; }
+.prb-rv .rr .nm { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prb-rv .rr .nm .f { color: var(--faint); font-size: 13px; }
+.prb-rv .rr .lnk { font-size: 13px; color: var(--teal); }
+.prb-rv .rr .rs { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 13px; color: var(--muted); }
+.prb-rv .rr .rs .f { color: var(--faint); }
+.prb-rv .rr .rs svg.lucide { width: 14px; height: 14px; }
+.prb-rv .rr .rs.ok { color: var(--green); }
+.prb-rv .rr .rs.ch { color: var(--red); }
+.prb-rv .rr .rs.you { color: var(--amber-text); }
+.prb-rv .rr .rs .dot { width: 7px; height: 7px; }
+.prb-note { margin: 8px 0 0 32px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+.prb-err { padding: 0 14px 11px 46px; font-size: 12.5px; line-height: 1.45; color: var(--red); }
+
+/* Several pull requests: one row each, the furthest-behind one's words in the headline. */
+.prb-prs { margin: 10px 0 0 32px; }
+.prb-pr { display: grid; grid-template-columns: 16px 128px 52px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; min-height: 34px; font-size: 14px; color: var(--muted); }
+.prb-pr .repo { font: 400 13px var(--mono); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prb-pr .num { display: inline-flex; align-items: center; gap: 2px; color: var(--teal); }
+.prb-pr .num svg.lucide { width: 12px; height: 12px; }
+.prb-pr .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prb-pr .tx b { font-weight: 500; color: var(--text); }
+
+/* Collapsed to one line, with no summary: merged, or closed without merging. */
+.prb.one .prb-tg { padding-left: 10px; }
+.prb.one .prb-tg .hl .tx { color: var(--text-2); }
+
+/* The menus: open upward from the bar's right, since the bar sits at the page's foot. */
+.prb-menu { position: absolute; bottom: calc(100% + 6px); width: 316px; padding: 6px; background: var(--raise); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow-pop); z-index: 12; white-space: normal; }
+.prb-menu.right { right: 0; }
+.prb > .prb-menu.right { right: 6px; bottom: calc(100% - 2px); width: 260px; }
+.prb-menu .ml { padding: 6px 8px 6px; font: 500 12px var(--sans); color: var(--faint); }
+.prb-menu .fld { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 2px 6px; padding: 0 9px; border: 1px solid var(--control-line); border-radius: 6px; background: var(--surface); color: var(--faint); font-size: 13.5px; }
+.prb-menu .fld svg.lucide { width: 14px; height: 14px; }
+.prb-menu .fld.focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+.prb-menu .mi { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; border-radius: 6px; font-size: 14px; color: var(--text); white-space: nowrap; }
+.prb-menu .mi svg.lucide { width: 15px; height: 15px; color: var(--muted); }
+.prb-menu .mi .av { width: 22px; height: 22px; font-size: 9px; }
+.prb-menu .mi .lg { margin-left: auto; font: 400 12px var(--sans); color: var(--faint); }
+.prb-menu .mi.on { background: var(--sel); }
+.prb-menu .mn { padding: 8px 8px 4px; border-top: 1px solid var(--line); margin-top: 6px; font-size: 12px; line-height: 1.45; color: var(--faint); }
+.prb-menu[aria-label="Ask for a review"] .mi .lg { font-family: var(--mono); }
+
+/* ── The thread's history lines for the PR: one result line each, as milestone 10's ─────────────── */
+.fold.result .teal { color: var(--teal); }
+
+/* ── The properties panel, simplified ──────────────────────────────────────────────────────────── */
+/* Five rows a member reads, with no group title; Cost only near the budget; then Files and Memory
+   when the task has some; then Details, one disclosure at the foot, collapsed by default and
+   remembered per member. */
+.props.tp { padding-top: 18px; overflow: hidden; }
+.tp .prop { min-height: 30px; }
+.tp .prop .v .teal { display: inline-flex; align-items: center; gap: 3px; }
+.tp .prop .v .teal svg.lucide { width: 12px; height: 12px; }
+.tp .prop .v .lin { width: 14px; height: 14px; flex: none; }
+.tp .prop .v .f { color: var(--faint); font-size: 13px; }
+.tp .prop .v .mrg { color: var(--green); font-size: 13px; }
+.tp .prop .v .mono { font-size: 13.5px; }
+/* The model is a small tag beside the agent's name, as Linear shows it. */
+.tp .prop .v .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 5px; font-size: 12px; color: var(--muted); }
+/* Cost shows only at 80% of the budget or more, and then in amber. */
+.tp .prop .v .near { display: inline-flex; align-items: baseline; gap: 5px; color: var(--amber-text); }
+.tp .prop .v .near .mono { color: var(--amber-text); }
+.tp .prop.multi { align-items: start; padding: 5px 0; }
+.tp .prop.multi .k { line-height: 22px; }
+.tp .prop.multi .v { flex-direction: column; align-items: flex-start; gap: 0; line-height: 22px; }
+.tp .prop.multi .v > span { display: inline-flex; align-items: center; gap: 7px; }
+.tp-details { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.tp-dt { display: flex; align-items: center; gap: 6px; height: 30px; margin-left: -6px; padding: 0 6px; width: fit-content; border-radius: 6px; font: 500 13.5px var(--sans); color: var(--muted); }
+.tp-dt svg.lucide { width: 15px; height: 15px; color: var(--faint); }
+.tp-dt.open svg.lucide { transform: rotate(90deg); }
+.tp-dt.focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+.tp-db { padding-top: 2px; }
+.tp-db .group { margin-top: 6px; padding-top: 0; border-top: 0; }
+.tp-db .group + .group { margin-top: 9px; padding-top: 0; border-top: 0; }
+.tp-db .group h5 { margin-bottom: 1px; }
+.tp-db .prop { min-height: 24px; font-size: 13.5px; }
+.tp-db .prop .k { color: var(--faint); }
+.tp-db .prop .v { color: var(--text-2); }
+.tp-db .prop .v .mono { font-size: 13px; }
+.tp-db .prop .v .faint { font-size: 12.5px; }
+.tp-db .prop .v .ck svg.lucide { width: 13px; height: 13px; color: var(--green); }
+.tp-db .prop .v .chip.sm { height: 19px; padding: 0 5px; font-size: 11px; }
+.tp-db .meter { width: 54px; flex: none; }
+.tp .group.files h5, .tp .group.mem h5 { margin-bottom: 4px; }
+.tp .fl { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13.5px; color: var(--text-2); white-space: nowrap; }
+.tp .fl svg.lucide { width: 14px; height: 14px; color: var(--faint); }
+.tp .fl .f { margin-left: auto; font-size: 12.5px; color: var(--faint); }
+.tp .fl .tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The status line: the dot and the state words. No machine facts ("box idle, stops in 9 min"). */
+.doing .st { display: inline-flex; align-items: center; gap: 8px; }
+.doing .dot.amber + span { color: var(--text); }
+
+/* A merged task's line where the composer was (MergedHint). */
+.mhint { padding: 2px 4px 2px; font-size: 13px; color: var(--faint); }
+
+/* The thread scrolls under the tabs: fade its top edge so a cut line reads as scrolled, not broken. */
+.chat { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28px); mask-image: linear-gradient(to bottom, transparent 0, #000 28px); }
+.prb-rv .rr .av.team { background: transparent; border: 1px dashed var(--line-3); color: var(--muted); }
+.prb-rv .rr .av.team svg.lucide { width: 12px; height: 12px; }
+.prb-rv .rr .rs .spin { flex: none; }
+
+/* A narrower composer (a 1280 window, a side panel open): the headline keeps its words, and the
+   size goes first, then "Pull request" becomes "PR". */
+.prb { container-type: inline-size; }
+.prb-tg b .sh { display: none; }
+@container (max-width: 700px) { .prb-tg .diff { display: none; } }
+@container (max-width: 620px) { .prb-tg b .lg { display: none; } .prb-tg b .sh { display: inline; } }
