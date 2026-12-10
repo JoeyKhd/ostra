@@ -1,4 +1,6 @@
 import {
+  agentImagePushRefusalSchema,
+  agentImagePushResponseSchema,
   draftResponseSchema,
   environmentProposalResponseSchema,
   memoryNoteResponseSchema,
@@ -17,6 +19,8 @@ import {
   reviewResponseSchema,
 } from "@ostra/protocol";
 import type {
+  AgentImagePushRequest,
+  AgentImagePushResponse,
   BlobRef,
   DraftRequestBody,
   DraftResponse,
@@ -228,6 +232,41 @@ export const fetchPushCredential =
       timeoutMs: 30_000,
     });
     return result.ok ? { ok: true, value: result.value } : { ok: false, failure: failureOf(result.failure) };
+  };
+
+/** Milestone 12 (F-018): core's answer on a `kubernetes` runner's agent image, or why it gave none. */
+export type AgentImageTarget =
+  | { readonly ok: true; readonly value: AgentImagePushResponse }
+  | { readonly ok: false; readonly refusal: "no-registry" | "not-a-builder" | "unavailable"; readonly message: string };
+
+/**
+ * Milestone 12 (F-018, ADR 0062): where a `kubernetes` runner's agent image goes in the
+ * organization's registry, and either its digest there already or a push credential for this one
+ * build. A `409` says why core gave none (`no-registry`, `not-a-builder`). Never logged.
+ */
+export const fetchAgentImagePush =
+  (input: { readonly serverUrl: string; readonly tokens: TokenSource }) =>
+  async (request: AgentImagePushRequest): Promise<AgentImageTarget> => {
+    const token = await input.tokens.get();
+    if (!token.ok) {
+      return { ok: false, refusal: "unavailable", message: token.message };
+    }
+    const result = await callJson({
+      url: joinUrl(input.serverUrl, runnerPaths.agentImagePush),
+      method: "POST",
+      schema: agentImagePushResponseSchema,
+      body: request,
+      bearer: token.token,
+      headers: { [runnerHeaders.minor]: String(PROTOCOL_MINOR) },
+      timeoutMs: 30_000,
+    });
+    if (result.ok) {
+      return { ok: true, value: result.value };
+    }
+    const refused = result.failure.kind === "refused" && result.failure.status === 409 ? agentImagePushRefusalSchema.safeParse(result.failure.body) : null;
+    return refused?.success === true
+      ? { ok: false, refusal: refused.data.error.code, message: refused.data.error.message }
+      : { ok: false, refusal: "unavailable", message: describeFailure(result.failure) };
   };
 
 /**

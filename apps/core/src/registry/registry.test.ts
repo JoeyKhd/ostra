@@ -12,6 +12,7 @@ import {
   postgresAuditLog,
   postgresChangeNotices,
   postgresCommandOutbox,
+  recordAgentImageInTx,
   registryCheckFromDb,
   setRegistry,
   systemClock,
@@ -20,6 +21,7 @@ import type { Clock, MemberScope, RegistryDeps } from "@ostra/domain";
 import { createJobs, jobIdSchema } from "@ostra/jobs";
 import type { Jobs } from "@ostra/jobs";
 import {
+  agentImagePushResponseSchema,
   dispatchBodySchema,
   memberIdSchema,
   registryCredentialSchema,
@@ -217,6 +219,7 @@ beforeEach(async () => {
   await test.db.runner.updateMany({ where: { organizationId: world.organizationId }, data: { state: "offline" } });
   await test.db.snapshot.deleteMany({ where: { organizationId: world.organizationId } });
   await test.db.command.deleteMany({ where: { organizationId: world.organizationId, kind: "snapshot_build" } });
+  await test.db.agentImage.deleteMany({ where: { organizationId: world.organizationId } });
   await test.db.registry.deleteMany({ where: { organizationId: world.organizationId } });
   const head: CompareResult = { aheadBy: 0, behindBy: 0, mergeBase: "c".repeat(40), files: [], filesTruncated: false, limits: { maxFiles: 300, maxPatchBytes: 1_000_000 } };
   codeHost.setCompare(REPO, "main", head, "main");
@@ -569,5 +572,66 @@ describe("the snapshot registry (F-120)", () => {
     expect(row).toMatchObject({ state: "building", registryId: null });
     // No registry: no push credential for it.
     expect((await pushCredential(row?.id ?? "", builder)).status).toBe(409);
+  });
+});
+
+describe("a kubernetes runner's agent image in the registry (F-018)", () => {
+  const agentImagePush = async (runner: RegisteredRunner, baseDigest: string) =>
+    postJson(`${harness.url}${runnerPaths.agentImagePush}`, { agent: "claude-code", version: "0.116.0", baseDigest }, await tokenOf(runner));
+  const ready = (runner: RegisteredRunner, kind: "pool" | "personal", baseDigest: string, image: string) =>
+    test.db.$transaction((tx) =>
+      recordAgentImageInTx(tx, {
+        organizationId: world.organizationId,
+        runner: { id: runner.runnerId, kind, executor: "kubernetes", poolId: kind === "pool" ? poolId : null },
+        agent: "claude-code",
+        version: "0.116.0",
+        baseDigest,
+        digest: image,
+        now: Date.now(),
+      }),
+    );
+
+  it("F-018/c3: a kubernetes pool runner gets a push credential for its agent image's one build, then the image's digest once it's ready; a docker runner, a personal runner and an organization without a registry get none", async () => {
+    const builder = await poolRunner("kubernetes");
+    // No registry: refused, saying so.
+    expect(await agentImagePush(builder, digest("b"))).toMatchObject({ status: 409, body: { error: { code: "no-registry" } } });
+
+    const registryId = await setTo(registry, { push: registry.push, pull: registry.pull });
+    const ref = `${registry.host}/ostra/ostra-agent-claude-code:0.116.0-${"b".repeat(12)}`;
+    const before = (await credentialAudits()).length;
+    const push = await agentImagePush(builder, digest("b"));
+    expect(push.status).toBe(200);
+    expect(agentImagePushResponseSchema.parse(push.body)).toMatchObject({ state: "push", ref, credential: { registry: registry.host, username: registry.push.username, token: registry.push.password } });
+    // One audit entry, naming the runner and the agent, never the credential.
+    const audits = (await credentialAudits()).slice(before);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ projectId: null, actorId: builder.runnerId, entityId: registryId, data: { kind: "push", agent: "claude-code", version: "0.116.0" } });
+    expect(JSON.stringify(audits)).not.toContain(registry.push.password);
+
+    // Ready: the registry's row, under the name core gave, answers every runner after with its digest.
+    expect(await ready(builder, "pool", digest("b"), digest("a"))).toBe("recorded");
+    expect(await test.db.agentImage.findFirstOrThrow({ where: { organizationId: world.organizationId, registryId } })).toMatchObject({ runnerId: null, poolId, imageRef: ref, digest: digest("a"), state: "ready" });
+    const second = await poolRunner("kubernetes");
+    expect(await agentImagePush(second, digest("b"))).toMatchObject({ status: 200, body: { state: "ready", ref, digest: digest("a") } });
+    expect((await credentialAudits()).length).toBe(before + 1);
+    // Another base is another image.
+    expect(await agentImagePush(second, digest("c"))).toMatchObject({ status: 200, body: { state: "push" } });
+
+    // A docker runner keeps its own image: nothing from the registry.
+    expect(await agentImagePush(await poolRunner("docker"), digest("b"))).toMatchObject({ status: 409, body: { error: { code: "not-a-builder" } } });
+
+    // A personal runner on kubernetes never pushes, and uses the registry's image only while the registry allows personal runners (M-1).
+    const personal = await personalRunner();
+    await test.db.runner.update({ where: { id: personal.runnerId }, data: { executor: "kubernetes", capabilities: kubernetesCaps } });
+    expect(await agentImagePush(personal, digest("b"))).toMatchObject({ status: 409, body: { error: { code: "not-a-builder" } } });
+    await test.db.registry.update({ where: { id: registryId }, data: { allowOnPersonalRunners: true } });
+    expect(await agentImagePush(personal, digest("b"))).toMatchObject({ status: 200, body: { state: "ready", ref, digest: digest("a") } });
+    expect(await agentImagePush(personal, digest("c"))).toMatchObject({ status: 409, body: { error: { code: "not-a-builder" } } });
+    // Its word never names the registry's image.
+    expect(await ready(personal, "personal", digest("c"), digest("e"))).toBe("none");
+    expect(await test.db.agentImage.count({ where: { organizationId: world.organizationId } })).toBe(1);
+
+    // Not an agent image request: refused before anything is read.
+    expect((await postJson(`${harness.url}${runnerPaths.agentImagePush}`, { agent: "claude-code", version: "0.116.0", baseDigest: "latest" }, await tokenOf(builder))).status).toBe(400);
   });
 });

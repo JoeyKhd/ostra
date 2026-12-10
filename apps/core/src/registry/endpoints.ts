@@ -2,18 +2,21 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Logger } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { issuePullCredential, issuePushCredential } from "@ostra/domain";
+import { issueAgentImagePush, issuePullCredential, issuePushCredential } from "@ostra/domain";
 import type { AuditLog, Clock, ServerAdapters } from "@ostra/domain";
 import {
+  agentImagePushRequestSchema,
+  agentImagePushResponseSchema,
   leaseEpochSchema,
   pullCredentialRequestSchema,
   pushCredentialRequestSchema,
   registryCredentialSchema,
   RUNNER_PATH_PREFIX,
+  runnerPaths,
   snapshotIdSchema,
   taskIdSchema,
 } from "@ostra/protocol";
-import type { RegistryCredentialRefusal } from "@ostra/protocol";
+import type { AgentImagePushRefusal, OrganizationId, RegistryCredentialRefusal, RunnerId } from "@ostra/protocol";
 
 import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
@@ -22,6 +25,8 @@ import { readJsonBody, sendError, sendJson } from "../http.ts";
 // The registry's credentials (protocol minor 4, F-120, ADR 0060; ticket 17), by the runner's own
 // access token:
 //
+// - `POST /runner/v1/agent-images/push` (minor 11, F-018): a `kubernetes` runner's agent image, its
+//   digest in the registry or a push credential for its one build, to a pool runner only.
 // - `POST /runner/v1/snapshots/:snapshotId/push-credential`: to the runner the build was given to,
 //   while it builds.
 // - `POST /runner/v1/tasks/:taskId/pull-credential`: to the runner holding the task's current lease
@@ -32,6 +37,42 @@ import { readJsonBody, sendError, sendJson } from "../http.ts";
 
 const pushPath = new RegExp(`^${RUNNER_PATH_PREFIX}/snapshots/([^/]+)/push-credential$`);
 const pullPath = new RegExp(`^${RUNNER_PATH_PREFIX}/tasks/([^/]+)/pull-credential$`);
+
+/**
+ * Minor 11 (F-018, ADR 0062): `POST /runner/v1/agent-images/push`, a `kubernetes` runner's agent
+ * image in the registry: its digest there, or a push credential for its one build. A refusal is
+ * `409` with `no-registry` or `not-a-builder`.
+ */
+const handleAgentImagePush = async (deps: RegistryEndpointDeps, response: ServerResponse, claims: { readonly organizationId: OrganizationId; readonly runnerId: RunnerId }, body: unknown): Promise<void> => {
+  const parsed = agentImagePushRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    sendError(response, 400, "bad-request", "the request is not an agent image push request");
+    return;
+  }
+  const logger = deps.logger.child({ component: "registry-endpoints", runnerId: claims.runnerId, agent: parsed.data.agent, version: parsed.data.version });
+  const result = await deps.db.$transaction((tx) =>
+    issueAgentImagePush({ tx, audit: deps.audit, clock: deps.clock, adapters: deps.adapters }, { organizationId: claims.organizationId, runnerId: claims.runnerId, ...parsed.data }),
+  );
+  if (result.ok) {
+    logger.info("registry.agent-image", { state: result.answer.state });
+    sendJson(response, 200, agentImagePushResponseSchema.parse(result.answer));
+    return;
+  }
+  logger.info("registry.agent-image-refused", { error: result.error });
+  switch (result.error) {
+    case "no-registry":
+    case "not-a-builder": {
+      const refusal: AgentImagePushRefusal = { error: { code: result.error, message: result.message } };
+      sendJson(response, 409, refusal);
+      return;
+    }
+    case "not-found":
+      sendError(response, 404, "not-found", result.message);
+      return;
+    default:
+      return result.error satisfies never;
+  }
+};
 
 export type RegistryEndpointDeps = {
   readonly db: Db;
@@ -54,7 +95,8 @@ export const handleRegistryEndpoint =
   async (request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> => {
     const push = pushPath.exec(url.pathname);
     const pull = push === null ? pullPath.exec(url.pathname) : null;
-    if (push === null && pull === null) {
+    const agentImage = url.pathname === runnerPaths.agentImagePush;
+    if (push === null && pull === null && !agentImage) {
       return false;
     }
     if (request.method !== "POST") {
@@ -73,6 +115,11 @@ export const handleRegistryEndpoint =
     }
     const body = await readJsonBody(request, 1024);
     const ports = { audit: deps.audit, clock: deps.clock, adapters: deps.adapters };
+
+    if (agentImage) {
+      await handleAgentImagePush(deps, response, claims, body.ok ? body.value : undefined);
+      return true;
+    }
 
     if (push !== null) {
       const snapshotId = snapshotIdSchema.safeParse(decodeURIComponent(push[1] ?? ""));

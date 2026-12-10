@@ -60,17 +60,41 @@ const pinnedBinary = (agent: string, install: AgentNpmInstall, platform: AgentPl
 /** `sha256sum -c` of the pinned binary, as an argument array: the build's last line, and the given image's check. */
 const checkCommand = (binary: { readonly file: string; readonly sha256: string }): readonly string[] => ["sh", "-c", `printf '%s  %s\\n' '${binary.sha256}' '${binary.file}' | sha256sum -c -`];
 
-/** The Dockerfile of an agent image: the base by digest, the agent's lines, and the binary's check. Constants only. */
+/** `uname -m` on each Linux platform the pins name. */
+const UNAME_OF: Readonly<Record<"linux-x64" | "linux-arm64", string>> = { "linux-x64": "x86_64", "linux-arm64": "aarch64" };
+
+/**
+ * The check of a build whose platform isn't known beforehand (a `kubernetes` build pod's node): the
+ * pinned binary of the platform `uname -m` names, and a failure on one the pins lack.
+ */
+const archCheckScript = (agent: string, install: AgentNpmInstall): string | null => {
+  const arms = (["linux-x64", "linux-arm64"] as const).flatMap((platform) => {
+    const binary = pinnedBinary(agent, install, platform);
+    return binary === null ? [] : [`${UNAME_OF[platform]}) l='${binary.sha256}  ${binary.file}' ;;`];
+  });
+  return arms.length === 0
+    ? null
+    : `case "$(uname -m)" in ${arms.join(" ")} *) echo "no pinned build for $(uname -m)" >&2; exit 1 ;; esac; printf '%s\\n' "$l" | sha256sum -c -`;
+};
+
+/**
+ * The Dockerfile of an agent image: the base by digest, the agent's lines, and the binary's check.
+ * Constants only. `linux`: the build's own architecture, which the check reads (`kubernetes`).
+ */
 export const agentImageDockerfile = (input: {
   readonly agent: string;
   readonly install: AgentNpmInstall;
   readonly baseFrom: string;
   readonly baseDigest: ImageDigest;
-  readonly platform: AgentPlatform;
+  readonly platform: AgentPlatform | "linux";
 }): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly detail: string } => {
   const lines = agentImageLines(input.agent, input.install, input.baseDigest);
   if (!lines.ok) {
     return { ok: false, detail: lines.error.message };
+  }
+  if (input.platform === "linux") {
+    const script = archCheckScript(input.agent, input.install);
+    return script === null ? { ok: false, detail: `${input.agent} has no pinned Linux build` } : { ok: true, text: [`FROM ${input.baseFrom}`, ...lines.value, `RUN ${script}`, ""].join("\n") };
   }
   const binary = pinnedBinary(input.agent, input.install, input.platform);
   if (binary === null) {

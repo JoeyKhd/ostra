@@ -27,6 +27,17 @@ export const registryRepository = (registry: RegistryPlace, projectId: ProjectId
 export const registryImageRef = (registry: RegistryPlace, projectId: ProjectId, snapshotId: SnapshotId): string =>
   `${registryRepository(registry, projectId)}:${snapshotId}`;
 
+/**
+ * An agent image's name in the registry (F-018, ADR 0062), one per agent, version and base digest:
+ * `<url>/<prefix>/ostra-agent-<agent>:<version>-<base digest, short>`, as a `docker` runner tags its own.
+ */
+export const registryAgentImageRef = (registry: RegistryPlace, agent: string, version: string, baseDigest: string): string => {
+  const prefix = registry.repositoryPrefix.replace(/^\/+|\/+$/g, "");
+  const base = imageDigestSchema.parse(baseDigest).slice("sha256:".length, "sha256:".length + 12);
+  const tag = `${version}-${base}`.replace(/[^A-Za-z0-9_.-]/g, "-").slice(-128);
+  return `${[registryHost(registry.url), ...(prefix === "" ? [] : [prefix]), `ostra-agent-${agent}`].join("/")}:${tag}`;
+};
+
 /** The image as a box pulls it: by digest, never by tag, so a moved tag can't change what runs. */
 export const registryImageByDigest = (registry: RegistryPlace, projectId: ProjectId, digest: string): string =>
   `${registryRepository(registry, projectId)}@${imageDigestSchema.parse(digest)}`;

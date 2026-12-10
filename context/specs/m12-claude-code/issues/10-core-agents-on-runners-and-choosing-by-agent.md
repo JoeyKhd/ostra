@@ -45,7 +45,7 @@ Spec: `../spec.md`, sections 4 ("Preparing Claude Code on a runner"), 5.7; miles
   - An agent change wakes the runner's tasks: the pool's admission, or the queued tasks of a personal runner.
 - **`AgentImage`.**
   - The row is keyed on `agent.ready`'s `baseDigest`, added to the protocol for this by builder A (c6585903). No base digest means `host`: no row.
-  - On `kubernetes` the row would be the organization's registry's, with its pool. The runner reports Claude Code `failed: unsupported` there for now, so no row is written yet.
+  - On `kubernetes` the row would be the organization's registry's, with its pool. The runner reports Claude Code `failed: unsupported` there for now, so no row is written yet. *Changed 2026-12-10 (ticket 06's kubernetes image): a pool runner's `agent.ready` writes the registry's row, with the image's name there; a personal runner's never does. The dispatch names the image the runner reported on each Claude Code box on `kubernetes`, and no project snapshot for an agent ostra doesn't bundle, on any executor.*
   - A failed build has no row (the event names no base); its failure is on the runner's agents.
 - **The task spec.**
   - A subscription session carries `paidBy: member-subscription`, `providerId` and `modelId` `null`, the session's `subscriptionModel` as `endpointModelId`, `anthropic-messages`, text and image inputs, and no reasoning controls (its effort clamps to `default`). Its spend cap counts tokens (Q377).

@@ -8,7 +8,8 @@ import { z } from "zod";
 
 import { requireOrganizationAdmin } from "../access.ts";
 import type { MemberScope } from "../access.ts";
-import { registryCheckResultSchema, registryImageRef, registryRepository } from "../fleet/registry.ts";
+import { runnerAgentsFromDb } from "../fleet/agents.ts";
+import { registryAgentImageRef, registryCheckResultSchema, registryImageRef, registryRepository } from "../fleet/registry.ts";
 import type { RegistryCheckResult, RegistryPlace } from "../fleet/registry.ts";
 import type { Ports, ServerAdapters } from "../ports.ts";
 import type { CheckRegistry, IssuePullCredential, IssuePushCredential, RegistryCredentialInput, SetRegistry } from "./m5-signatures.ts";
@@ -212,7 +213,7 @@ type CredentialDeps = { readonly tx: Tx } & Pick<Ports, "audit" | "clock"> & { r
 
 const issued = async (
   deps: CredentialDeps,
-  entry: { readonly organizationId: OrganizationId; readonly projectId: ProjectId; readonly runnerId: RunnerId; readonly registryId: RegistryId; readonly kind: "push" | "pull" },
+  entry: { readonly organizationId: OrganizationId; readonly projectId: ProjectId | null; readonly runnerId: RunnerId; readonly registryId: RegistryId; readonly kind: "push" | "pull" },
   data: Readonly<Record<string, string | number>>,
   credential: { readonly username: string; readonly token: string },
   url: string,
@@ -309,6 +310,128 @@ export const issuePullCredential = (async (deps: CredentialDeps, input) => {
     ),
   } as const;
 }) satisfies (deps: CredentialDeps, input: Parameters<IssuePullCredential>[1]) => ReturnType<IssuePullCredential>;
+
+export type IssueAgentImagePushInput = {
+  readonly organizationId: OrganizationId;
+  readonly runnerId: RunnerId;
+  readonly agent: string;
+  readonly version: string;
+  readonly baseDigest: string;
+};
+
+export type IssueAgentImagePushResult =
+  | { readonly ok: true; readonly answer: { readonly state: "ready"; readonly ref: string; readonly digest: string } | { readonly state: "push"; readonly ref: string; readonly credential: RegistryCredential } }
+  | { readonly ok: false; readonly error: "no-registry" | "not-a-builder" | "not-found"; readonly message: string };
+
+/**
+ * `POST /runner/v1/agent-images/push` (minor 11, F-018, ADR 0062): a `kubernetes` runner's agent
+ * image, kept in the organization's registry once per agent, version and base digest. When the
+ * registry holds it (its `AgentImage` row is ready there), its digest. Otherwise a push credential
+ * for this one build, to a pool runner only, as snapshot builds are: a personal runner never pushes
+ * to the organization's registry, and uses the image there only while the registry allows personal
+ * runners (M-1).
+ */
+export const issueAgentImagePush = async (deps: CredentialDeps, input: IssueAgentImagePushInput): Promise<IssueAgentImagePushResult> => {
+  const runner = await deps.tx.runner.findFirst({ where: { id: input.runnerId, organizationId: input.organizationId }, select: { kind: true, executor: true } });
+  if (runner === null) {
+    return { ok: false, error: "not-found", message: "no such runner" };
+  }
+  if (runner.executor !== "kubernetes") {
+    return { ok: false, error: "not-a-builder", message: "only a kubernetes runner keeps its agent images in the registry" };
+  }
+  const registry = await deps.tx.registry.findUnique({
+    where: { organizationId: input.organizationId },
+    select: { id: true, url: true, repositoryPrefix: true, pushSecretId: true, allowOnPersonalRunners: true },
+  });
+  if (registry === null) {
+    return { ok: false, error: "no-registry", message: "the organization has no registry: a kubernetes runner keeps an agent's image there" };
+  }
+  if (runner.kind === "personal" && !registry.allowOnPersonalRunners) {
+    return { ok: false, error: "not-a-builder", message: "the organization's registry isn't allowed on personal runners" };
+  }
+  const ref = registryAgentImageRef({ url: registryHostOf(registry.url), repositoryPrefix: registry.repositoryPrefix }, input.agent, input.version, input.baseDigest);
+  const ready = await deps.tx.agentImage.findFirst({
+    where: {
+      organizationId: input.organizationId,
+      registryId: registry.id,
+      runnerId: null,
+      agent: input.agent,
+      agentVersion: input.version,
+      baseDigest: input.baseDigest,
+      state: "ready",
+      digest: { not: null },
+    },
+    select: { digest: true },
+  });
+  if (ready?.digest !== undefined && ready.digest !== null) {
+    return { ok: true, answer: { state: "ready", ref, digest: ready.digest } };
+  }
+  if (runner.kind === "personal") {
+    return { ok: false, error: "not-a-builder", message: "only a pool runner on kubernetes builds an agent's image into the organization's registry" };
+  }
+  const credential = await readRegistryCredential(deps.adapters.secretStore, input.organizationId, registry.pushSecretId);
+  if (credential === null) {
+    return { ok: false, error: "not-found", message: "the registry's push credential couldn't be read" };
+  }
+  return {
+    ok: true,
+    answer: {
+      state: "push",
+      ref,
+      credential: await issued(
+        deps,
+        { organizationId: input.organizationId, projectId: null, runnerId: input.runnerId, registryId: registryIdSchema.parse(registry.id), kind: "push" },
+        { agent: input.agent, version: input.version },
+        credential,
+        registry.url,
+      ),
+    },
+  };
+};
+
+/**
+ * A `kubernetes` runner's agent image for a box (F-018, ADR 0062): `not-ready`, the runner doesn't
+ * report the agent ready with an image (it declines the offer, and prepares it); `ready`, the image
+ * in the organization's registry it reported, by digest; `missing`, it reported one the registry
+ * has no row for, or one a personal runner may not pull (M-1).
+ */
+export type RunnerAgentImage = { readonly state: "not-ready" } | { readonly state: "missing" } | { readonly state: "ready"; readonly ref: string; readonly digest: string };
+
+export const registryAgentImageForRunner = async (
+  tx: Tx,
+  scope: { readonly organizationId: OrganizationId },
+  input: { readonly runnerId: RunnerId; readonly agent: string },
+): Promise<RunnerAgentImage> => {
+  const runner = await tx.runner.findFirst({
+    where: { id: input.runnerId, organizationId: scope.organizationId },
+    select: { kind: true, minor: true, agents: true, presence: { select: { minor: true } } },
+  });
+  const listed = runner === null ? undefined : runnerAgentsFromDb(runner.agents, runner.presence?.minor ?? runner.minor ?? 0).find((entry) => entry.name === input.agent);
+  if (runner === null || listed?.state !== "ready" || listed.image === null) {
+    return { state: "not-ready" };
+  }
+  const row = await tx.agentImage.findFirst({
+    where: {
+      organizationId: scope.organizationId,
+      runnerId: null,
+      registryId: { not: null },
+      agent: input.agent,
+      agentVersion: listed.version,
+      digest: listed.image.digest,
+      state: "ready",
+      ...(runner.kind === "personal" ? { registry: { is: { allowOnPersonalRunners: true } } } : {}),
+    },
+    orderBy: { builtAt: "desc" },
+    select: { baseDigest: true, digest: true, registry: { select: { url: true, repositoryPrefix: true } } },
+  });
+  const registry = row?.registry ?? null;
+  const digest = row?.digest ?? null;
+  if (row === null || registry === null || digest === null) {
+    return { state: "missing" };
+  }
+  const place = { url: registryHostOf(registry.url), repositoryPrefix: registry.repositoryPrefix };
+  return { state: "ready", ref: registryAgentImageRef(place, input.agent, listed.version, row.baseDigest), digest };
+};
 
 /**
  * The image a box of the project starts from, when the chosen runner pulls from the registry: its

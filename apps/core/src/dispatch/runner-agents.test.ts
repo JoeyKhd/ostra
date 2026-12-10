@@ -7,8 +7,8 @@ import { createTestDatabase, seedIsolationFixture } from "@ostra/db/testing";
 import type { IsolationFixture, TestDatabase } from "@ostra/db/testing";
 import { dispatchWaitFromDb, parseServerSettings, runnerAgentsFromDb } from "@ostra/domain";
 import type { StoredRunnerAgent } from "@ostra/domain";
-import type { DownFrame, RunnerAgent, RunnerId, UpFrame } from "@ostra/protocol";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { DownFrame, RunnerAgent, RunnerCapabilities, RunnerId, UpFrame } from "@ostra/protocol";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { startCore } from "../core.ts";
 import type { RunningCore } from "../core.ts";
@@ -292,5 +292,91 @@ describe("Claude Code on runners (F-018, ticket 10)", () => {
     await waitFor("the decline cleared", async () => (await claudeOn(manual))?.declined === undefined);
     const offer = await nextOffer(again);
     expect(offer.body).toMatchObject({ taskId: task.taskId, agent: "claude-code" });
+  }, 120_000);
+});
+
+describe("Claude Code's agent image on a box (F-018, ADR 0062)", () => {
+  const SNAPSHOT = `sha256:${"e".repeat(64)}`;
+  const kubernetesCaps: RunnerCapabilities = { isolation: "container", services: true, boxSizes: true, snapshots: "image", registry: "required", nodeWait: true };
+  const dockerCaps: RunnerCapabilities = { isolation: "container", services: true, boxSizes: true, snapshots: "image", registry: "optional", nodeWait: false };
+
+  /** The organization's registry, with a ready snapshot of the project pushed to it. */
+  const withRegistry = async (): Promise<{ readonly registryId: string; readonly snapshotRef: string }> => {
+    const registry = await test.db.registry.create({ data: { organizationId: world.organizationId, url: "registry.example.com", repositoryPrefix: "ostra", auth: "node" }, select: { id: true } });
+    const environment = await test.db.environment.findUniqueOrThrow({ where: { projectId: world.projectId } });
+    const snapshot = await test.db.snapshot.create({
+      data: {
+        organizationId: world.organizationId,
+        projectId: world.projectId,
+        environmentId: environment.id,
+        reason: "environment-changed",
+        state: "ready",
+        registryId: registry.id,
+        builder: "docker",
+        digest: SNAPSHOT,
+        imageRef: `registry.example.com/ostra/${world.projectId}:pushed`,
+        pushedAt: new Date(),
+        readyAt: new Date(),
+      },
+      select: { id: true },
+    });
+    return { registryId: registry.id, snapshotRef: `registry.example.com/ostra/${world.projectId}:${snapshot.id}` };
+  };
+
+  afterEach(async () => {
+    await test.db.agentImage.deleteMany({ where: { organizationId: world.organizationId } });
+    await test.db.snapshot.deleteMany({ where: { organizationId: world.organizationId } });
+    await test.db.registry.deleteMany({ where: { organizationId: world.organizationId } });
+  });
+
+  it("F-018/c3: on kubernetes a Claude Code task's box starts from the agent image the runner pushed to the organization's registry, by digest, never the project's snapshot; one the registry has no row for waits", async () => {
+    const { registryId, snapshotRef } = await withRegistry();
+    const [runnerId] = await poolWith(1);
+    if (runnerId === undefined) {
+      throw new Error("no runner");
+    }
+    // Ready with an image the registry has no row for: the task waits, and nothing is offered.
+    const peer = await connect(runnerId, { executor: "kubernetes", capabilities: kubernetesCaps, agents: [opencode, claude("ready", OTHER_IMAGE)] });
+    await waitFor("the runner's agents", async () => (await claudeOn(runnerId))?.state === "ready");
+    const task = await seedQueuedTask(test.db, claudeWorld, fixture.a.member, null);
+    await waitFor("the task's wait", async () => JSON.stringify(await waitOf(task)) === JSON.stringify({ code: "agent-missing", agent: "Claude Code" }));
+    expect(await dispatchesOf(task)).toBe(0);
+
+    // The runner built its image and pushed it: ready, by its digest, on the base it was built from.
+    agentEvent(peer, { kind: "agent.ready", agent: "claude-code", version: CLAUDE_VERSION, digest: IMAGE, baseDigest: BASE });
+    const ref = `registry.example.com/ostra/ostra-agent-claude-code:${CLAUDE_VERSION}-${"b".repeat(12)}`;
+    const offer = await nextOffer(peer);
+    expect(await test.db.agentImage.findFirstOrThrow({ where: { registryId } })).toMatchObject({ runnerId: null, imageRef: ref, baseDigest: BASE, digest: IMAGE, state: "ready" });
+    expect(offer.body).toMatchObject({ taskId: task.taskId, agent: "claude-code", box: { image: { ref, digest: IMAGE } } });
+    answer(peer, offer, "accepted");
+    // The lease's box names it, so the pull credential follows it.
+    expect(await test.db.box.findFirstOrThrow({ where: { taskId: task.taskId, state: { not: "failed" } } })).toMatchObject({ imageRef: ref, imageDigest: IMAGE });
+
+    // An OpenCode task on the same runner starts from the project's snapshot, as before.
+    const openTask = await seedQueuedTask(test.db, world, fixture.a.member, null);
+    const openOffer = await nextOffer(peer);
+    expect(openOffer.body).toMatchObject({ taskId: openTask.taskId, box: { image: { ref: snapshotRef, digest: SNAPSHOT } } });
+    answer(peer, openOffer, "accepted");
+  }, 120_000);
+
+  it("F-018/c3: on docker a Claude Code task's box starts from the runner's own agent image: core names no registry image, not even the project's snapshot", async () => {
+    const { snapshotRef } = await withRegistry();
+    const [runnerId] = await poolWith(1);
+    if (runnerId === undefined) {
+      throw new Error("no runner");
+    }
+    const peer = await connect(runnerId, { executor: "docker", capabilities: dockerCaps, agents: [opencode, claude("ready", IMAGE)] });
+    await waitFor("the runner's agents", async () => (await claudeOn(runnerId))?.state === "ready");
+    const task = await seedQueuedTask(test.db, claudeWorld, fixture.a.member, null);
+    const offer = await nextOffer(peer);
+    expect(offer.body).toMatchObject({ taskId: task.taskId, agent: "claude-code" });
+    expect(offer.body.box?.image ?? null).toBeNull();
+    answer(peer, offer, "accepted");
+    expect(await test.db.box.findFirstOrThrow({ where: { taskId: task.taskId } })).toMatchObject({ imageRef: null, imageDigest: null });
+
+    const openTask = await seedQueuedTask(test.db, world, fixture.a.member, null);
+    const openOffer = await nextOffer(peer);
+    expect(openOffer.body).toMatchObject({ taskId: openTask.taskId, box: { image: { ref: snapshotRef, digest: SNAPSHOT } } });
+    answer(peer, openOffer, "accepted");
   }, 120_000);
 });

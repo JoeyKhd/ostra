@@ -239,7 +239,7 @@ export const runnerConfigFields = {
     flag: "k8s-build-namespace",
     env: "OSTRA_K8S_BUILD_NAMESPACE",
     default: "<namespace>-builds",
-    description: "The namespace a kubernetes runner builds snapshots in, with BuildKit.",
+    description: "The namespace a kubernetes runner builds snapshots and agent images in, with BuildKit.",
   },
   k8sNodeWaitMinutes: {
     flag: "k8s-node-wait-minutes",

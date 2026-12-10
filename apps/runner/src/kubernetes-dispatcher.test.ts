@@ -529,7 +529,7 @@ describe("kubernetes boxes from the runner (ticket 20)", () => {
     expect(await readdir(path.join(root, "runner", "kubernetes-boxes"))).toEqual([]);
 
   }, 120_000);
-  it("F-093/c5, F-092: ostra runner --executor kubernetes checks its cluster, joins, and reports a pod per box: 20 slots, the registry required and the node wait", async () => {
+  it("F-093/c5, F-092, F-018/c3: ostra runner --executor kubernetes checks its cluster, joins, and reports a pod per box: 20 slots, the registry required and the node wait, and Claude Code to prepare", async () => {
     server = await startFakeServer({ joinTokens: ["ostra_jt_kubernetes"] });
     const fakeGateway = startFakeGateway(server);
     gateway = fakeGateway;
@@ -540,7 +540,8 @@ describe("kubernetes boxes from the runner (ticket 20)", () => {
     const controller = new AbortController();
     const terminal = createCapturingTerminal();
     const running = runCli(["runner", "--server", server.url, "--join-token", "ostra_jt_kubernetes", "--executor", "kubernetes", "--k8s-namespace", NS, "--data-dir", path.join(root, "runner"), "--name", "cluster-1"], {
-      env: {},
+      // The base by its digest: Claude Code's agent image source asks no registry for it.
+      env: { OSTRA_BOX_BASE_IMAGE: `ghcr.io/ostra/base:1.0.0@sha256:${"b".repeat(64)}` },
       terminal,
       signal: controller.signal,
       install: "image",
@@ -554,6 +555,8 @@ describe("kubernetes boxes from the runner (ticket 20)", () => {
       capabilities: { isolation: "container", services: true, boxSizes: true, snapshots: "image", registry: "required", nodeWait: true },
     });
     expect(fakeGateway.statuses[0]).toMatchObject({ executor: "kubernetes", capacity: 20, freeSlots: 20, processContainment: "container" });
+    // F-018/c3: Claude Code is there to prepare, its agent image built into the registry; not refused.
+    expect(fakeGateway.hellos[0]?.agents?.find((agent) => agent.name === "claude-code")).toMatchObject({ state: "available", image: null });
     controller.abort();
     expect(await running).toBe(exitCodes.ok);
   }, 60_000);

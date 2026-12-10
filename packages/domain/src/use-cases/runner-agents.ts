@@ -5,8 +5,10 @@ import type { OrganizationId, RunnerAgentEvent, RunnerId } from "@ostra/protocol
 
 import { AGENTS_MINOR, runnerAgentsFromDb, sameRunnerAgents, withAgentDeclined, withAgentEvent } from "../fleet/agents.ts";
 import type { StoredRunnerAgent } from "../fleet/agents.ts";
+import { registryAgentImageRef } from "../fleet/registry.ts";
 import type { Ports } from "../ports.ts";
 import { enqueueRunnerAdmissionInTx } from "./admission.ts";
+import { registryHostOf } from "./registry.ts";
 import type { UseCaseResult } from "./common.ts";
 
 // Agents on runners (milestone 12, F-018, ADR 0062, spec sections 4 and 5.7; ticket 10).
@@ -112,7 +114,7 @@ export const recordAgentEventInTx = async (deps: RecordAgentEventDeps, tx: Tx, i
       if (event.digest !== null && event.baseDigest !== undefined && event.baseDigest !== null) {
         await recordAgentImageInTx(tx, {
           organizationId: input.organizationId,
-          runner: { id: input.runnerId, executor: row.executor, poolId: row.poolId },
+          runner: { id: input.runnerId, kind: row.kind, executor: row.executor, poolId: row.poolId },
           agent: event.agent,
           version: event.version,
           baseDigest: event.baseDigest,
@@ -149,7 +151,7 @@ export const declineAgentInTx = async (tx: Tx, input: { readonly organizationId:
 
 export type RecordAgentImageInput = {
   readonly organizationId: OrganizationId;
-  readonly runner: { readonly id: RunnerId; readonly executor: "docker" | "host" | "kubernetes"; readonly poolId: string | null };
+  readonly runner: { readonly id: RunnerId; readonly kind: "pool" | "personal"; readonly executor: "docker" | "host" | "kubernetes"; readonly poolId: string | null };
   readonly agent: string;
   readonly version: string;
   readonly baseDigest: string;
@@ -157,17 +159,32 @@ export type RecordAgentImageInput = {
   readonly now: number;
 };
 
+/** Where a `kubernetes` pool runner's agent image is: the organization's registry, under its name there. */
+const registryPlaceInTx = async (tx: Tx, input: RecordAgentImageInput): Promise<{ readonly runnerId: null; readonly registryId: string; readonly poolId: string | null; readonly imageRef: string } | null> => {
+  const registry = await tx.registry.findFirst({ where: { organizationId: input.organizationId }, select: { id: true, url: true, repositoryPrefix: true } });
+  return registry === null
+    ? null
+    : {
+        runnerId: null,
+        registryId: registry.id,
+        poolId: input.runner.poolId,
+        imageRef: registryAgentImageRef({ url: registryHostOf(registry.url), repositoryPrefix: registry.repositoryPrefix }, input.agent, input.version, input.baseDigest),
+      };
+};
+
 /**
  * An agent image, kept once per base digest and version: on `docker` its runner's, on `kubernetes`
  * the organization's registry's (with the pool whose BuildKit built it). An image built again for
  * the same base and version updates its row. `host` keeps none: its install is in its data folder.
+ * A personal runner on `kubernetes` never pushes to the registry (`issueAgentImagePush`), so its
+ * word never names the registry's image: every task of the organization pulls it.
  */
 export const recordAgentImageInTx = async (tx: Tx, input: RecordAgentImageInput): Promise<"recorded" | "updated" | "none"> => {
   const place =
     input.runner.executor === "docker"
-      ? { runnerId: input.runner.id, registryId: null, poolId: null }
-      : input.runner.executor === "kubernetes"
-        ? await tx.registry.findFirst({ where: { organizationId: input.organizationId }, select: { id: true } }).then((registry) => (registry === null ? null : { runnerId: null, registryId: registry.id, poolId: input.runner.poolId }))
+      ? { runnerId: input.runner.id, registryId: null, poolId: null, imageRef: null }
+      : input.runner.executor === "kubernetes" && input.runner.kind === "pool"
+        ? await registryPlaceInTx(tx, input)
         : null;
   if (place === null) {
     return "none";
@@ -177,7 +194,7 @@ export const recordAgentImageInTx = async (tx: Tx, input: RecordAgentImageInput)
     where: { ...key, ...(place.runnerId === null ? { registryId: place.registryId, runnerId: null } : { runnerId: place.runnerId }) },
     select: { id: true },
   });
-  const built = { digest: input.digest, state: "ready" as const, failure: null, builtAt: new Date(input.now) };
+  const built = { digest: input.digest, imageRef: place.imageRef, state: "ready" as const, failure: null, builtAt: new Date(input.now) };
   if (existing !== null) {
     await tx.agentImage.update({ where: { id: existing.id }, data: built });
     return "updated";

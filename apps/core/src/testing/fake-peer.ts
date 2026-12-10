@@ -73,6 +73,8 @@ export type ConnectOptions = {
   readonly preview?: NonNullable<Hello["preview"]>;
   /** Minor 11 (milestone 12): the agents the runner has or can prepare. Left out by default: it reports none. */
   readonly agents?: NonNullable<Hello["agents"]>;
+  /** Minor 4: what the runner's executor can do (its registry pulls among them). Left out by default. */
+  readonly capabilities?: NonNullable<Hello["capabilities"]>;
 };
 
 export const helloFrame = (runnerId: RunnerId, options: ConnectOptions = {}): Hello => ({
@@ -87,6 +89,7 @@ export const helloFrame = (runnerId: RunnerId, options: ConnectOptions = {}): He
   ...(options.executor === undefined ? {} : { executor: options.executor }),
   ...(options.preview === undefined ? {} : { preview: options.preview }),
   ...(options.agents === undefined ? {} : { agents: options.agents }),
+  ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
 });
 
 /** Opens the WebSocket; rejects with the HTTP status when the upgrade is refused. */

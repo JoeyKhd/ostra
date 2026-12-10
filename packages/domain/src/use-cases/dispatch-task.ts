@@ -31,7 +31,7 @@ import { chooseRunner } from "../fleet/choose.ts";
 import type { ChooseResult, ChooseTask } from "../fleet/choose.ts";
 import { fleetInTx, lockPoolsInTx, lockRunnerInTx, poolsInTx, projectPoolsInTx, projectSizeInTx, snapshotRunnerInTx } from "./fleet-rows.ts";
 import { followUpRunnersInTx } from "./follow-up-runners.ts";
-import { registryImageForProject } from "./registry.ts";
+import { registryAgentImageForRunner, registryImageForProject } from "./registry.ts";
 import { automaticRoundOfSessionInTx } from "../review-loop/start-round.ts";
 import { taskHasFilesInTx } from "../files/message-files.ts";
 
@@ -562,6 +562,7 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
   const fleetOptions = { now, minMinor, ...(deps.personalSlots === undefined ? {} : { personalSlots: deps.personalSlots }) };
   const size = await projectSizeInTx(tx, organization, project);
   const serviceCount = needsServices ? await tx.service.count({ where: { projectId: task.projectId, organizationId: task.organizationId } }) : 0;
+  const taskAgent = taskAgentOf(profile.adapter);
   const chooseTask: ChooseTask = {
     id: task.id,
     projectId: project,
@@ -572,7 +573,7 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
     startedByMember: task.creatorMemberId !== null && !task.poolOnly,
     requiredLabels,
     // Milestone 12 (F-018): its profile's agent, which a runner must have ready or be able to prepare.
-    agent: taskAgentOf(profile.adapter),
+    agent: taskAgent,
     needsServices,
     size:
       size === null
@@ -774,8 +775,24 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
   // it never starts from a snapshot, on any executor. A personal runner starts from it only when the
   // registry allows personal runners (M-1); otherwise its box runs the full setup, as a runner
   // without the snapshot does (ADR 0038).
-  const image =
-    runner.pullsAs !== null && plan.step !== "resumed" && !task.onboarding ? await registryImageForProject(tx, { organizationId, projectId }, { kind: runner.pullsAs }) : null;
+  //
+  // Milestone 12 (F-018, ADR 0062): an agent ostra doesn't bundle never starts from the project's
+  // snapshot, which was built on the base image without it. On `docker` the runner starts the box
+  // from its own agent image; on `kubernetes`, from the one in the registry it reported ready, by
+  // digest, onboarding included. One it reported that the registry has no row for waits.
+  const agentImage =
+    !taskAgent.bundled && runner.executor === "kubernetes" && plan.step !== "resumed" ? await registryAgentImageForRunner(tx, { organizationId }, { runnerId, agent: taskAgent.name }) : null;
+  if (agentImage?.state === "missing") {
+    deps.logger?.warn("dispatch.agent-image-missing", { taskId: task.id, runnerId, agent: taskAgent.name });
+    return noRunner({ code: "agent-missing", agent: taskAgent.displayName });
+  }
+  const image = !taskAgent.bundled
+    ? agentImage?.state === "ready"
+      ? { ref: agentImage.ref, digest: agentImage.digest }
+      : null
+    : runner.pullsAs !== null && plan.step !== "resumed" && !task.onboarding
+      ? await registryImageForProject(tx, { organizationId, projectId }, { kind: runner.pullsAs })
+      : null;
   // `resumed`: the same box, on the runner that kept it. Every other step makes a fresh one.
   const boxId =
     plan.step === "resumed"

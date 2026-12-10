@@ -2,7 +2,7 @@ import path from "node:path";
 import { CLAUDE_CODE_INSTALL } from "@ostra/adapter-claude-code";
 import { createDockerBoxes, createDockerSnapshots, createEngine, dockerCliBuilder, engineAddressFrom } from "@ostra/adapter-executor-docker";
 import { baseEnv, HostExecutor, localShellProbe, machineBrowserSource, resolveMachineBrowser, resolveSetupShell } from "@ostra/adapter-executor-host";
-import { KubernetesExecutor } from "@ostra/adapter-executor-kubernetes";
+import { KubernetesExecutor, resolveImageDigest } from "@ostra/adapter-executor-kubernetes";
 import { noBrowserWords } from "@ostra/protocol";
 import type { RunnerConfig } from "@ostra/protocol";
 import type { RunSignedIn } from "./cli/cli.ts";
@@ -10,8 +10,9 @@ import { exitCodes } from "./cli/cli.ts";
 import { createAgentSupply } from "./agents/agent-supply.ts";
 import type { AgentPrepareMode, AgentSource, AgentSupply } from "./agents/agent-supply.ts";
 import { dockerAgentImageSource } from "./agents/docker-agent-image.ts";
+import { kubernetesAgentImageSource } from "./agents/kubernetes-agent-image.ts";
 import { runNpm } from "./agents/npm.ts";
-import { CLAUDE_CODE_TERMS, hostClaudeCodeAdapter, hostClaudeCodeSource, openCodeSource, unsupportedSource } from "./agents/sources.ts";
+import { CLAUDE_CODE_TERMS, hostClaudeCodeAdapter, hostClaudeCodeSource, openCodeSource } from "./agents/sources.ts";
 import { createBoxDispatcher } from "./box-dispatcher.ts";
 import { startConnection } from "./connection/peer.ts";
 import type { CommandHandlers, ConnectionHooks, PeerStatus, RunnerConnection } from "./connection/peer.ts";
@@ -19,7 +20,7 @@ import { dataPaths, signInAgainAdvice, updateStatus } from "./identity/store.ts"
 import { kubernetesCluster } from "./kubernetes-cluster.ts";
 import { createKubernetesDispatcher } from "./kubernetes-dispatcher.ts";
 import { defaultAgents } from "./task-host/agents.ts";
-import { fetchPullCredential, fetchPushCredential, fetchServiceSecrets, fetchSnapshotCredentials, fetchTaskToken, runnerServerLink } from "./task-host/server-link.ts";
+import { fetchAgentImagePush, fetchPullCredential, fetchPushCredential, fetchServiceSecrets, fetchSnapshotCredentials, fetchTaskToken, runnerServerLink } from "./task-host/server-link.ts";
 import { RUNNER_PREVIEW_SUPPORT } from "./task-host/preview-views.ts";
 import { createTaskHost, reportRestoredSessions } from "./task-host/task-host.ts";
 import { approvalHooks, DOCKER_CAPABILITIES, withApprovalStatus } from "./pool-approval.ts";
@@ -46,8 +47,9 @@ export const imagesOf = (config: Pick<RunnerConfig, "boxBaseImage" | "boxRunnerI
 /** Where a `host` runner installs the agents it prepares: `OSTRA_AGENTS_DIR`, or `<dataDir>/agents`. */
 export const agentsDirOf = (config: Pick<RunnerConfig, "agentsDir">, dataDir: string): string => config.agentsDir ?? path.join(path.resolve(dataDir), "agents");
 
-/** Claude Code on `kubernetes`: its agent image waits for its build with BuildKit and the registry. */
-const KUBERNETES_CLAUDE_CODE = "A kubernetes runner can't build Claude Code's agent image yet: run Claude Code tasks on a host or docker runner.";
+/** `OSTRA_AGENT_IMAGE_CLAUDE_CODE` on `kubernetes`: a `docker` runner's setting, left unused. */
+const KUBERNETES_GIVEN_IMAGE =
+  "OSTRA_AGENT_IMAGE_CLAUDE_CODE is a docker runner's setting: a kubernetes runner builds Claude Code's agent image into the organization's registry, and ignores it.";
 
 type Work = {
   readonly handlers: CommandHandlers;
@@ -309,7 +311,26 @@ export const runSignedInRunner: RunSignedIn = async ({ signedIn, config, dataDir
         terminal.warn(`The kubernetes executor can't run boxes here: ${health.reason}`);
         return exitCodes.failed;
       }
-      const supply = supplyOf([openCodeSource(), unsupportedSource("claude-code", CLAUDE_CODE_INSTALL.version, KUBERNETES_CLAUDE_CODE)], config.agentPrepare);
+      // Milestone 12 (F-018, ADR 0062): Claude Code's agent image, built by the build pod and kept in
+      // the organization's registry; core names it on each box. `OSTRA_AGENT_IMAGE_CLAUDE_CODE` is docker's.
+      if (config.agentImageClaudeCode !== undefined) {
+        terminal.warn(KUBERNETES_GIVEN_IMAGE);
+      }
+      const supply = supplyOf(
+        [
+          openCodeSource(),
+          kubernetesAgentImageSource("claude-code", "Claude Code", CLAUDE_CODE_INSTALL, CLAUDE_CODE_TERMS, {
+            build: (input) => executor.buildImage(input),
+            resolveBase: (ref) => resolveImageDigest(ref),
+            target: fetchAgentImagePush({ serverUrl: config.serverUrl, tokens: signedIn.tokens }),
+            baseImage: imagesOf(config).base,
+            registry: config.npmRegistry,
+            logger,
+            signal,
+          }),
+        ],
+        config.agentPrepare,
+      );
       await supply.start();
       const dispatcher = createKubernetesDispatcher({
         agentSupply: supply,

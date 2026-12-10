@@ -111,12 +111,3 @@ export const hostClaudeCodeSource = (adapter: ClaudeCodeAdapter, settings: HostA
     describe: describeNpmAgent("Claude Code", adapter.install, CLAUDE_CODE_TERMS),
   };
 };
-
-/** An agent this executor can't prepare yet: reported `failed: unsupported`, with why. */
-export const unsupportedSource = (name: string, version: string, detail: string): AgentSource => ({
-  name,
-  version,
-  find: () => Promise.resolve({ ok: false, reason: "unsupported", detail }),
-  prepare: () => Promise.resolve({ ok: false, reason: "unsupported", detail }),
-  describe: () => "",
-});
