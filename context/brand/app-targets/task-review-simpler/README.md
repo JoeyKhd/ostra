@@ -20,7 +20,7 @@ These targets replace three earlier ones:
 - the PR card and its CI line in the thread, from `../m10-thread/`. They become one history line, `Opened pull request #483`.
 - the panel's groups, from `../m10-thread/` and `../m6/`. They move under Details.
 
-**Status: proposed: waiting for the maintainer's approval.**
+**Status: approved 2026-12-10 by the maintainer** ("yeah"), with the lead's six recommendations: the summary starts closed and is remembered per member; Ask for a review is built now; Approvals count the repo's required approvals when a branch rule sets them, otherwise the people asked; the top bar's PR button goes on code tasks and stays on AI review tasks; Checks stays a tab and Event log becomes a link at the end of Details; "Cost" everywhere. Build from these targets.
 
 ## How they're made
 
