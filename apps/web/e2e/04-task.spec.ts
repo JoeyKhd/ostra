@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 
 import { expectNoHorizontalScroll, seedTask, signIn, watchOrigins } from "./helpers.ts";
 
@@ -6,6 +7,25 @@ import { expectNoHorizontalScroll, seedTask, signIn, watchOrigins } from "./help
 // session). Two tabs, a reload mid-turn, Stop, a task without changes, and the long-task timing.
 
 test.describe.configure({ mode: "serial" });
+
+// Opens every closed run in the thread, one at a time, waiting for each to open so a slow render
+// never toggles a run twice.
+const openRuns = async (thread: Locator): Promise<void> => {
+  const lines = thread.locator("[data-nav='run-line']");
+  const count = await lines.count();
+  for (let index = 0; index < count; index += 1) {
+    const line = lines.nth(index);
+    if ((await line.getAttribute("aria-expanded")) === "true") continue;
+    await line.click();
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+  }
+};
+
+// Each opened step, as its kind and subject: what the thread says the agent did, in order.
+const stepsOf = (thread: Locator): Promise<string[]> =>
+  thread.locator("li[data-step]").evaluateAll((steps) =>
+    steps.map((step) => `${step.getAttribute("data-step") ?? ""}: ${step.querySelector('[data-part="step-subject"]')?.textContent ?? ""}`),
+  );
 
 // Desktop only: the phone project leaves out tests tagged @desktop-only (playwright.config.ts).
 test("F-023/c1: two tabs show the messages, tool calls and file changes live; a reload mid-turn brings back the history and the partial text", { tag: "@desktop-only" }, async ({ page }) => {
@@ -15,28 +35,35 @@ test("F-023/c1: two tabs show the messages, tool calls and file changes live; a 
 
   await page.goto(`/tasks/${taskId}`);
   const thread = page.locator('[data-part="thread"]');
-  await expect(thread.locator('[data-tool-kind="read"]').first()).toBeVisible();
-  await expect(thread.locator('[data-tool-kind="execute"]').first()).toBeVisible();
   await expect(thread).toContainText("Halfway through the change");
-  await expect(page.locator('[data-part="setup"]')).toBeVisible();
+  // Milestone 10 (F-151/c1, c4): a run of steps is one line that opens in place, and its steps are
+  // the tool calls and the file changes.
+  await expect(thread.locator("[data-nav='run-line']", { hasText: "Set up the box" })).toBeVisible();
+  await openRuns(thread);
+  await expect(thread.locator('li[data-step="read"]', { hasText: "README.md" })).toBeVisible();
+  await expect(thread.locator('li[data-step="command"]').first()).toBeVisible();
+  await expect(thread.locator('li[data-step="edit"]', { hasText: "README.md" })).toBeVisible();
   await expectNoHorizontalScroll(page);
 
   // A second tab, the same member.
   const second = await page.context().newPage();
   await second.goto(`/tasks/${taskId}`);
-  await expect(second.locator('[data-part="thread"]')).toContainText("Halfway through the change");
+  const secondThread = second.locator('[data-part="thread"]');
+  await expect(secondThread).toContainText("Halfway through the change");
+  await openRuns(secondThread);
 
-  // A file change and a message arrive while both tabs are open: each shows them, with no reload.
-  const editsBefore = await thread.locator('[data-tool-kind="edit"]').count();
+  // A file change and a message arrive while both tabs are open: each shows them, with no reload, in
+  // the run its viewer left open, and the run's line counts the new edit.
+  const editsBefore = await thread.locator('li[data-step="edit"]').count();
   await seedTask("live-edit", taskId);
-  for (const tab of [page, second]) {
-    const view = tab.locator('[data-part="thread"]');
-    const edit = view.locator('[data-tool-kind="edit"]', { hasText: "docs/numbers.md" });
+  for (const view of [thread, secondThread]) {
+    const edit = view.locator('li[data-step="edit"]', { hasText: "docs/numbers.md" });
     await expect(edit).toBeVisible({ timeout: 10_000 });
     await expect(edit).toContainText("+10");
     await expect(view).toContainText("Added docs/numbers.md with ten lines.");
+    await expect(view.locator("[data-nav='run-line']", { hasText: "edited 2 files" })).toBeVisible();
   }
-  expect(await thread.locator('[data-tool-kind="edit"]').count()).toBe(editsBefore + 1);
+  expect(await thread.locator('li[data-step="edit"]').count()).toBe(editsBefore + 1);
 
   // Reload mid-turn: the history and the partial text are back within a second.
   const started = Date.now();
@@ -44,34 +71,39 @@ test("F-023/c1: two tabs show the messages, tool calls and file changes live; a 
   await expect(thread).toContainText("Halfway through the change", { timeout: 5_000 });
   const reloadMs = Date.now() - started;
   // The history is whole after the reload: the recorded calls, the earlier edit and the live one.
-  await expect(thread.locator('[data-tool-kind="edit"]', { hasText: "README.md" })).toBeVisible();
-  await expect(thread.locator('[data-tool-kind="edit"]', { hasText: "docs/numbers.md" })).toContainText("+10");
+  // What's open is the viewer's and isn't saved, so the runs come back closed.
+  await openRuns(thread);
+  await expect(thread.locator('li[data-step="edit"]', { hasText: "README.md" })).toBeVisible();
+  await expect(thread.locator('li[data-step="edit"]', { hasText: "docs/numbers.md" })).toContainText("+10");
   await expect(thread).toContainText("Added docs/numbers.md with ten lines.");
-  await expect(thread.locator('[data-tool-kind="read"]').first()).toBeVisible();
+  await expect(thread.locator('li[data-step="read"]').first()).toBeVisible();
   console.info(`reload mid-turn to history and partial text: ${String(reloadMs)} ms`);
   expect(reloadMs).toBeLessThan(3_000);
 
   // The rest of the session arrives live, in both tabs: the messages, the push, the PR.
   await seedTask("rest", taskId);
-  for (const tab of [page, second]) {
-    const view = tab.locator('[data-part="thread"]');
-    await expect(view.locator('[data-part="pr"]')).toContainText("#7", { timeout: 10_000 });
-    await expect(view.locator('[data-part="session-end"]')).toHaveAttribute("data-outcome", "with-changes");
+  for (const view of [thread, secondThread]) {
+    await expect(view.locator('[data-part="pr-card"]')).toContainText("#7", { timeout: 10_000 });
+    await expect(view.locator('[data-part="result"][data-result="push"]')).toContainText("Pushed");
     await expect(view).toContainText("t5 done");
     await expect(view).not.toContainText("Halfway through the change");
   }
-  const toolRows = await page.locator('[data-part="thread"] [data-part="tool"]').count();
-  expect(await second.locator('[data-part="thread"] [data-part="tool"]').count()).toBe(toolRows);
+  await openRuns(thread);
+  await openRuns(secondThread);
+  const live = await stepsOf(thread);
+  expect(live.length).toBeGreaterThan(0);
+  expect(await stepsOf(secondThread)).toEqual(live);
   await second.close();
 
-  // Afterwards, the full history: a fresh load of the ended task shows every row it showed live.
+  // Afterwards, the full history: a fresh load of the ended task shows every step it showed live.
   await page.reload();
-  await expect(thread.locator('[data-part="session-end"]')).toHaveAttribute("data-outcome", "with-changes");
-  await expect(thread.locator('[data-part="tool"]')).toHaveCount(toolRows);
-  await expect(thread.locator('[data-tool-kind="edit"]', { hasText: "docs/numbers.md" })).toContainText("+10");
+  await expect(thread.locator('[data-part="pr-card"]')).toContainText("#7");
+  await expect(thread.locator('[data-part="result"][data-result="push"]')).toContainText("Pushed");
+  await openRuns(thread);
+  expect(await stepsOf(thread)).toEqual(live);
+  await expect(thread.locator('li[data-step="edit"]', { hasText: "docs/numbers.md" })).toContainText("+10");
   await expect(thread).toContainText("Added docs/numbers.md with ten lines.");
   await expect(thread).toContainText("t5 done");
-  await expect(thread.locator('[data-part="pr"]')).toContainText("#7");
   expect(origins.foreign()).toEqual([]);
 });
 
@@ -107,12 +139,15 @@ test("F-065/c2: a task that ended without changes shows the agent's summary once
   expect(text.split("one file per module").length - 1).toBe(1);
   expect(text).not.toContain("**");
   expect(text).not.toContain("`");
-  await expect(thread.locator('[data-part="text"] strong', { hasText: "unit" })).toBeVisible();
-  await expect(thread.locator('[data-part="text"] code', { hasText: "test/e2e/" })).toBeVisible();
+  await expect(thread.locator('[data-part="prose"] strong', { hasText: "unit" })).toBeVisible();
+  await expect(thread.locator('[data-part="prose"] code', { hasText: "test/e2e/" })).toBeVisible();
   // The composer says the agent waits, and the live region holds the card's line (F-081/c2).
   await expect(page.getByTestId("needs-you-live")).toHaveAttribute("aria-live", "polite");
   await expect(page.getByTestId("needs-you-live")).toContainText("finished without changes");
-  await expect(page.locator('[data-part="session-end"]')).toHaveAttribute("data-outcome", "without-changes");
+  // No push and no PR: the compact thread (milestone 10) shows a session's outcome as its result
+  // lines, and a session without changes has none.
+  await expect(thread.locator('[data-part="result"]')).toHaveCount(0);
+  await expect(thread.locator('[data-part="pr-card"]')).toHaveCount(0);
   await expectNoHorizontalScroll(page);
 });
 
@@ -121,7 +156,7 @@ test("the default view of a 5,000-event task renders, and the time is recorded",
   const taskId = await seedTask("long");
   const started = Date.now();
   await page.goto(`/tasks/${taskId}`);
-  await expect(page.locator('[data-part="thread"] [data-part="tool"]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-part="thread"] [data-part="run"]').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-action="load-earlier"]')).toBeVisible();
   const ms = Date.now() - started;
   const fold = await page.evaluate((): unknown => JSON.stringify(Reflect.get(globalThis, "__ostraFold")));
