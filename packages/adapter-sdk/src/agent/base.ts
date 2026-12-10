@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 
 import { appInstructionsBlock, apiFormatSchema, clampEffort, defaultOstraToolSets, effortLevels as allEffortLevels, noReasoning, subagentIdSchema } from "@ostra/protocol";
@@ -718,6 +719,15 @@ export abstract class AgentAdapter {
   readonly repoConfigPaths: readonly string[] = [];
 
   /**
+   * Milestone 12 (F-021, F-018): the folder in the task's agent folder where the runner writes the
+   * profile's skills, one folder per skill. The default is `<agentDir>/skills`; an agent that reads
+   * its own skills folder (`skills: true`) names that one, so it finds them without a copy.
+   */
+  skillsDir(agentDir: string): string {
+    return path.join(agentDir, "skills");
+  }
+
+  /**
    * Milestone 12 (F-018): the options a profile can set for this agent (`AgentProfile.agentOptions`),
    * parsed on core's side before dispatch and by `launch` before the agent starts. The default
    * takes none. An option only chooses among what the adapter itself sets: never a secret, a path or
@@ -962,29 +972,40 @@ export abstract class AgentAdapter {
       if (!loaded.ok) {
         return loaded;
       }
-      this.#configs.set(sessionKey, loaded.value.configOptions);
+      const loadedOptions = this.#exposedOptions(loaded.value.configOptions);
+      this.#configs.set(sessionKey, loadedOptions);
       return ok({
         taskId: input.taskId,
         sessionId: input.sessionId,
         agentSessionId: input.resumeAgentSessionId,
         connection,
         replayedUpdates: replayed,
-        configOptions: loaded.value.configOptions,
+        configOptions: loadedOptions,
       });
     }
     const created = await connection.newSession({ cwd: input.cwd, mcpServers: input.mcpServers });
     if (!created.ok) {
       return created;
     }
-    this.#configs.set(sessionKey, created.value.configOptions);
+    const createdOptions = this.#exposedOptions(created.value.configOptions);
+    this.#configs.set(sessionKey, createdOptions);
     return ok({
       taskId: input.taskId,
       sessionId: input.sessionId,
       agentSessionId: created.value.agentSessionId,
       connection,
       replayedUpdates: 0,
-      configOptions: created.value.configOptions,
+      configOptions: createdOptions,
     });
+  }
+
+  /**
+   * The session's config options as ostra sees them. An adapter that declares no reasoning effort
+   * shows no level of the agent's own (ticket 05: Claude Code offers one whose levels don't follow
+   * the model's controls): ostra never sets it, and the agent runs at its own default.
+   */
+  #exposedOptions(options: readonly SessionConfigOption[]): readonly SessionConfigOption[] {
+    return this.capabilities.reasoningEffort === "none" ? options.filter((option) => option.category !== THOUGHT_LEVEL_CATEGORY) : options;
   }
 
   /**
@@ -1134,7 +1155,8 @@ export abstract class AgentAdapter {
         if (!set.ok) {
           return set;
         }
-        this.#emitters.get(key)?.(set.value);
+        // The switch is reported in ostra's names (`plan`, `build`), whatever the agent calls its modes.
+        this.#emitters.get(key)?.(set.value.map((event) => (event.kind === "session.config_changed" && event.key === "mode" ? { ...event, value: mode } : event)));
         return ok(session);
       }
       case "relaunch": {
@@ -1151,7 +1173,7 @@ export abstract class AgentAdapter {
         }
         const resumed = await this.startSession({ ...start, io: io.value, resumeAgentSessionId: session.agentSessionId });
         if (resumed.ok) {
-          this.#emitters.get(key)?.([{ kind: "session.config_changed", key: "mode", value: this.modeIdFor(mode).slice(0, 2000) }]);
+          this.#emitters.get(key)?.([{ kind: "session.config_changed", key: "mode", value: mode }]);
         }
         return resumed;
       }

@@ -26,6 +26,11 @@ export type AgentEffortProbes = {
   readonly requests?: () => readonly unknown[];
   /** A prompt that makes the agent say its reasoning level as `effort: <value>` (the fake's `effort` script). */
   readonly sayEffort?: string;
+  /**
+   * What the agent sends of its own at `default`, which ostra never asked for, by model ID: Claude
+   * Code thinks adaptively at its own default effort for the model. Absent: nothing.
+   */
+  readonly ownDefault?: (endpointModelId: string) => Pick<WireReasoning, "effort" | "thinking" | "budget">;
 };
 
 /** The control shapes the levels case runs, as models.dev states them (research section 2.2). */
@@ -74,9 +79,10 @@ export const wireReasoningOf = (body: unknown): WireReasoning => {
 };
 
 /** Whether a request body carries a level, as either format sends it (research sections 1.3, 1.4). */
-const expectLevelOnWire = (format: ApiFormat, level: EffortLevel, wire: WireReasoning, label: string): void => {
+const expectLevelOnWire = (format: ApiFormat, level: EffortLevel, wire: WireReasoning, label: string, ownDefault?: Pick<WireReasoning, "effort" | "thinking" | "budget">): void => {
   if (level === "default") {
-    expect(wire, label).toMatchObject({ effort: null, thinking: null, budget: null });
+    // ostra sends nothing: the wire holds only what the agent sends of its own.
+    expect(wire, label).toMatchObject(ownDefault ?? { effort: null, thinking: null, budget: null });
     return;
   }
   if (format === "openai-compatible") {
@@ -241,7 +247,7 @@ export const defineAgentEffortCases = (subject: Subject): void => {
           // `default` first: the session as it starts sends none of the fields.
           await opened.prompt(fixture.simplePrompt);
           if (probes.requests !== undefined) {
-            expectLevelOnWire(format, "default", lastWire(probes), `${label}: default`);
+            expectLevelOnWire(format, "default", lastWire(probes), `${label}: default`, probes.ownDefault?.(endpointModelId));
           }
           for (const level of adapter.effortLevels(opened.model).filter((candidate) => candidate !== "default")) {
             const set = await adapter.setEffort(opened.session, level, opened.model);
@@ -264,7 +270,7 @@ export const defineAgentEffortCases = (subject: Subject): void => {
           expect(reset.ok, label).toBe(true);
           await opened.prompt(fixture.simplePrompt);
           if (probes.requests !== undefined) {
-            expectLevelOnWire(format, "default", lastWire(probes), `${label}: back to default`);
+            expectLevelOnWire(format, "default", lastWire(probes), `${label}: back to default`, probes.ownDefault?.(endpointModelId));
           }
         } finally {
           await opened.close();

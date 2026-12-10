@@ -291,6 +291,12 @@ const IGNORED_NOTIFICATIONS: ReadonlySet<string> = new Set(["_auth/status_update
 
 /** The client capability that asks OpenCode for its child sessions' updates. */
 const CHILD_SESSION_UPDATES = "opencode/child-session-updates";
+/**
+ * The client capability that asks Claude Code's ACP adapter for an inline subagent's text and
+ * thinking on the parent's session, each stamped with the call that started it. Without it the
+ * adapter keeps them inside the call, and only the subagent's calls and plan reach ostra (ticket 05).
+ */
+const SUBAGENT_TRANSCRIPT = "subagent-transcript";
 /** The notification that carries them. */
 const CHILD_UPDATE_METHOD = "opencode/session/child_update";
 
@@ -751,6 +757,8 @@ const connectAgent = async (
         plan: {},
         // OpenCode's own extension: its subagents' updates and states, past the turn's answer too.
         ...(asksForSubagents ? { _meta: { [CHILD_SESSION_UPDATES]: true } } : {}),
+        // Claude Code's: an inline subagent's text and thinking, stamped as its own.
+        ...(connectOptions.subagents === "inline" ? { _meta: { [SUBAGENT_TRANSCRIPT]: true } } : {}),
       },
       clientInfo: { name: "ostra-runner", title: "ostra", version: options.clientVersion ?? "0.0.0" },
     }),

@@ -25,12 +25,14 @@ export type AgentSubscriptionProbes = {
   readonly limit?: string;
   /**
    * For an adapter with inline subagents: a prompt that runs one, the main agent's checklist and
-   * the subagent's (their entries' text), its thought and its answer.
+   * the subagent's (their entries' text), its thought and its answer. `subagentPlan` is `null` for
+   * an agent whose agents keep one list per session (Claude Code's Task tools): a subagent then has
+   * no plan of its own, and the case checks that none is named as its.
    */
   readonly inlineSubagent?: {
     readonly prompt: string;
     readonly mainPlan: readonly string[];
-    readonly subagentPlan: readonly string[];
+    readonly subagentPlan: readonly string[] | null;
     readonly thought: string;
     readonly answer: string;
   };
@@ -224,7 +226,11 @@ export const defineAgentSubscriptionCases = (subject: Subject): void => {
     const theirs = (kind: TaskEvent["kind"]) => events.filter((event) => event.kind === kind && "subagentId" in event && event.subagentId === start.subagentId);
     expect(theirs("agent.thought").length, "its thought").toBeGreaterThanOrEqual(1);
     expect(theirs("tool.called").length, "its calls").toBeGreaterThanOrEqual(1);
-    expect(theirs("plan.updated").length, "its plan").toBeGreaterThanOrEqual(1);
+    if (probed.subagentPlan === null) {
+      expect(theirs("plan.updated"), "a plan named as the subagent's, where it has none").toEqual([]);
+    } else {
+      expect(theirs("plan.updated").length, "its plan").toBeGreaterThanOrEqual(1);
+    }
     const answer = events.find((event) => event.kind === "agent.message" && event.text.includes(probed.answer));
     expect(answer?.kind === "agent.message" ? answer.subagentId : undefined).toBe(start.subagentId);
     // Its end follows its call's completion.
@@ -236,8 +242,10 @@ export const defineAgentSubscriptionCases = (subject: Subject): void => {
     for (const plan of taskPlans) {
       expect(plan).toEqual(probed.mainPlan);
     }
-    const subagentPlans = theirs("plan.updated").flatMap((event) => (event.kind === "plan.updated" ? [event.entries.map((entry) => entry.content)] : []));
-    expect(subagentPlans[0]).toEqual(probed.subagentPlan);
+    if (probed.subagentPlan !== null) {
+      const subagentPlans = theirs("plan.updated").flatMap((event) => (event.kind === "plan.updated" ? [event.entries.map((entry) => entry.content)] : []));
+      expect(subagentPlans[0]).toEqual(probed.subagentPlan);
+    }
   }, CASE_TIMEOUT_MS);
 
   it("F-018/c2: plan operations reach plan.updated per planId, a markdown plan the turn's message, and none lands as agent.unknown", async (context) => {

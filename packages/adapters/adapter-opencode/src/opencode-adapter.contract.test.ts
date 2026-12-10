@@ -21,11 +21,14 @@ import {
   spawnAgentProcess,
   startFakeMemoryCore,
   startGitUpstream,
+  startOAuthChallengeMcp,
   startStubModelServer,
+  startTestMcpHttp,
   stubMarker,
   wireReasoningOf,
+  writeTestMcpStdio,
 } from "@ostra/adapter-sdk/testing";
-import type { AgentFixture, FakeMemoryCore, GitUpstream, StubServer } from "@ostra/adapter-sdk/testing";
+import type { AgentFixture, FakeMemoryCore, GitUpstream, StubServer, TestMcpHttp } from "@ostra/adapter-sdk/testing";
 import {
   appInstructionsBlock,
   appToolNames,
@@ -49,8 +52,6 @@ import { z } from "zod";
 import { platformPackages, resolveOpenCodeBinary } from "./binary.ts";
 import { OpenCodeAdapter } from "./opencode-adapter.ts";
 import { isSubagentCall, scenarios } from "./stub-scenarios.ts";
-import { startOAuthChallengeMcp, startTestMcpHttp, writeTestMcpStdio } from "./test-mcp-servers.ts";
-import type { TestMcpHttp } from "./test-mcp-servers.ts";
 
 // The agent contract suite against the real OpenCode binary, once per API format, with a stub
 // model standing where the key proxy would. The stub takes the task's own key.

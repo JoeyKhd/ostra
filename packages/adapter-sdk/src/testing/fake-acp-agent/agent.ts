@@ -156,10 +156,12 @@ export type FakeAgentOptions = {
    * with `FAKE_AGENT_API_KEY`.
    */
   readonly anthropicCall?: { readonly query: string; readonly headers: Readonly<Record<string, string>> };
-  /** Milestone 12 (F-018): an MCP tool's call title, as the agent names it (Claude Code's `mcp__<server>__<tool>`). Absent: `<server>/<tool>`. */
+  /** Milestone 12 (F-018): an MCP tool's call title, as the agent names it (Claude Code's `<server>: <tool>`). Absent: `<server>/<tool>`. */
   readonly mcpToolTitle?: (server: string, tool: string) => string;
   /** Milestone 12 (F-018): the repo config the agent reads, relative to its directory (Claude Code's `.claude/settings.json`). Absent: `FAKE_AGENT_REPO_CONFIG`. */
   readonly repoConfigFile?: string;
+  /** Milestone 12 (F-018): the mode ID the agent names build by (Claude Code's `default`). Absent: `build`. */
+  readonly buildModeId?: string;
 };
 
 /** The scripts a prompt can name. `[[fake:say]]` is the default for a prompt with no marker. */
@@ -592,11 +594,12 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
     return parsed.success ? parsed.data.map((server) => server.name) : [];
   };
 
+  const buildModeId = options.buildModeId ?? "build";
   const modes = (current: "plan" | "build") => ({
-    currentModeId: current,
+    currentModeId: current === "build" ? buildModeId : current,
     availableModes: [
       { id: "plan", name: "Plan", description: "Reads and searches; changes nothing" },
-      { id: "build", name: "Build", description: "Works" },
+      { id: buildModeId, name: "Build", description: "Works" },
     ],
   });
 
@@ -759,10 +762,10 @@ export const createFakeAgent = (options: FakeAgentOptions): FakeAgent => {
   if (capabilities.planMode === "session-mode") {
     app.onRequest(acp.methods.agent.session.setMode, (ctx) => {
       const session = sessionOf(ctx.params.sessionId);
-      if (ctx.params.modeId !== "plan" && ctx.params.modeId !== "build") {
+      if (ctx.params.modeId !== "plan" && ctx.params.modeId !== buildModeId) {
         throw acp.RequestError.invalidParams(undefined, "unknown mode");
       }
-      session.mode = ctx.params.modeId;
+      session.mode = ctx.params.modeId === "plan" ? "plan" : "build";
       return {};
     });
   }

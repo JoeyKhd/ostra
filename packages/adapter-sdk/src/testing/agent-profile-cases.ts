@@ -502,7 +502,8 @@ export const defineAgentProfileCases = (subject: Subject): void => {
     const profile = probes(context);
     if (profile === undefined) return;
     const { adapter, fixture } = subject();
-    const skillDir = path.join(fixture.launchInput.agentDir, "ostra-skills", "release-notes");
+    // Where the runner writes them: the adapter's skills folder in the task's agent folder.
+    const skillDir = path.join(adapter.skillsDir(fixture.launchInput.agentDir), "release-notes");
     await mkdir(skillDir, { recursive: true });
     await writeFile(path.join(skillDir, "SKILL.md"), "# Release notes\n\nWrite them from the merged PRs.\n");
     const events: TaskEvent[] = [];
@@ -518,7 +519,13 @@ export const defineAgentProfileCases = (subject: Subject): void => {
     );
     try {
       await running.prompt(1, profile.skills);
-      expect(textOf(events)).toContain(adapter.capabilities.skills ? "release-notes (# Release notes)" : "skills from instructions: release-notes");
+      // Named with its first line: as written (OpenCode loads it), or without the heading's mark
+      // (Claude Code 2.1.337 lists a skill without a `description` by its first line).
+      if (adapter.capabilities.skills) {
+        expect(textOf(events)).toMatch(/release-notes \((# )?Release notes\)/);
+      } else {
+        expect(textOf(events)).toContain("skills from instructions: release-notes");
+      }
       const sinceSkills = events.length;
       await running.prompt(2, profile.mcp);
       const said = textOf(events.slice(sinceSkills));

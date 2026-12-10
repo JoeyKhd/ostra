@@ -1,6 +1,8 @@
 // Ported from spikes/how-should-the-runner-drive-opencode/src/lib/stub-models/scenario.ts.
 // A scripted brain for the stub model servers. A prompt names its script with
-// a marker, `[[stub:<name> <args>]]`. Each model call in that turn is one step
+// a marker, `[[stub:<name> <args>]]`; a message with several plays its last (an
+// agent that joins an unanswered prompt to the next, as Claude Code does after a
+// cancel or a failed call, sends both in one). Each model call in that turn is one step
 // of the script: step N is the number of assistant messages since the marked
 // user message. When the script returns undefined, the turn ends with text.
 // Calls without tools (title and summary calls) get a short plain answer.
@@ -20,7 +22,7 @@ export type ScenarioContext = {
 
 export type Scenario = (context: ScenarioContext) => StubReply | undefined;
 
-const MARKER = /\[\[stub:([a-z0-9-]+)(?:\s+([^\]]*))?\]\]/;
+const MARKER = /\[\[stub:([a-z0-9-]+)(?:\s+([^\]]*))?\]\]/g;
 
 export const stubMarker = (name: string, args = ""): string => `[[stub:${name}${args === "" ? "" : ` ${args}`}]]`;
 
@@ -49,8 +51,8 @@ export const createScenarioBrain = (scenarios: Readonly<Record<string, Scenario>
     for (let i = request.messages.length - 1; i >= 0; i -= 1) {
       const message = request.messages[i];
       if (message?.role !== "user") continue;
-      const match = MARKER.exec(message.text);
-      if (match !== null) {
+      const match = [...message.text.matchAll(MARKER)].at(-1);
+      if (match !== undefined) {
         markerIndex = i;
         name = match[1] ?? "";
         args = (match[2] ?? "").trim();

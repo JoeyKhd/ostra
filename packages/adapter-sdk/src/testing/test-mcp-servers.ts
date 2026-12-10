@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { z } from "zod";
 
-// Test MCP servers for the OpenCode cases (ADR 0049, F-021): a real agent connects to its servers
+// Test MCP servers for a real agent's cases (ADR 0049, F-021), OpenCode's and Claude Code's: a real agent connects to its servers
 // and lists their tools before the model sees them, so the cases need servers that answer. Tests
 // only, never part of the adapter's runtime surface.
 
