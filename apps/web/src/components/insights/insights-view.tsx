@@ -23,6 +23,8 @@ import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import { ClaudeMark } from "@/components/claude/claude-mark";
+
 import { Meter, PrChart, PrTable, Sparkline } from "./insights-charts";
 import {
   foldReasons,
@@ -40,6 +42,8 @@ import {
   reasonName,
 } from "./insights-words";
 import type { PeriodChoice } from "./insights-words";
+import { NotInSpend, SubscriptionUseSection, subscriptionFigureNote } from "./subscription-use";
+import type { SubscriptionUse } from "./subscription-use";
 
 // Insights (insights.md, F-108): an organization's or a project's six figures over a period, the PRs
 // by day, waiting by reason, and tokens and spend in the panel. Nothing here is live: the numbers
@@ -162,9 +166,17 @@ const Computed = ({ data, now }: { readonly data: Insights; readonly now: number
   );
 };
 
-type Cell = { readonly id: string; readonly label: string; readonly figure: string; readonly note: string; readonly series: readonly (number | null)[] };
+type Cell = {
+  readonly id: string;
+  readonly label: string;
+  readonly figure: string;
+  readonly note: string;
+  /** Milestone 12 (F-018/c14): Tokens and spend's second note, the tokens members' own Claude plans paid. */
+  readonly subscriptionNote?: string;
+  readonly series: readonly (number | null)[];
+};
 
-const cellsOf = (data: Insights, projectScope: boolean): readonly Cell[] => {
+const cellsOf = (data: Insights, projectScope: boolean, subscriptions: SubscriptionUse | undefined): readonly Cell[] => {
   const days = data.series.length;
   return [
     {
@@ -207,10 +219,13 @@ const cellsOf = (data: Insights, projectScope: boolean): readonly Cell[] => {
       label: t("insights.tokensSpend"),
       figure: formatMoney(data.tokens.total.spentMicroUsd),
       note: t("insights.tokens", { n: formatTokenCount(tokensOf(data.tokens.total)) }),
+      ...subscriptionNoteOf(subscriptionFigureNote(subscriptions)),
       series: data.series.map((day) => day.spentMicroUsd),
     },
   ];
 };
+
+const subscriptionNoteOf = (note: string | null): { readonly subscriptionNote?: string } => (note === null ? {} : { subscriptionNote: note });
 
 const tokensOf = (figures: Figures): number => figures.inputTokens + figures.outputTokens + figures.cacheReadTokens + figures.cacheWriteTokens;
 
@@ -220,7 +235,7 @@ const FigureGrid = ({ cells }: { readonly cells: readonly Cell[] | null }) => (
       <div
         key={cell.id}
         data-figure={cell.id}
-        aria-label={cells === null ? undefined : `${cell.label}: ${cell.figure}, ${cell.note}`}
+        aria-label={cells === null ? undefined : [cell.label, ": ", cell.figure, ", ", cell.note, cell.subscriptionNote === undefined ? "" : `, ${cell.subscriptionNote}`].join("")}
         className={cn(
           "min-h-[100px] min-w-0 border-line py-4 pr-3 sm:pr-[18px]",
           i % 2 === 1 ? "border-l pl-3 sm:pl-[18px]" : "pl-0",
@@ -247,6 +262,12 @@ const FigureGrid = ({ cells }: { readonly cells: readonly Cell[] | null }) => (
             <div className="mt-1 truncate text-sm text-muted" data-testid="figure-note">
               {cell.note}
             </div>
+            {cell.subscriptionNote === undefined ? null : (
+              <div className="mt-px flex items-start gap-[5px] text-[12.5px] text-faint" data-testid="figure-subscription-note">
+                <ClaudeMark size={12} mono className="mt-[3px]" />
+                <span className="min-w-0 text-pretty">{cell.subscriptionNote}</span>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -384,7 +405,15 @@ const periodName = (period: PeriodChoice, data: Insights | undefined): string =>
   }
 };
 
-const SpendPanel = ({ data, period, projectScope, admin }: { readonly data: Insights | undefined; readonly period: PeriodChoice; readonly projectScope: boolean; readonly admin: boolean }) => {
+const SpendPanel = ({ data, period, projectScope, admin, subscriptionTokens, organizationName }: {
+  readonly data: Insights | undefined;
+  readonly period: PeriodChoice;
+  readonly projectScope: boolean;
+  readonly admin: boolean;
+  /** Milestone 12 (F-018/c14): the tokens members' own Claude plans paid in the period, which spend leaves out. */
+  readonly subscriptionTokens: number;
+  readonly organizationName: string;
+}) => {
   const total = data?.tokens.total;
   const named = data?.tokens.byProject.flatMap((row) => (row.line.kind === "project" ? [{ ...row, line: row.line }] : [])) ?? [];
   const other = data?.tokens.byProject.find((row) => row.line.kind === "other");
@@ -434,6 +463,7 @@ const SpendPanel = ({ data, period, projectScope, admin }: { readonly data: Insi
             </span>
           </p>
         ) : null}
+        {subscriptionTokens === 0 ? null : <NotInSpend tokens={subscriptionTokens} organization={organizationName} />}
       </PropGroup>
       {projectScope || data === undefined || data.tokens.byProject.length === 0 ? null : (
         <div className="mb-3.5 border-b border-line pb-3.5">
@@ -503,6 +533,14 @@ export const InsightsView = (props: InsightsViewProps) => {
   const scopeName = props.scope === "organization" ? props.organizationName : (project.data?.name ?? "");
   const projectScope = props.scope === "project";
   const count = data === undefined ? null : data.tokens.byProject.length;
+  // Milestone 12 (F-018/c11, c14): members' own Claude plans, for an admin; read live from the turns.
+  const subscriptions = useQuery({
+    ...trpc.insights.subscriptions.queryOptions({ projectId, period: period.kind === "preset" ? { kind: "preset", days: period.days } : { kind: "range", from: period.from, to: period.to } }),
+    enabled: props.admin,
+    placeholderData: keepPreviousData,
+  });
+  const me = useQuery(trpc.me.get.queryOptions());
+  const organizationName = props.scope === "organization" ? props.organizationName : (me.data?.organization?.name ?? "");
 
   const setPeriod = (next: PeriodChoice): void => {
     router.replace(`${pathname}?${periodQuery(next)}`, { scroll: false });
@@ -512,7 +550,7 @@ export const InsightsView = (props: InsightsViewProps) => {
   const neverComputed = data?.computedAt === null;
 
   return (
-    <PageFrame crumbs={crumbs} {...(neverComputed ? {} : { properties: <SpendPanel data={data} period={period} projectScope={projectScope} admin={props.admin} /> })}>
+    <PageFrame crumbs={crumbs} {...(neverComputed ? {} : { properties: <SpendPanel data={data} period={period} projectScope={projectScope} admin={props.admin} subscriptionTokens={subscriptions.data?.tokens ?? 0} organizationName={organizationName} /> })}>
       <PageHeading
         title={t("insights.title")}
         lede={projectScope ? t("insights.ledeProject", { project: scopeName }) : count === null ? t("insights.ledeOrganizationLoading") : t("insights.ledeOrganization", { n: Math.max(count, 1) })}
@@ -542,7 +580,8 @@ export const InsightsView = (props: InsightsViewProps) => {
         </div>
       ) : (
         <div className={cn("transition-opacity", changing && "opacity-60")}>
-          <FigureGrid cells={data === undefined ? null : cellsOf(data, projectScope)} />
+          <FigureGrid cells={data === undefined ? null : cellsOf(data, projectScope, subscriptions.data)} />
+          <SubscriptionUseSection use={subscriptions.data} />
           <Section title={t("insights.prsByDay")} end={<Legend table={table} onTable={() => { setTable((on) => !on); }} />}>
             {data === undefined ? (
               <Skeleton className="h-[150px] w-full" />

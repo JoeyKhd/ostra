@@ -5444,6 +5444,20 @@
       "spendCap": "Spend caps",
       "ticketClosed": "Closed tickets",
       "budget": "Budgets"
+    },
+    "subscriptions": {
+      "title": "Subscription use, by member",
+      "chip": "Subscription",
+      "sub": "What Claude Code tasks used on members' own Claude plans. Not counted in spend or budgets.",
+      "member": "Member",
+      "tasks": "Tasks",
+      "turns": "Turns",
+      "tokens": "Tokens",
+      "share": "Share of tokens",
+      "totalOne": "1 member",
+      "totalMany": "{n} members",
+      "figureNote": "and {n} on subscriptions",
+      "notInSpend": "Not in spend: {n} tokens paid by members' own Claude plans, not {organization}'s keys."
     }
   },
   "inbox": {

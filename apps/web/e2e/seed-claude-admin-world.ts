@@ -84,12 +84,15 @@ const project =
 // Members' subscriptions on, as by default (Models › Keys, ticket 18): an earlier run may have turned them off.
 await db.organizationSetting.updateMany({ where: { organizationId }, data: { memberClaudeSubscriptions: true } });
 
-// Tasks paid by members' subscriptions, with today's turns: Sam's running now, Mia's done. A run
-// starts from these two alone.
+// Tasks paid by members' subscriptions, with today's turns: Sam's running now, on both of his
+// subscriptions in turn (Insights sums them in one row), and Mia's done. A run starts from these two
+// alone.
 const BRANCH = "ostra/e2e-claude-sub-";
 await db.task.deleteMany({ where: { organizationId, branchName: { startsWith: BRANCH } } });
 const subscriptionTask = async (args: { readonly title: string; readonly memberId: string; readonly running: boolean; readonly turns: readonly number[]; readonly index: number }) => {
-  const paidWith = await db.claudeSubscription.findFirstOrThrow({ where: { organizationId, memberId: args.memberId }, orderBy: { position: "asc" } });
+  const subscriptions = await db.claudeSubscription.findMany({ where: { organizationId, memberId: args.memberId }, orderBy: { position: "asc" } });
+  const paidWith = subscriptions.at(-1);
+  if (paidWith === undefined) throw new Error("the member has no subscription");
   const task = await db.task.create({
     data: {
       organizationId,
@@ -120,6 +123,7 @@ const subscriptionTask = async (args: { readonly title: string; readonly memberI
     },
   });
   for (const [ordinal, tokens] of args.turns.entries()) {
+    const turnPaidWith = subscriptions[ordinal % subscriptions.length] ?? paidWith;
     await db.turn.create({
       data: {
         organizationId,
@@ -132,8 +136,8 @@ const subscriptionTask = async (args: { readonly title: string; readonly memberI
         endedAt: new Date(Date.now() - (args.turns.length - ordinal) * 60_000 + 30_000),
         inputTokens: tokens,
         outputTokens: Math.round(tokens / 10),
-        claudeSubscriptionId: paidWith.id,
-        claudeSubscriptionName: paidWith.name,
+        claudeSubscriptionId: turnPaidWith.id,
+        claudeSubscriptionName: turnPaidWith.name,
       },
     });
   }

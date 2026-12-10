@@ -195,3 +195,42 @@ test("F-018/c11: Models › Keys' Claude subscriptions carry turns and tokens an
   await page.getByTestId("claude-subscriptions").scrollIntoViewIfNeeded();
   await shoot(page, "models-subscriptions");
 });
+
+test("F-018/c14: Insights' subscription use sums turns and tokens per member, and the figure's note reads the subscription tokens apart from spend", { tag: "@desktop-only" }, async ({ page }) => {
+  await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page);
+  await page.goto("/organization/insights");
+  const section = page.getByTestId("insights-subscriptions");
+  await expect(section).toContainText("Subscription use, by member");
+  await expect(section).toContainText("What Claude Code tasks used on members' own Claude plans. Not counted in spend or budgets.");
+  // Sam's task: two turns, 400k and 300k in, a tenth of each out; Mia's: three turns, 880k in all.
+  await expect(section.getByTestId("subscription-use-row").filter({ hasText: "e2e-claude-sam" })).toHaveText(/e2e-claude-sam\s*1\s*2\s*770\.0k/);
+  await expect(section.getByTestId("subscription-use-row").filter({ hasText: "e2e-claude-mia" })).toHaveText(/e2e-claude-mia\s*1\s*3\s*880\.0k/);
+  await expect(section.getByTestId("subscription-use-total")).toHaveText(/^\d+ members?\s*\d+\s*\d+\s*[\d.]+[kMB]?$/);
+  await expect(page.locator('[data-figure="spend"]').getByTestId("figure-subscription-note")).toHaveText(/^and [\d.]+[kMB]? on subscriptions$/);
+  await expect(page.getByTestId("insights-not-in-spend")).toHaveText(/^Not in spend: [\d.]+[kMB]? tokens paid by members' own Claude plans, not .+'s keys\.$/);
+  await expectNoHorizontalScroll(page);
+  await shoot(page, "insights-subscriptions");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await section.scrollIntoViewIfNeeded();
+  await expectNoHorizontalScroll(page);
+  await shoot(page, "insights-subscriptions");
+});
+
+test("F-018/c11: Insights' subscription use: a member with two subscriptions is one row; no percentage, limit, reset or subscription name on the page", { tag: "@desktop-only" }, async ({ page }) => {
+  await seed();
+  await signIn(page);
+  await page.goto("/organization/insights");
+  const section = page.getByTestId("insights-subscriptions");
+  // Sam's turns were paid by Work, then Personal: one row.
+  await expect(section.getByTestId("subscription-use-row").filter({ hasText: "e2e-claude-sam" })).toHaveCount(1);
+  const sectionText = await section.innerText();
+  const noteText = await page.getByTestId("insights-not-in-spend").innerText();
+  for (const text of [sectionText, noteText]) {
+    expect(text).not.toMatch(/\d\s*%/);
+    expect(text).not.toMatch(/\bresets?\b|\blimits?\b/i);
+  }
+  const pageText = await page.locator("body").innerText();
+  for (const name of ["Work", "Personal", "Mia's Max", "Raj's Pro"]) expect(pageText).not.toContain(name);
+});
