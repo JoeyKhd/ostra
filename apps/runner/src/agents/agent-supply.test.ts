@@ -29,6 +29,9 @@ import { hostClaudeCodeAdapter, hostClaudeCodeSource, openCodeSource } from "./s
 
 const TOKEN = "ostra-agent-supply-access-token";
 const runnerId = runnerIdSchema.parse("runner-agent-supply");
+/** An agent image's digest, and the base it was built on. */
+const IMAGE = `sha256:${"d".repeat(64)}`;
+const BASE_IMAGE = `sha256:${"e".repeat(64)}`;
 
 let root = "";
 let server: FakeServer | undefined;
@@ -173,9 +176,12 @@ describe("a runner's agents (F-018)", () => {
     expect(await host().handlers["agent.prepare"](commandOf("agent.prepare", 2, { agent: "claude-code", version: "0.116.0" }))).toEqual({ result: "accepted" });
     expect(source.started()).toBe(1);
 
-    source.finish({ ok: true, digest: null, sizeBytes: 1234, fresh: true });
+    source.finish({ ok: true, digest: IMAGE, baseDigest: BASE_IMAGE, sizeBytes: 1234, fresh: true });
     await fake.waitFor(() => agentEventKinds(fake).includes("agent.ready"));
     expect(agentEventKinds(fake)).toEqual(["agent.preparing", "agent.ready"]);
+    // The agent image's digest and the base it was built on: core keys its AgentImage by both.
+    const ready = { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: IMAGE, baseDigest: BASE_IMAGE };
+    expect(fake.runnerEvents.map((frame) => frame.event).find((event) => event.kind === "agent.ready")).toEqual(ready);
     await fake.waitFor(() => fake.statuses.at(-1)?.agents?.find((agent) => agent.name === "claude-code")?.state === "ready");
     expect(fake.protocolErrors).toEqual([]);
 
@@ -184,6 +190,7 @@ describe("a runner's agents (F-018)", () => {
     expect(await host().handlers["agent.prepare"](commandOf("agent.prepare", 4, { agent: "claude-code", version: "0.116.0" }))).toEqual({ result: "done" });
     await fake.waitFor(() => agentEventKinds(fake).length === 3);
     expect(agentEventKinds(fake)).toEqual(["agent.preparing", "agent.ready", "agent.ready"]);
+    expect(fake.runnerEvents.at(-1)?.event).toEqual(ready);
     // A version this runner doesn't pin is refused.
     expect(await host().handlers["agent.prepare"](commandOf("agent.prepare", 5, { agent: "claude-code", version: "0.115.0" }))).toEqual({ result: "rejected", reason: "unknown-agent" });
   }, 30_000);
@@ -210,7 +217,7 @@ describe("a runner's agents (F-018)", () => {
     await fake.waitFor(() => agentEventKinds(fake).includes("agent.preparing"));
     expect(await host().handlers.dispatch(dispatchOf(3, "an-agent-it-has-not"))).toEqual({ result: "rejected", reason: "agent-missing" });
     expect(await host().handlers.dispatch(dispatchOf(4))).toEqual({ result: "rejected", reason: "no-capacity" });
-    source.finish({ ok: true, digest: null, sizeBytes: null, fresh: false });
+    source.finish({ ok: true, digest: null, baseDigest: null, sizeBytes: null, fresh: false });
   }, 30_000);
 
   it("F-018/c4: with OSTRA_AGENT_PREPARE=off, an offer for a missing agent is declined agent-missing, its state is failed: unsupported, and Prepare now is refused", async () => {

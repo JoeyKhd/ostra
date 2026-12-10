@@ -154,7 +154,8 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
       log.warn("the given agent image's binary isn't the pinned one");
       return failed("checksum", `the agent image's ${display} binary doesn't match its pinned SHA-256`);
     }
-    return { ok: true, digest: found.id, sizeBytes: null, fresh: false };
+    // An image given ready-made is its own base: core keys its `AgentImage` by it.
+    return { ok: true, digest: found.id, baseDigest: found.id, sizeBytes: null, fresh: false };
   };
 
   const existing = async (): Promise<AgentPrepareOutcome | null> => {
@@ -163,7 +164,7 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
       return null;
     }
     const found = await imageId(settings.engine, agentImageTag(agent, install.version, base.digest));
-    return found === null ? null : { ok: true, digest: found.id, sizeBytes: null, fresh: false };
+    return found === null ? null : { ok: true, digest: found.id, baseDigest: base.digest, sizeBytes: null, fresh: false };
   };
 
   const build = async (): Promise<AgentPrepareOutcome> => {
@@ -174,7 +175,7 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
     const tag = agentImageTag(agent, install.version, base.digest);
     const there = await imageId(settings.engine, tag);
     if (there !== null) {
-      return { ok: true, digest: there.id, sizeBytes: null, fresh: false };
+      return { ok: true, digest: there.id, baseDigest: base.digest, sizeBytes: null, fresh: false };
     }
     const dockerfile = agentImageDockerfile({ agent, install, baseFrom: base.from, baseDigest: base.digest, platform: base.platform });
     if (!dockerfile.ok) {
@@ -210,7 +211,7 @@ export const dockerAgentImageSource = (agent: string, display: string, install: 
       if (made === null) {
         return failed("build", "the agent image's build left no image");
       }
-      return { ok: true, digest: made.id, sizeBytes: null, fresh: true };
+      return { ok: true, digest: made.id, baseDigest: base.digest, sizeBytes: null, fresh: true };
     } finally {
       await rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }

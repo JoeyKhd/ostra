@@ -42,7 +42,7 @@ export const CLAUDE_CODE_TERMS = "Claude Code is Anthropic's, used under Anthrop
 export const openCodeSource = (): AgentSource => ({
   name: "opencode",
   version: OPENCODE_VERSION,
-  find: () => Promise.resolve({ ok: true, digest: null, sizeBytes: null, fresh: false }),
+  find: () => Promise.resolve({ ok: true, digest: null, baseDigest: null, sizeBytes: null, fresh: false }),
   prepare: null,
   describe: () => "",
 });

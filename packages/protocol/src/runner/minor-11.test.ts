@@ -339,6 +339,15 @@ describe("a runner's agents (F-018)", () => {
     expect(upReads({ type: "runner-event", at: 1, event: { ...failed, reason: "network" } }, 11)).toBe(false);
     expect(upReads({ type: "runner-event", at: 1, event: { ...failed, detail: "x".repeat(2001) } }, 11)).toBe(false);
   });
+
+  it("F-018/c3: agent.ready names the base its image was built on, null on host, and a runner built before the field still reads", () => {
+    const { kind, agent, version, digest } = runnerAgentEventFixtures.readyImage;
+    const beforeTheField = { kind, agent, version, digest };
+    for (const event of [runnerAgentEventFixtures.readyImage, runnerAgentEventFixtures.readyOnHost, beforeTheField]) {
+      expect(upReads(runnerEventFrame(event), 11), JSON.stringify(event)).toBe(true);
+    }
+    expect(upReads({ type: "runner-event", at: 1, event: { ...runnerAgentEventFixtures.readyImage, baseDigest: "node:24" } }, 11)).toBe(false);
+  });
 });
 
 describe("no union holds both the runner's agent events and the task's agent.* kinds (ticket 02)", () => {

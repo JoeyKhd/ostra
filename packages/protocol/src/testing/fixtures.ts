@@ -190,6 +190,7 @@ export const fixtureDigests = {
   hiddenRefSha: "89abcdef0123456789abcdef0123456789abcdef",
   baseSha: "fedcba9876543210fedcba9876543210fedcba98",
   imageDigest: `sha256:${"b".repeat(64)}`,
+  baseImageDigest: `sha256:${"c".repeat(64)}`,
 } as const;
 
 /** A profile's rules, one per match kind (ADR 0049), as the presets and a custom rule make them. */
@@ -2017,8 +2018,8 @@ export const minor11HelloFixture: Hello = {
 /** The runner's events about its agents (minor 11), one of each, and a ready image. */
 export const runnerAgentEventFixtures = {
   preparing: { kind: "agent.preparing", agent: "claude-code", version: "0.116.0" },
-  readyOnHost: { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: null },
-  readyImage: { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: fixtureDigests.imageDigest },
+  readyOnHost: { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: null, baseDigest: null },
+  readyImage: { kind: "agent.ready", agent: "claude-code", version: "0.116.0", digest: fixtureDigests.imageDigest, baseDigest: fixtureDigests.baseImageDigest },
   failed: { kind: "agent.failed", agent: "claude-code", version: "0.116.0", reason: "checksum", detail: "The binary's SHA-256 isn't the pinned one." },
 } as const satisfies Readonly<Record<string, RunnerAgentEvent>>;
 

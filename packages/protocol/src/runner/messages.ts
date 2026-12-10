@@ -387,6 +387,12 @@ export const agentReadySchema = z
     version: agentVersionSchema,
     /** The agent image's digest; `null` on `host`, which installs it into its data folder. */
     digest: imageDigestSchema.nullable(),
+    /**
+     * The digest of the base the agent image was built on, so core keeps one `AgentImage` per runner,
+     * agent, version and base (F-018/c3); an image given to the runner ready-made is its own base.
+     * `null` on `host`. Absent from a runner built before it (added within minor 11, unreleased).
+     */
+    baseDigest: imageDigestSchema.nullable().optional(),
   })
   .describe(`An agent is ready on the runner. ${NO_PATH_NO_SECRET}`);
 export type AgentReady = z.infer<typeof agentReadySchema>;

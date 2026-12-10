@@ -98,7 +98,7 @@ describe("Claude Code's agent image on docker (F-018)", () => {
     const tag = agentImageTag("claude-code", "0.116.0", base.id);
     const made = [...fake.images.values()].find((image) => image.tags.includes(tag));
     expect(made).toBeDefined();
-    expect(prepared).toEqual({ ok: true, digest: made?.id, sizeBytes: null, fresh: true });
+    expect(prepared).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: true });
     expect(tag).toBe(`ostra-agent-claude-code:0.116.0-${base.id.slice(7, 19)}`);
 
     // The Dockerfile: the base by its digest, the adapter's constant lines, and the pinned binary's check. No context.
@@ -118,8 +118,8 @@ describe("Claude Code's agent image on docker (F-018)", () => {
 
     // A second runner start finds it; a second preparation builds nothing.
     const again = claudeCodeImage(settingsOf(fakeBuilder(fake, builds)));
-    expect(await again.find()).toEqual({ ok: true, digest: made?.id, sizeBytes: null, fresh: false });
-    expect(await again.prepare?.()).toEqual({ ok: true, digest: made?.id, sizeBytes: null, fresh: false });
+    expect(await again.find()).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: false });
+    expect(await again.prepare?.()).toEqual({ ok: true, digest: made?.id, baseDigest: base.id, sizeBytes: null, fresh: false });
     expect(builds).toHaveLength(1);
   });
 
@@ -154,7 +154,8 @@ describe("Claude Code's agent image on docker (F-018)", () => {
 
     fake.exec = () => ({ exitCode: 0, output: "claude: OK" });
     const right = claudeCodeImage(settingsOf(fakeBuilder(fake, builds), { givenImage: "registry.example.test/agents/claude-code:mine" }));
-    expect(await right.find()).toEqual({ ok: true, digest: given.id, sizeBytes: null, fresh: false });
+    // A given image is its own base: core keys its AgentImage by it.
+    expect(await right.find()).toEqual({ ok: true, digest: given.id, baseDigest: given.id, sizeBytes: null, fresh: false });
 
     const missing = claudeCodeImage(settingsOf(fakeBuilder(fake, builds), { givenImage: "registry.example.test/agents/claude-code:gone" }));
     expect(await missing.prepare?.()).toEqual({

@@ -21,6 +21,8 @@ export type ImageDigest = string;
 export type AgentPrepared = {
   readonly ok: true;
   readonly digest: ImageDigest | null;
+  /** The base the agent image was built on (an image given ready-made is its own); `null` on `host`. */
+  readonly baseDigest: ImageDigest | null;
   readonly sizeBytes: number | null;
   /** Made now, rather than found from before: the first preparation says what it downloaded. */
   readonly fresh: boolean;
@@ -49,7 +51,7 @@ export type AgentSource = {
 type AgentState =
   | { readonly kind: "available" }
   | { readonly kind: "preparing"; readonly done: Promise<AgentPrepareOutcome> }
-  | { readonly kind: "ready"; readonly digest: ImageDigest | null }
+  | { readonly kind: "ready"; readonly digest: ImageDigest | null; readonly baseDigest: ImageDigest | null }
   | { readonly kind: "failed"; readonly reason: AgentFailedReason; readonly detail: string };
 
 export type AgentSupplyOptions = {
@@ -101,9 +103,9 @@ export const createAgentSupply = (options: AgentSupplyOptions): AgentSupply => {
 
   const settle = (source: AgentSource, outcome: AgentPrepareOutcome, announce: boolean): void => {
     if (outcome.ok) {
-      set(source.name, { kind: "ready", digest: outcome.digest });
+      set(source.name, { kind: "ready", digest: outcome.digest, baseDigest: outcome.baseDigest });
       if (announce) {
-        options.report({ kind: "agent.ready", agent: nameOf(source.name), version: source.version, digest: outcome.digest });
+        options.report({ kind: "agent.ready", agent: nameOf(source.name), version: source.version, digest: outcome.digest, baseDigest: outcome.baseDigest });
       }
       if (outcome.fresh) {
         const line = source.describe(outcome);
@@ -129,10 +131,10 @@ export const createAgentSupply = (options: AgentSupplyOptions): AgentSupply => {
       return state.done;
     }
     if (state?.kind === "ready") {
-      return Promise.resolve({ ok: true, digest: state.digest, sizeBytes: null, fresh: false });
+      return Promise.resolve({ ok: true, digest: state.digest, baseDigest: state.baseDigest, sizeBytes: null, fresh: false });
     }
     if (source.prepare === null) {
-      return Promise.resolve({ ok: true, digest: null, sizeBytes: null, fresh: false });
+      return Promise.resolve({ ok: true, digest: null, baseDigest: null, sizeBytes: null, fresh: false });
     }
     const run = source.prepare;
     options.report({ kind: "agent.preparing", agent: nameOf(name), version: source.version });
@@ -216,7 +218,7 @@ export const createAgentSupply = (options: AgentSupplyOptions): AgentSupply => {
       const state = states.get(source.name);
       if (state?.kind === "ready") {
         // Already there: core hears it again, as if just made.
-        options.report({ kind: "agent.ready", agent: nameOf(source.name), version: source.version, digest: state.digest });
+        options.report({ kind: "agent.ready", agent: nameOf(source.name), version: source.version, digest: state.digest, baseDigest: state.baseDigest });
         return Promise.resolve({ result: "done" });
       }
       void prepare(source.name);
