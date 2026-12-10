@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { z } from "zod";
 
-import { expectNoHorizontalScroll, readStack, signIn } from "./helpers.ts";
+import { expectNoHorizontalScroll, openTaskDetails, readStack, signIn } from "./helpers.ts";
 import { e2eAdmin } from "./settings.ts";
 
 // F-137 (ticket 63): the reasoning effort on the profile editor, the task page and Models, against
@@ -72,6 +72,8 @@ test("F-137/c7,c8: the driver changes a running task's level and sees that it ap
   const { taskId } = await seed();
   await signIn(page);
   await page.goto(`/tasks/${taskId}`);
+  // The level is a row of the panel's Details (folded by default since 2026-12-10).
+  await openTaskDetails(page);
   const trigger = page.getByTestId("task-effort-trigger");
   await expect(trigger).toHaveAttribute("data-level", "high");
   await expect(page.getByTestId("task-effort-next")).toHaveCount(0);
@@ -93,6 +95,7 @@ test("F-137/c7: a member who isn't the driver sees the level and no control", { 
   const { taskId } = await seed();
   await signIn(page, MEMBER);
   await page.goto(`/tasks/${taskId}`);
+  await openTaskDetails(page);
   await expect(page.getByTestId("task-effort")).toHaveText("Low");
   await expect(page.getByTestId("task-effort-trigger")).toHaveCount(0);
 });

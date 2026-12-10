@@ -173,7 +173,9 @@ test("F-151/c1: S2, four turns over two sessions: no save, session end, runner o
   await expect(column.locator("[data-part='bubble']")).toHaveCount(4);
   await expect(column.locator("[data-part='turn-time']")).toHaveCount(4);
   await expect(column.locator("[data-part='result'][data-result='push']")).toContainText("Pushed ostra/calc-192-history-panel · 3 checks passed in the box");
-  await expect(column.locator("[data-part='pr-card']")).toHaveCount(1);
+  // The PR is one history line (F-155 replaced milestone 10's card, 2026-12-10).
+  await expect(column.locator("[data-part='pr-opened']")).toHaveCount(1);
+  await expect(column.locator("[data-part='pr-opened']")).toContainText("Opened pull request #483");
   await expect(column.locator("[data-part='receipt']")).toContainText("Sam Rivera answered Replace the display");
   await shoot(page, "s2");
   await page.context().close();

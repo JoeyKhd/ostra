@@ -177,6 +177,18 @@ export const seedTask = async (scenario: "mid-turn" | "live-edit" | "rest" | "wi
   return seeded.data.taskId;
 };
 
+/**
+ * Opens the task panel's Details (F-151's simpler panel, 2026-12-10): folded by default and
+ * remembered per member, so a spec that reads a row under it opens it whatever an earlier one chose.
+ */
+export const openTaskDetails = async (scope: Page | Locator): Promise<void> => {
+  // The panel's own fold; a phone's task sections have a Details button of their own.
+  const toggle = scope.locator("[data-testid='task-details'] > [data-action='details-fold']");
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+};
+
 /** The first-run checklist's rows on Home (F-076), in the order the page shows them. */
 export const checklistSteps = (page: Page): Promise<string[]> =>
   page

@@ -80,10 +80,11 @@ test("F-023/c1: two tabs show the messages, tool calls and file changes live; a 
   console.info(`reload mid-turn to history and partial text: ${String(reloadMs)} ms`);
   expect(reloadMs).toBeLessThan(3_000);
 
-  // The rest of the session arrives live, in both tabs: the messages, the push, the PR.
+  // The rest of the session arrives live, in both tabs: the messages, the push, and the PR's history
+  // line (F-155: `Opened pull request #7` replaced milestone 10's PR card).
   await seedTask("rest", taskId);
   for (const view of [thread, secondThread]) {
-    await expect(view.locator('[data-part="pr-card"]')).toContainText("#7", { timeout: 10_000 });
+    await expect(view.locator('[data-part="pr-opened"]')).toContainText("Opened pull request #7", { timeout: 10_000 });
     await expect(view.locator('[data-part="result"][data-result="push"]')).toContainText("Pushed");
     await expect(view).toContainText("t5 done");
     await expect(view).not.toContainText("Halfway through the change");
@@ -97,7 +98,7 @@ test("F-023/c1: two tabs show the messages, tool calls and file changes live; a 
 
   // Afterwards, the full history: a fresh load of the ended task shows every step it showed live.
   await page.reload();
-  await expect(thread.locator('[data-part="pr-card"]')).toContainText("#7");
+  await expect(thread.locator('[data-part="pr-opened"]')).toContainText("Opened pull request #7");
   await expect(thread.locator('[data-part="result"][data-result="push"]')).toContainText("Pushed");
   await openRuns(thread);
   expect(await stepsOf(thread)).toEqual(live);
@@ -113,10 +114,11 @@ test("F-025/c1: Stop stops the task, optimistically, and the page shows it stopp
   await page.goto(`/tasks/${taskId}`);
   await page.locator('[data-action="stop"]').click();
   await expect(page.getByTestId("task-doing")).toContainText(/Stopping|Stopped/);
-  await expect(page.getByTestId("task-properties")).toContainText("Stopped", { timeout: 10_000 });
+  // The header's status says the state: the simpler panel (2026-12-10) has no State row.
+  await expect(page.getByTestId("task-doing")).toContainText("Stopped", { timeout: 10_000 });
   // Stored, not only shown: a reload still reads it stopped, and offers no Stop.
   await page.reload();
-  await expect(page.getByTestId("task-properties")).toContainText("Stopped");
+  await expect(page.getByTestId("task-doing")).toContainText("Stopped");
   await expect(page.locator('[data-action="stop"]')).toHaveCount(0);
 });
 
@@ -147,7 +149,7 @@ test("F-065/c2: a task that ended without changes shows the agent's summary once
   // No push and no PR: the compact thread (milestone 10) shows a session's outcome as its result
   // lines, and a session without changes has none.
   await expect(thread.locator('[data-part="result"]')).toHaveCount(0);
-  await expect(thread.locator('[data-part="pr-card"]')).toHaveCount(0);
+  await expect(thread.locator('[data-part="pr-opened"]')).toHaveCount(0);
   await expectNoHorizontalScroll(page);
 });
 

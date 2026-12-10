@@ -9,16 +9,18 @@ import type { Browser, Page } from "@playwright/test";
 import { z } from "zod";
 
 import { checkContrast, prepareA11y } from "./a11y/checks.ts";
-import { readStack, signIn } from "./helpers.ts";
+import { openTaskDetails, readStack, signIn } from "./helpers.ts";
 import { settleRoute } from "./routes.ts";
 import { e2eAdmin } from "./settings.ts";
 
 // Milestone 10, ticket 14 (F-151/c6, c7): what a turn made, on the targets' recorded scenes that
 // `seed-thread-world.ts` writes into the stack's database. S2: the push line says the project's
-// checks passed in the box, the PR card shows once under it with CI on GitHub counted in jobs and
-// its size from the Changes tab's compare, and updates in place when CI finishes; the push opens on
-// its commit and its checks; the Checks tab's marker, the stage line and Home's board count CI in
-// jobs. S3: the review task's result lines, posted and confirmed, neither red, with no push or PR.
+// checks passed in the box, and the PR is one history line under it, `Opened pull request #483`
+// (F-155 replaced the PR card, 2026-12-10); its state is the pull request bar's, with its size from
+// the Changes tab's compare, and the bar, the Checks tab's marker and Details' Checks row follow CI
+// on GitHub in place when it finishes; the push opens on its commit and its checks; Home's board
+// counts CI in jobs. S3: the review task's result lines, posted and confirmed, neither red, with no
+// push or PR.
 // `OSTRA_E2E_SHOTS` names a folder for the screenshots compared with the targets, at 1440 × 956 in
 // both themes. Run once, at the milestone's end.
 
@@ -115,42 +117,47 @@ test("F-151/c6: Home's board counts the PR's CI in jobs", async ({ browser }) =>
   await page.context().close();
 });
 
-test("F-151/c6: at phone width the push line and the card fit the column, the card's title giving way first", async ({ browser }) => {
+test("F-151/c6: at phone width the push line and the PR's history line fit the column", async ({ browser }) => {
   const page = await openScene(browser, "s2", { width: 390, height: 844 });
-  const card = page.locator("[data-part='thread-column'] [data-part='pr-card']");
-  await card.scrollIntoViewIfNeeded();
-  const box = await card.boundingBox();
-  expect(box).not.toBeNull();
-  if (box !== null) expect(box.x + box.width).toBeLessThanOrEqual(390 - 16 + 1);
-  await expect(card.locator("[data-part='pr-size'] > span")).toHaveText(["+214", "−18"]);
-  await expect(card.locator("[data-part='pr-size']")).toBeInViewport();
+  const column = page.locator("[data-part='thread-column']");
+  for (const line of [column.locator("[data-part='result'][data-result='push']"), column.locator("[data-part='pr-opened']")]) {
+    await line.scrollIntoViewIfNeeded();
+    await expect(line).toBeInViewport();
+    const box = await line.boundingBox();
+    expect(box).not.toBeNull();
+    if (box !== null) expect(box.x + box.width).toBeLessThanOrEqual(390 - 16 + 1);
+  }
+  await expect(column.locator("[data-part='pr-opened']")).toContainText("Opened pull request #483");
   await shoot(page, "s2-phone");
   await page.context().close();
 });
 
-test("F-151/c6: S2's push line says 3 checks passed in the box, the card shows once under it with CI in jobs, and updates in place when CI passes", async ({ browser }) => {
+test("F-151/c6: S2's push line says 3 checks passed in the box, the PR's history line shows once under it, and the bar, the Checks tab and Details follow CI on GitHub in place when it passes", async ({ browser }) => {
   const page = await openScene(browser, "s2");
   const column = page.locator("[data-part='thread-column']");
   const push = column.locator("[data-part='result'][data-result='push']");
   await expect(push).toHaveCount(1);
   await expect(push).toContainText("Pushed ostra/calc-192-history-panel · 3 checks passed in the box");
   await expect(push.locator(".text-red")).toHaveCount(0);
-  // The card: once, right under the push that opened it, with its size and CI counted in jobs.
-  const card = column.locator("[data-part='pr-card']");
-  await expect(card).toHaveCount(1);
+  // The PR's history line (F-155 replaced the card, 2026-12-10): once, right under the push that
+  // opened it, its number the PR's link on GitHub.
+  const prLine = column.locator("[data-part='pr-opened']");
+  await expect(prLine).toHaveCount(1);
   const order = await partsInOrder(page);
-  expect(order.at(order.indexOf("result:push") + 1)).toBe("pr-card");
-  await expect(card).toHaveAttribute("data-pr-look", "open");
-  await expect(card).toContainText("#483");
-  await expect(card).toContainText("Add a history panel");
-  await expect(card.locator("[data-part='pr-size'] > span")).toHaveText(["+214", "−18"]);
-  await expect(card.locator("[data-part='pr-ci']")).toHaveText("CI on GitHub: running, 2 of 4 jobs done · then the AI review");
-  await expect(card.getByRole("link", { name: "PR #483 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/calculator-web/pull/483");
-  // The Checks tab's marker follows both: CI runs on GitHub, so it spins. Milestone 10 (ticket 15)
-  // moved the status line's CI words there; the jobs are counted on the card and Home's board.
+  expect(order.at(order.indexOf("result:push") + 1)).toBe("pr-opened");
+  await expect(prLine).toContainText("Opened pull request #483");
+  await expect(prLine.getByRole("link", { name: "PR #483 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/calculator-web/pull/483");
+  // The PR's state is the bar's, above the message box, with its size from the Changes tab's
+  // compare; CI on GitHub reads as checks there, in the header and in Details' Checks row, in jobs.
+  const bar = page.getByRole("region", { name: "Pull request #483" });
+  await expect(bar.locator("[data-part='pr-size'] > span")).toHaveText(["+214", "−18"]);
+  await expect(bar.locator("[data-part='pr-headline']")).toHaveText("Checks running on GitHub");
   await expect(page.getByRole("tab", { name: /Checks/ }).getByLabel("Running")).toBeVisible();
-  await expect(page.getByTestId("task-doing")).toContainText("In review · CI running");
-  await expect(page.getByTestId("task-doing").locator("[data-part='status-place']")).toHaveText("PR #483");
+  await expect(page.getByTestId("task-doing")).toHaveText("In review · checks running on GitHub");
+  await openTaskDetails(page);
+  await expect(page.getByTestId("code-ci")).toHaveAttribute("data-ci", "running");
+  await expect(page.getByTestId("code-ci")).toContainText("2 of 4 jobs on GitHub");
+  await expect(page.getByTestId("task-checks-row")).toContainText("3 of 3 passed");
   await shoot(page, "s2");
 
   // Pressed, the push opens its commit and the three checks its turn ran in the box.
@@ -162,10 +169,13 @@ test("F-151/c6: S2's push line says 3 checks passed in the box, the card shows o
   await expect(opened.locator("[data-push-row='check']")).toHaveText(["CheckedTests✓ passed · 13 s", "CheckedLint✓ passed · 6.1 s", "CheckedTypes✓ passed · 9.4 s"]);
   await shoot(page, "s2-push-open");
 
-  // CI finishes on GitHub: the card's line says so in place, still one card, and the tab's marker turns green.
+  // CI finishes on GitHub: the bar and Details' Checks row say so in place, the thread keeps its one
+  // history line, and the tab's marker turns green.
   await run(process.execPath, [path.join(import.meta.dirname, "seed-thread-ci.ts"), JSON.stringify({ databaseUrl, taskId: world.tasks.s2, state: "passed" })], { cwd: path.resolve(import.meta.dirname, "..") });
-  await expect(card.locator("[data-part='pr-ci']")).toHaveText("CI on GitHub passed · 4 jobs", { timeout: 20_000 });
-  await expect(column.locator("[data-part='pr-card']")).toHaveCount(1);
+  await expect(page.getByTestId("code-ci")).toHaveAttribute("data-ci", "passed", { timeout: 20_000 });
+  await expect(page.getByTestId("code-ci")).toContainText("4 jobs on GitHub");
+  await expect(bar.locator("[data-part='pr-headline']")).not.toHaveText("Checks running on GitHub");
+  await expect(column.locator("[data-part='pr-opened']")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: /Checks/ }).getByLabel("All passed")).toBeVisible();
   await page.context().close();
 });
@@ -177,16 +187,16 @@ test("F-151/c7: S3's result lines: the review posted with its verdict and the re
   await expect(reviews).toHaveText(["Review posted on PR #483 · nothing blocking, 1 nitOpen the review", "Review on PR #483 confirmed · already posted this round, unchangedOpen the review"]);
   await expect(reviews.locator(".text-red")).toHaveCount(0);
   await expect(reviews.first().getByRole("link", { name: "Open the review" })).toHaveAttribute("href", `/tasks/${world.tasks.s2}/review`);
-  await expect(column.locator("[data-result='push'], [data-part='pr-card']")).toHaveCount(0);
+  await expect(column.locator("[data-result='push'], [data-part='pr-opened']")).toHaveCount(0);
   await shoot(page, "s3");
   await page.context().close();
 });
 
-test("F-151/c6: a later push to the open PR is one line, `Pushed 9a03d1e · CI passed`, with no second card", async ({ browser }) => {
+test("F-151/c6: a later push to the open PR is one line, `Pushed 9a03d1e · CI passed`, with no second PR line", async ({ browser }) => {
   const page = await openCell(browser, "messages-1");
   const column = page.locator("[data-part='thread-column']");
   await expect(column.locator("[data-part='result'][data-result='push']")).toHaveText(["Pushed 9a03d1e · CI passed"]);
-  await expect(column.locator("[data-part='pr-card']")).toHaveCount(0);
+  await expect(column.locator("[data-part='pr-opened']")).toHaveCount(0);
   await shoot(page, "messages-1");
   await page.context().close();
 });
@@ -209,7 +219,7 @@ test("F-151/c7: a refine task's turn hands in its draft as a result line, with n
   const draft = column.locator("[data-part='result'][data-result='draft']");
   await expect(draft).toHaveText("Handed in draft v2 · 4 acceptance criteria, 2 sub-ticketsOpen the draft");
   await expect(draft.getByRole("link", { name: "Open the draft" })).toHaveAttribute("href", `/tasks/${world.results["messages-6-draft"]}?tab=draft`);
-  await expect(column.locator("[data-result='push'], [data-part='pr-card']")).toHaveCount(0);
+  await expect(column.locator("[data-result='push'], [data-part='pr-opened']")).toHaveCount(0);
   await shoot(page, "messages-6-draft");
   await page.context().close();
 });
