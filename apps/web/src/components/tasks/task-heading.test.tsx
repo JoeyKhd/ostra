@@ -103,6 +103,7 @@ const taskOf = (over: Partial<Task>): Task => ({
   sessions: [],
   box: { state: "idle", idleStopDueAt: now + 11 * 60_000, releasedAt: null, releaseReason: null, runnerName: "build-fleet-03", size: null, waiting: null },
   limit: null,
+  paidBy: { kind: "key", providerName: null },
   startedAt: now - 48 * 60_000,
   approvals: [],
   questions: [],
@@ -110,7 +111,7 @@ const taskOf = (over: Partial<Task>): Task => ({
   taskRules: [],
   capabilities,
   usage: null,
-  spend: { unit: "usd", spent: 0, cap: 25_000_000, reached: false },
+  spend: { unit: "usd", spent: 0, cap: 25_000_000, reached: false, paidBySubscription: false },
   ...over,
 });
 

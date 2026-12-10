@@ -1,5 +1,5 @@
-import { visibleProjects, waitingFor } from "@ostra/domain";
-import type { Waiting } from "@ostra/domain";
+import { viewerPays, visibleProjects, waitingFor, waitingForViewer } from "@ostra/domain";
+import type { WaitingView } from "@ostra/domain";
 import type { Db, DbEnum } from "@ostra/db";
 import { memberIdSchema, projectIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { MemberScope } from "@ostra/domain";
@@ -57,7 +57,8 @@ export type CardStatus =
       readonly runner: { readonly name: string; readonly personal: boolean } | null;
       /** The project's pools it can go to, by name. */
       readonly pools: readonly string[];
-      readonly waiting: Waiting;
+      /** Milestone 12 (F-018/c11): a subscription limit's reset only to the task's payer. */
+      readonly waiting: WaitingView;
     }
   | { readonly kind: "running"; readonly doing: Doing | null }
   | { readonly kind: "preparing"; readonly doing: Doing | null }
@@ -266,7 +267,10 @@ export const loadBoardColumn = async (
           kind: "queued",
           runner: runner === undefined ? null : { name: runner.name, personal: runner.kind === "personal" },
           pools: pools.filter((pool) => pool.projectId === task.projectId).map((pool) => pool.pool.name),
-          waiting: waitingFor(task, lease === undefined ? null : { acceptedAt: lease.acceptedAt, grantedAt: lease.grantedAt, runner: lease.runner }),
+          waiting: waitingForViewer(
+            waitingFor(task, lease === undefined ? null : { acceptedAt: lease.acceptedAt, grantedAt: lease.grantedAt, runner: lease.runner }),
+            viewerPays(task, scope.memberId),
+          ),
         };
       }
       case "running":

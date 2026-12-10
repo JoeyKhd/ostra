@@ -112,7 +112,8 @@ export const waitReasonText = (reason: Reason, context: WaitContext): string => 
     case "agent-missing":
       return t("waitLine.agentMissing", { agent: reason.agent, pools: context.poolNames.length === 0 ? t("waitLine.itsPools", { project: context.project }) : orList(context.poolNames) });
     case "subscription-limit":
-      return t("waitLine.subscriptionLimit", { time: formatClock(reason.resetAt) });
+      // Its reset is the starter's own (F-018/c11): to anyone else core leaves it out.
+      return reason.resetAt === null ? t("waitLine.subscriptionLimitOther") : t("waitLine.subscriptionLimit", { time: formatClock(reason.resetAt) });
     case "subscription-unavailable":
       return subscriptionUnavailableText(reason.reason, context.project);
     default:

@@ -2,8 +2,24 @@ import { createHash } from "node:crypto";
 
 import { processContainmentFromDb } from "@ostra/db";
 import type { Db } from "@ostra/db";
-import { approveRunner, drainRunner, fleetInTx, rejectRunner, requireOrganizationAdmin, resumeRunner, revokeRunner, revokeRunnerInputSchema, runnerRoom, slotHoldingBoxStates, DEFAULT_PERSONAL_RUNNER_SLOTS } from "@ostra/domain";
-import { joinTokenIdSchema, memberIdSchema, poolIdSchema, projectIdSchema, runnerIdSchema, taskIdSchema } from "@ostra/protocol";
+import {
+  agentDisplayName,
+  approveRunner,
+  drainRunner,
+  fleetInTx,
+  prepareAgentOnRunnerInTx,
+  rejectRunner,
+  requireOrganizationAdmin,
+  resumeRunner,
+  revokeRunner,
+  revokeRunnerInputSchema,
+  runnerAgentsFromDb,
+  runnerRoom,
+  slotHoldingBoxStates,
+  DEFAULT_PERSONAL_RUNNER_SLOTS,
+} from "@ostra/domain";
+import type { MemberScope } from "@ostra/domain";
+import { agentNameSchema, joinTokenIdSchema, memberIdSchema, poolIdSchema, projectIdSchema, runnerIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { RunnerId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -60,6 +76,24 @@ const decidedAlready = async (db: Db, organizationId: string, runnerId: RunnerId
 
 /** How many audit entries a runner's page shows. */
 const RUNNER_AUDIT_ENTRIES = 20;
+
+/** How many agent images a runner's page shows. */
+const RUNNER_AGENT_IMAGES = 20;
+
+/**
+ * The runner a member may act on as on their own (milestone 12's Prepare now): any of the
+ * organization's for an admin, their own personal runner for anyone else. Any other is `NOT_FOUND`.
+ */
+const runnerYouMayRun = async (db: Db, scope: MemberScope, runnerId: RunnerId): Promise<void> => {
+  const admin = requireOrganizationAdmin(scope, scope.organizationId).ok;
+  const row = await db.runner.findFirst({
+    where: { id: runnerId, organizationId: scope.organizationId, ...(admin ? {} : { kind: "personal" as const, ownerMemberId: scope.memberId }) },
+    select: { id: true },
+  });
+  if (row === null) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "No such runner" });
+  }
+};
 
 /** What the fleet view's lines and slots read from the settings. */
 const viewSettings = (deps: ApiDeps) => ({ sameUser: deps.settings.devHostPoolSameUser, personalSlots: DEFAULT_PERSONAL_RUNNER_SLOTS });
@@ -132,13 +166,14 @@ export const runnersRouter = router({
         publicKey: true,
         joinToken: { select: { id: true, label: true, revokedAt: true, createdByMemberId: true } },
         owner: { select: { id: true, user: { select: { name: true } } } },
+        agents: true,
       },
     });
     if (row === null) {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such runner" });
     }
     const runnerId = runnerIdSchema.parse(row.id);
-    const [boxes, audit, deciders, fleet] = await Promise.all([
+    const [boxes, audit, deciders, fleet, images] = await Promise.all([
       ctx.deps.db.box.findMany({
         where: { organizationId, runnerId: row.id, state: { in: [...slotHoldingBoxStates] } },
         orderBy: { createdAt: "asc" },
@@ -164,6 +199,13 @@ export const runnersRouter = router({
         select: { id: true, user: { select: { name: true } } },
       }),
       fleetInTx(ctx.deps.db, organizationId, { runnerIds: [runnerId] }, { now: ctx.deps.ports.clock.now(), personalSlots: DEFAULT_PERSONAL_RUNNER_SLOTS }),
+      // Milestone 12 (F-018/c3): the agent images it built and keeps (`docker`), newest first.
+      ctx.deps.db.agentImage.findMany({
+        where: { organizationId, runnerId: row.id },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: RUNNER_AGENT_IMAGES,
+        select: { id: true, agent: true, agentVersion: true, baseDigest: true, digest: true, state: true, failure: true, builtAt: true, createdAt: true },
+      }),
     ]);
     // The CPU and memory its slot-holding boxes take (ticket 05's `runnerRoom`), against what it
     // offers: `null` where sizes don't apply (`host`, a minor-3 runner).
@@ -205,7 +247,47 @@ export const runnersRouter = router({
         task: { id: taskIdSchema.parse(box.task.id), key: box.task.ticketKey, title: box.task.title, project: { id: projectIdSchema.parse(box.task.project.id), name: box.task.project.name } },
       })),
       audit: audit.map((entry) => ({ id: entry.id, action: entry.action, actorKind: entry.actorKind, actorName: entry.actorName, at: entry.createdAt.getTime() })),
+      /**
+       * Milestone 12 (F-018/c3, c4; spec section 5.8): the agents it reports, each at its version,
+       * with its state, its preparation's progress, why it failed, and whether it declined to
+       * prepare one (`OSTRA_AGENT_PREPARE=manual`); none below protocol minor 11, which runs
+       * OpenCode only. Never a path, a credential or a token.
+       */
+      agents: runnerAgentsFromDb(row.agents, row.presence?.minor ?? row.minor ?? 0).map((agent) => ({
+        name: agent.name,
+        displayName: agentDisplayName(agent.name),
+        version: agent.version,
+        state: agent.state,
+        imageDigest: agent.image?.digest ?? null,
+        progress: agent.progress ?? null,
+        failure: agent.failure ?? null,
+        declined: agent.declined === true,
+      })),
+      agentImages: images.map((image) => ({
+        id: image.id,
+        agent: image.agent,
+        agentVersion: image.agentVersion,
+        baseDigest: image.baseDigest,
+        digest: image.digest,
+        state: image.state,
+        failure: image.failure,
+        builtAt: image.builtAt?.getTime() ?? null,
+        createdAt: image.createdAt.getTime(),
+      })),
     };
+  }),
+
+  /**
+   * Milestone 12 (F-018/c3, ticket 13): "Prepare now": the runner installs (or builds the image of)
+   * an agent it lists, at the version it lists. An organization admin, or the owner of a personal
+   * runner; any other runner is `NOT_FOUND`. Nothing is sent while it prepares it or has it ready.
+   */
+  prepareAgent: memberProcedure.input(z.strictObject({ runnerId: runnerIdSchema, agent: agentNameSchema })).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    await runnerYouMayRun(db, ctx.scope, input.runnerId);
+    const result = await db.$transaction((tx) => prepareAgentOnRunnerInTx({ outbox: ports.outbox, clock: ports.clock }, tx, { organizationId: ctx.scope.organizationId, runnerId: input.runnerId, agent: input.agent }));
+    const prepared = unwrap(result, { "not-found": "NOT_FOUND", "runner-outdated": "PRECONDITION_FAILED", "unknown-agent": "BAD_REQUEST" });
+    return { sent: prepared.sent };
   }),
 
   /**

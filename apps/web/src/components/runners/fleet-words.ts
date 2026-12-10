@@ -1,4 +1,4 @@
-import type { DispatchWait } from "@ostra/domain";
+import type { DispatchWaitView } from "@ostra/domain";
 
 import { subscriptionUnavailableText } from "@/components/tasks/task-waiting-words";
 import { formatClock } from "@/lib/format";
@@ -144,7 +144,7 @@ export type QueuePool = { readonly name: string; readonly busy: number; readonly
  * Why a queued task waits, short (the queue's Why cell) and in full (its tooltip, and the task
  * page's waiting line). `null`: the admission hasn't passed over it yet.
  */
-export const queueReason = (wait: DispatchWait | null, pool: QueuePool, project: string): { readonly short: string; readonly full: string } => {
+export const queueReason = (wait: DispatchWaitView | null, pool: QueuePool, project: string): { readonly short: string; readonly full: string } => {
   if (wait === null) return { short: t("runners.queue.why.pending"), full: t("runners.queue.why.pendingFull") };
   const same = (text: string) => ({ short: text, full: text });
   switch (wait.code) {
@@ -196,7 +196,10 @@ export const queueReason = (wait: DispatchWait | null, pool: QueuePool, project:
     case "agent-missing":
       return { short: t("runners.queue.why.agentMissing", { agent: wait.agent }), full: t("runners.queue.why.agentMissingFull", { pool: pool.name, agent: wait.agent }) };
     case "subscription-limit":
-      return { short: t("runners.queue.why.subscriptionLimit", { time: formatClock(wait.resetAt) }), full: t("runners.queue.why.subscriptionLimitFull", { time: formatClock(wait.resetAt) }) };
+      // Its reset is the starter's own (F-018/c11): to anyone else core leaves it out.
+      return wait.resetAt === null
+        ? { short: t("runners.queue.why.subscriptionLimitOther"), full: t("runners.queue.why.subscriptionLimitOtherFull") }
+        : { short: t("runners.queue.why.subscriptionLimit", { time: formatClock(wait.resetAt) }), full: t("runners.queue.why.subscriptionLimitFull", { time: formatClock(wait.resetAt) }) };
     case "subscription-unavailable":
       return { short: t("runners.queue.why.subscription"), full: subscriptionUnavailableText(wait.reason, project) };
     default:

@@ -99,6 +99,9 @@ describe("the start picker and the project's defaults", () => {
     isDefault: false,
     agentName: "OpenCode",
     modelName: "Claude Opus 5.5",
+    paidBy: "key",
+    providerName: "Anthropic",
+    automationRefusal: null,
     ...over,
   });
 

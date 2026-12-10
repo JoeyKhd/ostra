@@ -1,6 +1,20 @@
-import { defaultConnectionName, isTrackerKind, modelStepDoneInTx, recordSetupComplete, setupStepMarks, setupTimeline, skipSetupStep, skipSetupStepInputSchema, trackerKinds, trackerSetupStepInTx } from "@ostra/domain";
+import {
+  CLAUDE_CODE_PROFILE_ADAPTER,
+  defaultConnectionName,
+  isTrackerKind,
+  modelStepDoneInTx,
+  recordSetupComplete,
+  setupStepMarks,
+  setupTimeline,
+  skipSetupStep,
+  skipSetupStepInputSchema,
+  trackerKinds,
+  trackerSetupStepInTx,
+} from "@ostra/domain";
 import type { AuditAction } from "@ostra/domain";
-import { connectionIdSchema, organizationIdSchema } from "@ostra/protocol";
+import type { Db } from "@ostra/db";
+import { agentProfileIdSchema, connectionIdSchema, organizationIdSchema } from "@ostra/protocol";
+import type { OrganizationId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
@@ -59,6 +73,12 @@ const setupStatusSchema = z.object({
       docs: z.url(),
       /** The tracker step's connection when it's `pending`, `failed` or `done`, else `null`; absent on the other steps. */
       connection: stepConnectionSchema.nullable().optional(),
+      /**
+       * Milestone 12 (F-018/c18): the model step done by a connected Claude subscription, with no
+       * provider: the profile it made, the default for new projects. `null` when a provider did it,
+       * or it's open; absent on the other steps.
+       */
+      claude: z.object({ profileId: agentProfileIdSchema, profileName: z.string() }).nullable().optional(),
     }),
   ),
   /** The first step that is `open`, or `null` when none is. */
@@ -73,6 +93,23 @@ const setupStatusSchema = z.object({
   /** Whether any of the organization's runners is online: once setup is done, Home says when none is. */
   runnerOnline: z.boolean(),
 });
+
+/**
+ * The model step done by a Claude subscription (F-018/c18): with no provider, the built-in Claude
+ * Code profile paid by members' subscriptions that connecting made; `null` when a provider exists
+ * or there's no such profile.
+ */
+const claudeModelStep = async (db: Db, organizationId: OrganizationId) => {
+  if ((await db.modelProvider.count({ where: { organizationId } })) > 0) {
+    return null;
+  }
+  const profile = await db.agentProfile.findFirst({
+    where: { organizationId, builtIn: true, adapter: CLAUDE_CODE_PROFILE_ADAPTER, paidBy: "member_subscription", archivedAt: null },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, name: true },
+  });
+  return profile === null ? null : { profileId: agentProfileIdSchema.parse(profile.id), profileName: profile.name };
+};
 
 /** Every audit action that marks a setup step, for the timeline's one query. */
 const setupMarkActions: readonly AuditAction[] = Object.values(setupStepMarks).flat();
@@ -115,7 +152,14 @@ export const setupRouter = router({
       runner: settled(runners > 0),
       "first-task": settled(tasks > 0),
     };
-    const steps = setupStepIds.map((id) => ({ id, state: states[id], docs: `${settings.docsUrl}${setupStepDocs[id]}`, ...(id === "tracker" ? { connection } : {}) }));
+    const claude = providers ? await claudeModelStep(db, organizationId) : null;
+    const steps = setupStepIds.map((id) => ({
+      id,
+      state: states[id],
+      docs: `${settings.docsUrl}${setupStepDocs[id]}`,
+      ...(id === "tracker" ? { connection } : {}),
+      ...(id === "model-provider" ? { claude } : {}),
+    }));
     const allDone = steps.every((step) => step.state === "done" || optionalSetupSteps.has(step.id));
     // Kept the first time every step is done; a step that reopens later (a runner offline) doesn't undo it.
     const completedAt = setting?.setupCompletedAt?.getTime() ?? (allDone ? await recordSetupComplete(db, organizationId, ports.clock.now()) : null);

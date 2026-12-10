@@ -1,6 +1,7 @@
 import { mapTask } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import {
+  agentProfileIdSchema,
   clientMessageIdSchema,
   leaseEpochSchema,
   messageFileIdSchema,
@@ -39,7 +40,7 @@ import { resolveNeedsYouItemsInTx } from "./needs-you-items.ts";
 import { appendServerEvent } from "./server-events.ts";
 import { recordPersonActionInTx } from "../review-loop/rounds.ts";
 import { endSessionTimersInTx } from "./sessions-m2.ts";
-import { resolveReopenProfileInTx } from "./task-profile.ts";
+import { memberMayUseProfileInTx, resolveReopenProfileInTx } from "./task-profile.ts";
 import type { SessionTimers } from "./sessions-m2.ts";
 import { modelTokenPrices, spendCapFor, spendCapReached, taskTokensInTx } from "./spend.ts";
 import type { SpendCapSettings } from "./spend.ts";
@@ -123,6 +124,12 @@ export const reopenTaskInputSchema = z.strictObject({
   intent: messageIntentSchema.optional(),
   /** Milestone 9 (F-148): the member's uploads sent with the reopen; with files, the words may be left out. */
   fileIds: z.array(messageFileIdSchema).max(runnerLimits.messageFilesMax).optional(),
+  /**
+   * Milestone 12 (F-018/c15, Q366): reopen on another profile the member may use, not archived,
+   * which the task keeps from then on: the needs-you's "Reopen on a profile paid by a key" when
+   * none of its starter's subscriptions can pay. Absent keeps the task's profile.
+   */
+  agentProfileId: agentProfileIdSchema.optional(),
 });
 export type ReopenTaskInput = z.infer<typeof reopenTaskInputSchema>;
 
@@ -273,8 +280,22 @@ export const reopenTask: ReopenTask = async (deps, input) => {
 
   const sessions = await tx.session.findMany({ where: { taskId: task.id }, orderBy: [{ startedAt: "desc" }, { id: "desc" }] });
   const [previous] = sessions;
+  // Milestone 12 (F-018/c15, Q366): another profile, when the member names one: one they may use,
+  // not archived. The task keeps it; the rebuild template carries the work to its agent (c17).
+  let profiled = task;
+  if (input.agentProfileId !== undefined && input.agentProfileId !== task.agentProfileId) {
+    const chosen = await tx.agentProfile.findFirst({
+      where: { id: input.agentProfileId, organizationId },
+      select: { id: true, organizationId: true, builtIn: true, access: true, archivedAt: true },
+    });
+    if (chosen?.archivedAt !== null || !(await memberMayUseProfileInTx(tx, scope, chosen))) {
+      return refused("profile-not-allowed", "You may not use that agent profile, or it's archived: pick another");
+    }
+    await tx.task.update({ where: { id: task.id }, data: { agentProfileId: chosen.id } });
+    profiled = { ...task, agentProfileId: input.agentProfileId };
+  }
   // F-021: a reopen keeps the profile the task started with, archived or not, if the member may use it.
-  const reopenProfile = await resolveReopenProfileInTx(tx, scope, { task, previousSessionProfileId: previous?.agentProfileId ?? null });
+  const reopenProfile = await resolveReopenProfileInTx(tx, scope, { task: profiled, previousSessionProfileId: previous?.agentProfileId ?? null });
   if (!reopenProfile.ok) {
     return refused(reopenProfile.error, reopenProfile.message);
   }

@@ -172,14 +172,14 @@ describe("F-032, F-096, F-068: sessions, box and spend", () => {
     // A model with prices: dollars, the cap from OSTRA_TASK_SPEND_CAP_USD.
     await harness.test.db.model.update({ where: { id: world.modelId }, data: { inputPricePerMTok: 3, outputPricePerMTok: 15 } });
     const priced = await (await member()).tasks.get({ taskId: task.taskId });
-    expect(priced.spend).toEqual({ unit: "usd", spent: 24_500_000, cap: 25_000_000, reached: false });
+    expect(priced.spend).toEqual({ unit: "usd", spent: 24_500_000, cap: 25_000_000, reached: false, paidBySubscription: false });
     expect(priced.limit).toBe("spend-cap");
     expect(priced.sessions[0]?.limit).toBe("spend-cap");
 
     // No known price: the four token kinds against the token cap.
     await harness.test.db.model.update({ where: { id: world.modelId }, data: { inputPricePerMTok: null, outputPricePerMTok: null } });
     const unpriced = await (await member()).tasks.get({ taskId: task.taskId });
-    expect(unpriced.spend).toEqual({ unit: "tokens", spent: 1750, cap: 10_000_000, reached: false });
+    expect(unpriced.spend).toEqual({ unit: "tokens", spent: 1750, cap: 10_000_000, reached: false, paidBySubscription: false });
   });
 
   it("F-084/c1: the spend is in dollars by the prices of the model row its session runs on, as ingest priced it, not by its profile's", async () => {
@@ -192,12 +192,12 @@ describe("F-032, F-096, F-068: sessions, box and spend", () => {
     const servingKey = await seedProviderRow(db, organizationId, "Serving key");
     const serving = await seedModelRow(db, { organizationId, providerId: servingKey, endpointModelId: "world-model", inputPricePerMTok: 1, outputPricePerMTok: 5 });
     await db.session.updateMany({ where: { taskId: task.taskId }, data: { providerId: servingKey, modelId: serving } });
-    expect((await (await member()).tasks.get({ taskId: task.taskId })).spend).toEqual({ unit: "usd", spent: 2_200_000, cap: 25_000_000, reached: false });
+    expect((await (await member()).tasks.get({ taskId: task.taskId })).spend).toEqual({ unit: "usd", spent: 2_200_000, cap: 25_000_000, reached: false, paidBySubscription: false });
     // And a priced profile row doesn't put dollars on a session that runs on an unpriced row.
     await db.model.update({ where: { id: world.modelId }, data: { inputPricePerMTok: 3, outputPricePerMTok: 15 } });
     await db.model.update({ where: { id: serving }, data: { inputPricePerMTok: null, outputPricePerMTok: null } });
     try {
-      expect((await (await member()).tasks.get({ taskId: task.taskId })).spend).toEqual({ unit: "tokens", spent: 1500, cap: 10_000_000, reached: false });
+      expect((await (await member()).tasks.get({ taskId: task.taskId })).spend).toEqual({ unit: "tokens", spent: 1500, cap: 10_000_000, reached: false, paidBySubscription: false });
     } finally {
       await db.model.update({ where: { id: world.modelId }, data: { inputPricePerMTok: null, outputPricePerMTok: null } });
     }
@@ -218,7 +218,7 @@ describe("F-032, F-096, F-068: sessions, box and spend", () => {
     });
     await db.model.update({ where: { id: world.modelId }, data: { inputPricePerMTok: null, outputPricePerMTok: null } });
     const view = await (await member()).tasks.get({ taskId: task.taskId });
-    expect(view.spend).toEqual({ unit: "usd", spent: 1_100_000, cap: 25_000_000, reached: false });
+    expect(view.spend).toEqual({ unit: "usd", spent: 1_100_000, cap: 25_000_000, reached: false, paidBySubscription: false });
     // The panel's session and its key are the same newest one.
     expect(view.session?.id).toBe(task.sessionId);
     expect(view.session?.providerName).toBe("Tie key");

@@ -110,7 +110,8 @@ export const loadTaskExtras = async (deps: ApiDeps, task: TaskRow, profileModelI
   ]);
   // The spend's unit follows the model row the newest session runs on, as ingest prices the calls
   // and the cap and a reopen read them (F-135, ADR 0065); the profile's before a session recorded one.
-  const pricedModelId = sessions.at(-1)?.modelId ?? profileModelId;
+  const newestSession = sessions.at(-1);
+  const pricedModelId = newestSession?.modelId ?? profileModelId;
   const model =
     pricedModelId === null
       ? null
@@ -159,8 +160,12 @@ export const loadTaskExtras = async (deps: ApiDeps, task: TaskRow, profileModelI
         spent: sessions.reduce((sum, session) => sum + session.inputTokens + session.outputTokens + session.cacheReadTokens + session.cacheWriteTokens, 0),
         cap: settings.taskTokenCap,
       };
-  /** At the cap (`spendCapReached`): a reopen is refused until the cap is raised. */
-  const spend = { ...spendBase, reached: spendBase.spent >= spendBase.cap };
+  /**
+   * At the cap (`spendCapReached`): a reopen is refused until the cap is raised. Milestone 12
+   * (F-018/c14): `paidBySubscription` when a member's Claude subscription pays the newest session,
+   * so Spend is `None · a subscription`: no cost, outside spend and budgets.
+   */
+  const spend = { ...spendBase, reached: spendBase.spent >= spendBase.cap, paidBySubscription: (newestSession?.paidByMemberId ?? null) !== null };
 
   // F-077, F-008/c6: the ticket's sub-issues (Jira's sub-tasks) in the cache, and how many are done.
   const children =

@@ -1,10 +1,11 @@
 import { mapEventToStored } from "@ostra/db";
-import { requireProjectAccess } from "@ostra/domain";
+import { requireProjectAccess, viewerPays } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import { LIVE_TEXT_MAX_CHARS, projectIdSchema } from "@ostra/protocol";
 import type { ChangeEntity, LiveTextFrame, ProjectId, SegmentId, StoredEvent, TaskId } from "@ostra/protocol";
 import { tracked, TRPCError } from "@trpc/server";
 
+import { eventForViewer } from "../routers/task-paid-by.ts";
 import type { Context } from "../trpc/context.ts";
 import { denied, loadProjectAccess } from "../trpc/init.ts";
 import { createAsyncQueue } from "./async-queue.ts";
@@ -90,12 +91,15 @@ export async function* openStream(ctx: OpenContext, input: StreamInput, signal: 
 
   // Access to the task, before anything is registered or read.
   let taskProjectId: ProjectId | null = null;
+  // Milestone 12 (F-018/c11): whether the viewer pays for the task, so its subscription's figures, ID and reset reach them.
+  let pays = false;
   if (input.taskId !== undefined) {
-    const row = await db.task.findFirst({ where: { id: input.taskId, organizationId: scope.organizationId }, select: { projectId: true } });
+    const row = await db.task.findFirst({ where: { id: input.taskId, organizationId: scope.organizationId }, select: { projectId: true, creatorMemberId: true } });
     if (row === null) {
       throw denied("not-found", "task");
     }
     taskProjectId = projectIdSchema.parse(row.projectId);
+    pays = viewerPays(row, scope.memberId);
     await loadProjectAccess(db, scope, taskProjectId, "read").catch(() => {
       throw denied("not-found", "task");
     });
@@ -145,10 +149,13 @@ export async function* openStream(ctx: OpenContext, input: StreamInput, signal: 
           break;
         }
         for (const row of page) {
-          const event = mapEventToStored(row);
-          cursor = event.seq;
-          lastSeq = event.seq;
-          yield tracked(String(event.seq), { type: "event", event } satisfies StreamMessage);
+          const stored = mapEventToStored(row);
+          cursor = stored.seq;
+          lastSeq = stored.seq;
+          const event = eventForViewer(stored, pays);
+          if (event !== null) {
+            yield tracked(String(event.seq), { type: "event", event } satisfies StreamMessage);
+          }
         }
       }
       for (const update of liveSnapshot) {
@@ -243,7 +250,10 @@ export async function* openStream(ctx: OpenContext, input: StreamInput, signal: 
               continue;
             }
             lastSeq = event.seq;
-            yield tracked(String(event.seq), { type: "event", event } satisfies StreamMessage);
+            const seen = eventForViewer(event, pays);
+            if (seen !== null) {
+              yield tracked(String(seen.seq), { type: "event", event: seen } satisfies StreamMessage);
+            }
           }
           break;
         case "live": {

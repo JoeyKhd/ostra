@@ -24,10 +24,15 @@ export type SubscriptionUse = {
   readonly shareOfTokens: number;
 };
 
-/** Per member, most tokens first: the turns their subscriptions paid in `period`. */
-export const subscriptionUseByMember = async (db: DbOrTx, organizationId: OrganizationId, period: InsightPeriod): Promise<readonly SubscriptionUse[]> => {
+/** Per member, most tokens first: the turns their subscriptions paid in `period`, in one project's tasks when `projectId` names one. */
+export const subscriptionUseByMember = async (db: DbOrTx, organizationId: OrganizationId, period: InsightPeriod, projectId: ProjectId | null = null): Promise<readonly SubscriptionUse[]> => {
   const turns = await db.turn.findMany({
-    where: { organizationId, startedAt: { gte: new Date(period.start), lt: new Date(period.end) }, session: { paidByMemberId: { not: null } } },
+    where: {
+      organizationId,
+      startedAt: { gte: new Date(period.start), lt: new Date(period.end) },
+      session: { paidByMemberId: { not: null } },
+      ...(projectId === null ? {} : { task: { projectId } }),
+    },
     select: { taskId: true, inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true, session: { select: { paidByMemberId: true } } },
   });
   const byMember = new Map<string, { tasks: Set<string>; turns: number; tokens: number }>();

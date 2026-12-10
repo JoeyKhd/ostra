@@ -1875,6 +1875,8 @@
         "agentMissingFull": "No runner of {pool} can run {agent}.",
         "subscriptionLimit": "Claude limit until {time}",
         "subscriptionLimitFull": "Starts at {time}, when the Claude session resets.",
+        "subscriptionLimitOther": "Claude usage limit",
+        "subscriptionLimitOtherFull": "Starts when the Claude usage limit of the member who started it resets.",
         "subscription": "No Claude subscription can pay"
       }
     }
@@ -4777,6 +4779,7 @@
     "agentPreparing": "Preparing {agent} on a runner of {pools}.",
     "agentMissing": "No runner of {pools} can run {agent}.",
     "subscriptionLimit": "Starts at {time}, when the Claude session resets.",
+    "subscriptionLimitOther": "Starts when the Claude usage limit of the member who started it resets.",
     "subscriptionSwitchOff": "Members' Claude subscriptions are turned off for this organization.",
     "subscriptionNoPayer": "No member started this task, so no Claude subscription can pay for it.",
     "subscriptionNoneConnected": "The member who started it has no Claude subscription connected.",

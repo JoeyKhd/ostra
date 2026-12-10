@@ -2,15 +2,17 @@ import {
   boardStateOf,
   boardVisibilities,
   boardVisibilityOf,
+  dispatchWaitForViewer,
   dispatchWaitFromDb,
-  dispatchWaitSchema,
+  dispatchWaitViewSchema,
   isTicketAuthorOutside,
   linkedMembersByGitHubIdInTx,
   parseBoardMapping,
   startMany,
   trackerKinds,
+  viewerPays,
 } from "@ostra/domain";
-import type { BoardMapping, DispatchWait } from "@ostra/domain";
+import type { BoardMapping, DispatchWaitView } from "@ostra/domain";
 import type { DbEnum, Prisma } from "@ostra/db";
 import { agentProfileIdSchema, boardIdSchema, bulkStartIdSchema, connectionIdSchema, memberIdSchema, projectIdSchema, taskIdSchema, ticketIdSchema } from "@ostra/protocol";
 import type { OrganizationId, ProjectId } from "@ostra/protocol";
@@ -569,7 +571,7 @@ export const inboxRouter = router({
                 shortId: z.string(),
                 state: taskStateSchema,
                 /** Why a queued task waits, and the name of the pool the reason names (inbox-bulk-start.md's "Queued"). */
-                wait: dispatchWaitSchema.nullable(),
+                wait: dispatchWaitViewSchema.nullable(),
                 poolName: z.string().nullable(),
               })
               .nullable(),
@@ -584,7 +586,7 @@ export const inboxRouter = router({
         include: {
           items: {
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-            include: { ticket: { select: { id: true, key: true, title: true } }, task: { select: { id: true, state: true, dispatchWait: true } } },
+            include: { ticket: { select: { id: true, key: true, title: true } }, task: { select: { id: true, state: true, dispatchWait: true, creatorMemberId: true } } },
           },
         },
       });
@@ -596,7 +598,12 @@ export const inboxRouter = router({
         counts[item.state] += 1;
       }
       // A queued task's reason, and the pools it names, by name: the results say why it waits.
-      const waits = new Map(bulk.items.flatMap((item) => (item.task?.state !== "queued" ? [] : [[item.task.id, dispatchWaitFromDb(item.task.dispatchWait)] as const])));
+      // Milestone 12 (F-018/c11): a subscription limit's reset only to the task's payer.
+      const waitOf = (task: { readonly dispatchWait: unknown; readonly creatorMemberId: string | null }): DispatchWaitView | null => {
+        const wait = dispatchWaitFromDb(task.dispatchWait);
+        return wait === null ? null : dispatchWaitForViewer(wait, viewerPays(task, ctx.scope.memberId));
+      };
+      const waits = new Map(bulk.items.flatMap((item) => (item.task?.state !== "queued" ? [] : [[item.task.id, waitOf(item.task)] as const])));
       const poolIds = [...new Set([...waits.values()].flatMap((wait) => (wait !== null && "poolId" in wait ? [wait.poolId] : [])))];
       const pools = poolIds.length === 0 ? [] : await ctx.deps.db.runnerPool.findMany({ where: { organizationId, id: { in: poolIds } }, select: { id: true, name: true } });
       const poolNames = new Map(pools.map((pool) => [pool.id, pool.name] as const));
@@ -619,7 +626,7 @@ export const inboxRouter = router({
 });
 
 /** A bulk start's task as its result says it: its state, and why it waits when it's queued. */
-const taskOfItem = (task: { readonly id: string; readonly state: z.infer<typeof taskStateSchema> }, wait: DispatchWait | null, poolNames: ReadonlyMap<string, string>) => ({
+const taskOfItem = (task: { readonly id: string; readonly state: z.infer<typeof taskStateSchema> }, wait: DispatchWaitView | null, poolNames: ReadonlyMap<string, string>) => ({
   id: taskIdSchema.parse(task.id),
   shortId: shortIdOf(task.id),
   state: task.state,

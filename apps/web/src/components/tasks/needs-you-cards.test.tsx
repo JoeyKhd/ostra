@@ -76,7 +76,7 @@ const cards = (needs: readonly Need[], over: Partial<NeedsYouCardsProps> = {}): 
       needs={needs}
       agent="OpenCode"
       how="send"
-      limit={{ task: { state: "needs_you", reason: "spend_cap", limit: "spend-cap", spend: { unit: "usd", spent: 25_000_000, cap: 25_000_000, reached: true }, lostBox: false, reopenWithoutText: false }, reopen: idle }}
+      limit={{ task: { state: "needs_you", reason: "spend_cap", limit: "spend-cap", spend: { unit: "usd", spent: 25_000_000, cap: 25_000_000, reached: true, paidBySubscription: false }, lostBox: false, reopenWithoutText: false }, reopen: idle }}
       ticketClosed={{ stop: idle, keep: idle }}
       conflict={{ canAnswer: true, dismiss: idle }}
       awaiting={undefined}

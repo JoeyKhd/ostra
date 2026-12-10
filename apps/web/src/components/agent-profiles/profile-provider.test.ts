@@ -74,6 +74,8 @@ describe("the profile editor's provider", () => {
       modelName: flash,
       provider: null,
       effort: "default",
+      paidBy: "key",
+      agentOptions: {},
       planFirst: false,
       closingTurn: false,
       runnerLabels: [],
@@ -92,6 +94,7 @@ describe("the profile editor's provider", () => {
       canEdit: true,
       effortOptions: { levels: [], runsAt: "default", adjusted: false, reasoningSource: null, customModel: false, agentTakesEffort: true },
       library: { attached: [], inherited: [] },
+      memberSubscriptions: null,
     };
     const loaded = draftFromDetail(detail);
     expect(loaded).toMatchObject({ providerId: null, model: flash });

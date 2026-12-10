@@ -84,6 +84,7 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
   sessions: [],
   box: null,
   limit: null,
+  paidBy: { kind: "key", providerName: null },
   startedAt: now - 5 * 60_000,
   approvals: [],
   questions: [],
@@ -218,7 +219,7 @@ describe("the task's tokens, spend and agent time (F-084)", () => {
     // Each call's four kinds at the model's own prices ($3, $15, $0.30 and $3.75 a million), as ingest priced them.
     const priced = taskOf({
       usage: { totals: { ...totals, spentMicroUsd: 221_025, estimated: false }, turns: [] },
-      spend: { unit: "usd", spent: 221_025, cap: 25_000_000, reached: false },
+      spend: { unit: "usd", spent: 221_025, cap: 25_000_000, reached: false, paidBySubscription: false },
     });
     // The stream's page holds none of the calls (they are older than its history): the panel reads what tasks.get counted.
     const html = renderPanel(priced, []);
@@ -240,7 +241,7 @@ describe("the task's tokens, spend and agent time (F-084)", () => {
     // A model with no price: the spend is the four kinds' tokens against the token cap.
     const unpriced = taskOf({
       usage: { totals: { ...totals, spentMicroUsd: null, estimated: false }, turns: [] },
-      spend: { unit: "tokens", spent: 170_100, cap: 10_000_000, reached: false },
+      spend: { unit: "tokens", spent: 170_100, cap: 10_000_000, reached: false, paidBySubscription: false },
     });
     expect(textOf(renderPanel(unpriced, []), "task-spend")).toBe(t("taskPage.spendOf", { spent: "170.1k", cap: "10M" }));
 
@@ -256,7 +257,7 @@ describe("the task's tokens, spend and agent time (F-084)", () => {
   it("F-084/c3: a count the key proxy estimated is marked \"≈\" and named an estimate", () => {
     const estimated = taskOf({
       usage: { totals: { ...totals, spentMicroUsd: 221_025, estimated: true }, turns: [] },
-      spend: { unit: "usd", spent: 221_025, cap: 25_000_000, reached: false },
+      spend: { unit: "usd", spent: 221_025, cap: 25_000_000, reached: false, paidBySubscription: false },
     });
     const html = renderPanel(estimated, [call(1, { input: 18_000, output: 3_600, cacheRead: 90_000, cacheWrite: 2_000 }, false), call(2, { input: 10_000, output: 2_000, cacheRead: 43_000, cacheWrite: 1_500 }, true)]);
     expect(textOf(html, "task-tokens")).toBe(`≈ 28k ${t("taskPage.in")} · 5.6k ${t("taskPage.out")}`);
@@ -298,6 +299,8 @@ const usageTurnsOf = (scene: Scene, spend: ReadonlyMap<TurnId, TurnSpend>): Usag
     effort: "high",
     adjustedFrom: null,
     reasoningTokens: row.reasoning,
+    onSubscription: false,
+    subscription: null,
   }));
 };
 
@@ -321,7 +324,7 @@ const sceneTask = (scene: Scene, spend: ReadonlyMap<TurnId, TurnSpend>, over: Pa
       },
       turns,
     },
-    spend: { unit: "usd", spent, cap: 25_000_000, reached: false },
+    spend: { unit: "usd", spent, cap: 25_000_000, reached: false, paidBySubscription: false },
     driver: { memberId: memberIdSchema.parse(sceneMembers.sam.id), name: sceneMembers.sam.name },
     runner: { id: runnerIdSchema.parse("01900000-0000-7000-8000-0000000000d1"), name: "build-fleet-03", kind: "pool", executor: "docker", isolated: true },
     agent: {
@@ -404,7 +407,7 @@ describe("the properties panel's groups (F-151/c3)", () => {
 
   it("F-151/c3: Cost joins the plain rows in amber from 80% of the budget, and only then", () => {
     const base = sceneTask(s2, calc192Spend.pr, {}).task;
-    const at = (spent: number) => renderPanel({ ...base, spend: { unit: "usd", spent, cap: 25_000_000, reached: false } }, []);
+    const at = (spent: number) => renderPanel({ ...base, spend: { unit: "usd", spent, cap: 25_000_000, reached: false, paidBySubscription: false } }, []);
     expect(at(19_900_000)).not.toContain('data-testid="task-cost-near"');
     const near = at(21_400_000);
     expect(topRows(near)).toContain("Cost $21.40 of $25.00");

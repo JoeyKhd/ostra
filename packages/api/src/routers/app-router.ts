@@ -42,6 +42,8 @@ import { providersRouter } from "./providers.ts";
 import { setupRouter } from "./setup.ts";
 import { claudeRouter } from "./claude.ts";
 import { modelsRouter } from "./models.ts";
+import { agentsRouter } from "./agents.ts";
+import { newTaskRouter } from "./new-task.ts";
 
 /** Every router of the panel's API. `AppRouter` is the type the web app imports, and nothing else. */
 export const appRouter = router({
@@ -98,6 +100,9 @@ export const appRouter = router({
   // Milestone 12 (F-018, ticket 12): Account › Claude, a member's own subscriptions; Models › Keys' switch for them.
   claude: claudeRouter,
   models: modelsRouter,
+  // Milestone 12 (F-018, ticket 13): the agent catalog for the profile editor, and New task's Claude line.
+  agents: agentsRouter,
+  newTask: newTaskRouter,
 });
 
 export type AppRouter = typeof appRouter;

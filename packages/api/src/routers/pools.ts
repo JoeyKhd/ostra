@@ -1,14 +1,22 @@
 import {
   createJoinToken,
   createPool,
+  dispatchWaitForViewer,
   dispatchWaitFromDb,
   joinTokenFromColumns,
   poolQueueInTx,
   revokeJoinToken,
   slotHoldingBoxStates,
   updatePool,
+  viewerPays,
 } from "@ostra/domain";
-import type { PoolAdminDeps } from "@ostra/domain";
+import type { DispatchWaitView, PoolAdminDeps } from "@ostra/domain";
+
+/** A queued task's reason told to the viewer (F-018/c11): a subscription limit's reset only to its payer. */
+const waitReasonFor = (row: { readonly dispatchWait: unknown; readonly creatorMemberId: string | null }, memberId: string): DispatchWaitView | null => {
+  const wait = dispatchWaitFromDb(row.dispatchWait);
+  return wait === null ? null : dispatchWaitForViewer(wait, viewerPays(row, memberId));
+};
 import type { JoinTokenId, PoolId } from "@ostra/protocol";
 import {
   joinTokenIdSchema,
@@ -267,8 +275,8 @@ export const poolsRouter = router({
               /** 1 Urgent, 2 High, 3 Medium (and prompt tasks), 4 Low. */
               priority: entry.queuePriority,
               queuedAt: entry.queuedAt?.getTime() ?? null,
-              /** Why it waits, as the admission last recorded it; `null` before its first pass. */
-              waitReason: dispatchWaitFromDb(row.dispatchWait),
+              /** Why it waits, as the admission last recorded it; `null` before its first pass. Milestone 12: a subscription limit's reset only to its payer. */
+              waitReason: waitReasonFor(row, ctx.scope.memberId),
               createdBy: row.creatorMemberId === null ? null : { memberId: memberIdSchema.parse(row.creatorMemberId), name: nameOf.get(row.creatorMemberId) ?? null },
             },
           ];

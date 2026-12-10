@@ -2,10 +2,16 @@ import { randomUUID } from "node:crypto";
 
 import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { SecretRef } from "@ostra/adapter-sdk";
-import { apiFormatFromDb, effortLevelFromDb } from "@ostra/db";
+import { agentPaidByFromDb, apiFormatFromDb, effortLevelFromDb } from "@ostra/db";
+import type { Db } from "@ostra/db";
 import {
   agentDisplayName,
   archiveAgentProfile,
+  catalogEntry,
+  modelNameOfColumns,
+  offeredSubscriptionModel,
+  subscriptionsSwitchView,
+  SUBSCRIPTION_PROFILE_WORDS,
   loadListedModelsInTx,
   loadProviderList,
   modelNameColumns,
@@ -28,6 +34,7 @@ import {
 } from "@ostra/domain";
 import type { MemberScope, ModelName, ProfileMcpServer } from "@ostra/domain";
 import {
+  agentPaidBySchema,
   agentProfileIdSchema,
   apiFormatSchema,
   approvalRuleMatchSchema,
@@ -119,6 +126,14 @@ const profileRowSchema = z.object({
   provider: z.object({ providerId: providerIdSchema, name: z.string() }).nullable(),
   /** F-137: how much its model reasons; a new task copies it. */
   effort: effortLevelSchema,
+  /**
+   * Milestone 12 (F-018/c5, F-021): what pays for its tasks: a provider's `key`, or each starting
+   * member's own subscription (`member-subscription`: no provider, and `modelName` is one of its
+   * agent's subscription models). Only an agent with `memberSubscription` has the second.
+   */
+  paidBy: agentPaidBySchema,
+  /** Milestone 12: the agent's own options, as its schema took them (`agents.list` names the fields). */
+  agentOptions: z.record(z.string(), z.json()),
   planFirst: z.boolean(),
   /** F-111 (ADR 0044 amended): whether a task ends with a closing turn that proposes what it learned. */
   closingTurn: z.boolean(),
@@ -201,6 +216,12 @@ const profileDetailSchema = profileRowSchema.omit({ skills: true, mcpServers: tr
    * each at its pin, and why its tasks leave one out, if they do.
    */
   library: profileLibraryViewSchema,
+  /**
+   * Milestone 12 (F-018/c5): the editor's Paid by line, for an organization admin: whether members'
+   * Claude subscriptions are on, and how many members have connected at least one, of all; `null`
+   * to anyone else. A new profile reads the same from `models.subscriptions.get`.
+   */
+  memberSubscriptions: z.object({ on: z.boolean(), membersConnected: z.number().int(), members: z.number().int(), organizationName: z.string() }).nullable(),
 });
 
 type ProfileRow = Awaited<ReturnType<typeof loadRows>>[number];
@@ -230,6 +251,34 @@ const parseServers = (value: unknown): ProfileMcpServer[] => {
   const parsed = profileMcpServersSchema.safeParse(value);
   return parsed.success ? parsed.data : [];
 };
+
+/** The model a start's profile runs, by name: its model row's, or a subscription's as its agent offers it (milestone 12). */
+export const startModelName = (row: {
+  readonly adapter: string;
+  readonly paidBy: "key" | "member_subscription";
+  readonly modelCatalogId: string | null;
+  readonly modelCustomName: string | null;
+  readonly model: { readonly endpointModelId: string; readonly displayName: string | null } | null;
+}): string | null => {
+  if (row.paidBy === "member_subscription") {
+    const entry = catalogEntry(row.adapter);
+    return entry === null ? null : (offeredSubscriptionModel(entry, modelNameOfColumns(row))?.displayName ?? null);
+  }
+  return row.model === null ? null : (row.model.displayName ?? row.model.endpointModelId);
+};
+
+/** The editor's Paid by line (F-018/c5): the switch, and members with one connected, of all. Counts only. */
+const memberSubscriptionsLine = async (db: Db, organizationId: OrganizationId, now: number) => {
+  const [view, organization] = await Promise.all([
+    subscriptionsSwitchView(db, organizationId, now),
+    db.organization.findUniqueOrThrow({ where: { id: organizationId }, select: { name: true } }),
+  ]);
+  return { on: view.on, membersConnected: view.membersConnected, members: view.members, organizationName: organization.name };
+};
+
+/** A profile's stored agent options; none when the column doesn't read as an object. */
+const agentOptionsSchema = z.record(z.string(), z.json());
+const agentOptionsOf = (value: unknown): z.infer<typeof agentOptionsSchema> => agentOptionsSchema.catch({}).parse(value);
 
 const defaultKinds = [
   { kind: "refine", column: "defaultRefineProfileId" },
@@ -291,6 +340,8 @@ const toRow = async (
       modelName: profileModelName(row),
       provider: row.provider === null ? null : { providerId: providerIdSchema.parse(row.provider.id), name: row.provider.name },
       effort: effortLevelFromDb[row.effort],
+      paidBy: agentPaidByFromDb[row.paidBy],
+      agentOptions: agentOptionsOf(row.agentOptions),
       planFirst: row.planFirst,
       closingTurn: row.closingTurn,
       runnerLabels: [...row.runnerLabels],
@@ -375,6 +426,14 @@ const saveInput = z.strictObject({
   effort: effortLevelSchema.optional(),
   /** F-111: the closing turn's switch. Absent keeps the stored one (off for a new profile). */
   closingTurn: z.boolean().optional(),
+  /**
+   * Milestone 12 (F-018/c5): what pays for its tasks. Absent keeps the stored one (`key` for a new
+   * profile). `member-subscription` takes no provider and no model row, only a `modelName` its
+   * agent offers on a subscription (`agents.list`).
+   */
+  paidBy: agentPaidBySchema.optional(),
+  /** Milestone 12: the agent's own options (`agents.list`'s fields), checked by its schema. Absent keeps the stored ones. */
+  agentOptions: z.record(z.string(), z.json()).refine((options) => Object.keys(options).length <= 50, "too many options").optional(),
 });
 
 const saveCodes = {
@@ -565,6 +624,7 @@ export const agentProfilesRouter = router({
         canEdit: ctx.scope.role === "admin" && row.archivedAt === null,
         effortOptions: effortOptionsOf(ctx.deps.agentEffort, row.adapter, row.model, effortLevelFromDb[row.effort]),
         library,
+        memberSubscriptions: ctx.scope.role === "admin" ? await memberSubscriptionsLine(db, organizationId, ctx.deps.ports.clock.now()) : null,
       };
     }),
 
@@ -587,6 +647,18 @@ export const agentProfilesRouter = router({
           isDefault: z.boolean(),
           agentName: z.string(),
           modelName: z.string().nullable(),
+          /**
+           * Milestone 12 (F-018/c9): what pays for it, for the menu's facts (`your Claude
+           * subscription`, `Anthropic key`) and New task's line; the key's provider by name, `null`
+           * for a subscription's profile or one that names none.
+           */
+          paidBy: agentPaidBySchema,
+          providerName: z.string().nullable(),
+          /**
+           * Why a task no member starts (an automation's) can't use it: a profile paid by members'
+           * subscriptions (Q366), which the automations' picker says; `null` when one can.
+           */
+          automationRefusal: z.string().nullable(),
         }),
       ),
     )
@@ -604,7 +676,17 @@ export const agentProfilesRouter = router({
       ]);
       const rows = await db.agentProfile.findMany({
         where: { organizationId: ctx.scope.organizationId, id: { in: usable.map((profile) => profile.profileId) } },
-        select: { id: true, adapter: true, approvalRules: true, providerId: true, model: { select: { endpointModelId: true, displayName: true } } },
+        select: {
+          id: true,
+          adapter: true,
+          approvalRules: true,
+          providerId: true,
+          paidBy: true,
+          modelCatalogId: true,
+          modelCustomName: true,
+          provider: { select: { name: true } },
+          model: { select: { endpointModelId: true, displayName: true } },
+        },
       });
       const byId = new Map(rows.map((row) => [row.id, row] as const));
       // F-135 (ADR 0065 amended 2026-11-20): the project's list decides which profiles run here, so
@@ -623,7 +705,10 @@ export const agentProfilesRouter = router({
           ruleCount: shownRuleCount(approvalRulesSchema.catch([]).parse(row?.approvalRules ?? [])),
           isDefault: profile.profileId === defaultId,
           agentName: agentDisplayName(row?.adapter ?? ""),
-          modelName: row?.model === null || row?.model === undefined ? null : (row.model.displayName ?? row.model.endpointModelId),
+          modelName: row === undefined ? null : startModelName(row),
+          paidBy: row === undefined ? ("key" as const) : agentPaidByFromDb[row.paidBy],
+          providerName: row?.provider?.name ?? null,
+          automationRefusal: row?.paidBy === "member_subscription" ? SUBSCRIPTION_PROFILE_WORDS : null,
         };
       });
       // The default first; the rest keep the built-in-then-name order.
@@ -744,6 +829,8 @@ export const agentProfilesRouter = router({
         skills: input.skills,
         ...(input.effort === undefined ? {} : { effort: input.effort }),
         ...(input.closingTurn === undefined ? {} : { closingTurn: input.closingTurn }),
+        ...(input.paidBy === undefined ? {} : { paidBy: input.paidBy }),
+        ...(input.agentOptions === undefined ? {} : { agentOptions: input.agentOptions }),
       });
       if (!result.ok) {
         await forgetWritten();

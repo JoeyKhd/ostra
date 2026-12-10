@@ -32,8 +32,8 @@ describe("the box", () => {
 
 describe("the spend", () => {
   it("F-068: against the cap, in dollars, or in tokens when the model has no price", () => {
-    expect(spendText({ unit: "usd", spent: 840_000, cap: 25_000_000, reached: false })).toBe("$0.84 of $25.00");
-    expect(spendText({ unit: "tokens", spent: 96_000, cap: 2_000_000, reached: false })).toBe("96k of 2M");
+    expect(spendText({ unit: "usd", spent: 840_000, cap: 25_000_000, reached: false, paidBySubscription: false })).toBe("$0.84 of $25.00");
+    expect(spendText({ unit: "tokens", spent: 96_000, cap: 2_000_000, reached: false, paidBySubscription: false })).toBe("96k of 2M");
   });
 });
 
@@ -41,7 +41,7 @@ const limited = (over: Partial<LimitState>): LimitState => ({
   state: "needs_you",
   reason: null,
   limit: null,
-  spend: { unit: "usd", spent: 25_000_000, cap: 25_000_000, reached: true },
+  spend: { unit: "usd", spent: 25_000_000, cap: 25_000_000, reached: true, paidBySubscription: false },
   lostBox: false,
   reopenWithoutText: false,
   ...over,

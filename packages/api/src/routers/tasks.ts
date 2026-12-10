@@ -34,6 +34,9 @@ import {
   startTicketTask,
   startTicketTaskInputSchema,
   waitingFor,
+  waitingForViewer,
+  viewerPays,
+  setTaskSubscriptionPin,
   setTaskEffort,
   stopTask,
   taskFromColumns,
@@ -48,13 +51,14 @@ import {
   steerFileFields,
   uploadsOfInTx,
 } from "@ostra/domain";
-import type { TaskLifecycle, Waiting } from "@ostra/domain";
+import type { TaskLifecycle, WaitingView } from "@ostra/domain";
 import { effortLevelFromDb, mapEventToStored, mapTask } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import {
   approvalDecisionSchema,
   approvalIdSchema,
   approvalOptionSchema,
+  claudeSubscriptionIdSchema,
   clientMessageIdSchema,
   effortChangeIdSchema,
   effortLevelSchema,
@@ -88,6 +92,7 @@ import { loadChecksView } from "./task-checks.ts";
 import { loadLocalView } from "./task-local.ts";
 import { loadApprovalsAndPlan, previewApproval } from "./task-m3.ts";
 import { loadUsageView } from "./task-usage.ts";
+import { eventsForViewer, loadPaidByView } from "./task-paid-by.ts";
 import { taskTicketConnectionsOf } from "../services/ticket-trackers.ts";
 import { levelRefusal, loadModelEffort, toLevelViews } from "../services/agent-effort.ts";
 import { agentTakesQuestionFreeText } from "../services/agent-questions.ts";
@@ -367,9 +372,10 @@ export const tasksRouter = router({
         needsYouReason: row.needsYouReason,
         stoppedReason: row.stoppedReason,
         group: groupOf(row.state),
-        waiting: ((): Waiting => {
+        // Milestone 12 (F-018/c11): a subscription limit's reset only to the task's payer.
+        waiting: ((): WaitingView => {
           const lease = leaseOf.get(row.id);
-          return waitingFor(row, lease === undefined ? null : { ...lease, runner: runnerById.get(lease.runnerId) });
+          return waitingForViewer(waitingFor(row, lease === undefined ? null : { ...lease, runner: runnerById.get(lease.runnerId) }), viewerPays(row, ctx.scope.memberId));
         })(),
         /** Milestone 5 (F-067): its place in its pool's queue now, or `null`. */
         queue: places.get(row.id) ?? null,
@@ -425,11 +431,12 @@ export const tasksRouter = router({
         (member) => [member.id, member.user.name] as const,
       ),
     );
-    const [driver, creator, lease, agent] = await Promise.all([
+    const [driver, creator, lease, agent, profilePaidBy] = await Promise.all([
       task.driverMemberId === null ? null : db.member.findFirst({ where: { id: task.driverMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
       task.creatorMemberId === null ? null : db.member.findFirst({ where: { id: task.creatorMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
       db.lease.findFirst({ where: { taskId: task.id, state: "active" }, include: { runner: { select: { id: true, name: true, kind: true, executor: true } } } }),
       loadAgentProfileView(db, organizationId, profileId),
+      profileId === null ? null : db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { paidBy: true } }).then((row) => row?.paidBy ?? null),
     ]);
     const pinnedRunner = lease === null && task.runnerId !== null ? await db.runner.findFirst({ where: { id: task.runnerId, organizationId }, select: { id: true, name: true, kind: true, executor: true } }) : null;
     const runner = lease === null ? pinnedRunner : lease.runner;
@@ -523,8 +530,14 @@ export const tasksRouter = router({
       },
       reason: task.needsYouReason ?? task.stoppedReason,
       group: groupOf(state),
-      /** Why a queued task waits (Q132): data the panel words, never a sentence. */
-      waiting: waitingFor(task, lease),
+      /** Why a queued task waits (Q132): data the panel words, never a sentence. Milestone 12: a subscription limit's reset only to its payer. */
+      waiting: waitingForViewer(waitingFor(task, lease), viewerPays(task, ctx.scope.memberId)),
+      /**
+       * Milestone 12 (F-018/c9, c11, c13; spec section 5.8): what pays for it: a provider's `key`,
+       * or its starter's own Claude subscriptions, named to every viewer by the starter; which one,
+       * the pin, the order, the wait's reset and the move lines' names to the starter alone.
+       */
+      paidBy: await loadPaidByView(db, ctx.scope, task, session, profilePaidBy, ctx.deps.ports.clock.now()),
       /** Milestone 5 (F-067): its place in its pool's queue now, or `null`. */
       queue: (await queuePlacesOf(db, organizationId, [task])).get(task.id) ?? null,
       branchName: task.branchName,
@@ -607,7 +620,7 @@ export const tasksRouter = router({
       needsYou: task.needsYouItems.map((item) => ({ id: needsYouItemIdSchema.parse(item.id), reason: item.reason, audience: item.audience, approvalId: item.approvalId, summary: item.summary })),
       ...extras,
       /** F-084 (ticket 39): the task's tokens in four kinds, spend and agent time, in total and per turn; estimates are marked. */
-      usage: await loadUsageView(ctx.deps, organizationId, taskIdSchema.parse(task.id)),
+      usage: await loadUsageView(ctx.deps, ctx.scope, { id: taskIdSchema.parse(task.id), creatorMemberId: task.creatorMemberId }),
       /** What the page answers: open approvals with their rule, subject and options, open questions, the plan, and the task's rules. */
       ...answerable,
       capabilities: {
@@ -686,14 +699,15 @@ export const tasksRouter = router({
       where: { taskId: input.taskId, organizationId, seq: { gte: from, ...(input.beforeSeq === undefined ? {} : { lt: input.beforeSeq }) } },
       orderBy: { seq: "asc" },
     });
-    const events: StoredEvent[] = rows.map(mapEventToStored);
-    const task = await db.task.findUniqueOrThrow({ where: { id: input.taskId }, select: { eventSeq: true } });
+    const task = await db.task.findUniqueOrThrow({ where: { id: input.taskId }, select: { eventSeq: true, creatorMemberId: true } });
+    // Milestone 12 (F-018/c11): a subscription's figures, ID and reset only to the task's payer.
+    const events: StoredEvent[] = eventsForViewer(rows.map(mapEventToStored), viewerPays(task, ctx.scope.memberId));
     return {
       events,
       /** The `beforeSeq` of the next older page, or `null` when this page reaches the start. */
       nextBeforeSeq: hasOlder && oldest !== undefined ? oldest.startSeq : null,
       /** The newest seq that existed when the first page was read: where the live tail resumes. */
-      headSeq: input.beforeSeq === undefined ? (events.at(-1)?.seq ?? 0) : null,
+      headSeq: input.beforeSeq === undefined ? (rows.at(-1)?.seq ?? 0) : null,
       taskHeadSeq: task.eventSeq,
     };
   }),
@@ -727,11 +741,13 @@ export const tasksRouter = router({
       take: limit + 1,
     });
     const page = rows.slice(0, limit);
-    const events: StoredEvent[] = page.map(mapEventToStored);
+    const task = await db.task.findUniqueOrThrow({ where: { id: input.taskId }, select: { creatorMemberId: true } });
+    // Milestone 12 (F-018/c11): a subscription's figures, ID and reset only to the task's payer.
+    const events: StoredEvent[] = eventsForViewer(page.map(mapEventToStored), viewerPays(task, ctx.scope.memberId));
     return {
       events,
       /** The `afterSeq` of the next page, or `null` when this page reaches the newest event. */
-      nextAfterSeq: rows.length > limit ? (events.at(-1)?.seq ?? null) : null,
+      nextAfterSeq: rows.length > limit ? (page.at(-1)?.seq ?? null) : null,
     };
   }),
 
@@ -1100,6 +1116,18 @@ export const tasksRouter = router({
     });
     const set = unwrap(result, { "not-found": "NOT_FOUND", "take-over-to-change": "FORBIDDEN", "level-not-offered": "BAD_REQUEST" });
     return { from: set.from, to: set.to, changed: set.changed, sentToRunner: set.sentToRunner };
+  }),
+
+  /**
+   * Milestone 12 (F-018/c13): Paid by on the task page: one of the starter's subscriptions, or
+   * `null` for Automatic, from the next turn. The starter's alone (anyone else is `FORBIDDEN`), and
+   * only one their project may use now; audited with IDs.
+   */
+  setSubscriptionPin: taskProcedure("read", z.strictObject({ taskId: taskIdSchema, subscriptionId: claudeSubscriptionIdSchema.nullable() })).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await setTaskSubscriptionPin({ db, outbox: ports.outbox, jobs: ports.jobs, audit: ports.audit, notices: ports.notices, clock: ports.clock }, ctx.scope, input);
+    unwrap(result, { "not-found": "NOT_FOUND", forbidden: "FORBIDDEN", "not-allowed": "BAD_REQUEST" });
+    return { subscriptionId: input.subscriptionId };
   }),
 
   /** Cancels the running turn and keeps the session. The driver only. */

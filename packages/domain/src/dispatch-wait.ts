@@ -231,3 +231,31 @@ export const waitingFor = (task: { readonly state: string; readonly dispatchWait
   const reason = dispatchWaitFromDb(task.dispatchWait);
   return reason === null ? null : { kind: "no-runner", reason };
 };
+
+// ---------- as a viewer sees it (milestone 12, F-018/c11) ----------
+
+/**
+ * A wait as the API tells it to one viewer: a subscription's limit keeps its window, and its reset
+ * only for the task's payer (the member who started it); to anyone else its `resetAt` is `null`.
+ * The reset belongs to the payer's own Claude plan, which counts their use outside ostra too, so it
+ * reaches nobody else, admins included (spec section 5.8).
+ */
+export const dispatchWaitViewSchema = z.union([
+  dispatchWaitSchema,
+  z.strictObject({ code: z.literal("subscription-limit"), resetAt: z.null(), window: subscriptionWindowSchema }),
+]);
+export type DispatchWaitView = z.infer<typeof dispatchWaitViewSchema>;
+
+/** `Waiting`, told to one viewer. */
+export type WaitingView = Exclude<Waiting, { readonly kind: "no-runner" }> | { readonly kind: "no-runner"; readonly reason: DispatchWaitView };
+
+/** Whether a viewer pays for a task: they started it (`payerOf`), so its subscription's figures are theirs. */
+export const viewerPays = (task: { readonly creatorMemberId: string | null }, memberId: string): boolean => task.creatorMemberId !== null && task.creatorMemberId === memberId;
+
+/** A stored wait told to a viewer: the reset of a subscription's limit only to its payer. */
+export const dispatchWaitForViewer = (wait: DispatchWait, pays: boolean): DispatchWaitView =>
+  wait.code === "subscription-limit" && !pays ? { code: wait.code, resetAt: null, window: wait.window } : wait;
+
+/** `waitingFor`, told to a viewer. */
+export const waitingForViewer = (waiting: Waiting, pays: boolean): WaitingView =>
+  waiting?.kind === "no-runner" ? { kind: "no-runner", reason: dispatchWaitForViewer(waiting.reason, pays) } : waiting;

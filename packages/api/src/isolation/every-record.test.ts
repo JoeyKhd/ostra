@@ -203,6 +203,11 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   // fixture's are the admin's: anyone else's list is empty, and another's ID is not found.
   "claude.list": { input: none, about: "organization" },
   "claude.disconnect.preview": { input: (target) => ({ subscriptionId: row(target, "ClaudeSubscription") }), about: "organization" },
+  // Milestone 12 (F-018/c5, c9, c11, c14; ticket 13): the agents ostra ships, New task's Claude line
+  // (the caller's own subscriptions, on a project they can open) and Insights' use per member.
+  "agents.list": { input: none, about: "organization" },
+  "newTask.claudeLine": { input: (target) => ({ projectId: target.projectId, profileId: row(target, "AgentProfile"), pin: null }), about: "project" },
+  "insights.subscriptions": { input: (target) => ({ projectId: target.projectId, period: { kind: "preset", days: 30 } }), about: "organization" },
   "fleetUse.boxSizes": { input: none, about: "organization" },
   "fleetUse.project": { input: project, about: "project" },
   // Milestone 11 (F-152/c4, F-008/c5; ticket 10): the attach picker of every connection, and a board's workflow.
@@ -452,12 +457,13 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   RunnerRegistrationGrant: [],
   // Milestone 12 (F-018): Account › Claude reads a member's own subscriptions and their projects
   // (ticket 12); Models › Keys counts them. A sign-in is read only by its own finish (a mutation).
-  // The runner page's and the held turns' readers are ticket 13's; until then no procedure reads them.
-  ClaudeSubscription: ["claude.list", "claude.disconnect.preview", "models.subscriptions.get"],
-  ClaudeSubscriptionProject: ["claude.list"],
+  // Ticket 13: New task's line and the task's Paid by read the caller's own, the runner page its
+  // agents' images, and the task page counts its held messages.
+  ClaudeSubscription: ["claude.list", "claude.disconnect.preview", "models.subscriptions.get", "newTask.claudeLine", "tasks.get"],
+  ClaudeSubscriptionProject: ["claude.list", "newTask.claudeLine", "tasks.get"],
   ClaudeSignIn: [],
-  AgentImage: [],
-  UsageLimitHeldTurn: [],
+  AgentImage: ["runners.get"],
+  UsageLimitHeldTurn: ["tasks.get"],
   // Milestone 8 (its ticket 04). Ticket 20's pane list reads the previews (the app processes, the
   // announced ports, the latest screenshot) and their sharing: levels, named people, links and the
   // open views. Ticket 16's App tab reads the processes, and the thread a task's screenshots and
@@ -743,6 +749,11 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   // The fixture's subscription is the organization admin's: anyone else's call finds no such subscription.
   "claude.list": ["ok", "ok", "ok", "ok", "ok"],
   "claude.disconnect.preview": ["ok", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND"],
+  // Ticket 13: the catalog is everyone's; New task's line anyone's who can open the project; the use
+  // per member an organization admin's (turns and tokens, never a member's figures).
+  "agents.list": ["ok", "ok", "ok", "ok", "ok"],
+  "newTask.claudeLine": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
+  "insights.subscriptions": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "fleetUse.boxSizes": ["ok", "ok", "ok", "ok", "ok"],
   "fleetUse.project": ["ok", "FORBIDDEN", "ok", "FORBIDDEN", "NOT_FOUND"],
   // Milestone 11: a project admin's; a connection that can't list its boards says so in its group.

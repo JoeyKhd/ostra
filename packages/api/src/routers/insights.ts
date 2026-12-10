@@ -1,11 +1,11 @@
-import { insightWaitingByReasonSchema, median, waitingFromDurations } from "@ostra/domain";
+import { insightWaitingByReasonSchema, median, subscriptionUseByMember, waitingFromDurations } from "@ostra/domain";
 import type { InsightPeriod } from "@ostra/domain";
-import { modelIdSchema, projectIdSchema } from "@ostra/protocol";
+import { memberIdSchema, modelIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { ProjectId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { loadProjectAccess, memberProcedure, router } from "../trpc/init.ts";
+import { adminProcedure, loadProjectAccess, memberProcedure, router } from "../trpc/init.ts";
 import { foldByLine, loadProjectFolding, projectLineSchema } from "./project-folding.ts";
 import type { ProjectLine } from "./project-folding.ts";
 
@@ -263,6 +263,37 @@ export const insightsRouter = router({
             .sort((x, y) => y.spentMicroUsd - x.spentMicroUsd || x.name.localeCompare(y.name)),
         },
         computedAt: run?.lastRunAt?.getTime() ?? null,
+      };
+    }),
+
+  /**
+   * Milestone 12 (F-018/c11, c14, F-108; spec section 5.8): "Subscription use, by member": ostra's
+   * tasks, turns and tokens on members' own Claude subscriptions in the period, per member, summed
+   * across each member's subscriptions, with each one's share of the tokens, and the total for the
+   * Tokens and spend figure's note. Outside spend and budgets. Admins only. Never a percentage of a
+   * plan, a limit, a reset, a subscription's name or how many a member has.
+   */
+  subscriptions: adminProcedure
+    .input(z.strictObject({ projectId: projectIdSchema.nullable(), period: insightPeriodInputSchema }))
+    .output(
+      z.object({
+        period: z.object({ start: z.number(), end: z.number() }),
+        members: z.array(z.object({ memberId: memberIdSchema, name: z.string(), tasks: z.number().int(), turns: z.number().int(), tokens: z.number(), shareOfTokens: z.number() })),
+        tokens: z.number(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const { db, ports } = ctx.deps;
+      const organizationId = ctx.scope.organizationId;
+      const projectId = input.projectId === null ? null : (await loadProjectAccess(db, ctx.scope, input.projectId, "read")).projectId;
+      const period = resolveInsightPeriod(input.period, ports.clock.now());
+      const use = await subscriptionUseByMember(db, organizationId, period, projectId);
+      const members = await db.member.findMany({ where: { organizationId, id: { in: use.map((row) => row.memberId) } }, select: { id: true, user: { select: { name: true } } } });
+      const nameOf = new Map(members.map((member) => [member.id, member.user.name] as const));
+      return {
+        period,
+        members: use.map((row) => ({ ...row, name: nameOf.get(row.memberId) ?? "A former member" })),
+        tokens: use.reduce((sum, row) => sum + row.tokens, 0),
       };
     }),
 });
