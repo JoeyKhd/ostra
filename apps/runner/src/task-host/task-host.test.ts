@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rm, mkdtemp, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { HostExecutor } from "@ostra/adapter-executor-host";
-import { createLogger, GIT_GUARD_ENV_NAMES, silentLogger } from "@ostra/adapter-sdk";
+import { createLogger, GIT_GUARD_ENV_NAMES, redactTokens, silentLogger } from "@ostra/adapter-sdk";
 import type { AdapterResult, AgentLaunch, AgentProcess, BoxRef, LogRecord } from "@ostra/adapter-sdk";
 import { FakeAgentAdapter, startAnthropicStub, startGitUpstream } from "@ostra/adapter-sdk/testing";
 import type { GitUpstream, StubServer } from "@ostra/adapter-sdk/testing";
@@ -574,7 +574,14 @@ describe("the task host", () => {
     if (launch === undefined || record === undefined) {
       throw new Error("no agent launch was recorded");
     }
-    expect(record.fields).toMatchObject({ agent: "fake-acp-agent-rich", command: launch.command, args: [...launch.args], envNames: Object.keys(launch.env).sort() });
+    // The command and arguments as the logger shows them: a long path with no backslash or dot to
+    // break it (Linux's) reads as a token and is redacted, as it would be in any other line.
+    expect(record.fields).toMatchObject({
+      agent: "fake-acp-agent-rich",
+      command: redactTokens(launch.command),
+      args: launch.args.map(redactTokens),
+      envNames: Object.keys(launch.env).sort(),
+    });
     expect(record.fields["envNames"]).toContain("FAKE_AGENT_API_KEY");
     const text = JSON.stringify(record);
     const shown = [launch.command, ...launch.args].join(" ");
