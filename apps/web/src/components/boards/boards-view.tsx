@@ -61,6 +61,8 @@ import {
 import type { BoardView, BoardsData, Mapping, NextLine, StatusType, Workflow } from "./board-words";
 import { GitHubAttachPanel, GitHubBoardProperties } from "./github-board-panel";
 import { GitHubMapping, githubNextLines, isGitHub } from "./github-mapping";
+import { GitHubProjectSection, projectNamesOf, useBoardProjects } from "./github-project";
+import type { ProjectNames } from "./github-project";
 import { CategorySquare, JiraMapping } from "./jira-mapping";
 import { PromptTickets } from "./prompt-tickets";
 
@@ -467,11 +469,11 @@ const NextLineText = ({ line }: { readonly line: NextLine }) => {
 };
 
 /** What the next task does on the ticket, one numbered sentence per step, from the unsaved mapping. */
-export const NextTask = ({ board, mapping, workflow }: { readonly board: BoardView; readonly mapping: Mapping; readonly workflow?: Workflow }) => (
+export const NextTask = ({ board, mapping, workflow, project = null }: { readonly board: BoardView; readonly mapping: Mapping; readonly workflow?: Workflow; readonly project?: ProjectNames | null }) => (
   <div className="mt-6" data-testid="next-task">
     <p className="mb-1.5 text-sm text-muted">{t(isGitHub(board) ? "boards.github.nextTitle" : "boards.next.title")}</p>
     <ol className="space-y-1">
-      {(isGitHub(board) ? githubNextLines(board, mapping) : nextTaskLines(board, mapping, workflow)).map((line, i) => (
+      {(isGitHub(board) ? githubNextLines(board, mapping, project) : nextTaskLines(board, mapping, workflow)).map((line, i) => (
         <li key={line.text} className="grid grid-cols-[28px_minmax(0,1fr)] text-ui text-muted">
           <span className="font-mono text-faint">{i + 1}</span>
           <NextLineText line={line} />
@@ -492,9 +494,9 @@ const Sep = () => <div className="my-3.5 h-px bg-line" />;
 const day = (at: number): string => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(at);
 
 /** The panel: the selected board, its tracker, and its statuses or workflow. */
-export const BoardProperties = ({ view, board, mapping, now, workflow }: { readonly view: BoardsData; readonly board: BoardView | undefined; readonly mapping: Mapping | null; readonly now: number; readonly workflow?: Workflow }) =>
+export const BoardProperties = ({ view, board, mapping, now, workflow, project = null }: { readonly view: BoardsData; readonly board: BoardView | undefined; readonly mapping: Mapping | null; readonly now: number; readonly workflow?: Workflow; readonly project?: ProjectNames | null }) =>
   board !== undefined && isGitHub(board) ? (
-    <GitHubBoardProperties board={board} mapping={mapping} now={now} />
+    <GitHubBoardProperties board={board} mapping={mapping} now={now} project={project} />
   ) : (
   <div data-testid="board-properties">
     {board === undefined ? null : (
@@ -656,6 +658,9 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
     }),
   );
   const dirty = board !== undefined && mapping !== null && !sameMapping(mapping, board.mapping);
+  // Ticket 12 (F-154/c11): the set project's names, for the next task's lines and the panel.
+  const projects = useBoardProjects(board, mapping?.project?.projectNumber, canEdit && mapping?.project !== undefined);
+  const projectNames = projectNamesOf(mapping?.project, projects.data);
   const now = boards.dataUpdatedAt === 0 ? mounted : boards.dataUpdatedAt;
   const jiraBoard = board?.capabilities.statusGraph === true ? board : undefined;
   const workflow = useQuery({
@@ -686,7 +691,7 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
         ) : pickedRepo !== undefined ? (
           <GitHubAttachPanel picked={pickedRepo} />
         ) : (
-          <BoardProperties view={view} board={board} mapping={mapping} now={now} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />
+          <BoardProperties view={view} board={board} mapping={mapping} now={now} project={projectNames} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />
         )
       }
     >
@@ -782,17 +787,21 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
                       onChange={(next) => { setSaved(false); setEdits((all) => ({ ...all, [board.id]: next })); }}
                     />
                   ) : isGitHub(board) ? (
-                    <GitHubMapping
-                      board={board}
-                      mapping={mapping}
-                      canEdit={canEdit && board.state.state === "attached"}
-                      onChange={edit}
-                      createLabels={{ run: () => { stepLabels.mutate({ boardId: board.id }); }, pending: stepLabels.isPending, error: errorText(stepLabels.error) }}
-                    />
+                    <>
+                      <GitHubMapping
+                        board={board}
+                        mapping={mapping}
+                        canEdit={canEdit && board.state.state === "attached"}
+                        onChange={edit}
+                        createLabels={{ run: () => { stepLabels.mutate({ boardId: board.id }); }, pending: stepLabels.isPending, error: errorText(stepLabels.error) }}
+                      />
+                      {/* Ticket 12 (F-154/c11): keyed by board, so its choice starts from that board's mapping. */}
+                      <GitHubProjectSection key={board.id} board={board} mapping={mapping} canEdit={canEdit} onChange={edit} now={now} />
+                    </>
                   ) : (
                     <MappingForm board={board} mapping={mapping} canEdit={canEdit && board.state.state === "attached"} onChange={(next) => { setSaved(false); setEdits((all) => ({ ...all, [board.id]: next })); }} />
                   )}
-                  <NextTask board={board} mapping={mapping} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />
+                  <NextTask board={board} mapping={mapping} project={projectNames} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />
                 </>
               )}
               {save.error === null ? null : <p role="alert" className="mt-3 text-ui text-red">{errorText(save.error)}</p>}

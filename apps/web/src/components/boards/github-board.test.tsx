@@ -4,13 +4,15 @@ import { describe, expect, it } from "vitest";
 import { boardIdSchema, connectionIdSchema } from "@ostra/protocol";
 
 import { tNodes } from "@/lib/message-nodes";
-import { t } from "@/lib/messages";
+import { plural, t } from "@/lib/messages";
 
 import { RepoAttachForm, VisibilityTag, groupWord, pendingLine, pickedBoard } from "./attach-picker";
 import { AttachedRows, BoardProperties, NextTask } from "./boards-view";
 import type { AttachableConnection, BoardView, BoardsData, Mapping } from "./board-words";
 import { GitHubAttachPanel } from "./github-board-panel";
 import { GitHubMapping, githubNextLines, needsStepLabels } from "./github-mapping";
+import { choiceOf, GitHubProjectBody, mappingWithChoice, pickedChoice, projectNamesOf } from "./github-project";
+import type { BoardProjects, GitHubProjectBodyProps, ProjectField } from "./github-project";
 
 // Milestone 13, ticket 10 (F-154/c10; targets `boards-attach-repo`, `-menu` and
 // `boards-github-mapping`, revised 2026-12-10 for product people): attaching a GitHub repo, with its
@@ -19,6 +21,8 @@ import { GitHubMapping, githubNextLines, needsStepLabels } from "./github-mappin
 
 const now = Date.UTC(2026, 11, 9, 14, 20);
 const esc = (text: string): string => text.replaceAll("'", "&#x27;");
+/** Text as React writes it into HTML: `&` and `'` escaped. */
+const asHtml = (text: string): string => esc(text.replaceAll("&", "&amp;"));
 const text = (node: ReturnType<typeof tNodes>): string => renderToStaticMarkup(<>{node}</>).replace(/<[^>]+>/g, "");
 
 const caps = {
@@ -184,5 +188,101 @@ describe("a GitHub repo on a project's Boards", () => {
     expect(html).toContain(t("boards.github.statusesOn", { repo: "acme/calculator" }));
     expect(html).toContain(t("boards.github.stepLabel", { step: t("boards.mapping.started") }));
     expect(html).toContain(t("trackers.panel.notIn", { kind: "GitHub Issues" }));
+  });
+});
+
+// Milestone 13, ticket 12 (F-154/c11; targets `boards-github-project` and `boards-github-states`,
+// revised 2026-12-10 for product people): the optional GitHub Project on a repo board.
+describe("a GitHub Project on a repo board (boards-github-project)", () => {
+  const roadmap = { number: 3, nodeId: "PVT_kwDOroadmap", title: "Calculator roadmap", closed: false };
+  const fields: readonly ProjectField[] = [
+    { id: "PVTSSF_priority", name: "Priority", options: [{ id: "p1", name: "P1" }] },
+    { id: "PVTSSF_status", name: "Status", options: [{ id: "o-todo", name: "Todo" }, { id: "o-progress", name: "In progress" }, { id: "o-review", name: "In review" }, { id: "o-done", name: "Done" }, { id: "o-later", name: "Later" }] },
+  ];
+  const available: BoardProjects = { availability: "available", projects: [roadmap, { number: 4, nodeId: "PVT_old", title: "Old plans", closed: true }], fields };
+  const walk = { appName: "ostra-acme", appPermissions: "https://github.com/organizations/acme/settings/apps/ostra-acme/permissions", installation: "https://github.com/organizations/acme/settings/installations/7" };
+  const body = (props: Partial<GitHubProjectBodyProps> = {}) =>
+    renderToStaticMarkup(
+      <GitHubProjectBody board={repoBoard} answer={available} error={null} choice={null} canEdit picking={false} checkedAt={now - 120_000} now={now} walk={walk} onPick={() => undefined} onChoice={() => undefined} {...props} />,
+    );
+
+  it("F-154/c11: choosing a project, its Status field and an option per step saves their IDs in the mapping; None takes it out", () => {
+    // Picking the project takes the field named Status and GitHub's usual option names.
+    const choice = pickedChoice(roadmap, fields);
+    expect(choice).toEqual({ projectNumber: 3, projectNodeId: "PVT_kwDOroadmap", statusFieldId: "PVTSSF_status", options: { started: "o-progress", inReview: "o-review", done: "o-done" } });
+    const saved = mappingWithChoice(mapping, { ...choice, options: { ...choice.options, done: "o-later" } });
+    expect(saved.project).toEqual({ projectNumber: 3, projectNodeId: "PVT_kwDOroadmap", statusFieldId: "PVTSSF_status", options: { started: "o-progress", inReview: "o-review", done: "o-later" } });
+    expect(saved).toMatchObject({ started: "label:1", labelFilter: "ostra" });
+    // A step without its option keeps no project, and says so; None takes the project out.
+    expect(mappingWithChoice(saved, { ...choice, options: { ...choice.options, inReview: null } })).not.toHaveProperty("project");
+    expect(body({ choice: { ...choice, options: { ...choice.options, inReview: null } } })).toContain('data-testid="project-incomplete"');
+    expect(mappingWithChoice(saved, null)).not.toHaveProperty("project");
+    expect(choiceOf(saved.project)).toEqual({ ...choice, options: { ...choice.options, done: "o-later" } });
+
+    // The section draws the choice: the project, its field and option count, the steps, and the check.
+    const html = body({ choice });
+    expect(html).toContain('data-state="set"');
+    expect(html).toContain("Calculator roadmap");
+    expect(html).toContain("#3");
+    expect(html).toContain(plural(5, "boards.github.project.options.one", "boards.github.project.options.other"));
+    expect(html).toContain("In progress");
+    expect(html).toContain('data-testid="project-stop"');
+    expect(text(tNodes("boards.github.project.doneEffect", { itemClosed: t("boards.github.project.itemClosed") }))).toContain("Item closed");
+    expect(html).toContain(esc(t("boards.github.project.ok", { account: "acme", checked: "2m ago" })));
+    // Off: the picker says None, and nothing else shows.
+    const off = body();
+    expect(off).toContain('data-state="off"');
+    expect(off).toContain(t("boards.github.project.none"));
+    expect(off).not.toContain('data-testid="project-field"');
+
+    // The next task's lines and the panel name the project and its options.
+    const names = projectNamesOf(saved.project, available);
+    expect(names).toEqual({ number: 3, title: "Calculator roadmap", field: "Status", started: "In progress", inReview: "In review", done: "Later" });
+    const lines = githubNextLines(repoBoard, saved, names);
+    expect(lines[0]).toEqual({ text: t("boards.github.next1Project", { project: "Calculator roadmap" }), status: "ostra: in progress", transition: "In progress" });
+    expect(lines[2]?.transition).toBe("Later");
+    const panel = renderToStaticMarkup(<BoardProperties view={view} board={repoBoard} mapping={saved} now={now} project={names} />);
+    expect(panel).toContain('data-testid="github-project-properties"');
+    expect(panel).toContain("Calculator roadmap");
+    expect(panel).toContain(t("boards.github.project.canUpdate"));
+    expect(panel).not.toContain(t("boards.github.statusesOn", { repo: "acme/calculator" }));
+  });
+
+  it("F-154/c11: a personal account's board shows the line and no picker", () => {
+    const personal = { ...repoBoard, key: "akim/notes", name: "notes" };
+    const html = renderToStaticMarkup(
+      <GitHubProjectBody board={personal} answer={{ availability: "personal-account", message: "A personal account's GitHub Projects are out of a GitHub App's reach" }} error={null} choice={null} canEdit picking={false} checkedAt={now} now={now} walk={walk} onPick={() => undefined} onChoice={() => undefined} />,
+    );
+    expect(html).toContain('data-state="personal"');
+    expect(html.replace(/<[^>]+>/g, "")).toContain(asHtml(t("boards.github.project.personal", { account: "akim" })));
+    expect(html).not.toContain('aria-label="Project"');
+    expect(html).not.toContain("role=\"combobox\"");
+  });
+
+  it("F-154/c11: a missing permission shows the walk: the App's Permissions & events and the installation, on GitHub", () => {
+    const html = body({ answer: { availability: "needs-permission", message: "The GitHub App's installation doesn't grant Projects" } });
+    expect(html).toContain('data-state="missing"');
+    expect(html).toContain(`href="${walk.appPermissions}"`);
+    expect(html).toContain(`href="${walk.installation}"`);
+    const line = html.replace(/<[^>]+>/g, "");
+    expect(line).toContain(
+      asHtml(
+        t("boards.github.project.missing", {
+          account: "acme",
+          permissions: t("boards.github.project.permissionsLink", { app: "ostra-acme" }),
+          path: t("boards.github.project.path"),
+          level: t("boards.github.project.level"),
+          installation: t("boards.github.project.installationLink", { account: "acme" }),
+        }),
+      ),
+    );
+    expect(html).not.toContain('aria-label="Project"');
+    // A board whose project lost the permission says so too, and its panel names it.
+    const lost = { ...repoBoard, projectGrant: "organization-projects" as const };
+    expect(renderToStaticMarkup(<GitHubProjectBody board={lost} answer={available} error={null} choice={pickedChoice(roadmap, fields)} canEdit picking={false} checkedAt={now} now={now} walk={walk} onPick={() => undefined} onChoice={() => undefined} />)).toContain('data-state="missing"');
+    const withProject = mappingWithChoice(mapping, pickedChoice(roadmap, fields));
+    expect(renderToStaticMarkup(<BoardProperties view={view} board={lost} mapping={withProject} now={now} project={projectNamesOf(withProject.project, available)} />)).toContain(t("boards.github.project.needsPermission"));
+    // Someone who can't act on GitHub gets the names without the links.
+    expect(body({ answer: { availability: "needs-permission", message: "" }, walk: { appName: "ostra-acme", appPermissions: null, installation: null } })).not.toContain("href=");
   });
 });

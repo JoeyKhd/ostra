@@ -1,5 +1,6 @@
 "use client";
 
+import { CheckIcon, CircleXIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { PropRow } from "@/components/shell/page-frame";
@@ -14,6 +15,7 @@ import type { PickedBoard } from "./attach-picker";
 import { mappedStep, shortAge } from "./board-words";
 import type { BoardView, Mapping } from "./board-words";
 import { GitHubStatusIcon, githubGroups } from "./github-mapping";
+import type { ProjectNames } from "./github-project";
 
 // A repo board's panel (F-154/c10; targets `boards-github-mapping` and `boards-attach-repo`): the
 // repo, its visibility, the label filter, the tracker, its open issues and the last change; then
@@ -28,7 +30,7 @@ const PanelLabel = ({ children, count }: { readonly children: ReactNode; readonl
 );
 const Sep = () => <div className="my-3.5 h-px bg-line" />;
 
-export const GitHubBoardProperties = ({ board, mapping, now }: { readonly board: BoardView; readonly mapping: Mapping | null; readonly now: number }) => {
+export const GitHubBoardProperties = ({ board, mapping, now, project = null }: { readonly board: BoardView; readonly mapping: Mapping | null; readonly now: number; readonly project?: ProjectNames | null }) => {
   const repo = board.key ?? board.name;
   const groups = githubGroups(board);
   const count = groups.reduce((n, group) => n + group.statuses.length, 0);
@@ -70,20 +72,47 @@ export const GitHubBoardProperties = ({ board, mapping, now }: { readonly board:
         )}
       </PropRow>
       <Sep />
-      <PanelLabel count={count}>{t("boards.github.statusesOn", { repo })}</PanelLabel>
-      {groups.flatMap((group) =>
-        group.statuses.map((status) => {
-          const step = mappedStep(mapping, status.id);
-          return (
-            <div key={status.id} className="flex h-[26px] items-center gap-2 text-ui">
-              <GitHubStatusIcon board={board} id={status.id} />
-              <span className="min-w-0 flex-1 truncate text-text">{status.name}</span>
-              <span className="text-xs text-faint">{group.kind === "label" && step !== "–" ? t("boards.github.stepLabel", { step }) : step}</span>
-            </div>
-          );
-        }),
+      {mapping?.project === undefined ? (
+        <>
+          <PanelLabel count={count}>{t("boards.github.statusesOn", { repo })}</PanelLabel>
+          {groups.flatMap((group) =>
+            group.statuses.map((status) => {
+              const step = mappedStep(mapping, status.id);
+              return (
+                <div key={status.id} className="flex h-[26px] items-center gap-2 text-ui">
+                  <GitHubStatusIcon board={board} id={status.id} />
+                  <span className="min-w-0 flex-1 truncate text-text">{status.name}</span>
+                  <span className="text-xs text-faint">{group.kind === "label" && step !== "–" ? t("boards.github.stepLabel", { step }) : step}</span>
+                </div>
+              );
+            }),
+          )}
+          <p className="mt-2 text-[13px] leading-normal text-faint">{t("boards.github.labelsNote")}</p>
+        </>
+      ) : (
+        // Ticket 12 (F-154/c11): a board that moves a Project shows it in place of the statuses.
+        <div data-testid="github-project-properties">
+          <PanelLabel>{t("boards.github.project.title")}</PanelLabel>
+          <PropRow label={t("boards.github.project.project")}>
+            <span className="truncate">{project?.title ?? t("boards.github.project.numbered", { n: mapping.project.projectNumber })}</span>
+            {(project?.title ?? null) === null ? null : <span className="font-mono text-[12.5px] text-faint">#{mapping.project.projectNumber}</span>}
+          </PropRow>
+          <PropRow label={t("boards.github.project.fieldRow")}>{project?.field ?? <span className="text-faint">–</span>}</PropRow>
+          <PropRow label={t("boards.github.project.access")}>
+            {board.projectGrant === null ? (
+              <>
+                <CheckIcon aria-hidden className="size-[14px] shrink-0 stroke-[1.75] text-green" />
+                {t("boards.github.project.canUpdate")}
+              </>
+            ) : (
+              <>
+                <CircleXIcon aria-hidden className="size-[14px] shrink-0 stroke-[1.75] text-red" />
+                {t("boards.github.project.needsPermission")}
+              </>
+            )}
+          </PropRow>
+        </div>
       )}
-      <p className="mt-2 text-[13px] leading-normal text-faint">{t("boards.github.labelsNote")}</p>
       <Sep />
       <PanelLabel>{t("trackers.panel.does", { kind: t("trackers.kind.github_issues") })}</PanelLabel>
       {capabilityRows(board.connection.kind, board.capabilities, null).map((row) => (

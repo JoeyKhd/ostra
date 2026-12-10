@@ -16,6 +16,7 @@ import type { MessageKey } from "@/lib/messages";
 
 import { mappingProblems, statusExists, statusName } from "./board-words";
 import type { BoardStatus, BoardView, Mapping, NextLine } from "./board-words";
+import type { ProjectNames } from "./github-project";
 
 // A GitHub repo board's mapping (F-154/c4, c10; targets `boards-github-mapping` and
 // `boards-github-states`, revised 2026-12-10 for product people): GitHub has two states, Open and
@@ -153,7 +154,8 @@ const OpenStatuses = ({ board, value, onChange }: { readonly board: BoardView; r
   );
 };
 
-const Row = ({ name, hint, hintRed = false, effect, children, testId }: { readonly name: string; readonly hint?: string; readonly hintRed?: boolean; readonly effect?: ReactNode; readonly children: ReactNode; readonly testId?: string }) => (
+/** One row of a repo board's mapping: the step and its hint, the control, and what it does on GitHub. */
+export const Row = ({ name, hint, hintRed = false, effect, children, testId }: { readonly name: string; readonly hint?: string; readonly hintRed?: boolean; readonly effect?: ReactNode; readonly children: ReactNode; readonly testId?: string }) => (
   <div className="grid min-h-12 grid-cols-1 items-start gap-x-4 gap-y-1.5 border-b border-line py-2.5 sm:grid-cols-[200px_minmax(0,1fr)]" data-testid={testId}>
     <div className="pt-1">
       <div className="text-body font-medium leading-5 text-text">{name}</div>
@@ -296,14 +298,21 @@ export const GitHubMapping = ({ board, mapping, onChange, canEdit, createLabels 
 };
 
 /** What the next task does on the issue, one sentence per step, from the unsaved mapping. */
-export const githubNextLines = (board: BoardView, mapping: Mapping): readonly NextLine[] => {
+export const githubNextLines = (board: BoardView, mapping: Mapping, project: ProjectNames | null = null): readonly NextLine[] => {
   const name = (id: string) => statusName(board, id);
   const done = name(mapping.done).replace(/^Closed as /, "");
+  // Ticket 12 (F-154/c11): with a Project whose options are read, each step also names the Status it sets.
+  const line = (plain: MessageKey, withProject: MessageKey, status: string, option: string | null | undefined): NextLine =>
+    option === null || option === undefined
+      ? { text: t(plain), status, transition: null }
+      : { text: t(withProject, { project: project?.title ?? t("boards.github.project.numbered", { n: project?.number ?? 0 }) }), status, transition: option };
   return [
-    { text: t("boards.github.next1"), status: name(mapping.started), transition: null },
+    line("boards.github.next1", "boards.github.next1Project", name(mapping.started), project?.started),
     mapping.inReview === mapping.started
-      ? { text: t("boards.github.next2Same"), status: name(mapping.inReview), transition: null }
-      : { text: t("boards.github.next2"), status: name(mapping.inReview), transition: null },
-    mapping.doneBy === "integration" ? { text: t("boards.github.next3Keyword"), status: mapping.magicWord, transition: null } : { text: t("boards.github.next3"), status: done, transition: null },
+      ? line("boards.github.next2Same", "boards.github.next2SameProject", name(mapping.inReview), project?.inReview)
+      : line("boards.github.next2", "boards.github.next2Project", name(mapping.inReview), project?.inReview),
+    mapping.doneBy === "integration"
+      ? line("boards.github.next3Keyword", "boards.github.next3KeywordProject", mapping.magicWord, project?.done)
+      : line("boards.github.next3", "boards.github.next3Project", done, project?.done),
   ];
 };
