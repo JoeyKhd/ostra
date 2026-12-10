@@ -218,7 +218,7 @@ const DOCKER_HUB_API = "registry-1.docker.io";
 
 /**
  * Any image reference as the distribution API reads it: a name without a registry host is Docker
- * Hub's (`ostra/base:1.0` is `registry-1.docker.io/ostra/base:1.0`, `node:24` is
+ * Hub's (`acme/agent:1.0` is `registry-1.docker.io/acme/agent:1.0`, `node:24` is
  * `library/node:24`), as Docker's client reads it. `digest` is the reference's own, when it names one.
  */
 export const normalizeImageRef = (ref: string): (ImageRef & { readonly digest: string | null }) | null => {
