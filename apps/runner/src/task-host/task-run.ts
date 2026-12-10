@@ -2442,7 +2442,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
     });
 
   /** Ticket 29 (F-021): the profile's skills, fetched and written into the agent folder before the agent first starts. */
-  const placeSkills = async (taskSpec: TaskSpec): Promise<void> => {
+  const placeSkills = async (taskSpec: TaskSpec, adapter: AgentAdapter): Promise<void> => {
     if (launchSkills !== undefined) {
       return;
     }
@@ -2452,7 +2452,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       return;
     }
     const dirs = workspaceOf();
-    const written = await writeSkills({ link: deps.link, taskId: taskSpec.taskId, leaseEpoch: taskSpec.leaseEpoch, skills, agentDir: dirs.agentDir, ownedRoot: dirs.ownedRoot, logger: log });
+    const written = await writeSkills({ link: deps.link, taskId: taskSpec.taskId, leaseEpoch: taskSpec.leaseEpoch, skills, skillsDir: adapter.skillsDir(dirs.agentDir), ownedRoot: dirs.ownedRoot, logger: log });
     launchSkills = written.skills;
     // F-021 (ADR 0049 amended 2026-11-21): a repo's own skill of a profile skill's name is the one
     // the agent doesn't get; the profile's wins. Each is logged by its name, never its content.
@@ -2630,7 +2630,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       return failed("the workspace isn't ready");
     }
     // Ticket 29: the skills in the agent folder, and the repo's own agent config out of the way, before it starts.
-    await placeSkills(taskSpec);
+    await placeSkills(taskSpec, created);
     await hideRepoConfig(taskSpec);
     const launched = await launchAgentProcess(taskSpec);
     if (!launched.ok) {

@@ -8,21 +8,20 @@ import type { ServerLink } from "./server-link.ts";
 
 // The profile's skills at launch (ticket 29, F-021, ADR 0049): each skill's `SKILL.md` and files
 // come down the bulk path (milestone 2's, as the ticket's files do), checked against the digest
-// core sent, and are written into the task's own agent folder, `<agentDir>/skills/<name>/`, never
-// into a repo. The adapter is handed the folders (`prepareLaunch`'s `skills`). A skill that can't
+// core sent, and are written into the task's own agent folder, in the adapter's `skillsDir`
+// (`<agentDir>/skills/<name>/` by default, milestone 12), never into a repo. The adapter is handed
+// the folders (`prepareLaunch`'s `skills`). A skill that can't
 // be fetched or written whole is left out and named in the log; the task starts without it. The
 // agent folder is the agent's to change: each file goes through `writeFileInside`, below the box's
 // `ownedRoot`, so a link the agent left there is refused, never followed (security review 2026-12-09).
-
-/** The skills folder in the task's agent folder. */
-export const skillsDir = (agentDir: string): string => path.join(agentDir, "skills");
 
 export type WriteSkillsInput = {
   readonly link: Pick<ServerLink, "downloadBlob">;
   readonly taskId: TaskId;
   readonly leaseEpoch: LeaseEpoch;
   readonly skills: readonly TaskSpecSkill[];
-  readonly agentDir: string;
+  /** The adapter's skills folder, inside the task's agent folder (`AgentAdapter.skillsDir`). */
+  readonly skillsDir: string;
   /** The folder above the box's, whose path the agent can't change (`CreatedBox.ownedRoot`). */
   readonly ownedRoot: string;
   readonly logger: Logger;
@@ -43,7 +42,7 @@ const inside = (dir: string, target: string): boolean => {
 };
 
 export const writeSkills = async (input: WriteSkillsInput): Promise<WrittenSkills> => {
-  const root = skillsDir(input.agentDir);
+  const root = input.skillsDir;
   const written: LaunchSkill[] = [];
   const skipped: string[] = [];
   const names = new Set<string>();
