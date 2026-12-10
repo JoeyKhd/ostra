@@ -197,7 +197,8 @@ test("F-151/c4: at phone width the box docks under the chat, its hint and model 
   const sendBox = await send(page).boundingBox();
   expect(sendBox?.width).toBe(40);
   expect(sendBox?.height).toBeGreaterThanOrEqual(44);
-  await expect(under(page).getByTestId("composer-hint")).toHaveText("Send reaches OpenCode after your answer.");
+  // The phone's short hint drops its `Send` (`s6.md`, m10's ticket 17).
+  await expect(under(page).getByTestId("composer-hint")).toHaveText("Reaches OpenCode after your answer.");
   if (shots !== undefined) await shoot(page, "s1-phone");
   await page.context().close();
 });
