@@ -18,7 +18,7 @@ What ticket 06's finding allows, and nothing more:
 ## Done when
 
 - [x] Tests named for `F-154/c6`: the files the capability declares are listed and fetched; a link to another site is never fetched; the credential never leaves `api.github.com`; over `maxBytes` is `invalid-input`.
-- [ ] The whole-repo checks pass.
+- [x] The whole-repo checks pass.
 - [x] Committed as `✨ fetch a GitHub issue's images`.
 
 ## Comments
@@ -28,4 +28,4 @@ What ticket 06's finding allows, and nothing more:
 - `ticketFiles` is `images` on github.com's API URL and `none` on any other until GitHub Enterprise Server is checked. On a public repo, an image GitHub doesn't sign stays a link, like a non-media file; `github.com` itself is never fetched.
 - The fake GitHub serves the signed host (`src/issues/fake-user-images.ts`): 5-minute signatures on its clock, `body_html` for `full+json` and `html+json`, and a record of each request's credentials.
 - The tests are `F-154/c6: ...` in `github-issues-adapter.test.ts`, and the tracker contract suite's files cases now run for GitHub Issues. A comment left out as an outside author's takes its images with it (`filesOfKeptComments`, in core's ticket read; asserted in the domain's milestone 13 test).
-- The whole-repo checks run once after ticket 14, per the lead's process.
+- The whole-repo checks (`pnpm typecheck`, `pnpm lint`, `pnpm test`) passed on 2026-12-10 at `b51d8a99`, after ticket 14.
