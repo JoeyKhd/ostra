@@ -45,7 +45,7 @@ In a task's Linear agent session, a member's follow-up comment that holds a file
 
 ## A tracker that doesn't give files
 
-Each tracker adapter declares which of a ticket's files it reads: all of them, images only, or none. Linear and Jira read all of them. A task from a tracker that reads none starts from the ticket's text alone. Its prompt says "ostra doesn't fetch this tracker's files: you have the ticket's text only.", and **What the agent got** says the ticket's files weren't fetched because the tracker doesn't offer them. For adapter authors, this is the `ticketFiles` capability ([The adapter guide](/docs/contributing/adapters#the-tracker-kind-a-tickets-files)).
+Each tracker adapter declares which of a ticket's files it reads: all of them, images only, or none. Linear and Jira read all of them. GitHub Issues reads an issue's images on github.com, and leaves its other files as links in the text ([Images in an issue](/docs/install/github-issues#images-in-an-issue)). A task from a tracker that reads none starts from the ticket's text alone. Its prompt says "ostra doesn't fetch this tracker's files: you have the ticket's text only.", and **What the agent got** says the ticket's files weren't fetched because the tracker doesn't offer them. For adapter authors, this is the `ticketFiles` capability ([The adapter guide](/docs/contributing/adapters#the-tracker-kind-a-tickets-files)).
 
 ## The ticket template
 

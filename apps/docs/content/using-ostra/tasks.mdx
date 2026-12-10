@@ -1,7 +1,7 @@
 ---
 title: "Tasks"
 description: "A ticket or a prompt becomes a task, worked on its own branch."
-summary: "Create a project, type a prompt or pick a ticket from Linear or Jira, read its thread, and review the pull request the agent opens."
+summary: "Create a project, type a prompt or pick a ticket from Linear, Jira or GitHub Issues, read its thread, and review the pull request the agent opens."
 ---
 
 A task is ostra's unit of work in one project. It starts from a ticket or from a prompt, runs an agent on its own branch, and opens one pull request for each repo it changes. It lives on after that: any member can [reopen](/docs/using-ostra/reopening) it, any number of times.
@@ -9,7 +9,7 @@ A task is ostra's unit of work in one project. It starts from a ticket or from a
 ## Start a task
 
 - **From a prompt:** press **New task** in a project, type what you want, and start it. Paste, drop or pick any files to go with it: see [Attaching files](/docs/using-ostra/files).
-- **From a ticket:** pick it in the project's **Inbox**, the open tickets of the project's boards, from Linear or Jira. The agent gets the ticket's title, description, comments and labels, its parent and linked tickets, through the project's ticket template, and every file the ticket holds: see [A ticket's files](/docs/using-ostra/ticket-files).
+- **From a ticket:** pick it in the project's **Inbox**, the open tickets of the project's boards, from Linear, Jira or GitHub Issues. The agent gets the ticket's title, description, comments and labels, its parent and linked tickets, through the project's ticket template, and every file the ticket holds: see [A ticket's files](/docs/using-ostra/ticket-files).
 - **From Linear's agent mode:** on a Linear connection with agent mode on, hand the ticket to ostra in Linear, and its progress shows there as an agent session. Agent mode is Linear's ([Trackers](/docs/install/trackers)); a Jira ticket starts a task from the Inbox, a rule, a schedule or a prompt.
 - **By an [automation](/docs/using-ostra/automations):** an intake rule or a schedule starts it.
 
