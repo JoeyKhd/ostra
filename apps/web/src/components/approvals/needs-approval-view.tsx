@@ -18,7 +18,7 @@ import { formatAge } from "@/lib/format";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
-import { ApprovalBlock, OpenTaskLink, poolOf, starterName } from "./approval-block";
+import { ApprovalBlock, OpenTaskLink, outsideAuthorOf, poolOf, starterName } from "./approval-block";
 import type { WaitingTask } from "./approval-block";
 
 // A project's "Needs approval" (needs-approval.md, F-040, F-012): the outside tasks waiting for a
@@ -245,7 +245,7 @@ const ApprovalRow = ({
         <span className="truncate text-[13px] font-medium text-text" title={task.title}>{task.title}</span>
         <span className="hidden truncate text-[13px] text-text md:block">
           {starterName(task)}
-          {task.startedBy.kind === "outside" ? <span className="text-xs text-faint">{t("approvals.notMember")}</span> : null}
+          {task.startedBy.kind === "outside" || outsideAuthorOf(task) !== null ? <span className="text-xs text-faint">{t("approvals.notMember")}</span> : null}
         </span>
         <span className="hidden truncate font-mono text-[12.5px] text-muted md:block">{`${task.profile?.name ?? "–"} · ${poolOf(task)}`}</span>
         <span className="hidden font-mono text-xs text-faint md:block" suppressHydrationWarning>{formatAge(task.createdAt)}</span>

@@ -302,6 +302,22 @@ describe("a repo as a board (F-154/c4, c7, c8)", () => {
     const got = await member.tasks.ticketContext({ taskId: task.taskId });
     expect(got?.connection).toMatchObject({ kind: "github_issues" });
     expect(got?.rounds[0]).toMatchObject({ round: 1, commentsLeftOut: 2, comments: [{ author: "mlee", body: "A member's note." }] });
+
+    // An automation that takes anyone's issues started a task from the outsider's: it waits, and
+    // Needs approval names the issue's author, outside, and its tracker, beside the automation.
+    const admin = await harness.as(harness.fixture.a.admin);
+    const rule = await admin.automations.create({
+      projectId: projectId(),
+      settings: { kind: "intake_rule", name: "Fix design bugs", taskKind: "code", agentProfileId: null, poolLabels: [], requireApproval: false, filter: { labels: { mode: "any", names: ["bug"] }, excludeLabels: [], status: null, assignees: [], boardIds: [], trackerProjectIds: [], authors: "anyone" } },
+    });
+    const another = await seedIssue(64, { id: "6001", name: "octo-reader", outside: true });
+    const waiting = await seedTask(harness, { organizationId: organizationId(), projectId: projectId(), driverMemberId: harness.fixture.a.member.id, creatorMemberId: null });
+    await harness.test.db.task.update({ where: { id: waiting.taskId }, data: { ticketId: another, boardId, ticketKey: "acme/calculator#64", source: "ticket", state: "awaiting_approval", automationId: rule.id, poolOnly: true } });
+    const listed = (await member.tasks.needsApproval({ projectId: projectId() })).tasks.find((row) => row.taskId === waiting.taskId);
+    expect(listed).toMatchObject({
+      startedBy: { kind: "automation", name: "Fix design bugs" },
+      ticket: { key: "acme/calculator#64", tracker: "github_issues", author: { name: "octo-reader", outside: true } },
+    });
     expect(boardIdSchema.parse(boardId)).toBe(boardId);
     expect(connectionIdSchema.parse(connectionId)).toBe(connectionId);
   });

@@ -32,13 +32,23 @@ export const kindWord = (kind: WaitingTask["kind"]): string => {
   }
 };
 
-/** Who started it: a Linear user's name, a rule's, or a member's. */
+/**
+ * Milestone 13 (F-154/c8): the outsider whose GitHub issue an automation started this task from,
+ * by the login GitHub gave, or `null`. Such a task waits because of who wrote the issue.
+ */
+export const outsideAuthorOf = (task: WaitingTask): string | null =>
+  task.startedBy.kind === "automation" && task.ticket?.author?.outside === true ? task.ticket.author.name : null;
+
+/** Whether the task's ticket is a GitHub issue: Reject posts nothing there, and no agent session shows the answer. */
+const onGitHub = (task: WaitingTask): boolean => task.ticket?.tracker === "github_issues";
+
+/** Who started it: a Linear user's name, the outsider whose issue a rule took, a rule's, or a member's. */
 export const starterName = (task: WaitingTask): string => {
   switch (task.startedBy.kind) {
     case "outside":
       return task.startedBy.name;
     case "automation":
-      return t("approvals.byRule", { name: task.startedBy.name });
+      return outsideAuthorOf(task) ?? t("approvals.byRule", { name: task.startedBy.name });
     case "member":
       return task.startedBy.name ?? t("approvals.someone");
     default:
@@ -83,6 +93,8 @@ export const ApprovalBlock = ({
   const busy = approve.isPending || reject.isPending;
   const error = approve.error ?? reject.error;
   const key = task.ticket?.key ?? task.shortId;
+  const outsider = outsideAuthorOf(task);
+  const github = onGitHub(task);
 
   if (answer !== null) {
     return (
@@ -98,7 +110,9 @@ export const ApprovalBlock = ({
         {t("approvals.blockTitle")}
       </p>
       <p className="mt-1 text-[13px] text-text">
-        {task.startedBy.kind === "automation"
+        {task.startedBy.kind === "automation" && outsider !== null
+          ? t("approvals.blockLineGitHub", { name: outsider, key, automation: task.startedBy.name, repo: key.split("#")[0] ?? key })
+          : task.startedBy.kind === "automation"
           ? t("approvals.blockLineRule", { name: task.startedBy.name, key })
           : task.ticket === null
             ? t("approvals.blockLineNoTicket", { name: starterName(task), project: task.project.name })
@@ -131,8 +145,8 @@ export const ApprovalBlock = ({
       {rejecting ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           <Input
-            aria-label={t("approvals.reasonLabel")}
-            placeholder={t("approvals.reasonLabel")}
+            aria-label={github ? t("approvals.reasonLabelGitHub") : t("approvals.reasonLabel")}
+            placeholder={github ? t("approvals.reasonLabelGitHub") : t("approvals.reasonLabel")}
             maxLength={300}
             value={reason}
             onChange={(event) => { setReason(event.target.value); }}
@@ -143,7 +157,7 @@ export const ApprovalBlock = ({
             {t("approvals.reject")}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setRejecting(false); }}>{t("approvals.cancel")}</Button>
-          <p className="w-full text-xs text-faint">{t("approvals.reasonNote")}</p>
+          <p className="w-full text-xs text-faint">{github ? t("approvals.rejectNoteGitHub") : t("approvals.reasonNote")}</p>
         </div>
       ) : (
         <div className="mt-2.5 flex items-center gap-2">
@@ -155,7 +169,10 @@ export const ApprovalBlock = ({
         </div>
       )}
       {error === null ? null : <p role="alert" className="mt-2 text-[12.5px] text-red">{errorText(error)}</p>}
-      <p className="mt-2 text-xs text-faint">{t("approvals.footnote", { project: task.project.name })}</p>
+      <p className="mt-2 text-xs text-faint">
+        {t("approvals.footnote", { project: task.project.name })}{" "}
+        {github ? t("approvals.rejectNoteGitHub") : task.startedBy.kind === "outside" || task.ticket?.tracker === "linear" ? t("approvals.footnoteLinear") : null}
+      </p>
     </div>
   );
 };
@@ -168,9 +185,15 @@ export const AwaitingApprovalBanner = ({ task }: { readonly task: WaitingTask | 
     </div>
   );
 
-/** "Started in Linear by {name}", on the task page's key line. */
-export const StartedInLinear = ({ task }: { readonly task: WaitingTask | undefined }) =>
-  task?.startedBy.kind === "outside" ? <span data-testid="started-in-linear">{t("approvals.startedBy", { name: task.startedBy.name })}</span> : null;
+/** "Started in Linear by {name}", or a GitHub outsider's "Opened on GitHub by {name} · …", on the task page's key line. */
+export const StartedInLinear = ({ task }: { readonly task: WaitingTask | undefined }) => {
+  if (task === undefined) return null;
+  const outsider = outsideAuthorOf(task);
+  if (task.startedBy.kind === "automation" && outsider !== null) {
+    return <span data-testid="started-on-github">{t("approvals.startedByGitHub", { name: outsider, automation: task.startedBy.name })}</span>;
+  }
+  return task.startedBy.kind === "outside" ? <span data-testid="started-in-linear">{t("approvals.startedBy", { name: task.startedBy.name })}</span> : null;
+};
 
 export const OpenTaskLink = ({ task }: { readonly task: WaitingTask }) => (
   <Link href={`/tasks/${task.taskId}`} className="font-mono text-[12.5px] text-faint hover:underline">

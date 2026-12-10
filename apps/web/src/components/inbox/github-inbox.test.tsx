@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { boardIdSchema, connectionIdSchema, ticketIdSchema } from "@ostra/protocol";
+import { automationIdSchema, boardIdSchema, connectionIdSchema, projectIdSchema, taskIdSchema, ticketIdSchema } from "@ostra/protocol";
 
+import { outsideAuthorOf, StartedInLinear, starterName } from "@/components/approvals/approval-block";
+import type { WaitingTask } from "@/components/approvals/approval-block";
 import { AuthorsChoice } from "@/components/automations/automation-editor";
 import { conditionsOf, filterOf, newDraft, settingsOf } from "@/components/automations/automation-draft";
 import { subTicketWords, ticketTracker } from "@/components/trackers/ticket-tracker-words";
@@ -96,6 +98,38 @@ describe("GitHub issues in the Inbox (inbox-github)", () => {
     expect(html).toContain('data-testid="bulk-outside"');
     expect(plain(html)).toContain(`${t("bulkStart.outside.other", { n: 2 })} ${t("bulkStart.outsideNote")}`);
     expect(renderToStaticMarkup(<BulkOutsideLine tickets={[issue(39, { author: { name: "dana", outside: false } })]} />)).toBe("");
+  });
+});
+
+describe("an outside task from a GitHub issue (needs approval)", () => {
+  const issue64 = { id: ticketIdSchema.parse("01900000-0000-7000-8000-000000000064"), key: "acme/calculator#64", title: "History list is hard to read in the dark theme", url: "https://github.com/acme/calculator/issues/64", tracker: "github_issues" as const, author: { name: "octo-reader", outside: true } };
+  const waiting = (over: Partial<WaitingTask> = {}): WaitingTask => ({
+    taskId: taskIdSchema.parse("01900000-0000-7000-9000-000000000064"),
+    shortId: "00000064",
+    title: "History list is hard to read in the dark theme",
+    kind: "code",
+    createdAt: now - 2 * 3_600_000,
+    project: { id: projectIdSchema.parse("01900000-0000-7000-8000-000000000010"), name: "calculator" },
+    startedBy: { kind: "automation", automationId: automationIdSchema.parse("01900000-0000-7000-8000-0000000000a1"), name: "Fix design bugs" },
+    ticket: issue64,
+    profile: null,
+    pools: ["default"],
+    poolOnly: true,
+    ...over,
+  });
+
+  it("F-154/c8: an automation's task from an outsider's issue names the outsider, not the rule, and says it was opened on GitHub", () => {
+    const task = waiting();
+    expect(outsideAuthorOf(task)).toBe("octo-reader");
+    expect(starterName(task)).toBe("octo-reader");
+    const line = renderToStaticMarkup(<StartedInLinear task={task} />);
+    expect(line).toContain('data-testid="started-on-github"');
+    expect(line).toContain(t("approvals.startedByGitHub", { name: "octo-reader", automation: "Fix design bugs" }));
+    // A rule's own approval, from a member's issue, stays the rule's.
+    const member = waiting({ ticket: { ...issue64, author: { name: "dana", outside: false } } });
+    expect(outsideAuthorOf(member)).toBeNull();
+    expect(starterName(member)).toBe(t("approvals.byRule", { name: "Fix design bugs" }));
+    expect(renderToStaticMarkup(<StartedInLinear task={member} />)).toBe("");
   });
 });
 

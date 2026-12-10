@@ -1,8 +1,9 @@
-import { approveOutsideTask, rejectOutsideTask, setOutsideApproval, visibleProjects } from "@ostra/domain";
+import { approveOutsideTask, isTicketAuthorOutside, linkedMembersByGitHubIdInTx, rejectOutsideTask, setOutsideApproval, trackerKinds, visibleProjects } from "@ostra/domain";
 import { agentProfileIdSchema, automationIdSchema, projectIdSchema, taskIdSchema, ticketIdSchema } from "@ostra/protocol";
 import type { OrganizationId, ProjectId } from "@ostra/protocol";
 import { z } from "zod";
 
+import { ticketConnectionOf, ticketConnectionSelect } from "../services/ticket-trackers.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { adminProcedure, loadProjectAccess, memberProcedure, taskProcedure, unwrap } from "../trpc/init.ts";
 
@@ -33,7 +34,22 @@ const waitingTaskSchema = z.object({
   createdAt: z.number().int(),
   project: z.object({ id: projectIdSchema, name: z.string() }),
   startedBy: startedBySchema,
-  ticket: z.object({ id: ticketIdSchema, key: z.string(), title: z.string(), url: z.string() }).nullable(),
+  ticket: z
+    .object({
+      id: ticketIdSchema,
+      key: z.string(),
+      title: z.string(),
+      url: z.string(),
+      /** Milestone 13: the ticket's tracker, so the block says Linear's words or GitHub's. */
+      tracker: z.enum(trackerKinds).nullable(),
+      /**
+       * Milestone 13 (F-154/c8): who wrote the ticket, as the tracker named them, and whether
+       * they're outside (`isTicketAuthorOutside`): an automation's task from an outsider's GitHub
+       * issue waits for this reason. `null` when the tracker doesn't say.
+       */
+      author: z.object({ name: z.string(), outside: z.boolean() }).nullable(),
+    })
+    .nullable(),
   /** The profile it runs: an outside task's is the project's default for its kind. */
   profile: z.object({ id: agentProfileIdSchema, name: z.string() }).nullable(),
   /** The project's pools, in its order: an outside task runs on one of them, never on a personal runner. */
@@ -88,13 +104,14 @@ export const needsApprovalProcedure = memberProcedure
         creatorMemberId: true,
         project: { select: { id: true, name: true } },
         automation: { select: { id: true, name: true } },
-        ticket: { select: { id: true, key: true, title: true, url: true } },
+        ticket: { select: { id: true, key: true, title: true, url: true, authorName: true, authorExternalId: true, authorOutside: true, connection: { select: ticketConnectionSelect } } },
         agentProfile: { select: { id: true, name: true } },
       },
     });
-    const [pools, creators] = await Promise.all([
+    const [pools, creators, linked] = await Promise.all([
       db.projectPool.findMany({ where: { organizationId, projectId: { in: [...new Set(rows.map((row) => row.project.id))] } }, orderBy: [{ position: "asc" }, { pool: { name: "asc" } }], select: { projectId: true, pool: { select: { name: true } } } }),
       db.member.findMany({ where: { organizationId, id: { in: rows.flatMap((row) => (row.creatorMemberId === null ? [] : [row.creatorMemberId])) } }, select: { id: true, user: { select: { name: true } } } }),
+      linkedMembersByGitHubIdInTx(db, organizationId, rows.map((row) => row.ticket?.authorExternalId ?? null)),
     ]);
     const creatorName = new Map(creators.map((member) => [member.id, member.user.name] as const));
     const tasks = rows.map((row) => ({
@@ -110,7 +127,17 @@ export const needsApprovalProcedure = memberProcedure
           : row.automation !== null
             ? { kind: "automation" as const, automationId: automationIdSchema.parse(row.automation.id), name: row.automation.name }
             : { kind: "member" as const, name: row.creatorMemberId === null ? null : (creatorName.get(row.creatorMemberId) ?? null) },
-      ticket: row.ticket === null ? null : { id: ticketIdSchema.parse(row.ticket.id), key: row.ticket.key, title: row.ticket.title, url: row.ticket.url },
+      ticket:
+        row.ticket === null
+          ? null
+          : {
+              id: ticketIdSchema.parse(row.ticket.id),
+              key: row.ticket.key,
+              title: row.ticket.title,
+              url: row.ticket.url,
+              tracker: ticketConnectionOf(row.ticket.connection)?.kind ?? null,
+              author: row.ticket.authorName === null ? null : { name: row.ticket.authorName, outside: isTicketAuthorOutside(row.ticket, linked) },
+            },
       profile: row.agentProfile === null ? null : { id: agentProfileIdSchema.parse(row.agentProfile.id), name: row.agentProfile.name },
       pools: pools.filter((pool) => pool.projectId === row.project.id).map((pool) => pool.pool.name),
       poolOnly: row.poolOnly,
