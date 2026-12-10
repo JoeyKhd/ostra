@@ -46,6 +46,13 @@ export type FakeRepo = {
   readonly plan?: "free" | "paid";
   /** The rules endpoint answers 403 "Resource not accessible by integration", as for a missing permission. */
   readonly rulesRefused?: boolean;
+  /** F-155: branch to the approvals a `pull_request` ruleset rule requires on it. */
+  readonly requiredApprovals?: Readonly<Record<string, number>>;
+  /**
+   * F-156: the people who can see the repo, by login. Set, GitHub refuses a review request for
+   * anyone else with 422; absent, everyone can.
+   */
+  readonly collaborators?: readonly string[];
   /** Refs that exist besides the branches, in full: `refs/ostra/wip/<taskId>`. */
   readonly refs?: readonly string[];
   /** Milestone 3: what a compare of `base...head` answers. Two branches not listed compare as identical. */
@@ -95,6 +102,13 @@ export type FakePullRequest = {
   updatedAt: string;
   mergedAt: string | null;
   closedAt: string | null;
+};
+
+/** F-155: a PR's review summary as GraphQL holds it. */
+export type FakeReviewSummary = {
+  readonly reviewDecision: string | null;
+  readonly mergeStateStatus: string;
+  readonly threads: readonly { readonly isResolved: boolean }[];
 };
 
 /** Milestone 4 (F-104): a review on a PR, as a person or a bot made it on the host. */
@@ -413,6 +427,10 @@ export type FakeGitHub = {
   readonly setStatus: (repo: string, headSha: string, status: FakeStatus) => void;
   /** Requests reviewers on a PR, as a person or CODEOWNERS does. */
   readonly requestReviewers: (repo: string, number: number, reviewers: { readonly users: readonly { readonly id: number; readonly login: string }[]; readonly teams: readonly string[] }) => void;
+  /** F-155: what GraphQL says of a PR's reviews and merge: GitHub's enum words, and each review thread's resolved flag. */
+  readonly setReviewSummary: (repo: string, number: number, summary: FakeReviewSummary) => void;
+  /** F-156: who GitHub has asked on a PR now, by login. */
+  readonly requestedLogins: (repo: string, number: number) => readonly string[];
   /** The line comments of the reviews the App posted on a PR. */
   readonly reviewComments: (repo: string, number: number) => readonly FakeReviewComment[];
   /** How many reviews a PR holds, any author's. */
@@ -607,6 +625,15 @@ export const createFakeGitHub = async (options: {
   const requestedReviewers = new Map<string, { readonly users: readonly { readonly id: number; readonly login: string }[]; readonly teams: readonly string[] }>();
   const postedComments = new Map<string, FakeReviewComment[]>();
   let reviewCommentCounter = 0;
+  const reviewSummaries = new Map<string, FakeReviewSummary>();
+  const loginIds = new Map<string, number>();
+  const idOfLogin = (login: string): number => {
+    const known = loginIds.get(login.toLowerCase());
+    if (known !== undefined) return known;
+    const id = 60_000 + loginIds.size;
+    loginIds.set(login.toLowerCase(), id);
+    return id;
+  };
   let authorizedLogDownloads = 0;
   /** The events the App subscribes to, as GET /app lists them: an App made before milestone 6 by default. */
   let appEvents: readonly string[] = options.issuesWrite === true ? ["pull_request", ...ISSUES_EVENTS] : ["pull_request"];
@@ -1208,9 +1235,46 @@ export const createFakeGitHub = async (options: {
       send(response, 401, { message: "Bad credentials" });
       return;
     }
-    // ---- milestone 3: GraphQL's draft mutations (F-054)
+    // ---- milestone 3: GraphQL's draft mutations (F-054), and F-155's review summary query
     if (method === "POST" && path === "/graphql") {
-      const body = z.looseObject({ query: z.string(), variables: z.looseObject({ id: z.string().optional() }).optional() }).safeParse(await readBody(request));
+      const body = z
+        .looseObject({
+          query: z.string(),
+          variables: z.looseObject({ id: z.string().optional(), owner: z.string().optional(), name: z.string().optional(), number: z.number().int().optional() }).optional(),
+        })
+        .safeParse(await readBody(request));
+      if (body.success && body.data.query.includes("reviewDecision")) {
+        const { owner = "", name = "", number = 0 } = body.data.variables ?? {};
+        const repo = repoOf(owner, name);
+        const pr = pulls.find((candidate) => candidate.repo === `${owner}/${name}` && candidate.number === number);
+        const visible = repo !== undefined && installationSees(scope.installationId, repo) && (scope.repos === null || scope.repos.includes(repo.name));
+        if (!visible) {
+          send(response, 200, { data: { repository: null }, errors: [{ type: "NOT_FOUND", message: "Could not resolve to a Repository" }] });
+          return;
+        }
+        if (scope.permissions["pull_requests"] === undefined) {
+          send(response, 200, { data: { repository: { pullRequest: null } }, errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }] });
+          return;
+        }
+        if (pr === undefined) {
+          send(response, 200, { data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", message: "Could not resolve to a PullRequest" }] });
+          return;
+        }
+        const held = reviewSummaries.get(`${pr.repo}#${String(pr.number)}`) ?? { reviewDecision: null, mergeStateStatus: pr.draft ? "DRAFT" : "CLEAN", threads: [] };
+        send(response, 200, {
+          data: {
+            repository: {
+              pullRequest: {
+                baseRefName: pr.base,
+                reviewDecision: held.reviewDecision,
+                mergeStateStatus: held.mergeStateStatus,
+                reviewThreads: { totalCount: held.threads.length, nodes: held.threads.map((thread) => ({ isResolved: thread.isResolved })) },
+              },
+            },
+          },
+        });
+        return;
+      }
       const toDraft = body.success && body.data.query.includes("convertPullRequestToDraft");
       const toReady = body.success && body.data.query.includes("markPullRequestReadyForReview");
       if (!body.success || (!toDraft && !toReady)) {
@@ -1476,7 +1540,26 @@ export const createFakeGitHub = async (options: {
       send(
         response,
         200,
-        (repo.rulesets?.[branch] ?? []).map((type) => ({ type, ruleset_source_type: "Repository", ruleset_source: `${owner}/${name}`, ruleset_id: 1 })),
+        [
+          ...(repo.rulesets?.[branch] ?? []).map((type) => ({ type, ruleset_source_type: "Repository", ruleset_source: `${owner}/${name}`, ruleset_id: 1 })),
+          ...(repo.requiredApprovals?.[branch] === undefined
+            ? []
+            : [
+                {
+                  type: "pull_request",
+                  ruleset_source_type: "Repository",
+                  ruleset_source: `${owner}/${name}`,
+                  ruleset_id: 2,
+                  parameters: {
+                    required_approving_review_count: repo.requiredApprovals[branch],
+                    dismiss_stale_reviews_on_push: false,
+                    require_code_owner_review: false,
+                    require_last_push_approval: false,
+                    required_review_thread_resolution: false,
+                  },
+                },
+              ]),
+        ],
       );
       return;
     }
@@ -1803,6 +1886,43 @@ export const createFakeGitHub = async (options: {
       send(response, 200, { users: held.users.map((user) => ({ id: user.id, login: user.login, type: "User" })), teams: held.teams.map((slug) => ({ slug, name: slug })) });
       return;
     }
+    // F-156: "Request reviewers for a pull request": all of them, or nobody when GitHub refuses one.
+    if (method === "POST" && requestedRoute?.[1] !== undefined) {
+      if (!needs("pull_requests", "write")) {
+        forbid();
+        return;
+      }
+      const pr = pulls.find((candidate) => candidate.repo === `${owner}/${name}` && candidate.number === Number(requestedRoute[1]));
+      if (pr === undefined) {
+        send(response, 404, { message: "Not Found" });
+        return;
+      }
+      const body = z.looseObject({ reviewers: z.array(z.string()).optional(), team_reviewers: z.array(z.string()).optional() }).safeParse(await readBody(request));
+      const logins = body.success ? (body.data.reviewers ?? []) : [];
+      if (logins.length === 0) {
+        send(response, 422, { message: "Validation Failed" });
+        return;
+      }
+      const outsider = repo.collaborators === undefined ? undefined : logins.find((login) => !repo.collaborators?.some((one) => one.toLowerCase() === login.toLowerCase()));
+      if (outsider !== undefined) {
+        send(response, 422, {
+          message: `Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the ${owner}/${name} repository.`,
+          documentation_url: "https://docs.github.com/rest/pulls/review-requests#request-reviewers-for-a-pull-request",
+        });
+        return;
+      }
+      const key = `${owner}/${name}#${requestedRoute[1]}`;
+      const held = requestedReviewers.get(key) ?? { users: [], teams: [] };
+      const added = logins.filter((login) => !held.users.some((user) => user.login.toLowerCase() === login.toLowerCase())).map((login) => ({ id: idOfLogin(login), login }));
+      const now = { users: [...held.users, ...added], teams: held.teams };
+      requestedReviewers.set(key, now);
+      send(response, 201, {
+        ...prJson(pr),
+        requested_reviewers: now.users.map((user) => ({ id: user.id, login: user.login, type: "User" })),
+        requested_teams: now.teams.map((slug) => ({ slug, name: slug })),
+      });
+      return;
+    }
     if (method === "POST" && rest === "/check-runs") {
       if (!needs("checks", "write")) {
         forbid();
@@ -2012,8 +2132,13 @@ export const createFakeGitHub = async (options: {
       statuses.set(key, [...held, status]);
     },
     requestReviewers: (repo, number, reviewers) => {
+      for (const user of reviewers.users) loginIds.set(user.login.toLowerCase(), user.id);
       requestedReviewers.set(`${repo}#${String(number)}`, reviewers);
     },
+    setReviewSummary: (repo, number, summary) => {
+      reviewSummaries.set(`${repo}#${String(number)}`, summary);
+    },
+    requestedLogins: (repo, number) => (requestedReviewers.get(`${repo}#${String(number)}`)?.users ?? []).map((user) => user.login),
     reviewComments: (repo, number) => [...(postedComments.get(`${repo}#${String(number)}`) ?? [])],
     reviewCount: (repo, number) => reviews.filter((review) => review.repo === repo && review.number === number).length,
     authorizedLogDownloads: () => authorizedLogDownloads,

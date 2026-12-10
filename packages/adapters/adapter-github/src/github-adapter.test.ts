@@ -222,6 +222,9 @@ const startFake = (): Promise<FakeGitHub> =>
           main: ["deletion", "required_signatures"],
           "ostra/review": ["pull_request"],
         },
+        // F-155: a pull_request rule asks for 2 approvals on main. F-156: who can see the repo.
+        requiredApprovals: { main: 2 },
+        collaborators: ["grace", "hopper", "ada"],
         refs: ["refs/ostra/wip/task-contract"],
         compares,
         // Milestone 6 (F-102): CODEOWNERS where GitHub looks first (with a root one it then ignores), and only in a later place.
@@ -382,13 +385,16 @@ const milestone4Fixture = (fake: FakeGitHub): Pick<CodeHostFixture, "reviews" | 
 // ---- milestone 6 (ticket 08, F-035, F-100, F-102): CI, comment-type reviews, reviewers and CODEOWNERS ----
 
 const COMMENTED_PR = 600;
+const ASKED_PR = 601;
 const commentedHead = "1".repeat(40);
 const ciHead = "8".repeat(40);
 /** A CI log with a line no error may carry, and a character of more than one byte near the end. */
 const ciLogText = ["##[group]Run pnpm test", "TOKEN-LIKE-LINE do-not-echo-0b7f", "FAIL src/banner.test.ts > shows the name", 'Expected: "Ada"', 'Received: "Adé"', "##[error]Process completed with exit code 1."].join("\n");
 const ciRepository = { id: 1001, full_name: "fake-org/test1" };
 
-const milestone6Fixture = (fake: FakeGitHub): Pick<CodeHostFixture, "ci" | "ciLogs" | "commentReview" | "requestedReviewers" | "codeOwners" | "ciWebhooks"> => {
+const milestone6Fixture = (
+  fake: FakeGitHub,
+): Pick<CodeHostFixture, "ci" | "ciLogs" | "commentReview" | "requestedReviewers" | "codeOwners" | "ciWebhooks" | "askReviewers" | "reviewSummary"> => {
   const repo = "fake-org/test1";
   fake.pulls.push({
     number: COMMENTED_PR,
@@ -421,6 +427,23 @@ const milestone6Fixture = (fake: FakeGitHub): Pick<CodeHostFixture, "ci" | "ciLo
   fake.setStatus(repo, ciHead, { context: "ci/jenkins", state: "pending", targetUrl: "https://jenkins.invalid/job/1", description: "Waiting for an executor" });
   fake.setStatus(repo, ciHead, { context: "ci/legacy", state: "success", targetUrl: null, description: "Passed" });
   fake.requestReviewers(repo, COMMENTED_PR, { users: [{ id: 888, login: "grace" }], teams: ["web-reviewers"] });
+  // F-155: GraphQL's summary of the commented PR. F-156: a PR of its own to ask reviewers on.
+  fake.setReviewSummary(repo, COMMENTED_PR, { reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "BLOCKED", threads: [{ isResolved: true }, { isResolved: false }] });
+  fake.pulls.push({
+    number: ASKED_PR,
+    repo,
+    head: "ostra/asked",
+    base: "main",
+    title: "Asked",
+    body: "",
+    draft: false,
+    state: "open",
+    merged: false,
+    headSha: commentedHead,
+    updatedAt: "2026-11-20T10:00:00Z",
+    mergedAt: null,
+    closedAt: null,
+  });
   const runView = (run: FakeCheckRun, status: CiCheckRunStatus, conclusion: CiConclusion | null) => ({
     id: String(run.id),
     name: run.name,
@@ -474,6 +497,8 @@ const milestone6Fixture = (fake: FakeGitHub): Pick<CodeHostFixture, "ci" | "ciLo
       reviewCount: () => Promise.resolve(fake.reviewCount(repo, COMMENTED_PR)),
     },
     requestedReviewers: { number: COMMENTED_PR, expected: { users: [{ userId: "888", login: "grace" }], teams: [{ slug: "web-reviewers" }] } },
+    askReviewers: { number: ASKED_PR, login: "hopper", refusedLogin: "dana-outside" },
+    reviewSummary: { number: COMMENTED_PR, expected: { decision: "review_required", merge: "blocked", requiredApprovals: 2, unresolvedThreads: 1 } },
     codeOwners: {
       first: { ref: "ostra/owners-first", text: "* @fake-org/web-reviewers\n" },
       later: { ref: "ostra/owners-later", text: "/docs/ @grace\n" },
@@ -1479,6 +1504,9 @@ describe("the GitHub adapter", () => {
         readTree: true,
         // F-044 (Q344): the reconcile's reads of comments and reopened PRs.
         reconcileReads: true,
+        // F-155, F-156: asking for a review, and a PR's review summary.
+        requestReviewers: true,
+        reviewSummary: true,
       });
     });
   });

@@ -12,8 +12,11 @@ import type {
   CreatedReview,
   CreateReviewError,
   DiffFileLines,
+  PullRequestReviewSummary,
   RequestedReviewers,
+  RequestReviewersError,
   ReviewComment,
+  ReviewRequest,
   Result,
   CheckRunInput,
   PublishedCheckRun,
@@ -132,6 +135,8 @@ export class FakeCodeHost extends CodeHostAdapter {
       codeOwners: this.reviewLoop,
       readTree: false,
       reconcileReads: this.reconcileReads,
+      requestReviewers: this.reviewLoop,
+      reviewSummary: this.reviewLoop,
     };
   }
   /** Milestone 6: the heads' check runs and statuses from other apps, their logs, the PRs' diffs and the App's reviews. */
@@ -493,6 +498,32 @@ export class FakeCodeHost extends CodeHostAdapter {
   override readCodeOwners(access: RepoAccess, ref: string): Promise<AdapterResult<string | null>> {
     if (!this.known(access.app)) return Promise.resolve(adapterError("unauthorized", "refused"));
     return Promise.resolve(ok(this.ci.codeOwners(repoFullNameSchema.parse(access.repo), ref)));
+  }
+
+  // ---------- F-155, F-156: asking for a review and a PR's review summary, from `ci` ----------
+
+  /** Every `requestReviewers` call, so a test sees nothing was asked on a refusal before the host. */
+  readonly reviewerAsks: { readonly repo: string; readonly number: number; readonly logins: readonly string[] }[] = [];
+  /** Fail the next `readReviewSummary` this many times, as a flaky host would. */
+  failReviewSummaries = 0;
+
+  override requestReviewers(access: RepoAccess, number: number, request: ReviewRequest): Promise<Result<RequestedReviewers, RequestReviewersError>> {
+    if (!this.known(access.app)) return Promise.resolve(adapterError("unauthorized", "refused"));
+    this.reviewerAsks.push({ repo: access.repo, number, logins: [...request.logins] });
+    const asked = this.ci.askReviewers(repoFullNameSchema.parse(access.repo), number, request.logins);
+    if ("refused" in asked) {
+      return Promise.resolve(err({ code: "reviewer-refused", refusal: asked.refused, message: "the fake host refused a reviewer" }));
+    }
+    return Promise.resolve(ok(asked.requested));
+  }
+
+  override readReviewSummary(access: RepoAccess, number: number): Promise<AdapterResult<PullRequestReviewSummary>> {
+    if (!this.known(access.app)) return Promise.resolve(adapterError("unauthorized", "refused"));
+    if (this.failReviewSummaries > 0) {
+      this.failReviewSummaries -= 1;
+      return Promise.resolve(adapterError("unavailable", "the fake host is down"));
+    }
+    return Promise.resolve(ok(this.ci.reviewSummary(repoFullNameSchema.parse(access.repo), number)));
   }
 
   override listReviewComments(access: RepoAccess, number: number, reviewId: string): Promise<AdapterResult<readonly ReviewComment[]>> {

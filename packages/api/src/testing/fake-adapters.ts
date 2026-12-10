@@ -151,7 +151,7 @@ export type FakeApp = {
 export class FakeCodeHost extends CodeHostAdapter {
   readonly name = "fake-code-host";
   /** A test turns an optional capability on (`reviewComments` for an AI review a member asks for, F-100/c7). */
-  capabilities: CodeHostCapabilities = { checkRuns: true, prTemplates: true, lfsActionHosts: [], branchRules: true, compare: false, draftPullRequests: false, prComments: false, userLink: true, reviews: false, installableByOtherAccounts: true, ciResults: false, ciLogs: false, reviewComments: false, requestedReviewers: false, codeOwners: false, readTree: false, reconcileReads: false };
+  capabilities: CodeHostCapabilities = { checkRuns: true, prTemplates: true, lfsActionHosts: [], branchRules: true, compare: false, draftPullRequests: false, prComments: false, userLink: true, reviews: false, installableByOtherAccounts: true, ciResults: false, ciLogs: false, reviewComments: false, requestedReviewers: false, codeOwners: false, readTree: false, reconcileReads: false, requestReviewers: false, reviewSummary: false };
   /** Milestone 4 (F-136): the installations `removeInstallation` uninstalled, by App and installation. */
   readonly removedInstallations: { readonly appId: string; readonly installationId: string }[] = [];
   /** When set, `removeInstallation` fails as the host would. */

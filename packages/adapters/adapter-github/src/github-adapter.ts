@@ -64,6 +64,12 @@ import type {
   PullRequestDetails,
   PullRequestReview,
   PullRequestReviewState,
+  PullRequestReviewSummary,
+  MergeState,
+  ReviewDecision,
+  ReviewerRefusal,
+  ReviewRequest,
+  RequestReviewersError,
   PublishedCheckRun,
   Reaction,
   ReadFilesResult,
@@ -84,7 +90,7 @@ import { gitPersonSchema, gitShaSchema, repoFullNameSchema } from "@ostra/protoc
 import type { GitPerson, GitSha, RepoFullName } from "@ostra/protocol";
 import { z } from "zod";
 
-import { isPlanLimit, readHttpFailure, retryDecision, statusOf, toAdapterError } from "./errors.ts";
+import { isPlanLimit, readHttpFailure, retryDecision, statusOf, toAdapterError, vendorMessage } from "./errors.ts";
 import { createGitHubAppClient, GITHUB_RETRY, repoBudgetKey, splitRepo } from "./github-client.ts";
 import type { GitHubAppClient } from "./github-client.ts";
 import { buildAppManifest, missingAppEvents } from "./manifest.ts";
@@ -92,6 +98,7 @@ import type { GitHubInstallationAccess } from "./manifest.ts";
 import {
   appSchema,
   branchProtectionSchema,
+  branchReviewRulesSchema,
   branchRulesSchema,
   branchSchema,
   checkRunListSchema,
@@ -116,6 +123,7 @@ import {
   pullRequestDetailsSchema,
   pullRequestListSchema,
   pullRequestNodeSchema,
+  pullRequestReviewersSchema,
   pullRequestSchema,
   postedReviewListSchema,
   postedReviewSchema,
@@ -123,6 +131,7 @@ import {
   pushWebhookSchema,
   repoSchema,
   requestedReviewersSchema,
+  reviewSummaryAnswerSchema,
   reviewCommentListSchema,
   reviewCommentWebhookSchema,
   reviewListSchema,
@@ -185,6 +194,59 @@ export const webUrlOf = (apiUrl: string): string => {
 
 const MAX_TITLE_CHARS = 256;
 const MAX_BODY_CHARS = 65_536;
+
+// ---- F-155, F-156: the pull request bar ----
+
+/** GitHub takes at most 15 people in one review request. */
+const MAX_REVIEW_REQUESTS = 15;
+/** A GitHub login: letters, digits and single hyphens, at most 39 characters. */
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+
+/** The review summary's GraphQL query: the first 100 review threads, which is more than a PR the bar shows has. */
+const REVIEW_SUMMARY_QUERY =
+  "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefName reviewDecision mergeStateStatus reviewThreads(first: 100) { nodes { isResolved } } } } }";
+
+/** GitHub's 422 words for a reviewer it won't ask, as ostra's reason. Matched here only, never shown or logged. */
+const reviewerRefusalOf = (message: string): ReviewerRefusal => {
+  if (/collaborator/i.test(message)) return "not-collaborator";
+  if (/author/i.test(message)) return "author";
+  return "other";
+};
+
+const reviewDecisionOf = (value: string | null): ReviewDecision | null => {
+  switch (value) {
+    case "APPROVED":
+      return "approved";
+    case "CHANGES_REQUESTED":
+      return "changes_requested";
+    case "REVIEW_REQUIRED":
+      return "review_required";
+    case null:
+    default:
+      return null;
+  }
+};
+
+const mergeStateOf = (value: string | null): MergeState => {
+  switch (value) {
+    case "CLEAN":
+    case "HAS_HOOKS":
+      return "clean";
+    case "UNSTABLE":
+      return "unstable";
+    case "BLOCKED":
+      return "blocked";
+    case "BEHIND":
+      return "behind";
+    case "DIRTY":
+      return "conflicts";
+    case "DRAFT":
+      return "draft";
+    case null:
+    default:
+      return "unknown";
+  }
+};
 const FILE_READ_CONCURRENCY = 4;
 
 /** Where GitHub looks for a PR template, in its order. */
@@ -355,6 +417,10 @@ export class GitHubAdapter extends CodeHostAdapter {
       readTree: true,
       // F-044 (Q344): with webhooks off, the reconcile reads a PR's comments and finds a reopened PR.
       reconcileReads: true,
+      // F-156: asking for a review takes `pull_requests: write`, which the App already has.
+      requestReviewers: true,
+      // F-155: GraphQL's review decision, merge state and threads, and the rulesets' required approvals.
+      reviewSummary: true,
     };
   }
 
@@ -1458,6 +1524,105 @@ export class GitHubAdapter extends CodeHostAdapter {
       return ok({
         users: parsed.value.users.map((user) => ({ userId: String(user.id), login: user.login })),
         teams: parsed.value.teams.map((team) => ({ slug: team.slug })),
+      });
+    });
+  }
+
+  // ---------- F-155, F-156 (2026-12-10): the pull request bar ----------
+
+  /**
+   * Asks people for a review: GitHub's "Request reviewers for a pull request", with the App's
+   * `pull_requests: write`. GitHub refuses the whole request with 422 when one of them can't see
+   * the repo or wrote the PR, and asks nobody.
+   */
+  override async requestReviewers(access: RepoAccess, number: number, request: ReviewRequest): Promise<Result<RequestedReviewers, RequestReviewersError>> {
+    if (!Number.isSafeInteger(number) || number < 1) {
+      return adapterError("invalid-input", "a PR number is a positive whole number");
+    }
+    if (request.logins.length === 0 || request.logins.length > MAX_REVIEW_REQUESTS || !request.logins.every((login) => GITHUB_LOGIN.test(login))) {
+      return adapterError("invalid-input", `ask 1 to ${String(MAX_REVIEW_REQUESTS)} people, each by a GitHub login`);
+    }
+    const asked = await this.#client.guarded<{ readonly requested: RequestedReviewers } | { readonly refused: ReviewerRefusal }>("asking for a review", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "write", metadata: "read" });
+      const { owner, name } = splitRepo(access.repo);
+      try {
+        const response = await octokit.request("POST /repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers", { owner, repo: name, pull_number: number, reviewers: [...request.logins] });
+        const parsed = parseVendor(pullRequestReviewersSchema, response.data, "GitHub's PR");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        this.plumbing.logger.info("github.pr.reviewers-requested", { repo: access.repo, prNumber: number, logins: request.logins.length });
+        return ok({
+          requested: {
+            users: (parsed.value.requested_reviewers ?? []).map((user) => ({ userId: String(user.id), login: user.login })),
+            teams: (parsed.value.requested_teams ?? []).map((team) => ({ slug: team.slug })),
+          },
+        });
+      } catch (error) {
+        if (statusOf(error) === 422) {
+          const refusal = reviewerRefusalOf(vendorMessage(error));
+          this.plumbing.logger.warn("github.pr.reviewer-refused", { repo: access.repo, prNumber: number, refusal });
+          return ok({ refused: refusal });
+        }
+        throw error;
+      }
+    });
+    if (!asked.ok) {
+      return asked;
+    }
+    if ("refused" in asked.value) {
+      return err({ code: "reviewer-refused", refusal: asked.value.refused, message: "GitHub didn't accept a reviewer" });
+    }
+    return ok(asked.value.requested);
+  }
+
+  /**
+   * A PR's review summary: GraphQL's `reviewDecision`, `mergeStateStatus` and review threads, and
+   * the required approvals of its base branch's rulesets. Classic branch protection's count needs
+   * `administration`, which the App doesn't ask for (ADR 0040), so a branch with only classic
+   * protection reads `null`, and the bar counts the people asked.
+   */
+  override async readReviewSummary(access: RepoAccess, number: number): Promise<AdapterResult<PullRequestReviewSummary>> {
+    if (!Number.isSafeInteger(number) || number < 1) {
+      return adapterError("invalid-input", "a PR number is a positive whole number");
+    }
+    return this.#client.guarded<PullRequestReviewSummary>("reading a PR's review summary", repoBudgetKey(access), async () => {
+      const octokit = await this.#client.asRepo(access, { pull_requests: "read", contents: "read", metadata: "read" });
+      const { owner, name } = splitRepo(access.repo);
+      const answer = await octokit.request("POST /graphql", { query: REVIEW_SUMMARY_QUERY, variables: { owner, name, number } });
+      const parsed = parseVendor(reviewSummaryAnswerSchema, answer.data, "GitHub's review summary");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      const pr = parsed.value.data?.repository?.pullRequest;
+      if (pr === undefined || pr === null) {
+        // GraphQL refuses with 200 and an error's `type`.
+        const forbidden = (parsed.value.errors ?? []).some((error) => error.type === "FORBIDDEN");
+        return forbidden ? adapterError("forbidden", "the App isn't allowed to read the PR") : adapterError("not-found", "GitHub has no such PR");
+      }
+      const rules = await octokit.request("GET /repos/{owner}/{repo}/rules/branches/{branch}", { owner, repo: name, branch: pr.baseRefName, per_page: 100 }).then(
+        (response) => {
+          const data: unknown = response.data;
+          return parseVendor(branchReviewRulesSchema, data, "GitHub's branch rules");
+        },
+        (error: unknown) => {
+          // A plan without rules, or rules the App can't read: no count, as with no rule.
+          if (isPlanLimit(error) || (statusOf(error) === 403 && readHttpFailure(error, this.plumbing.clock.now())?.rateLimited !== true) || statusOf(error) === 404) {
+            return ok([]);
+          }
+          throw error;
+        },
+      );
+      if (!rules.ok) {
+        return rules;
+      }
+      const counts = rules.value.filter((rule) => rule.type === "pull_request").map((rule) => rule.parameters?.required_approving_review_count ?? 0);
+      const required = counts.length === 0 ? 0 : Math.max(...counts);
+      return ok({
+        decision: reviewDecisionOf(pr.reviewDecision ?? null),
+        merge: mergeStateOf(pr.mergeStateStatus ?? null),
+        requiredApprovals: required > 0 ? required : null,
+        unresolvedThreads: (pr.reviewThreads?.nodes ?? []).filter((thread) => thread !== null && !thread.isResolved).length,
       });
     });
   }

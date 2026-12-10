@@ -68,8 +68,11 @@ import type {
   CreatedReview,
   CreateReviewError,
   DiffFileLines,
+  PullRequestReviewSummary,
   RequestedReviewers,
+  RequestReviewersError,
   ReviewComment,
+  ReviewRequest,
 } from "../code-host/base.ts";
 import type { FakeCiHost } from "../testing/fake-ci-host.ts";
 import { FakeReviewsAndChecks } from "../testing/fake-reviews-and-checks.ts";
@@ -503,6 +506,9 @@ export class TinyCodeHost extends CodeHostAdapter {
       reviewComments: milestone6,
       requestedReviewers: milestone6,
       codeOwners: milestone6,
+      // F-155, F-156: served from the fake CI host, as the milestone 6 reads are.
+      requestReviewers: milestone6,
+      reviewSummary: milestone6,
       readTree: options.trees !== undefined,
       // F-044 (Q344): declared absent, as a host whose comments and reopens arrive only by webhook.
       reconcileReads: false,
@@ -1107,6 +1113,38 @@ export class TinyCodeHost extends CodeHostAdapter {
   override readCodeOwners(access: RepoAccess, ref: string): Promise<AdapterResult<string | null>> {
     const ci = this.#ciRepo(access, "readCodeOwners");
     return Promise.resolve(ci.ok ? ok(ci.value.codeOwners(access.repo, ref)) : ci);
+  }
+
+  // ---------- F-155, F-156: asking for a review, and a PR's review summary ----------
+
+  override requestReviewers(access: RepoAccess, number: number, request: ReviewRequest): Promise<Result<RequestedReviewers, RequestReviewersError>> {
+    const ci = this.#ciRepo(access, "requestReviewers");
+    if (!ci.ok) {
+      return Promise.resolve(ci);
+    }
+    const pr = this.#prs.find((candidate) => candidate.repo === access.repo && candidate.number === number);
+    if (pr === undefined) {
+      return Promise.resolve(adapterError("not-found", "no such PR"));
+    }
+    if (pr.state !== "open") {
+      return Promise.resolve(adapterError("conflict", "only an open PR takes reviewers"));
+    }
+    if (request.logins.length === 0) {
+      return Promise.resolve(adapterError("invalid-input", "ask at least one person"));
+    }
+    const asked = ci.value.askReviewers(access.repo, number, request.logins);
+    if ("refused" in asked) {
+      return Promise.resolve(err({ code: "reviewer-refused", refusal: asked.refused, message: "the host didn't accept a reviewer" }));
+    }
+    return Promise.resolve(ok(asked.requested));
+  }
+
+  override readReviewSummary(access: RepoAccess, number: number): Promise<AdapterResult<PullRequestReviewSummary>> {
+    const ci = this.#ciRepo(access, "readReviewSummary");
+    if (!ci.ok) {
+      return Promise.resolve(ci);
+    }
+    return Promise.resolve(this.#hasPr(access, number) ? ok(ci.value.reviewSummary(access.repo, number)) : adapterError("not-found", "no such PR"));
   }
 
   // ---------- milestone 8 (ticket 02, F-145): a repo's files at a commit ----------

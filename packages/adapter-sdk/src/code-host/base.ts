@@ -553,6 +553,39 @@ export type RequestedReviewers = {
   readonly teams: readonly { readonly slug: string }[];
 };
 
+// ---------- F-155, F-156 (2026-12-10): the pull request bar ----------
+
+/** Who `requestReviewers` asks on a PR, by their logins on the host (F-156). */
+export type ReviewRequest = { readonly logins: readonly string[] };
+
+/** Why the host wouldn't ask someone: they can't see the repo, they wrote the PR, or another reason. */
+export const reviewerRefusals = ["not-collaborator", "author", "other"] as const;
+export type ReviewerRefusal = (typeof reviewerRefusals)[number];
+
+/**
+ * Why `requestReviewers` failed: the shared errors, or the host refusing the person asked
+ * (GitHub's 422), with its reason as one of ostra's words. Nothing was asked.
+ */
+export type RequestReviewersError = AdapterError | { readonly code: "reviewer-refused"; readonly refusal: ReviewerRefusal; readonly message: string };
+
+/** A PR's review decision on the host: `null` when its branch needs no review and none decided. */
+export const reviewDecisions = ["approved", "changes_requested", "review_required"] as const;
+export type ReviewDecision = (typeof reviewDecisions)[number];
+
+/** Whether the host can merge a PR now, and if not, why (GitHub's `mergeStateStatus`, in ostra's words). */
+export const mergeStates = ["clean", "unstable", "blocked", "behind", "conflicts", "draft", "unknown"] as const;
+export type MergeState = (typeof mergeStates)[number];
+
+/** What the pull request bar reads of a PR beyond its checks and reviewers (F-155). */
+export type PullRequestReviewSummary = {
+  readonly decision: ReviewDecision | null;
+  readonly merge: MergeState;
+  /** The approving reviews a rule on its base branch requires, or `null` when no rule the App can read sets any. */
+  readonly requiredApprovals: number | null;
+  /** Review threads nobody has resolved yet. */
+  readonly unresolvedThreads: number;
+};
+
 /** A review's line comment, as `listReviewComments` reads it. Its body is untrusted, never logged. */
 export type ReviewComment = {
   readonly id: string;
@@ -902,6 +935,24 @@ export abstract class CodeHostAdapter {
   readCodeOwners(access: RepoAccess, ref: string): Promise<AdapterResult<string | null>> {
     this.plumbing.logger.debug("readCodeOwners is not supported", { repo: access.repo, refLength: ref.length });
     return Promise.resolve(adapterError("unsupported", `${this.name} can't read CODEOWNERS`));
+  }
+
+  // ---------- F-155, F-156: additive, so each answers `unsupported` until an adapter has it ----------
+
+  /**
+   * Asks people for a review on an open PR, by their logins, and answers the PR's requested
+   * reviewers after (F-156). A login the host won't ask is `reviewer-refused`, and nothing is
+   * asked. Needs `requestReviewers`.
+   */
+  requestReviewers(access: RepoAccess, number: number, request: ReviewRequest): Promise<Result<RequestedReviewers, RequestReviewersError>> {
+    this.plumbing.logger.debug("requestReviewers is not supported", { repo: access.repo, number, logins: request.logins.length });
+    return Promise.resolve(adapterError("unsupported", `${this.name} can't ask for a review`));
+  }
+
+  /** A PR's review decision, merge state, required approvals and unresolved threads (F-155). Needs `reviewSummary`. */
+  readReviewSummary(access: RepoAccess, number: number): Promise<AdapterResult<PullRequestReviewSummary>> {
+    this.plumbing.logger.debug("readReviewSummary is not supported", { repo: access.repo, number });
+    return Promise.resolve(adapterError("unsupported", `${this.name} can't read a PR's review summary`));
   }
 
   // ---------- F-044 (Q344): additive, so each answers `unsupported` until an adapter has it ----------

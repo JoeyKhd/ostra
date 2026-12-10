@@ -12,6 +12,7 @@ import type {
   CheckRunInput,
   CiResults,
   DiffFileLines,
+  PullRequestReviewSummary,
   RequestedReviewers,
   ReviewLineComment,
   CodeHostAdapter,
@@ -164,6 +165,11 @@ export type CodeHostFixture = {
     readonly later: { readonly ref: string; readonly text: string };
     readonly none: string;
   };
+  // ---- F-155, F-156 (2026-12-10): absent, the cases are skipped; without the capability, the call must be `unsupported` ----
+  /** An open PR to ask reviewers on: a login the host takes, and one it refuses because they can't see the repo. */
+  readonly askReviewers?: { readonly number: number; readonly login: string; readonly refusedLogin: string };
+  /** A PR whose review summary the host holds, and what it reads as. */
+  readonly reviewSummary?: { readonly number: number; readonly expected: PullRequestReviewSummary };
   /** Signed `check_run`, `check_suite`, `status` and `pull_request` review-request webhooks, and what each reads as. */
   readonly ciWebhooks?: readonly { readonly input: WebhookInput; readonly expected: Extract<CodeHostWebhookEvent, { readonly kind: "ci" | "pull_request_reviewers" }> }[];
   // ---- milestone 8 (ticket 02, F-145, ADR 0069): absent, the cases are skipped; without `readTree`, both calls must be `unsupported` ----
@@ -241,6 +247,8 @@ export const defineCodeHostContractSuite = (options: ContractSuiteOptions<CodeHo
       reviewComments: "boolean",
       requestedReviewers: "boolean",
       codeOwners: "boolean",
+      requestReviewers: "boolean",
+      reviewSummary: "boolean",
       readTree: "boolean",
       reconcileReads: "boolean",
     });
@@ -574,6 +582,51 @@ export const defineCodeHostContractSuite = (options: ContractSuiteOptions<CodeHo
       expect(await adapter.readCodeOwners(fixture.access, owners.first.ref)).toEqual({ ok: true, value: owners.first.text });
       expect(await adapter.readCodeOwners(fixture.access, owners.later.ref)).toEqual({ ok: true, value: owners.later.text });
       expect(await adapter.readCodeOwners(fixture.access, owners.none)).toEqual({ ok: true, value: null });
+    });
+
+    it("F-156/c5: asks a person for a review on an open PR, and a person the host refuses asks nobody", async (context) => {
+      const { adapter, fixture } = subject();
+      const ask = fixture.askReviewers;
+      if (!adapter.capabilities.requestReviewers) {
+        expect(await adapter.requestReviewers(fixture.access, ask?.number ?? 1, { logins: ["someone"] })).toMatchObject({ ok: false, error: { code: "unsupported" } });
+        return;
+      }
+      if (ask === undefined) {
+        context.skip();
+        return;
+      }
+      const loginsOf = (requested: RequestedReviewers): readonly string[] => requested.users.map((user) => user.login.toLowerCase());
+      const refused = await adapter.requestReviewers(fixture.access, ask.number, { logins: [ask.refusedLogin] });
+      expect(refused).toMatchObject({ ok: false, error: { code: "reviewer-refused", refusal: "not-collaborator" } });
+      if (adapter.capabilities.requestedReviewers) {
+        const after = await adapter.listRequestedReviewers(fixture.access, ask.number);
+        expect(after.ok && loginsOf(after.value)).not.toContain(ask.refusedLogin.toLowerCase());
+      }
+      const asked = await adapter.requestReviewers(fixture.access, ask.number, { logins: [ask.login] });
+      expect(asked.ok && loginsOf(asked.value)).toContain(ask.login.toLowerCase());
+      // Asking again is no error, and lists them once.
+      const again = await adapter.requestReviewers(fixture.access, ask.number, { logins: [ask.login] });
+      expect(again.ok && loginsOf(again.value).filter((login) => login === ask.login.toLowerCase())).toHaveLength(1);
+      if (adapter.capabilities.requestedReviewers) {
+        const listed = await adapter.listRequestedReviewers(fixture.access, ask.number);
+        expect(listed.ok && loginsOf(listed.value)).toContain(ask.login.toLowerCase());
+      }
+      expect((await adapter.requestReviewers(fixture.access, 404_404, { logins: [ask.login] })).ok).toBe(false);
+    });
+
+    it("F-155/c11: reads a PR's review summary: its decision, merge state, required approvals and unresolved threads", async (context) => {
+      const { adapter, fixture } = subject();
+      const summary = fixture.reviewSummary;
+      if (!adapter.capabilities.reviewSummary) {
+        expect(await adapter.readReviewSummary(fixture.access, summary?.number ?? 1)).toMatchObject({ ok: false, error: { code: "unsupported" } });
+        return;
+      }
+      if (summary === undefined) {
+        context.skip();
+        return;
+      }
+      expect(await adapter.readReviewSummary(fixture.access, summary.number)).toEqual({ ok: true, value: summary.expected });
+      expect((await adapter.readReviewSummary(fixture.access, 404_404)).ok).toBe(false);
     });
 
     it("F-035: reads the check_run, check_suite and status hints, and a review request's, from their signed webhooks", (context) => {

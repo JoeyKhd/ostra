@@ -381,6 +381,10 @@ defineCodeHostContractSuite({
             ci.requestReviewers(repo, commentedNumber, { users: [{ userId: "888", login: "grace" }], teams: [{ slug: "web-reviewers" }] });
             ci.setFile(repo, "main", ".github/CODEOWNERS", "* @test-org/web-reviewers\n");
             ci.setFile(repo, "ostra/contract", "docs/CODEOWNERS", "/docs/ @grace\n");
+            // F-155, F-156: a person the host knows, one it doesn't, and the commented PR's summary.
+            ci.setUser("hopper", "555");
+            const summary = { decision: "review_required" as const, merge: "blocked" as const, requiredApprovals: 2, unresolvedThreads: 1 };
+            ci.setReviewSummary(repo, commentedNumber, summary);
             const runView = (run: typeof actions) => ({ id: run.id, name: run.name, appSlug: run.appSlug, status: run.status, conclusion: run.conclusion, detailsUrl: run.detailsUrl, startedAt: run.startedAt, completedAt: run.completedAt });
             return {
               ci: {
@@ -403,6 +407,8 @@ defineCodeHostContractSuite({
                 reviewCount: () => Promise.resolve(ci.reviews(repo, commentedNumber).length),
               },
               requestedReviewers: { number: commentedNumber, expected: { users: [{ userId: "888", login: "grace" }], teams: [{ slug: "web-reviewers" }] } },
+              askReviewers: { number: reviewedNumber, login: "hopper", refusedLogin: "dana-outside" },
+              reviewSummary: { number: commentedNumber, expected: summary },
               codeOwners: {
                 first: { ref: "main", text: "* @test-org/web-reviewers\n" },
                 later: { ref: "ostra/contract", text: "/docs/ @grace\n" },

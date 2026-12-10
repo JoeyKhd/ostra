@@ -58,4 +58,16 @@ export type CodeHostCapabilities = {
    * `listReviewComments`. Without it, those arrive only by webhook.
    */
   readonly reconcileReads: boolean;
+  // ---- F-155, F-156 (2026-12-10): the pull request bar ----
+  /**
+   * `requestReviewers` asks people for a review on a PR, as Ask for a review does (F-156). Without
+   * it, it answers `unsupported` and the panel offers no Ask for a review.
+   */
+  readonly requestReviewers: boolean;
+  /**
+   * `readReviewSummary` reads a PR's review decision, whether the host can merge it and why not,
+   * the approvals its base branch's rules require, and its unresolved review threads (F-155).
+   * Without it, it answers `unsupported` and the bar shows the checks and the reviewers it knows.
+   */
+  readonly reviewSummary: boolean;
 };

@@ -8,8 +8,10 @@ import type {
   CiStatus,
   CommentReviewInput,
   DiffFileLines,
+  PullRequestReviewSummary,
   RequestedReviewers,
   ReviewComment,
+  ReviewerRefusal,
 } from "../code-host/base.ts";
 
 // Milestone 6 (ticket 03, ADR 0058): the CI, reviews and reviewers of a fake code host, in memory,
@@ -22,6 +24,8 @@ import type {
 //   diff (GitHub's 422, "Pull request review thread line must be part of the diff");
 // - requested reviewers and teams, `CODEOWNERS` in the three places GitHub looks, in its order;
 // - a review's line comments.
+// - F-155, F-156 (2026-12-10): asking people by login, refused for one the host doesn't know (as
+//   GitHub's 422 for someone who can't see the repo) or one set to refuse; a PR's review summary.
 
 /** A check run the fake holds, with its log: its text, `"expired"`, or `null` for none. */
 export type FakeCiCheckRun = CiCheckRun & { readonly repo: RepoFullName; readonly headSha: string; readonly log: FakeCiLog };
@@ -55,6 +59,12 @@ export type FakeCiReview = {
 /** Where GitHub looks for `CODEOWNERS`, in its order. */
 export const codeOwnersPaths = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] as const;
 
+/** What asking reviewers did: who is requested now, or why the host refused, asking nobody. */
+export type FakeReviewAsk = { readonly requested: RequestedReviewers } | { readonly refused: ReviewerRefusal };
+
+/** A PR's summary before a test sets one: no decision, the merge state not yet worked out. */
+export const emptyReviewSummary: PullRequestReviewSummary = { decision: null, merge: "unknown", requiredApprovals: null, unresolvedThreads: 0 };
+
 /** A review the fake refused: why, and which comment, as GitHub's 422 would say. */
 export type FakeReviewRefusal = { readonly kind: "event"; readonly event: string } | { readonly kind: "line-outside-diff"; readonly commentIndex: number };
 
@@ -68,6 +78,8 @@ export class FakeCiHost {
   readonly #reviews: FakeCiReview[] = [];
   readonly #requested = new Map<string, RequestedReviewers>();
   readonly #files = new Map<string, string>();
+  readonly #users = new Map<string, { readonly userId: string; readonly refusal: ReviewerRefusal | null }>();
+  readonly #summaries = new Map<string, PullRequestReviewSummary>();
   #nextRun = 0;
   #nextReview = 0;
   #nextComment = 0;
@@ -203,6 +215,38 @@ export class FakeCiHost {
 
   requestedReviewers(repo: RepoFullName, number: number): RequestedReviewers {
     return this.#requested.get(prKey(repo, number)) ?? { users: [], teams: [] };
+  }
+
+  // ---------- F-155, F-156 ----------
+
+  /** A person the host knows by login, who may be asked for a review, or whom it refuses with a reason. */
+  setUser(login: string, userId: string, refusal: ReviewerRefusal | null = null): void {
+    this.#users.set(login.toLowerCase(), { userId, refusal });
+  }
+
+  /**
+   * Asks people by login, as Ask for a review does: all of them, or none when the host refuses
+   * one (a login it doesn't know can't see the repo), as GitHub refuses the whole request.
+   */
+  askReviewers(repo: RepoFullName, number: number, logins: readonly string[]): FakeReviewAsk {
+    const users: { userId: string; login: string }[] = [];
+    for (const login of logins) {
+      const user = this.#users.get(login.toLowerCase());
+      if (user === undefined) return { refused: "not-collaborator" };
+      if (user.refusal !== null) return { refused: user.refusal };
+      users.push({ userId: user.userId, login });
+    }
+    this.requestReviewers(repo, number, { users, teams: [] });
+    return { requested: this.requestedReviewers(repo, number) };
+  }
+
+  /** Sets what the host says of a PR's reviews and merge. */
+  setReviewSummary(repo: RepoFullName, number: number, summary: PullRequestReviewSummary): void {
+    this.#summaries.set(prKey(repo, number), summary);
+  }
+
+  reviewSummary(repo: RepoFullName, number: number): PullRequestReviewSummary {
+    return this.#summaries.get(prKey(repo, number)) ?? emptyReviewSummary;
   }
 
   /** Writes a file the host serves at a ref, such as a `CODEOWNERS`. */

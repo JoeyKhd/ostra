@@ -367,6 +367,48 @@ export const requestedReviewersSchema = z.looseObject({
   teams: z.array(z.looseObject({ slug: z.string().min(1) })).default([]),
 });
 
+// ---- F-155, F-156 (2026-12-10): the pull request bar ----
+
+const requestedUserSchema = z.looseObject({ id: z.number().int(), login: z.string().min(1) });
+
+/** `POST /repos/{o}/{r}/pulls/{n}/requested_reviewers` answers the PR, with who is requested now. */
+export const pullRequestReviewersSchema = z.looseObject({
+  requested_reviewers: z.array(requestedUserSchema).nullish(),
+  requested_teams: z.array(z.looseObject({ slug: z.string().min(1) })).nullish(),
+});
+
+/**
+ * GraphQL's answer to the review summary's query. Enum values are read as strings, so a value
+ * GitHub adds later reads as unknown instead of failing the read.
+ */
+export const reviewSummaryAnswerSchema = z.looseObject({
+  data: z
+    .looseObject({
+      repository: z
+        .looseObject({
+          pullRequest: z
+            .looseObject({
+              baseRefName: z.string().min(1),
+              reviewDecision: z.string().nullish(),
+              mergeStateStatus: z.string().nullish(),
+              reviewThreads: z.looseObject({ nodes: z.array(z.looseObject({ isResolved: z.boolean() }).nullable()).nullish() }).nullish(),
+            })
+            .nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+  errors: z.array(z.looseObject({ message: z.string().optional(), type: z.string().optional() })).nullish(),
+});
+
+/** `GET /repos/{o}/{r}/rules/branches/{branch}`, as the review summary reads it: a `pull_request` rule's required approvals. */
+export const branchReviewRulesSchema = z.array(
+  z.looseObject({
+    type: z.string(),
+    parameters: z.looseObject({ required_approving_review_count: z.number().int().nonnegative().optional() }).nullish(),
+  }),
+);
+
 /** A `check_run` or `check_suite` webhook: a hint, with its head and the app that made it. */
 export const ciSubjectWebhookSchema = z.looseObject({
   action: z.string().min(1),
