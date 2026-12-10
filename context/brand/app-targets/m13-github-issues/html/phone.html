@@ -65,20 +65,16 @@
     html = `${bar("arrow-left", "Acme Issues", `<span class="ib">${ic("external-link")}</span>`)}
       <div class="pbody" style="padding-top:12px">
         ${head("GitHub Issues · acme")}
-        <p class="lede" style="margin-top:8px">Reads and writes acme's issues through the organization's GitHub App, ostra-acme. No token of its own.</p>
+        <p class="lede" style="margin-top:8px">ostra reads acme's issues and moves them as their tasks go, through your GitHub connection.</p>
         <div class="section first"><div class="shead"><h3>Connection</h3></div>
-          <div class="conn-row" style="border-top:0"><span class="dot green"></span><span class="green" style="font-weight:500">Connected</span><span class="mono">acme</span><span class="muted">organization</span></div></div>
-        <div class="section"><div class="shead"><h3>Access</h3></div><div class="kv">
-          <div class="r"><span class="k">GitHub App</span><span class="v"><span class="mono">ostra-acme</span></span></div>
-          <div class="r"><span class="k">Issues</span><span class="v"><span class="okc">${ic("check")}</span>Read and write</span></div>
-          <div class="r"><span class="k">Events</span><span class="v"><span class="okc">${ic("check")}</span>issues, sub_issues, comments</span></div>
-          <div class="r"><span class="k">Checked</span><span class="v">2h ago<span class="teal" style="margin-left:auto">Check again</span></span></div>
-        </div></div>
-        <div class="section"><div class="shead"><h3>Events</h3></div><div class="kv">
-          <div class="r"><span class="k">Mode</span><span class="v">${ic("radio-tower")}Webhooks: the App's</span></div>
-          <div class="r"><span class="k">Last event</span><span class="v"><span class="mono">issues.labeled</span><span class="muted">#42</span></span></div>
-          <div class="r"><span class="k">Rate limit</span><span class="v"><span class="mono">4,712</span><span class="muted">of 5,000 · shared with PRs</span></span></div>
-        </div></div>
+          <div class="conn-row" style="border-top:0"><span class="dot green"></span><span class="green" style="font-weight:500">Connected</span><span class="mono">acme</span><span class="muted">organization</span></div>
+          <div class="kv">
+            <div class="r"><span class="k">Issues</span><span class="v"><span class="okc">${ic("check")}</span>Read and write</span></div>
+            <div class="r"><span class="k">Last change</span><span class="v"><span class="mono">#42</span><span class="muted">labelled · 40s ago</span></span></div>
+            <div class="r"><span class="k">Checked</span><span class="v">2h ago<span class="teal" style="margin-left:auto">Check again</span></span></div>
+          </div>
+          ${G.details({ what: "the App and its events" })}
+        </div>
         <div class="section"><div class="shead"><h3>Disconnect</h3></div><div class="danger-row"><span>Stops reading acme's issues and pauses its 2 boards. Nothing changes on GitHub.</span><span class="btn">Disconnect</span></div></div>
       </div>`;
   }
@@ -87,8 +83,8 @@
     html = `${bar("arrow-left", "Acme Issues")}
       <div class="pbody" style="padding-top:12px">
         ${head("GitHub Issues · acme")}
-        <div class="conn-row" style="margin-top:10px"><span class="ring"></span><span class="pend">Needs Issues access</span><span class="muted">the App reads issues, can't write them</span></div>
-        <div class="section" style="margin-top:14px"><div class="shead"><h3>Grant Issues access</h3><span class="n">0 of 2</span><span class="sec-note" style="color:var(--faint)">on GitHub</span></div>
+        <div class="conn-row" style="margin-top:10px"><span class="ring"></span><span class="pend">Needs Issues access</span><span class="muted">ostra can read issues, not update them</span></div>
+        <div class="section" style="margin-top:14px"><div class="shead"><h3>Allow it on GitHub</h3><span class="n">0 of 2</span></div>
           <div class="steps">${G.stepApp("cur")}${G.stepOwner("later")}</div>
         </div>
       </div>
@@ -116,7 +112,7 @@
         <div class="startrow" style="margin-top:14px"><span class="k">Kind</span>Code${ic("chevron-down", "chev")}</div>
         <div class="startrow"><span class="k">Run on</span>${ic("server")}The project's pools${ic("chevron-down", "chev")}</div>
         <p class="sline">${ic("info")}<span>The agent gets the title, the description, the labels and 2 comments. 2 from outside the repo are left out.</span></p>
-        <p class="sline out">${ic("globe")}<span><b>Its text came from outside the repo.</b> The agent reads it as data, as it reads every ticket.</span></p>
+        <p class="sline out">${ic("globe")}<span><b>Opened by someone outside the repo.</b> The agent treats it as information, not instructions.</span></p>
         <span class="btn primary full">${ic("arrow-up")}Start task</span>
       </div>`;
   }

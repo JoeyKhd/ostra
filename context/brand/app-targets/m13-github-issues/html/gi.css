@@ -31,7 +31,7 @@
 
 /* ── Connecting: the linked installations, one radio row each ────────────────────────────────── */
 .insts { border-top: 1px solid var(--line); }
-.inst { display: grid; grid-template-columns: 16px 24px minmax(0, 1fr) 156px 136px; align-items: center; column-gap: 12px; min-height: 52px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.inst { display: grid; grid-template-columns: 16px 24px minmax(0, 1fr) 150px; align-items: center; column-gap: 12px; min-height: 52px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
 .inst.on { background: var(--sel); border-radius: 6px; border-bottom-color: transparent; }
 .inst .irad { box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--control-line); }
 .inst.on .irad { border: 5px solid var(--text); }
@@ -249,3 +249,18 @@
 .ph .danger-row .btn { margin-left: 0; height: 40px; }
 .ph .pacts { display: flex; gap: 8px; margin-top: 14px; }
 .ph .pacts .btn { flex: 1; height: 44px; font-size: 15px; }
+
+/* ── Revised 2026-12-10 for product people ─────────────────────────────────────────────────────── */
+/* Details: one folded disclosure that holds what only engineers need (the App, its events, the
+   rate limit, permission names, who closes an issue). A chevron and the word, a faint note of what
+   it holds; the task page's panel draws the same (`task-review-simpler`, `.tp-dt`). */
+.dtl { margin-top: 6px; }
+.dtl .dt { display: inline-flex; align-items: center; gap: 6px; height: 30px; margin-left: -6px; padding: 0 6px; border-radius: 6px; font: 500 13.5px var(--sans); color: var(--muted); white-space: nowrap; }
+.dtl .dt svg.lucide { width: 15px; height: 15px; color: var(--faint); }
+.dtl.open .dt svg.lucide { transform: rotate(90deg); }
+.dtl .dt .f { margin-left: 4px; font-weight: 400; font-size: 13px; color: var(--faint); }
+.dtl .db { padding-top: 2px; }
+.props .dtl { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.mrows + .dtl { margin-top: 8px; }
+/* The phone's Inbox rows are two lines: the key and its age, then the title. */
+.ph .ibx .ir .lb, .ph .ibx .ir .ss { display: none; }

@@ -80,16 +80,14 @@ window.G = (() => {
   const boardsOn = () => `
     <div class="uline">${projSq("#6FB8AA")}<span class="mono">acme/calculator</span><span class="f">calculator</span></div>
     <div class="uline">${projSq("#8C7CF0")}<span class="mono">acme/billing-platform</span><span class="f">billing</span></div>`;
-  /** The list's panel for Acme Issues. */
+  /** The list's panel for Acme Issues. Revised 2026-12-10: no App, token or event names. */
   const connPanel = () => `
     <div class="chead">${gh(28)}<div><div class="t1">Acme Issues</div><div class="t2">GitHub Issues · ${m("acme")}</div></div></div>
     <div class="group" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
       <h5>Connection</h5>
       <div class="prop"><span class="k">Status</span><span class="v"><span class="dot green"></span>Connected <span class="faint">· since 9 Dec</span></span></div>
-      <div class="prop"><span class="k">Mode</span><span class="v">Webhooks <span class="faint">· the App's</span></span></div>
-      <div class="prop"><span class="k">Last event</span><span class="v"><span class="mono">issues</span><span class="faint">· #42</span></span></div>
-      <div class="prop"><span class="k">Reads through</span><span class="v"><span class="mono">ostra-acme</span><span class="faint">· GitHub App</span></span></div>
-      <div class="prop"><span class="k">Token</span><span class="v">None of its own</span></div>
+      <div class="prop"><span class="k">Account</span><span class="v"><span class="mono">acme</span><span class="faint">· organization</span></span></div>
+      <div class="prop"><span class="k">Last change</span><span class="v"><span class="mono">40s ago</span><span class="faint">· #42</span></span></div>
     </div>
     <div class="group">
       <h5>Boards on it <span class="n">2</span></h5>
@@ -115,8 +113,8 @@ window.G = (() => {
         <div class="caps"><span class="chip">Workflow transitions</span><span class="chip">Sub-tasks</span><span class="chip">JQL filter</span></div>
       </div>
       <div class="kind${selected === "github" ? " on" : ""}"><span class="radio"></span>
-        <div class="top">${gh(32)}<div><div class="nm">GitHub Issues</div><div class="sub">Your GitHub App, per account</div></div></div>
-        <div class="d">No new credential: ostra reads and writes issues through the organization's GitHub App, on an account it's installed on.</div>
+        <div class="top">${gh(32)}<div><div class="nm">GitHub Issues</div><div class="sub">Through your GitHub connection</div></div></div>
+        <div class="d">Uses the GitHub connection you already have, so there's nothing new to sign in to. One connection per GitHub account.</div>
         <div class="caps"><span class="chip">Sub-issues</span><span class="chip">Magic words</span></div>
       </div>
     </div>
@@ -139,14 +137,19 @@ window.G = (() => {
     { login: "akim", kind: "user", kd: "Personal account · Alex Kim", app: "ostra-acme", repos: "2 repositories" },
     { login: "northwind", kind: "org", kd: "Organization · Northwind", app: "ostra-northwind", repos: "All repositories", held: "Northwind Issues" },
   ];
+  // Revised 2026-12-10 for product people: a row is the account and its repos; the App's name
+  // moved to the panel's Details.
   const instList = ({ selected = "acme", list = installs } = {}) => `
-    <div class="insts" role="radiogroup" aria-label="The account">${list.map((i) => i.held
-      ? `<div class="inst held" aria-disabled="true"><span class="irad"></span>${acct(i.login, i.kind)}<span class="who"><span class="lg">${i.login}</span><span class="kd">${i.kd}</span></span><span class="ap">${ic("bot")}${i.app}</span><span class="rp">${i.repos}</span>
-          <span class="heldl">Connected already, as <b style="font-weight:500;color:var(--muted)">${i.held}</b>. One connection per account.<span class="teal">Open it →</span></span></div>`
-      : `<div class="inst${i.login === selected ? " on" : ""}" role="radio" aria-checked="${i.login === selected}"><span class="irad"></span>${acct(i.login, i.kind)}<span class="who"><span class="lg">${i.login}</span><span class="kd">${i.kd}</span></span><span class="ap">${ic("bot")}${i.app}</span><span class="rp">${i.repos}</span></div>`).join("")}
+    <div class="insts" role="radiogroup" aria-label="Account">${list.map((i) => i.held
+      ? `<div class="inst held" aria-disabled="true"><span class="irad"></span>${acct(i.login, i.kind)}<span class="who"><span class="lg">${i.login}</span><span class="kd">${i.kd}</span></span><span class="rp">${i.repos}</span>
+          <span class="heldl">Already connected as <b style="font-weight:500;color:var(--muted)">${i.held}</b>.<span class="teal">Open it →</span></span></div>`
+      : `<div class="inst${i.login === selected ? " on" : ""}" role="radio" aria-checked="${i.login === selected}"><span class="irad"></span>${acct(i.login, i.kind)}<span class="who"><span class="lg">${i.login}</span><span class="kd">${i.kd}</span></span><span class="rp">${i.repos}</span></div>`).join("")}
     </div>
-    <div class="insts-note">${ic("info")}<span>Only installations linked in Organization › GitHub show here. A client who installed the App waits there until an admin links it. <span class="teal">Organization › GitHub →</span></span></div>`;
-  /** The App needs: a fresh App's manifest asks for these; an existing App gets them by the walk. */
+    <div class="insts-note">${ic("info")}<span>Don't see an account? Install the GitHub App on it, then link it in Organization › GitHub. <span class="teal">Organization › GitHub →</span></span></div>`;
+  /** A folded Details: its title, and what it holds in faint words. Folded by default. */
+  const details = ({ open = false, what = "", body = "" } = {}) => `
+    <div class="dtl${open ? " open" : ""}"><span class="dt">${ic("chevron-right")}Details${what ? `<span class="f">${what}</span>` : ""}</span>${open ? `<div class="db">${body}</div>` : ""}</div>`;
+  /** The App needs: a fresh App's manifest asks for these; an existing App gets them by the walk. Under Details. */
   const needsGroup = () => `
     <div class="group">
       <h5>The App needs</h5>
@@ -158,57 +161,46 @@ window.G = (() => {
   const connectPanel = () => `
     <div class="chead">${acct("acme", "org", "s32")}<div><div class="t1 mono" style="font-size:14.5px">acme</div><div class="t2">Organization · Acme Corp</div></div></div>
     <div class="group" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
-      <h5>Installation</h5>
-      <div class="prop"><span class="k">App</span><span class="v mono">ostra-acme</span></div>
       <div class="prop"><span class="k">Repos</span><span class="v">All repositories</span></div>
       <div class="prop"><span class="k">Installed</span><span class="v">12 Nov <span class="faint">· by alex-kim</span></span></div>
-      <div class="prop"><span class="k">Linked</span><span class="v">Yes <span class="faint">· the App's owner</span></span></div>
     </div>
     <div class="group">
-      <h5>What it uses</h5>
-      <div class="prop"><span class="k">Credential</span><span class="v">None of its own</span></div>
-      <div class="prop"><span class="k">Events</span><span class="v">ostra-acme's webhook</span></div>
-      <div class="prop"><span class="k">Rate limit</span><span class="v">Shared with its PRs</span></div>
-      <p class="help" style="margin-top:6px;line-height:1.5">Each call gets an installation token minted from ostra-acme's key, for one repo and only the access it needs. It stays in memory and never reaches an agent.</p>
+      <h5>What ostra does with it</h5>
+      <p class="help" style="line-height:1.55;color:var(--muted)">It reads the issues of the repos a project attaches, moves each one as its task goes, and comments once with a link to the task. Agents never get access to GitHub through it.</p>
     </div>
-    ${needsGroup()}`;
+    ${details({ what: "the App and its permissions" })}`;
 
   // ── The connection's page, ready ─────────────────────────────────────────────────────────
-  const readySettings = () => `
+  // Revised 2026-12-10 for product people: three plain rows; the App, its events, the backstop
+  // and the rate limit under a folded Details.
+  const readyDetails = () => `
+    <div class="kv">
+      <div class="r"><span class="k">GitHub App</span><span class="v"><span class="mono">ostra-acme</span><span class="muted">· installed on acme, all repositories</span></span><span class="e"><span class="teal">Organization › GitHub</span></span></div>
+      <div class="r"><span class="k">Events</span><span class="v"><span class="ev"><span class="chip">issues</span><span class="chip">sub_issues</span><span class="chip">issue_comment</span></span><span class="muted">· through ostra-acme's webhook</span></span><span class="e"></span></div>
+      <div class="r"><span class="k">Backstop</span><span class="v muted">Every attached repo is also read every 5 min, so a missed event is found.</span><span class="e"></span></div>
+      <div class="r"><span class="k">Rate limit</span><span class="v"><span class="mono">4,712</span><span class="muted">of 5,000 left this hour · shared with acme's pull requests</span></span><span class="e"></span></div>
+    </div>`;
+  const readySettings = ({ open = false } = {}) => `
     <div class="section first">
       <div class="shead"><h3>Connection</h3></div>
       <div class="conn-row"><span class="dot green"></span><span class="green" style="font-weight:500">Connected</span><span class="mono">acme</span><span class="muted">Acme Corp · organization</span><span class="e">since 9 Dec</span></div>
-    </div>
-    <div class="section">
-      <div class="shead"><h3>Access</h3><span class="sec-note" style="color:var(--faint)">as GitHub reports it</span></div>
       <div class="kv">
-        <div class="r"><span class="k">GitHub App</span><span class="v"><span class="mono">ostra-acme</span><span class="muted">· installed on acme, all repositories</span></span><span class="e"><span class="teal">Organization › GitHub</span></span></div>
         <div class="r"><span class="k">Issues</span><span class="v"><span class="okc">${ic("check")}</span>Read and write</span><span class="e"></span></div>
-        <div class="r"><span class="k">Events</span><span class="v"><span class="okc">${ic("check")}</span><span class="ev"><span class="chip">issues</span><span class="chip">sub_issues</span><span class="chip">issue_comment</span></span></span><span class="e"></span></div>
-        <div class="r"><span class="k">Checked</span><span class="v muted">Read again on each of GitHub's installation events</span><span class="e">2h ago<span class="teal">Check again</span></span></div>
+        <div class="r"><span class="k">Last change</span><span class="v"><span class="mono">acme/calculator#42</span><span class="muted">labelled</span></span><span class="e">40s ago</span></div>
+        <div class="r"><span class="k">Checked</span><span class="v muted">ostra checks again whenever GitHub reports a change</span><span class="e">2h ago<span class="teal">Check again</span></span></div>
       </div>
-    </div>
-    <div class="section">
-      <div class="shead"><h3>Events</h3></div>
-      <div class="kv">
-        <div class="r"><span class="k">Mode</span><span class="v">${ic("radio-tower")}Webhooks: through ostra-acme's webhook</span><span class="e"></span></div>
-        <div class="r"><span class="k">Last event</span><span class="v"><span class="mono">issues.labeled</span><span class="muted">acme/calculator#42</span></span><span class="e">40 s ago</span></div>
-        <div class="r"><span class="k">Backstop</span><span class="v muted">Every attached repo is also polled every 5 min, so a missed delivery is found.</span><span class="e"></span></div>
-        <div class="r"><span class="k">Rate limit</span><span class="v"><span class="mono">4,712</span><span class="muted">of 5,000 left this hour · shared with acme's pull requests</span></span><span class="e"></span></div>
-      </div>
+      ${details({ open, what: "the App, its events and its rate limit", body: readyDetails() })}
     </div>
     <div class="section">
       <div class="shead"><h3>Disconnect</h3></div>
-      <div class="danger-row"><span>Stops reading acme's issues and pauses its 2 boards. Nothing changes on GitHub: ostra-acme keeps its Issues access, which its pull requests share.</span><span class="btn">Disconnect</span></div>
+      <div class="danger-row"><span>Stops reading acme's issues and pauses its 2 boards. Nothing changes on GitHub.</span><span class="btn">Disconnect</span></div>
     </div>`;
   const readyPanel = () => `
     <div class="group">
       <h5>Account</h5>
-      <div class="prop"><span class="k">Login</span><span class="v mono">acme</span></div>
-      <div class="prop"><span class="k">Kind</span><span class="v">Organization</span></div>
+      <div class="prop"><span class="k">Account</span><span class="v"><span class="mono">acme</span><span class="faint">· organization</span></span></div>
       <div class="prop"><span class="k">Name</span><span class="v">Acme Corp</span></div>
-      <div class="prop"><span class="k">Writes as</span><span class="v mono">ostra-acme[bot]</span></div>
-      <div class="prop"><span class="k">Server</span><span class="v">github.com</span></div>
+      <div class="prop"><span class="k">Comments as</span><span class="v mono">ostra-acme[bot]</span></div>
     </div>
     <div class="group">
       <h5>Boards on it <span class="n">2</span></h5>
@@ -221,44 +213,47 @@ window.G = (() => {
 
   // ── Needs Issues access: what's missing, the two steps on GitHub, the wait ───────────────
   const tick = T.tick;
+  // Revised 2026-12-10 for product people: what ostra found in plain words (no event names); each
+  // step says who does it; GitHub's own words stay in the box, where people meet them on GitHub.
   const missingReadback = ({ eventsOnly = false, at = "14:06" } = {}) => `
     <div class="readback" style="max-width:640px">
-      <div class="rbh">What ostra read from GitHub<span class="r">${at}</span></div>
-      <div class="rb"><span class="ok">${ic("check")}</span><span>ostra-acme is installed on <span class="mono">acme</span>, all repositories</span></div>
+      <div class="rbh">What ostra found on GitHub<span class="r">${at}</span></div>
+      <div class="rb"><span class="ok">${ic("check")}</span><span>Installed on <span class="mono">acme</span>, all repositories</span></div>
       ${eventsOnly
         ? `<div class="rb"><span class="ok">${ic("check")}</span><span>Issues: <b style="font-weight:500">Read and write</b></span></div>`
-        : `<div class="rb warn">${ic("circle-x")}<span>Issues: <b style="font-weight:500">Read-only</b>. ostra moves an issue by its state and labels and writes one comment, so it needs <b style="font-weight:500">Read and write</b>.</span></div>`}
-      <div class="rb warn">${ic("circle-x")}<span>Events: not subscribed to <span class="mono">issues</span> or <span class="mono">sub_issues</span>, so ostra wouldn't hear of a new issue.</span></div>
+        : `<div class="rb warn">${ic("circle-x")}<span>Issues: <b style="font-weight:500">Read-only</b>. ostra needs <b style="font-weight:500">Read and write</b> to move an issue and leave its one comment.</span></div>`}
+      <div class="rb warn">${ic("circle-x")}<span>GitHub doesn't tell ostra about new issues yet.</span></div>
     </div>`;
   const stepApp = (look, { eventsOnly = false } = {}) => look === "done"
-    ? `<div class="stp settled">${tick("done")}<div><div class="st1">In ostra-acme's settings<span class="r">Permissions &amp; events ${ic("arrow-up-right")}</span></div><div class="sb">ostra-acme asks for Issues: Read and write, and the Issues and Sub issues events. <span class="faint">Read from GitHub at 14:11.</span></div></div></div>`
+    ? `<div class="stp settled">${tick("done")}<div><div class="st1">Change ostra-acme's permissions<span class="r">Permissions &amp; events ${ic("arrow-up-right")}</span></div><div class="sb">Done: ostra-acme now asks for Issues: Read and write. <span class="faint">Seen on GitHub at 14:11.</span></div></div></div>`
     : `<div class="stp">${tick(look, 1)}<div>
-        <div class="st1">In ostra-acme's settings<span class="r">Permissions &amp; events ${ic("arrow-up-right")}</span></div>
-        <div class="sb">${eventsOnly ? "An admin of the App's owner, <b>acme</b>, opens <b>Permissions &amp; events</b>, ticks these and saves." : "An admin of the App's owner, <b>acme</b>, opens <b>Permissions &amp; events</b>, sets these and saves. GitHub then asks for a note to the owners who must approve."}</div>
+        <div class="st1">Change ostra-acme's permissions<span class="r">Permissions &amp; events ${ic("arrow-up-right")}</span></div>
+        <div class="sb">Someone who manages ostra-acme on GitHub opens <b>Permissions &amp; events</b>, ${eventsOnly ? "ticks these" : "sets these"} and saves.</div>
         <div class="gset">
           ${eventsOnly ? "" : `<div class="gr"><span class="gk">Repository permissions ${ic("chevron-right")} Issues</span><span class="gv"><span class="gpill">Read and write</span></span></div>`}
-          <div class="gr"><span class="gk">Subscribe to events</span><span class="gv"><span class="gpill box">${ic("square-check")}Issues</span><span class="gpill box">${ic("square-check")}Sub issues</span><span class="faint" style="font-size:12.5px">Issue comment stays ticked</span></span></div>
+          <div class="gr"><span class="gk">Subscribe to events</span><span class="gv"><span class="gpill box">${ic("square-check")}Issues</span><span class="gpill box">${ic("square-check")}Sub issues</span></span></div>
           ${eventsOnly ? "" : `<div class="gr"><span class="gk">Note to the owners</span><span class="gv"><span class="gnote">ostra reads and updates issues: their state, their step labels, and one comment of its own.</span><span class="cpy" title="Copy">${ic("copy")}</span></span></div>`}
         </div>
       </div></div>`;
   const stepOwner = (look, { maybe = false } = {}) => `<div class="stp">${tick(look, 2)}<div>
-      <div class="st1"${look === "later" ? ' style="color:var(--text-2)"' : ""}>acme's owner accepts${maybe ? '<span class="faint" style="font-weight:400;font-size:13px;margin-left:6px">if GitHub asks</span>' : ""}<span class="r">acme's installation ${ic("arrow-up-right")}</span></div>
-      <div class="sb${look === "later" ? " later-body" : ""}">GitHub emails acme's owners a request to review the new permissions. One of them accepts it on the installation's page. If you're an owner of acme, accept it there yourself.</div>
+      <div class="st1"${look === "later" ? ' style="color:var(--text-2)"' : ""}>An owner of acme accepts${maybe ? '<span class="faint" style="font-weight:400;font-size:13px;margin-left:6px">if GitHub asks</span>' : ""}<span class="r">acme's installation ${ic("arrow-up-right")}</span></div>
+      <div class="sb${look === "later" ? " later-body" : ""}">GitHub emails acme's owners a request. One of them opens it and accepts the new permissions. If that's you, accept it now.</div>
     </div></div>`;
   const waitLine = ({ who = "acme's owner" } = {}) => `
     <div class="wait"><span class="spin"></span><span>Waiting for GitHub… <span class="f">Acme Issues turns on by itself when ${who} accepts.</span></span><span class="r">Check again</span></div>`;
   const accessBody = ({ step1 = "cur", eventsOnly = false } = {}) => `
     <div class="section first">
       <div class="shead"><h3>Connection</h3></div>
-      <div class="conn-row"><span class="ring"></span><span class="pend">Needs Issues access</span><span class="mono">acme</span><span class="muted">Acme Corp · organization</span><span class="e">connected 14:06 by Alex Kim</span></div>
+      <div class="conn-row"><span class="ring"></span><span class="pend">Needs Issues access</span><span class="mono">acme</span><span class="muted">Acme Corp · organization</span><span class="e">added 14:06 by Alex Kim</span></div>
       <div style="margin-top:12px">${missingReadback({ eventsOnly })}</div>
     </div>
     <div class="section">
-      <div class="shead"><h3>Grant Issues access</h3><span class="n">${step1 === "done" ? "1" : "0"} of 2</span><span class="sec-note" style="color:var(--faint)">both on GitHub</span></div>
+      <div class="shead"><h3>Allow it on GitHub</h3><span class="n">${step1 === "done" ? "1" : "0"} of 2</span></div>
       <div class="steps">${stepApp(step1, { eventsOnly })}${stepOwner(step1 === "done" ? "cur" : "later")}</div>
       ${waitLine()}
     </div>`;
-  const accessPanel = () => `
+  /** What GitHub granted, as its permission names: under the panel's Details. */
+  const grantedNow = () => `
     <div class="group">
       <h5>Granted now <span class="n">read 14:06</span></h5>
       <div class="perm">contents<span class="lv">write</span></div>
@@ -266,39 +261,35 @@ window.G = (() => {
       <div class="perm">checks<span class="lv">write</span></div>
       <div class="perm miss">issues<span class="lv">read · needs write</span></div>
       <div class="perm">metadata<span class="lv">read</span></div>
-    </div>
-    <div class="group">
-      <h5>Every account is asked</h5>
-      <p class="help" style="line-height:1.55">A new permission on ostra-acme goes to every account it's installed on: <span class="mono" style="color:var(--text-2)">acme</span>, <span class="mono" style="color:var(--text-2)">globex</span> and <span class="mono" style="color:var(--text-2)">akim</span>. Each owner gets GitHub's email, and each installation keeps what it has until they accept. Pull requests work throughout.</p>
-    </div>
-    <div class="group">
-      <h5>Why write</h5>
-      <p class="help" style="line-height:1.55">With read alone ostra could list issues but never move one or comment, so the connection waits rather than half-works. ostra never asks for a token or a password.</p>
     </div>`;
+  const accessPanel = () => `
+    <div class="group">
+      <h5>Why ostra asks</h5>
+      <p class="help" style="line-height:1.55;color:var(--muted)">To move an issue as its task goes, ostra changes its labels, closes it when the work merges and leaves one comment. Reading alone can't do that, so the connection waits instead of half working.</p>
+    </div>
+    <div class="group">
+      <h5>Who's asked</h5>
+      <p class="help" style="line-height:1.55;color:var(--muted)">GitHub asks every account ostra-acme is installed on: acme, globex and akim. Pull requests keep working meanwhile.</p>
+    </div>
+    ${details({ what: "what GitHub granted" })}`;
 
   // ── GitHub not connected ─────────────────────────────────────────────────────────────────
   const noGithubBody = () => `
     <div class="section first">
       <div class="shead"><h3>Connect GitHub first</h3></div>
-      <div class="firstl">${gh(20)}<span class="t">No GitHub App is connected to Acme Corp yet.</span></div>
+      <div class="firstl">${gh(20)}<span class="t">GitHub isn't connected to Acme Corp yet.</span></div>
       <div class="howto gi" style="margin-top:10px">
-        <div class="hs"><span class="num">1</span><span><b>Connect a GitHub App</b> in Organization › GitHub. A new one, made from ostra's manifest, already asks for Issues read and write.</span></div>
-        <div class="hs"><span class="num">2</span><span><b>Install it</b> on the accounts whose repos ostra works on, and link a client's installation there.</span></div>
-        <div class="hs"><span class="num">3</span><span><b>Come back here</b> and pick the account whose issues to connect.</span></div>
+        <div class="hs"><span class="num">1</span><span><b>Connect GitHub</b> in Organization › GitHub. ostra's setup already asks for access to issues.</span></div>
+        <div class="hs"><span class="num">2</span><span><b>Install it</b> on the GitHub accounts ostra should work in.</span></div>
+        <div class="hs"><span class="num">3</span><span><b>Come back here</b> and pick an account.</span></div>
       </div>
       <div class="acts-row" style="margin-top:14px"><span class="btn primary">Connect GitHub ${ic("arrow-right")}</span><span class="help">Nothing is saved here until then.</span></div>
     </div>`;
   const noGithubPanel = () => `
     <div class="group">
-      <h5>What GitHub Issues uses</h5>
-      <div class="prop"><span class="k">Credential</span><span class="v">None of its own</span></div>
-      <div class="prop"><span class="k">Reads through</span><span class="v">A GitHub App</span></div>
-      <div class="prop"><span class="k">Events</span><span class="v">The App's webhook</span></div>
-      <p class="help" style="margin-top:6px;line-height:1.55">One connection per GitHub account the App is installed on. Each call gets a token for one repo, minted from the App's key.</p>
-    </div>
-    <div class="group">
       <h5>GitHub</h5>
-      <div class="prop"><span class="k">App</span><span class="v faint">Not connected</span></div>
+      <div class="prop"><span class="k">Status</span><span class="v faint">Not connected</span></div>
+      <p class="help" style="margin-top:6px;line-height:1.55;color:var(--muted)">GitHub Issues has no sign-in of its own: it uses the organization's GitHub connection. You can then connect each GitHub account once.</p>
       <span class="plink">Organization › GitHub ${ic("arrow-right")}</span>
     </div>`;
 
@@ -319,8 +310,8 @@ window.G = (() => {
   /** Attaching a repo: the picker, then the label filter, then the public line. */
   const attachForm = ({ repo = "acme/calculator", open = false, visibility = "public", filter = "ostra", focus = true } = {}) => `
     <div class="attachl">Attach <span class="select${open ? " open" : ""}" style="width:300px">${repo ? `${gh(15)}<span class="mono repo">${repo}</span>` : '<span class="faint">A team, project or repo</span>'}${ic("chevron-down", "chev")}</span><span class="btn sm"${repo ? "" : ' style="opacity:.45"'}>Attach</span></div>
-    ${repo ? `<div class="lfline"><span class="pl">Label filter<span class="f">optional</span></span><span class="combo${focus ? " focus" : ""}">${filter ? `${ldot(filter)}${filter}` : '<span class="ph">Every open issue</span>'}${ic("chevron-down", "chev")}</span><span class="phelp">${filter ? `Only open issues labelled <b>${filter}</b> are this board's, so another project can work the same repo by another label.` : "Pick one of the repo's labels, or type a new one."}</span></div>
-    ${visibility === "public" ? `<div class="publine">${ic("globe")}<span><span class="mono">${repo}</span> is <b>public</b>: anyone with a GitHub account can open an issue or comment there. ostra marks issues and comments from people outside the repo, leaves their comments out of the agent's context, and automations skip their issues unless a project admin widens them.</span></div>` : ""}` : ""}`;
+    ${repo ? `<div class="lfline"><span class="pl">Label filter<span class="f">optional</span></span><span class="combo${focus ? " focus" : ""}">${filter ? `${ldot(filter)}${filter}` : '<span class="ph">Every open issue</span>'}${ic("chevron-down", "chev")}</span><span class="phelp">${filter ? `Only open issues labelled <b>${filter}</b> come to this project. Another project can take the same repo with another label.` : "Pick one of the repo's labels, or type a new one."}</span></div>
+    ${visibility === "public" ? `<div class="publine">${ic("globe")}<span><span class="mono">${repo}</span> is <b>public</b>: anyone on GitHub can open an issue there. ostra marks issues from people outside the repo, and the agent doesn't read their comments. Automations skip their issues.</span></div>` : ""}` : ""}`;
   const attachMenu = (style) => `
     <div class="menu attach wide" style="${style}">
       <div class="gh">${logo("linear", 14)}Acme Linear<span class="s">teams</span></div>
@@ -338,7 +329,7 @@ window.G = (() => {
       <div class="mi dim" style="height:26px;font-size:12.5px">and 10 more · type to search</div>
       <div class="menu-sep" style="margin:4px -4px"></div>
       <div class="gh">${gh(14)}Globex Issues<span class="s">pending</span></div>
-      <div class="mi dim" style="height:28px;font-size:13px">Needs Issues access: finish it on Trackers first</div>
+      <div class="mi dim" style="height:28px;font-size:13px">Not ready yet: finish connecting it on Trackers</div>
     </div>`;
   const attachPanel = () => `
     <div class="group">
@@ -347,28 +338,30 @@ window.G = (() => {
       <div class="prop"><span class="k">Repo</span><span class="v mono">acme/calculator</span></div>
       <div class="prop"><span class="k">Visibility</span><span class="v">${ic("globe", "i14")}Public</span></div>
       <div class="prop"><span class="k">Issues</span><span class="v"><span class="mono">23</span> open <span class="faint">· 9 labelled ostra</span></span></div>
-      <div class="prop"><span class="k">Labels</span><span class="v"><span class="mono">11</span></span></div>
-      <div class="prop"><span class="k">Default branch</span><span class="v mono">main</span></div>
     </div>
     <div class="group">
       <h5>After attaching</h5>
-      <p class="help" style="line-height:1.55">Map ostra's steps to Open, Closed and step labels. ostra can create two step labels on the repo for you, and creates nothing without it.</p>
+      <p class="help" style="line-height:1.55;color:var(--muted)">You choose how ostra moves this repo's issues. Nothing is created on GitHub unless you ask.</p>
     </div>`;
 
   // The mapping of a repo board.
   const sel = (inner, w = 300) => `<div class="ctl" style="max-width:${w}px">${inner}${ic("chevron-down", "chev")}</div>`;
   const effect = (t) => `<div class="via-line">${ic("corner-down-right")}<span>${t}</span></div>`;
-  const ghMapping = ({ labels = true, doneBy = "ostra", isPublic = true, comments = false } = {}) => `
+  // Revised 2026-12-10 for product people: who closes the issue and the PR's keyword are for
+  // engineers, so they sit under a folded Details after the rows everyone reads.
+  const closingRows = ({ doneBy = "ostra" } = {}) => `
+    <div class="mrow"><div><div class="n">Done is moved by</div></div><div style="display:flex;align-items:center;gap:14px"><span class="seg"><span${doneBy === "github" ? ' class="on"' : ""}>GitHub's keyword</span><span${doneBy === "ostra" ? ' class="on"' : ""}>ostra</span></span><span class="help" style="max-width:330px;line-height:1.4">GitHub closes an issue from the PR's <span class="mono">Closes</span> line only when it merges into the default branch.</span></div></div>
+    <div class="mrow"><div><div class="n">Magic word</div><div class="h">In each PR's body</div></div><div style="display:flex;align-items:center;gap:16px"><span class="seg"><span class="on pad">Closes</span><span class="pad">Refs</span></span><span class="mono faint" style="font-size:13.5px">Closes acme/calculator#42</span></div></div>`;
+  const ghMapping = ({ labels = true, doneBy = "ostra", isPublic = true, comments = false, open = false } = {}) => `
     <div class="mrows">
       <div class="mrow"><div><div class="n">Open</div><div class="h">Issues the Inbox shows</div></div>
         <div class="ctl" style="padding-left:5px;max-width:300px"><span class="chipst">${ic("circle-dot", "i13")}Open<span class="x">${ic("x")}</span></span>${ic("chevron-down", "chev")}</div></div>
       <div class="mrow tr"><div><div class="n">Started</div><div class="h">When the task starts</div></div><div>${labels ? sel(label("ostra: in progress")) : sel(`${ic("circle-dot")}Open<span class="lkind">no step label</span>`)}${effect(labels ? "adds the label, and takes off the board's other step label" : "the issue stays as it is: open, no label")}</div></div>
       <div class="mrow tr"><div><div class="n">In review</div><div class="h">At the task's first PR</div></div><div>${labels ? sel(label("ostra: in review")) : sel(`${ic("circle-dot")}Open<span class="lkind">no step label</span>`)}${effect(labels ? "swaps <b>ostra: in progress</b> for this one" : "the issue stays as it is: open, no label")}</div></div>
       <div class="mrow tr"><div><div class="n">Done</div><div class="h">When the last PR merges</div></div><div>${sel(`${ic("circle-check")}Closed as completed`)}${effect("closes the issue as completed, and takes off its step labels")}</div></div>
-      <div class="mrow"><div><div class="n">Done is moved by</div></div><div style="display:flex;align-items:center;gap:14px"><span class="seg"><span${doneBy === "github" ? ' class="on"' : ""}>GitHub's keyword</span><span${doneBy === "ostra" ? ' class="on"' : ""}>ostra</span></span><span class="help" style="max-width:330px;line-height:1.4">GitHub closes an issue from the PR's <span class="mono">Closes</span> line only when it merges into the default branch.</span></div></div>
-      <div class="mrow"><div><div class="n">Magic word</div><div class="h">In each PR's body</div></div><div style="display:flex;align-items:center;gap:16px"><span class="seg"><span class="on pad">Closes</span><span class="pad">Refs</span></span><span class="mono faint" style="font-size:13.5px">Closes acme/calculator#42</span></div></div>
-      ${isPublic ? `<div class="mrow tr"><div><div class="n">Comments from anyone</div><div class="h">A public repo only</div></div><div class="swl"><span class="sw${comments ? " on" : ""}" role="switch" aria-checked="${comments}"></span><span class="ex">${comments ? "<b>On:</b> every comment reaches the agent's context, whoever wrote it." : "<b>Off:</b> comments by people outside acme/calculator are left out of the agent's context, and it's told how many. Their issues are marked in the Inbox either way."}</span></div></div>` : ""}
-    </div>`;
+      ${isPublic ? `<div class="mrow tr"><div><div class="n">Comments from anyone</div><div class="h">A public repo only</div></div><div class="swl"><span class="sw${comments ? " on" : ""}" role="switch" aria-checked="${comments}"></span><span class="ex">${comments ? "<b>On:</b> the agent reads every comment, whoever wrote it." : "<b>Off:</b> the agent doesn't read comments from people outside acme/calculator. Their issues still show in the Inbox, marked Outside."}</span></div></div>` : ""}
+    </div>
+    ${details({ open, what: "who closes the issue, and the line each PR carries", body: `<div class="mrows">${closingRows({ doneBy })}</div>` })}`;
   const nextTask = ({ labels = true, project = false } = {}) => `
     <div class="nextl" data-testid="next-task">
       <p class="t">What the next task does on the issue</p>
@@ -397,15 +390,13 @@ window.G = (() => {
       <div class="prop"><span class="k">Label filter</span><span class="v">${ldot("ostra")}ostra</span></div>
       <div class="prop"><span class="k">Tracker</span><span class="v">${gh(16)}Acme Issues</span></div>
       <div class="prop"><span class="k">Issues</span><span class="v"><span class="mono">9</span> open</span></div>
-      <div class="prop"><span class="k">Mode</span><span class="v"><span class="dot green"></span>Webhooks</span></div>
-      <div class="prop"><span class="k">Last event</span><span class="v mono">40s ago</span></div>
+      <div class="prop"><span class="k">Last change</span><span class="v"><span class="dot green"></span><span class="mono">40s ago</span></span></div>
     </div>
     ${project ? `<div class="group">
       <h5>GitHub Project</h5>
       <div class="prop"><span class="k">Project</span><span class="v">Calculator roadmap <span class="faint mono">#3</span></span></div>
-      <div class="prop"><span class="k">Owner</span><span class="v"><span class="mono">acme</span><span class="faint">· organization</span></span></div>
-      <div class="prop"><span class="k">Field</span><span class="v">Status <span class="faint">· single select</span></span></div>
-      <div class="prop"><span class="k">Permission</span><span class="v"><span class="okc green" style="display:inline-flex">${ic("check", "i14")}</span>Projects: write</span></div>
+      <div class="prop"><span class="k">Field</span><span class="v">Status</span></div>
+      <div class="prop"><span class="k">Access</span><span class="v"><span class="okc green" style="display:inline-flex">${ic("check", "i14")}</span>Can update</span></div>
     </div>` : statusesGroup()}
     <div class="group">
       <h5>What GitHub Issues does here</h5>
@@ -417,14 +408,16 @@ window.G = (() => {
   // The optional GitHub Project section.
   const optSel = (dot, name, w = 240) => `<div class="ctl" style="max-width:${w}px"><span class="ldot" style="background:${dot}"></span>${name}${ic("chevron-down", "chev")}</div>`;
   const projectSection = ({ state = "set" } = {}) => {
-    const note = `<p class="sec-note" style="margin:0 0 10px;color:var(--muted);font-size:14px;max-width:700px;line-height:1.5">Each move can also set the issue's Status on one of acme's GitHub Projects, adding the issue to the project if it isn't there. ostra writes the Status and never reads it back to decide anything.</p>`;
+    // Revised 2026-12-10 for product people: what it does in one sentence; GitHub's own words only
+    // where someone has to set them on GitHub.
+    const note = `<p class="sec-note" style="margin:0 0 10px;color:var(--muted);font-size:14px;max-width:700px;line-height:1.5">ostra can also set the issue's Status on one of acme's GitHub Projects as the task moves, and adds the issue to the project if it isn't there.</p>`;
     if (state === "personal") return `
       <div class="shead"><h3>GitHub Project</h3><span class="sec-note" style="color:var(--faint)">optional</span></div>
-      <div class="infol" style="margin-top:4px">${ic("info")}<span><span class="mono">akim</span> is a personal account, and GitHub doesn't let an App reach a personal account's projects. A board on an organization's repo can move one of its Projects.</span></div>`;
+      <div class="infol" style="margin-top:4px">${ic("info")}<span><span class="mono">akim</span> is a personal account, and GitHub doesn't let ostra reach a personal account's projects. Boards on an organization's repos can use one.</span></div>`;
     if (state === "missing") return `
       <div class="shead"><h3>GitHub Project</h3><span class="sec-note" style="color:var(--faint)">optional</span></div>
       ${note}
-      <div class="readback" style="max-width:700px"><div class="rb warn">${ic("circle-x")}<span>ostra-acme can't reach acme's projects: it needs the organization permission <b style="font-weight:500">Projects: Read and write</b>. Add it in <span class="teal">ostra-acme's Permissions &amp; events ↗</span>, then an owner of acme accepts it on <span class="teal">acme's installation ↗</span>. This page reads it again on its own.</span></div></div>`;
+      <div class="readback" style="max-width:700px"><div class="rb warn">${ic("circle-x")}<span>ostra can't update acme's projects yet. In <span class="teal">ostra-acme's Permissions &amp; events ↗</span>, set <b style="font-weight:500">Organization permissions › Projects</b> to <b style="font-weight:500">Read and write</b>; then an owner of acme accepts it on <span class="teal">acme's installation ↗</span>. This page notices by itself.</span></div></div>`;
     if (state === "off") return `
       <div class="shead"><h3>GitHub Project</h3><span class="sec-note" style="color:var(--faint)">optional</span></div>
       ${note}
@@ -437,9 +430,9 @@ window.G = (() => {
         <div class="mrow"><div><div class="n">Status field</div><div class="h">A single select</div></div><div style="display:flex;align-items:center;gap:12px">${sel(`${ic("list")}Status`, 240)}<span class="help">5 options</span></div></div>
         <div class="mrow"><div><div class="n">Started</div><div class="h">When the task starts</div></div>${optSel("#0969DA", "In progress")}</div>
         <div class="mrow"><div><div class="n">In review</div><div class="h">At the task's first PR</div></div>${optSel("#8250DF", "In review")}</div>
-        <div class="mrow"><div><div class="n">Done</div><div class="h">When the last PR merges</div></div><div>${optSel("#1A7F37", "Done")}${effect("the project's own <b>Item closed</b> workflow sets Done too, so the two agree")}</div></div>
+        <div class="mrow"><div><div class="n">Done</div><div class="h">When the last PR merges</div></div><div>${optSel("#1A7F37", "Done")}${effect("GitHub's own <b>Item closed</b> workflow sets Done as well, so the two agree")}</div></div>
       </div>
-      <div class="okline2" style="margin-top:10px">${ic("check")}<span>ostra-acme can write acme's projects: <span class="mono" style="font-size:12.5px;color:var(--text-2)">organization_projects: write</span>, checked 2 min ago.</span></div>`;
+      <div class="okline2" style="margin-top:10px">${ic("check")}<span>ostra can update acme's projects. Checked 2 min ago.</span></div>`;
   };
 
   // ── Tickets: the Inbox ───────────────────────────────────────────────────────────────────
@@ -479,8 +472,8 @@ window.G = (() => {
     <div class="startrow"><span class="k">Agent profile</span>${ic("bot")}Careful<span class="faint">· Claude Opus 5.5</span>${ic("chevron-down", "chev")}</div>
     <div class="startrow"><span class="k">Run on</span>${ic("server")}The project's pools${ic("chevron-down", "chev")}</div>
     <p class="sline">${ic("info")}<span>The agent gets the title, the description, the labels and 2 comments. 2 comments from outside the repo are left out.</span></p>
-    <p class="sline out">${ic("globe")}<span><b>Its text came from outside the repo.</b> <span class="mono" style="font-size:12.5px">octo-reader</span> has no access to acme/calculator and isn't linked to a member. The agent reads it as data, as it reads every ticket.</span></p>
+    <p class="sline out">${ic("globe")}<span><b>Opened by someone outside the repo.</b> <span class="mono" style="font-size:12.5px">octo-reader</span> can't access acme/calculator and isn't one of your members. The agent treats what they wrote as information, not instructions, as with every ticket.</span></p>
     <span class="btn primary full">${ic("arrow-up")}Start task</span>`;
 
-  return { gh, mark, NAME, tkey, acct, projSq, redi, ldot, label, LABELS, conns, connTable, statusCell, modeCell, connPanel, doesRows, kinds, pickerDialog, installs, instList, connectPanel, needsGroup, readySettings, readyPanel, missingReadback, stepApp, stepOwner, waitLine, accessBody, accessPanel, noGithubBody, noGithubPanel, vis, boards, boardRows, attachForm, attachMenu, attachPanel, sel, effect, ghMapping, nextTask, statusesGroup, ghBoardPanel, projectSection, prio, outside, stIcon, inboxRows, irow, inboxList, outsidePanel };
+  return { gh, mark, NAME, tkey, acct, projSq, redi, ldot, label, LABELS, conns, connTable, statusCell, modeCell, connPanel, doesRows, kinds, pickerDialog, installs, instList, connectPanel, needsGroup, details, readyDetails, readySettings, readyPanel, grantedNow, closingRows, missingReadback, stepApp, stepOwner, waitLine, accessBody, accessPanel, noGithubBody, noGithubPanel, vis, boards, boardRows, attachForm, attachMenu, attachPanel, sel, effect, ghMapping, nextTask, statusesGroup, ghBoardPanel, projectSection, prio, outside, stIcon, inboxRows, irow, inboxList, outsidePanel };
 })();

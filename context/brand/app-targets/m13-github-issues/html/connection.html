@@ -50,13 +50,14 @@
     connect: "GitHub Issues · connecting",
     nogithub: "GitHub Issues · connecting",
     ready: "GitHub Issues · acme",
-    access: "GitHub Issues · acme · needs Issues access",
+    access: "GitHub Issues · acme",
   }[view];
+  // Revised 2026-12-10 for product people: what it does, in words a PM reads without a glossary.
   const lede = {
-    connect: "No new credential. ostra reads and writes issues through the organization's GitHub App, with a token minted for one repo at a time that never reaches an agent.",
-    nogithub: "GitHub Issues has no sign-in of its own: ostra reads and writes issues through the organization's GitHub App, the one that opens its pull requests. So GitHub comes first.",
-    ready: "Reads and writes acme's issues through the organization's GitHub App, ostra-acme. It holds no token of its own: each call gets one minted for one repo, which never reaches an agent.",
-    access: "ostra-acme's installation on acme can read issues but not write them, so this connection waits. ostra never asks for a token: the access is granted on GitHub, in two steps, and this page sees it arrive.",
+    connect: "Uses your GitHub connection, so there's nothing new to sign in to. Pick the GitHub account whose issues ostra should work on.",
+    nogithub: "GitHub Issues works through your GitHub connection, the same one that opens ostra's pull requests. Connect GitHub first.",
+    ready: "ostra reads acme's issues and moves them as their tasks go, through your GitHub connection.",
+    access: "ostra can read acme's issues but can't update them yet, so this connection waits. Allow it on GitHub in two steps: this page turns on by itself once they're done.",
   }[view];
   const title = connecting ? "Connect GitHub Issues" : `Acme Issues<span class="ren" title="Rename">${ic("pencil")}</span>`;
   const head = `
@@ -67,14 +68,14 @@
   if (view === "connect") {
     body = `
       <div class="section first">
-        <div class="shead"><h3>The account</h3><span class="sec-note" style="color:var(--faint)">the GitHub App's linked installations</span></div>
+        <div class="shead"><h3>Account</h3><span class="sec-note" style="color:var(--faint)">where ostra's GitHub App is installed</span></div>
         ${G.instList({ selected: "acme" })}
       </div>
       <div class="section">
         <div class="shead"><h3>Name</h3></div>
         <div class="form" style="margin-top:4px">
           <div class="fl"><span class="lb">Name<span class="f">what boards and tickets call it</span></span><span class="inp focus" style="font-family:var(--sans);font-size:14px">Acme Issues</span></div>
-          <div class="acts-row" style="margin-top:6px"><span class="btn primary">Connect</span><span class="help" style="max-width:430px;line-height:1.45">ostra reads what acme's installation was granted. With Issues read and write it's connected at once; without, the next page walks you through granting it.</span></div>
+          <div class="acts-row" style="margin-top:6px"><span class="btn primary">Connect</span><span class="help" style="max-width:430px;line-height:1.45">If ostra can read acme's issues but not update them yet, the next page shows how to allow it on GitHub.</span></div>
         </div>
       </div>`;
     panel = G.connectPanel();
