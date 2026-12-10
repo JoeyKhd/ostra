@@ -60,7 +60,7 @@ const secretRows: SecretRowStore = {
 
 /** The organization's Linear: the stack's fake, with its admin's API key in the server's secret store. */
 const linearConnection = async () =>
-  (await db.connection.findFirst({ where: { organizationId, kind: "linear", state: { not: "revoked" } } })) ??
+  (await db.connection.findFirst({ where: { organizationId, kind: "linear", state: { not: "revoked" }, accessTokenSecretRef: { not: null } } })) ??
   (await (async () => {
     const key = parseSecretsKey((await readFile(path.join(args.dataDir, "secrets-key"), "utf8")).trim());
     if (!key.ok) throw new Error("the stack's secrets key didn't parse");

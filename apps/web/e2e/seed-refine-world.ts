@@ -67,7 +67,7 @@ const board = { externalId: args.linear.teamId };
 
 // The connection: the organization's Linear, on the fake, with the admin's API key.
 const connection =
-  (await db.connection.findFirst({ where: { organizationId, kind: "linear", state: { not: "revoked" } } })) ??
+  (await db.connection.findFirst({ where: { organizationId, kind: "linear", state: { not: "revoked" }, accessTokenSecretRef: { not: null } } })) ??
   (await (async () => {
     const key = parseSecretsKey((await readFile(path.join(args.dataDir, "secrets-key"), "utf8")).trim());
     if (!key.ok) throw new Error("the stack's secrets key didn't parse");
