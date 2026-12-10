@@ -198,7 +198,7 @@ test("F-097/c2: a member reads the setting and can't change it; with one board t
   await openBoards(page, world.noneProjectId);
   await expect(section(page)).toHaveAttribute("data-state", "none");
   await expect(settingSwitch(page)).toBeDisabled();
-  await expect(section(page)).toContainText("A ticket needs a board. Attach a team above, then turn it on.");
+  await expect(section(page)).toContainText("A ticket needs a board. Attach one above, then turn it on.");
 });
 
 test("F-097/c2: while Linear's connection isn't active the setting is kept but paused, and a save the server refuses shows its reason and leaves the switch as saved", { tag: "@desktop-only" }, async ({ page }) => {
@@ -212,8 +212,9 @@ test("F-097/c2: while Linear's connection isn't active the setting is kept but p
     await openBoards(page, world.projectId, world.calculatorBoardId);
     await expect(section(page)).toHaveAttribute("data-state", "paused");
     await expect(settingSwitch(page)).toBeChecked();
-    await expect(section(page)).toContainText("On, but the Linear connection isn't active, so prompt tasks get no ticket on Calculator until it is.");
-    await expect(section(page).getByRole("link", { name: "Reconnect Linear" })).toHaveAttribute("href", "/organization/linear");
+    // Milestone 11 (F-152): a board's tracker is either kind, so the words name none, and Trackers reconnects it.
+    await expect(section(page)).toContainText("On, but the board's tracker connection isn't active, so prompt tasks get no ticket on Calculator until it is.");
+    await expect(section(page).getByRole("link", { name: "Reconnect on Trackers" })).toHaveAttribute("href", "/organization/trackers");
     await expect(picker(page)).toBeDisabled();
     // New task says nothing of a ticket while none would be made.
     await page.goto(`/tasks/new?project=${world.projectId}`);
