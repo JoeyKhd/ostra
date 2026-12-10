@@ -92,7 +92,8 @@ test("F-072/c1,c2: comments on two lines go to the agent as one message, and a n
 
   // The thread draws that message from the comments it carried, never the fenced prompt the agent reads.
   await page.getByRole("button", { name: "See it in Activity" }).click();
-  const sent = page.locator("[data-role='user']", { has: page.locator("[data-intent='diff-comments']") });
+  // Milestone 10's bubble names what a member's message is by its kind (`bubble.tsx`).
+  const sent = page.locator("[data-role='user']", { has: page.locator("[data-part='bubble'][data-kind='diff-comments']") });
   await expect(sent).toContainText("2 comments on the diff", { timeout: 10_000 });
   await expect(sent.locator("[data-diff-comment]")).toHaveCount(2);
   await expect(sent).toContainText("Keep the old name exported for a release.");
