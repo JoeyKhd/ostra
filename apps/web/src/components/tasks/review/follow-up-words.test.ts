@@ -8,7 +8,7 @@ import { reviewStatusWords } from "@/task/thread/words";
 
 import { headingOf, reviewedOf } from "../task-heading";
 import type { Reason, WaitContext } from "../task-waiting-words";
-import { aiReviewLine, aiReviewLineShown, aiReviewLineTail, aiReviewTip, followUpWaitWords } from "./follow-up-words";
+import { aiReviewLine, aiReviewTip, followUpWaitWords } from "./follow-up-words";
 import type { AiReview } from "./follow-up-words";
 
 // F-100/c6 (2026-11-21, ADR 0059 amended): what a waiting review says, and how its code task's
@@ -85,40 +85,25 @@ describe("a follow-up's words (F-100/c6)", () => {
     expect(aiReviewLine({ taskId: reviewTaskId, state: "needs_you", run: { round: 1, state: "running", blocking: 0, nits: 0 }, waits: null, ...extras })).toEqual({ state: "waiting", text: "AI review: needs you" });
   });
 
-  it("F-100/c7: before any review the line offers one, and while a member's review waits or runs it names who asked", () => {
+  it("F-100/c7: before any review its state is the offer, and a member's review that waits is waiting", () => {
     // 2026-12-09 (app-targets/ai-review-optional, "The copy"): automatic review is off by default.
+    // 2026-12-10 (F-155): the offer is Review with AI under the pull request bar's ⋮ (`pr-bar.test.tsx`).
     const offer: AiReview = { taskId: null, state: null, run: null, waits: null, ...extras };
-    expect(aiReviewLine(offer)).toEqual({ state: "offer", text: "No AI review of PR #483 yet." });
-    expect(aiReviewLine({ ...offer, prs: [483, 12] })).toEqual({ state: "offer", text: "No AI review of 2 PRs yet." });
+    expect(aiReviewLine(offer)?.state).toBe("offer");
     expect(aiReviewLine({ ...offer, prs: [] })).toBeNull();
-    expect(aiReviewLineTail(offer, "offer")).toEqual({ asker: null, since: null, action: "review" });
     const asked: AiReview = { taskId: reviewTaskId, state: "queued", run: { round: 1, state: "running", blocking: 0, nits: 0 }, waits: null, ...extras, askedBy: { memberId: memberIdSchema.parse("01900000-0000-7000-8000-0000000000bb"), name: "Sam Rivera" } };
     expect(aiReviewLine(asked)).toEqual({ state: "waiting", text: "AI review: waiting for a runner" });
-    expect(aiReviewLineTail(asked, "waiting")).toEqual({ asker: ", asked by Sam Rivera", since: null, action: null });
-    expect(aiReviewLineTail({ ...asked, state: "running" }, "running")).toMatchObject({ asker: ", asked by Sam Rivera", action: null });
   });
 
-  it("F-100/c7: after a round the line counts the pushes since and asks again; the button says what it starts", () => {
+  it("F-100/c7: after a round its state is the result, and Review again says what it starts", () => {
     const posted: AiReview = { taskId: reviewTaskId, state: "done", run: { round: 1, state: "posted", blocking: 1, nits: 0 }, waits: null, ...extras, pushesSince: 1 };
     expect(aiReviewLine(posted)).toEqual({ state: "result", text: "AI review round 1: 1 blocking" });
-    expect(aiReviewLineTail(posted, "result")).toEqual({ asker: null, since: "1 push since", action: "again" });
-    expect(aiReviewLineTail({ ...posted, pushesSince: 3 }, "result")).toMatchObject({ since: "3 pushes since" });
-    expect(aiReviewLineTail({ ...posted, pushesSince: 0 }, "result")).toMatchObject({ since: null });
     expect(aiReviewTip(posted, "OpenCode")).toEqual({
       before: "Starts a read-only review of PR #483 on the ",
       profile: "Review",
       after: " profile, Claude Sonnet 5.5. It posts its findings on GitHub, and the blocking ones go to OpenCode.",
     });
     expect(aiReviewTip({ ...posted, prs: [483, 12], profile: null }, "OpenCode")).toEqual({ before: "Starts a read-only review of 2 PRs. It posts its findings on GitHub, and the blocking ones go to OpenCode.", profile: null, after: "" });
-  });
-
-  it("F-100/c7: the offer shows once CI has finished and the agent rests, never while CI runs; the rest while the task is in review or needs you", () => {
-    expect(aiReviewLineShown("offer", { state: "in_review", subState: "waiting_for_reviewer" })).toBe(true);
-    expect(aiReviewLineShown("offer", { state: "needs_you", subState: null })).toBe(true);
-    expect(aiReviewLineShown("offer", { state: "in_review", subState: "ci_running" })).toBe(false);
-    expect(aiReviewLineShown("offer", { state: "in_review", subState: "fixing_findings" })).toBe(false);
-    expect(aiReviewLineShown("result", { state: "in_review", subState: "ci_running" })).toBe(true);
-    expect(aiReviewLineShown("running", { state: "merged", subState: null })).toBe(false);
   });
 
   it("F-100/c7: a review a member asked for names its round without a limit", () => {

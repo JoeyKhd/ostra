@@ -162,7 +162,7 @@ test("F-151/c3: S2's turn 4: the time's tooltip by keyboard, at once, closed by 
   const words = await tipWords(tip);
   expect(words).toEqual({
     head: "Turn 4 · 14:44 to 14:47",
-    rows: ["Effort High", "Tokens 22.4k in · 3.8k out", "Reasoning 1.1k", "Spend $0.31", "Saved archive 193 kB"],
+    rows: ["Effort High", "Tokens 22.4k in · 3.8k out", "Reasoning 1.1k", "Cost $0.31", "Saved archive 193 kB"],
   });
   // Above the time, its left edge 10px left of it.
   const [timeBox, tipBox] = [await time.boundingBox(), await tip.boundingBox()];
@@ -180,7 +180,7 @@ test("F-151/c3: S2's turn 4: the time's tooltip by keyboard, at once, closed by 
   expect(turns).toHaveLength(4);
   expect(`Tokens ${short(counted?.inputTokens ?? 0)} in · ${short(counted?.outputTokens ?? 0)} out`).toBe(words.rows[1]);
   expect(`Reasoning ${short(counted?.reasoningTokens ?? 0)}`).toBe(words.rows[2]);
-  expect(`Spend $${((counted?.spentMicroUsd ?? 0) / 1_000_000).toFixed(2)}`).toBe(words.rows[3]);
+  expect(`Cost $${((counted?.spentMicroUsd ?? 0) / 1_000_000).toFixed(2)}`).toBe(words.rows[3]);
 
   // By hover: the pointer on the time shows it (after 300 ms), with the dotted underline.
   await page.keyboard.press("Tab");

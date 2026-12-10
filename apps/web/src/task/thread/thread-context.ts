@@ -38,6 +38,8 @@ export type ThreadResults = {
   readonly ciOnHead: (repoId: string, headSha: string) => HeadCi["state"] | null;
   /** Milestone 6's review screen, for a review task's `Open the review`; `null` on any other kind. */
   readonly reviewHref: string | null;
+  /** F-155 (F-100/c6): a code task's AI review, for its history line's `Open the review`; absent or `null` without one. */
+  readonly aiReviewHref?: string | null;
 };
 
 export type ThreadPartsValue = {

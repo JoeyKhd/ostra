@@ -257,12 +257,12 @@
       },
       "resolved": "{n} resolved",
       "pr": "PR",
-      "rounds": "Rounds",
+      "rounds": "Tries",
       "since": "since {time}",
       "sinceStart": "since the task started",
-      "roundsCi": "CI",
-      "roundsFindings": "Findings",
-      "roundsTurns": "Automatic turns",
+      "roundsChecks": "Checks",
+      "roundsFindings": "AI review",
+      "roundsTurns": "On its own",
       "held": "Held",
       "heldNow": "Now"
     },
@@ -313,7 +313,6 @@
     },
     "followUp": {
       "openCodeTask": "Open the code task",
-      "openReviewTask": "Open the review task",
       "connectRunner": "Connect a runner",
       "waiting": "Waiting for a runner.",
       "waitsBusy": "AI review runs on {runner}, the runner its code task ran on, or on one of {project}'s pools; none is free right now.",
@@ -332,9 +331,6 @@
       "noReviewOne": "No AI review of PR #{n} yet.",
       "noReviewMany": "No AI review of {n} PRs yet.",
       "reviewWithAi": "Review with AI",
-      "reviewAgain": "Review again",
-      "askedBy": ", asked by {name}",
-      "pushesSince": { "one": "1 push since", "other": "{n} pushes since" },
       "prOne": "PR #{n}",
       "prMany": "{n} PRs",
       "tip": "Starts a read-only review of {prs} on the {profile} profile, {model}. It posts its findings on GitHub, and the blocking ones go to {agent}.",
@@ -345,7 +341,6 @@
     "tab": "Draft",
     "chipRefine": "refine",
     "chipReview": "review",
-    "kind": "Kind",
     "kindRefine": "Refine",
     "builtIn": "built-in",
     "pushes": "Pushes",
@@ -2551,6 +2546,162 @@
       "answered": "Answered by {name}",
       "closed": "Closed: {reason}"
     },
+    "prBar": {
+      "pullRequest": "Pull request",
+      "pr": "PR",
+      "many": "{n} pull requests",
+      "region": "Pull request #{n}",
+      "show": "Show the review summary",
+      "hide": "Hide the review summary",
+      "more": "More",
+      "close": "Close",
+      "size": "{added} lines added, {removed} removed",
+      "head": {
+        "checksRunning": "Checks running on GitHub",
+        "checksFixing": "A check failed · {agent} is fixing it",
+        "checksStuck": "A check still fails · {agent} needs you",
+        "checksFailed": "A check failed on GitHub",
+        "changesAsked": "Working on the changes {name} asked for",
+        "aiReviewWaiting": "AI review waiting to start",
+        "aiReviewRunning": "AI review running",
+        "aiReviewFixing": { "one": "Fixing 1 issue the AI review found", "other": "Fixing {n} issues the AI review found" },
+        "nobodyAsked": "No one is asked to review yet",
+        "waitingPerson": "Waiting for {name} to review on GitHub",
+        "waitingPeople": "Waiting for {n} people to review on GitHub",
+        "waitingTeam": "Waiting for the {team} team to review on GitHub",
+        "waitingYou": "Waiting for your review on GitHub",
+        "driverOnly": "Needs an approval from someone else",
+        "approved": "Approved · ready to merge on GitHub",
+        "blocked": "Approved, but GitHub can't merge it yet",
+        "merged": "Merged on GitHub",
+        "closed": "Closed on GitHub without merging"
+      },
+      "short": {
+        "waitingPerson": "Waiting for {name} on GitHub",
+        "waitingPeople": "Waiting for {n} people on GitHub",
+        "waitingTeam": "Waiting for the {team} team on GitHub",
+        "waitingYou": "Waiting for your review"
+      },
+      "say": {
+        "checksRunning": "GitHub runs the checks on {agent}'s newest push. People review once they pass.",
+        "checksFixing": "{check} failed on GitHub. Try {try} of {limit}: when {agent} pushes, the checks run again.",
+        "checksFixingPlain": "{check} failed on GitHub. When {agent} pushes, the checks run again.",
+        "checksStuck": "{check} still fails after {agent}'s tries. Tell {agent} what to do next in the message box.",
+        "checksFailed": "{check} failed on GitHub. Ask {agent} to fix it in the message box.",
+        "aCheck": "A check",
+        "changesAsked": "{agent} is answering {name}'s comments. When it pushes, the checks run again.",
+        "changesAskedCount": {
+          "one": "{agent} is answering {name}'s comment. When it pushes, the checks run again.",
+          "other": "{agent} is answering {name}'s {n} comments. When it pushes, the checks run again."
+        },
+        "aiReviewWaiting": "It reads the changes before people do, once a runner is free.",
+        "aiReviewRunning": "It reads the changes before people do.",
+        "aiReviewRunningThen": "It reads the changes before people do. {names} review after it.",
+        "aiReviewFixing": "Its findings went to {agent}. When it pushes, the checks run again.",
+        "nobodyAsked": "Ask a teammate to review it. They approve it, or ask for changes, on GitHub.",
+        "waitingOne": "Once {name} approves, it's ready to merge.",
+        "waitingOneAfter": "{approved} approved. Once {name} approves, it's ready to merge.",
+        "waitingMore": "It's ready to merge once {n} people approve.",
+        "waitingMoreAfter": "{approved} approved. It's ready to merge once {n} more approve.",
+        "waitingUnlinked": "{login} hasn't linked GitHub in ostra, so their approval won't count here until they do.",
+        "waitingTeam": "Anyone in the team can approve it on GitHub.",
+        "waitingYou": "Approve it, or ask for changes, on GitHub. {agent} works on the changes you ask for.",
+        "driverOnly": "{name} approved, but the one who drove the task can't be its only approval.",
+        "approved": "{approved} approved. Merge it on GitHub when you're ready.",
+        "approvedPlain": "GitHub says it's approved. Merge it on GitHub when you're ready.",
+        "blockedConflicts": "It conflicts with its base branch. Ask {agent} to resolve it, or resolve it on GitHub.",
+        "blockedBehind": "Its branch is behind its base. Update it on GitHub before it merges.",
+        "blockedRule": "A rule on the repo holds the merge. GitHub says which.",
+        "several": "{k} of {n} pull requests are approved. All of them have to merge for the change to be whole.",
+        "and": "{a} and {b}"
+      },
+      "meter": {
+        "checks": "Checks",
+        "approvals": "Approvals",
+        "comments": "Comments",
+        "passed": "Passed",
+        "running": "Running",
+        "failed": "{n} failed",
+        "none": "None yet",
+        "of": "{count} of {of}",
+        "unresolved": "{n} unresolved",
+        "toChecks": "Open the Checks tab",
+        "toGitHub": "Open on GitHub"
+      },
+      "reviewers": "Reviewers",
+      "askSomeone": "Ask someone",
+      "state": {
+        "waiting": "Waiting",
+        "you": "Waiting for you",
+        "approved": "Approved",
+        "changes": "Asked for changes",
+        "commented": "Commented"
+      },
+      "team": "{team} team",
+      "unlinked": "not linked to a member",
+      "droveTask": "drove the task",
+      "ai": {
+        "name": "AI review",
+        "waiting": "Waiting to start",
+        "needsYou": "Needs you",
+        "stopped": "Stopped",
+        "running": "Running",
+        "clean": "Nothing to fix",
+        "suggestions": { "one": "1 suggestion", "other": "{n} suggestions" },
+        "toFix": "{n} to fix",
+        "sentTo": "sent to {agent}",
+        "again": "Review again"
+      },
+      "rule": "{agent} never merges. You or a teammate merge on GitHub.",
+      "action": {
+        "open": "Open on GitHub",
+        "review": "Review on GitHub",
+        "merge": "Merge on GitHub",
+        "seeWhy": "See why on GitHub",
+        "ask": "Ask for a review"
+      },
+      "menu": {
+        "readChanges": "Read the changes",
+        "inOstra": "in ostra",
+        "reviewWithAi": "Review with AI",
+        "reviewAgainWithAi": "Review again with AI",
+        "open": "Open on GitHub",
+        "copyLink": "Copy link",
+        "copied": "Link copied"
+      },
+      "ask": {
+        "title": "Ask for a review on GitHub",
+        "find": "Find a member",
+        "noteYou": "Members who linked GitHub. You're not listed: the approval has to come from someone else.",
+        "note": "Members who linked GitHub. {name} isn't listed: the approval has to come from someone else.",
+        "none": "No other member of the project has linked GitHub yet.",
+        "noMatch": "No member matches.",
+        "asked": "asked"
+      },
+      "refused": {
+        "notCollaborator": "GitHub didn't accept {name} as a reviewer: they can't see {repo}.",
+        "author": "GitHub didn't accept {name} as a reviewer: they opened the pull request.",
+        "other": "GitHub didn't accept {name} as a reviewer.",
+        "hostFailed": "GitHub didn't answer. Try again in a moment."
+      },
+      "status": {
+        "checksRunning": "In review · checks running on GitHub",
+        "nobodyAsked": "In review · no one asked to review yet",
+        "waitingPerson": "In review · waiting for {name} on GitHub",
+        "waitingPeople": "In review · waiting for {n} people on GitHub",
+        "waitingTeam": "In review · waiting for the {team} team on GitHub",
+        "waitingYou": "Waiting for your review on GitHub",
+        "changesAsked": "Running · working on the changes {name} asked for on GitHub",
+        "driverOnly": "In review · needs an approval from someone else",
+        "approved": "In review · ready to merge on GitHub",
+        "blocked": "In review · GitHub can't merge it yet",
+        "merged": "Merged on GitHub"
+      },
+      "placeholder": "Ask for a change. It goes to PR #{n}.",
+      "placeholderMany": "Ask for a change. It goes to the task's {n} pull requests.",
+      "phoneRow": "Pull request #{n}: {headline}. Show the summary",
+      "phoneRowMany": "{n} pull requests: {headline}. Show the summary"
+    },
     "system": {
       "runnerConnected": "The runner connected.",
       "runnerLost": "The runner lost its connection.",
@@ -2571,7 +2722,9 @@
       "aiReview": {
         "clean": "AI review: nothing to fix",
         "nits": { "one": "AI review: nothing to fix, 1 suggestion", "other": "AI review: nothing to fix, {n} suggestions" },
-        "blocking": "AI review: {n} to fix"
+        "blocking": "AI review: {n} to fix",
+        "sentTo": "sent to {agent}",
+        "open": "Open the review"
       }
     },
     "composer": {
@@ -2988,7 +3141,8 @@
       "memory": "Proposed a memory: {title}",
       "reviewMemory": "Review",
       "prLink": "PR #{n} on GitHub",
-      "prSize": "{added} lines added, {removed} removed",
+      "prOpened": "Opened",
+      "prOpenedLink": "pull request #{n}",
       "prState": {
         "open": "Open pull request",
         "draft": "Draft pull request",
@@ -3042,7 +3196,7 @@
       "tokens": "Tokens",
       "tokensValue": "{in} in · {out} out",
       "reasoning": "Reasoning",
-      "spend": "Spend",
+      "spend": "Cost",
       "saved": "Saved",
       "archive": "archive {size}",
       "notYet": "not yet"
@@ -3438,11 +3592,7 @@
     }
   },
   "taskPage": {
-    "properties": "Properties",
-    "status": "Status",
-    "driver": "Driver",
     "takeOver": "Take over",
-    "runner": "Runner",
     "noRunner": "Not picked up yet",
     "tokens": "Tokens",
     "in": "in",
@@ -3452,7 +3602,6 @@
     "context": "Context",
     "code": "Code",
     "repo": "Repo",
-    "ci": "CI",
     "branch": "Branch",
     "pr": "PR",
     "noPr": "None yet",
@@ -3541,17 +3690,12 @@
         "session_ended": "its session ended"
       }
     },
-    "spend": "Spend",
     "spendOf": "{spent} of {cap}",
     "ticketGroup": "Ticket",
     "ticketKey": "Key",
     "ticketStatus": "Status",
     "ticketBoard": "Board",
-    "session": {
-      "label": "Session"
-    },
     "panel": {
-      "usage": "Usage",
       "result": "Result",
       "aiReview": "AI review",
       "reviews": "Reviews",
@@ -3569,7 +3713,28 @@
       "noneYet": "None yet",
       "noArchive": "no archive",
       "turns": "Turns",
-      "you": "you"
+      "you": "you",
+      "ticket": "Ticket",
+      "pullRequest": "Pull request",
+      "pullRequests": "Pull requests",
+      "drivenBy": "Driven by",
+      "cost": "Cost",
+      "details": "Details",
+      "task": "Task",
+      "startedBy": "Started by",
+      "soFar": "So far",
+      "checks": "Checks",
+      "beforePush": "Before push",
+      "onGitHub": "on GitHub",
+      "jobsOnGitHub": "{jobs} on GitHub",
+      "runner": "Runner",
+      "runsOn": "Runs on",
+      "kind": "Kind",
+      "eventLog": "Event log",
+      "result": "Result",
+      "resultClean": "Nothing to fix",
+      "resultToFix": "{n} to fix",
+      "suggestions": { "one": "1 suggestion", "other": "{n} suggestions" }
     },
     "synced": "Synced",
     "createTicket": "Create ticket",
@@ -3591,10 +3756,10 @@
       "retrying": "Retrying…"
     },
     "prState": {
-      "open": "open",
-      "draft": "draft",
-      "merged": "merged",
-      "closed": "closed unmerged"
+      "open": "Open",
+      "draft": "Draft",
+      "merged": "Merged",
+      "closed": "Closed unmerged"
     },
     "limit": {
       "title": "Needs you · {what}",
@@ -5263,7 +5428,6 @@
       "error": "couldn't run"
     },
     "property": {
-      "label": "Checks",
       "running": "Running"
     },
     "summary": {

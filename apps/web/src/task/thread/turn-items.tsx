@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useMemo } from "react";
+import { Fragment, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
 
 import { liveStepOf, turnItemsOf } from "@ostra/task-view";
@@ -9,14 +9,14 @@ import type { LiveStep, RunStep, TaskUIMessage, TaskUIPart, TurnItem } from "@os
 import { subagentLabel } from "@/components/tasks/subagent-words";
 
 import { ApprovalNote, DataRow, QuestionBlock } from "../renderers";
-import { useSubagentOwner, useToolPart } from "../task-context";
+import { TaskContext, useSubagentOwner, useToolPart } from "../task-context";
 import { noAnswers } from "./answers";
 import type { ThreadAnswers } from "./answers";
 import { Captures } from "./captures";
 import { Divider } from "./divider";
 import { FailureLine, NoticeLine } from "./failure-line";
 import { AskingStepLine, LiveStepLine } from "./live-step";
-import { PrCard } from "./pr-card";
+import { AiReviewHistoryLine, PrApprovedLine, PrOpenedLine } from "./pr-card";
 import { Prose } from "./prose";
 import { PlanReceipt, Receipt } from "./receipt";
 import { ResultLine } from "./result-line";
@@ -52,7 +52,6 @@ const retriedOf = (items: readonly TurnItem[]): ReadonlySet<string> => {
 
 /** One item, by its part. */
 const Item = ({ item, message, live, retried }: { readonly item: TurnItem; readonly message: TaskUIMessage; readonly live: LiveStep | null; readonly retried: ReadonlySet<string> }) => {
-  const { ciOf } = useThreadParts();
   switch (item.kind) {
     case "run":
       // The turn is in this run: the live step stands in its line's place until the run closes.
@@ -68,7 +67,7 @@ const Item = ({ item, message, live, retried }: { readonly item: TurnItem; reado
       return item.notice.cause === "held" && item.notice.held.origin !== "message" ? null : <NoticeLine notice={item.notice} />;
     case "result": {
       const { result } = item;
-      return result.kind === "pr" ? <PrCard pr={result.pr} ci={ciOf(result.pr.repoId)} /> : <ResultLine result={result} itemId={item.id} turnAt={message.metadata?.at ?? null} />;
+      return result.kind === "pr" ? <PrOpenedLine pr={result.pr} /> :<ResultLine result={result} itemId={item.id} turnAt={message.metadata?.at ?? null} />;
     }
     case "needs": {
       const { need } = item;
@@ -86,11 +85,15 @@ const Item = ({ item, message, live, retried }: { readonly item: TurnItem; reado
   }
 };
 
+/** F-155: what the thread's history lines read beyond the part: members' names, the agent's, and the AI review's page. */
+type HistoryNames = { readonly memberName: (memberId: string) => string; readonly agent: string; readonly aiReviewHref: string | null };
+
 /**
  * What a part draws outside the items: a divider (ticket 12), a row milestones 1 to 9 drew that no
- * item holds yet, or nothing (`null`: an item holds it, or it's bookkeeping the Event log keeps).
+ * item holds yet, a history line (F-155: an approval on GitHub, a code task's AI review), or nothing
+ * (`null`: an item holds it, or it's bookkeeping the Event log keeps).
  */
-const rowOf = (part: TaskUIPart, at: number, runner: string | null, answers: ThreadAnswers): ReactNode => {
+const rowOf = (part: TaskUIPart, at: number, runner: string | null, answers: ThreadAnswers, history: HistoryNames): ReactNode => {
   switch (part.type) {
     case "data-driver":
       return <Divider divider={{ kind: "driver", change: part.data }} now={at} />;
@@ -101,6 +104,8 @@ const rowOf = (part: TaskUIPart, at: number, runner: string | null, answers: Thr
       // A reopen's restore stands before its message (ticket 12, `bubble.tsx`).
       if (event.kind === "session.restored") return answers.movedRestores.has(part.data.seq) ? null : <Divider divider={{ kind: "restored", event, runner }} now={at} />;
       if (event.kind === "turn.cancel_requested") return <Divider divider={{ kind: "stopped", by: event.memberId, at }} now={at} />;
+      if (event.kind === "pr.reviewed") return <PrApprovedLine name={event.memberId === null ? event.login : history.memberName(event.memberId)} />;
+      if (event.kind === "review.submitted") return <AiReviewHistoryLine blocking={event.blocking} nits={event.nits} agent={history.agent} reviewHref={history.aiReviewHref} />;
       // A crash and a lost box are failure items; a runner's connection and a config change are the Event log's.
       return null;
     }
@@ -157,7 +162,11 @@ const rowOf = (part: TaskUIPart, at: number, runner: string | null, answers: Thr
  * failures, notices, results and what waits on a member, then its live step while it runs.
  */
 export const TurnItems = ({ message }: { readonly message: TaskUIMessage }) => {
-  const { workspace, answers, runnerOf } = useThreadParts();
+  const { workspace, answers, runnerOf, results } = useThreadParts();
+  const task = useContext(TaskContext);
+  const memberName = task?.memberName;
+  const agentName = task?.agent.name ?? "";
+  const aiReviewHref = results?.aiReviewHref ?? null;
   const items = useMemo(() => turnItemsOf(message, workspace), [message, workspace]);
   const live = useMemo(() => liveStepOf(message, workspace), [message, workspace]);
   const retried = useMemo(() => retriedOf(items), [items]);
@@ -165,10 +174,10 @@ export const TurnItems = ({ message }: { readonly message: TaskUIMessage }) => {
   const rows = useMemo(() => {
     const at = message.metadata?.at ?? 0;
     return message.parts.flatMap((part, index) => {
-      const row = rowOf(part, at, runner, answers ?? noAnswers);
+      const row = rowOf(part, at, runner, answers ?? noAnswers, { memberName: memberName ?? ((id) => id), agent: agentName, aiReviewHref });
       return row === null ? [] : [<Fragment key={`${part.type}:${String(index)}`}>{row}</Fragment>];
     });
-  }, [message, runner, answers]);
+  }, [message, runner, answers, memberName, agentName, aiReviewHref]);
   // Ticket 12: the plan's markers (milestone 3's words): a plan turn's, a new plan turn's after changes were asked, the build turn's.
   const turnId = message.metadata?.turnId;
   const marker = turnId === undefined ? undefined : answers?.markers.get(turnId);

@@ -185,6 +185,8 @@ export type TaskThreadProps = {
    * scrolls as a whole, and only the composer is fixed"). `lg` beside a side pane, `xl` otherwise.
    */
   readonly stackedBelow?: "lg" | "xl";
+  /** F-155: the pull request bar, directly above the message box (or what stands in its place). */
+  readonly bar?: ReactNode;
 };
 
 /**
@@ -214,7 +216,7 @@ const NO_TURNS: readonly UsageTurn[] = [];
 const NO_NAMES: readonly string[] = [];
 const noCi = (): HeadCi | null => null;
 
-export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, log, memberId, memberName, canSend, canInterrupt, running, agent, approvalSummary, approvalCard, approvalReceipt, approvalLostRace, questionCard, tail, live, notDriver, canReopen = false, composerWords = null, composerNextTurn = null, composerPhoneMenu = null, instead, hasEarlier, loadEarlier, onFold, composerFiles = null, usageTurns = NO_TURNS, checkoutDirs = NO_NAMES, mcpServers = NO_NAMES, capMicroUsd = null, ciOf = noCi, runnerName = null, title, results, onLiveDoing, stackedBelow = "xl" }: TaskThreadProps) => {
+export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, log, memberId, memberName, canSend, canInterrupt, running, agent, approvalSummary, approvalCard, approvalReceipt, approvalLostRace, questionCard, tail, live, notDriver, canReopen = false, composerWords = null, composerNextTurn = null, composerPhoneMenu = null, instead, hasEarlier, loadEarlier, onFold, composerFiles = null, usageTurns = NO_TURNS, checkoutDirs = NO_NAMES, mcpServers = NO_NAMES, capMicroUsd = null, ciOf = noCi, runnerName = null, title, results, onLiveDoing, stackedBelow = "xl", bar = null }: TaskThreadProps) => {
   const trpc = useTRPC();
   const dock = docks[stackedBelow];
   const [optimistic, setOptimistic] = useState<readonly OptimisticMessage[]>([]);
@@ -506,12 +508,18 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
               // parts.md part 1: the box sits right under the thread's 10px end, the composer as wide as the column.
               // s6.md: at a phone's width the dock spans the page, 10px in (the column's 16px sides undone).
               <div data-dock className={cn("max-w-[720px] shrink-0 max-md:-mx-4", dock.box, dock.gap)}>
+                {bar}
                 <Composer interrupt={showsInterrupt({ canSend, running, canInterrupt })} onSend={sendText} reopen={!canSend} words={composerWords} nextTurn={composerNextTurn} phoneMenu={composerPhoneMenu} files={composerFiles} />
               </div>
             ) : instead !== undefined ? (
-              <div data-dock className={cn("max-w-[720px] shrink-0", dock.box, dock.gap)}>{instead}</div>
-            ) : notDriver === undefined ? null : (
-              <div data-dock className={cn("max-w-[720px] shrink-0 pt-3 text-sm", dock.box)} data-part="not-driver">{notDriver}</div>
+              <div data-dock className={cn("max-w-[720px] shrink-0", dock.box, dock.gap)}>{bar}{instead}</div>
+            ) : notDriver === undefined ? (
+              bar === null ? null : <div data-dock className={cn("max-w-[720px] shrink-0", dock.box, dock.gap)}>{bar}</div>
+            ) : (
+              <div data-dock className={cn("max-w-[720px] shrink-0 pt-3", dock.box)}>
+                {bar}
+                <div className="text-sm" data-part="not-driver">{notDriver}</div>
+              </div>
             )}
           </ThreadPrimitive.Root>
           </NeedsYouInThread.Provider>

@@ -24,9 +24,10 @@ import { Properties } from "./task-view";
 // tokens in four kinds, its spend and its agent time, as `tasks.get` gives them from what the key
 // proxy counted (F-089), and an estimated count says so. F-151/c3 (milestone 10, ticket 16;
 // parts.md part 15, `s1.md`, `s2.md`, `s3.md`): the panel's groups, its Usage and Session holding
-// the turns' numbers for the task as a whole, over the targets' recorded scenes. The properties
-// panel the task page draws, with the API's answer and the live stream's fold handed in the way
-// `TaskView` hands them.
+// the turns' numbers for the task as a whole, over the targets' recorded scenes; since 2026-12-10
+// (`brand/app-targets/task-review-simpler/`) five plain rows, then Details' Task, Cost, Code,
+// Runner and Tries. The properties panel the task page draws, with the API's answer and the live
+// stream's fold handed in the way `TaskView` hands them.
 
 type Task = RouterOutputs["tasks"]["get"];
 type UsageTurns = NonNullable<Task["usage"]>["turns"];
@@ -115,8 +116,11 @@ const call = (seq: number, tokens: { readonly input: number; readonly output: nu
 
 const noTurns: PanelTurns = { count: 0, anyEnded: false, saved: { kind: "none" }, savedChecks: null };
 
-/** The panel as the task page draws it: its tokens from the stream's fold (`deriveTaskState`), the rest from `tasks.get`, and members' files as `tasks.files` answers. */
-const renderPanel = (task: Task, events: readonly StoredEvent[], turns: PanelTurns = noTurns, people: { readonly images: number; readonly files: number } | null = null): string => {
+/**
+ * The panel as the task page draws it: its tokens from the stream's fold (`deriveTaskState`), the
+ * rest from `tasks.get`, and members' files as `tasks.files` answers. Details is open unless asked.
+ */
+const renderPanel = (task: Task, events: readonly StoredEvent[], turns: PanelTurns = noTurns, people: { readonly images: number; readonly files: number } | null = null, detailsOpen = true): string => {
   const view = deriveTaskState(events);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
   // Never called: the groups that read their own queries render from the cache, or empty.
@@ -143,6 +147,8 @@ const renderPanel = (task: Task, events: readonly StoredEvent[], turns: PanelTur
           noKey={false}
           projectName="calculator"
           turns={turns}
+          details={{ open: detailsOpen, onOpen: () => undefined }}
+          eventLogHref={`/tasks/${task.id}?tab=events`}
         />
       </TRPCProvider>
     </QueryClientProvider>,
@@ -180,7 +186,10 @@ const decode = (text: string): string => text.replace(/&lt;/g, "<").replace(/&gt
 const wordsOf = (html: string): string => decode(html.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 
 /** The panel's groups in order: each one's title and its rows' words (`Box Idle · stops in 11 min`). */
-const groupsOf = (html: string): { readonly title: string; readonly rows: readonly string[] }[] => {
+const groupsOf = (whole: string): { readonly title: string; readonly rows: readonly string[] }[] => {
+  // Details ends in the Event log's link, which is no group's row.
+  const link = whole.indexOf('data-testid="event-log-link"');
+  const html = link === -1 ? whole : whole.slice(0, whole.lastIndexOf("<", link));
   const titles = [...html.matchAll(/<h3 class="[^"]*">([^<]*)<\/h3>/g)];
   return titles.map((match, index) => {
     const body = html.slice(match.index + match[0].length, titles[index + 1]?.index ?? html.length);
@@ -188,6 +197,21 @@ const groupsOf = (html: string): { readonly title: string; readonly rows: readon
   });
 };
 const groupNamed = (html: string, title: string): readonly string[] => groupsOf(html).find((group) => group.title === title)?.rows ?? fail(`the ${title} group`);
+
+/** The panel's plain rows over Files, Memory and Details, which have no group title. */
+const topRows = (html: string): readonly string[] => {
+  const start = html.indexOf('data-testid="task-rows"');
+  const details = html.indexOf('data-testid="task-details"', start);
+  const ends = [html.indexOf("<h3", start), html.lastIndexOf("<", details)].filter((at) => at > start);
+  const body = html.slice(start, Math.min(...ends));
+  return body.split(/(?=<div class="grid )/).filter((chunk) => chunk.startsWith('<div class="grid ')).map(wordsOf);
+};
+
+/** Details' groups, in order, as a member reads their titles. */
+const detailsTitles = (html: string): readonly string[] => {
+  const at = html.indexOf('data-testid="task-details"');
+  return groupsOf(html.slice(at)).map((group) => group.title);
+};
 
 describe("the task's tokens, spend and agent time (F-084)", () => {
   it("F-084/c1: the properties panel shows the task's four kinds of tokens, its spend in dollars or in tokens, and its agent time, as tasks.get counted them", () => {
@@ -203,12 +227,13 @@ describe("the task's tokens, spend and agent time (F-084)", () => {
     expect(textOf(html, "task-tokens")).toBe(`28k ${t("taskPage.in")} · 5.6k ${t("taskPage.out")}`);
     expect(labelOf(html, "task-cache")).toBe(t("taskAnswers.usage.cache"));
     expect(textOf(html, "task-cache")).toBe(`133k ${t("taskAnswers.usage.read")} · 3.5k ${t("taskAnswers.usage.write")}`);
-    expect(labelOf(html, "task-spend")).toBe(t("taskPage.spend"));
+    expect(labelOf(html, "task-spend")).toBe(t("taskPage.panel.soFar"));
     expect(textOf(html, "task-spend")).toBe(t("taskPage.spendOf", { spent: "$0.22", cap: "$25.00" }));
     expect(labelOf(html, "task-agent-time")).toBe(t("taskAnswers.usage.agentTime"));
     expect(textOf(html, "task-agent-time")).toBe(t("units.minutesSeconds", { m: 1, s: "52" }));
-    // F-151/c3: the four kinds, the spend and the agent time are the Usage group's.
-    expect(groupNamed(html, t("taskPage.panel.usage")).map((row) => row.split(" ")[0])).toEqual(["Tokens", "Reasoning", "Cache", "Spend", "Time", "Agent"]);
+    // F-151/c3 (2026-12-10): the four kinds, the cost so far and the agent time are Details' Cost group's.
+    const labels = ["So far", "Tokens", "Reasoning", "Cache", "Agent time"];
+    expect(groupNamed(html, t("taskPage.panel.cost")).map((row) => labels.find((label) => row.startsWith(label)))).toEqual(labels);
     // Nothing was estimated: the count isn't marked.
     expect(html).not.toContain('data-testid="task-tokens-estimated"');
 
@@ -335,7 +360,7 @@ const box = (over: Partial<NonNullable<Task["box"]>>): NonNullable<Task["box"]> 
 const short = (n: number): string => `${String(Number((n / 1_000).toFixed(1)))}k`;
 
 describe("the properties panel's groups (F-151/c3)", () => {
-  it("F-151/c3: a code task's panel, S2: Properties, Usage, Code with Checks and CI, Session with the box, the saved work and the turns, then Attachments", () => {
+  it("F-151/c3: a code task's panel, S2: five plain rows, Files, then Details with Task, Cost, Code (Checks on GitHub, Before push) and Runner, ending in the Event log", () => {
     const { task, turns } = sceneTask(s2, calc192Spend.pr, {
       state: "in_review",
       subState: "ci_running",
@@ -345,31 +370,54 @@ describe("the properties panel's groups (F-151/c3)", () => {
     });
     // The page reads the log for the newest save and numbers the turns as the thread does.
     const html = renderPanel(task, s2.events, panelTurnsOf(s2.events, turns, false), { images: 1, files: 1 });
-    expect(groupsOf(html).map((group) => group.title)).toEqual([t("taskPage.properties"), t("taskPage.panel.usage"), t("taskPage.code"), t("taskPage.session.label"), t("task.files.group")]);
-    const properties = groupNamed(html, t("taskPage.properties"));
-    expect(properties).toContain("Status In review · CI running");
-    expect(properties).toContain("Driver SR Sam Rivera · you");
-    expect(properties).toContain("Agent OpenCode");
-    expect(properties).toContain("Model Claude Sonnet 5.5");
-    expect(properties).toContain("Runner build-fleet-03 pool docker");
-    // The task's totals: every turn's tokens, reasoning and spend (turn 3's estimated), against the cap.
-    const sum = (pick: (turn: UsageTurns[number]) => number): number => turns.reduce((total, turn) => total + pick(turn), 0);
-    const usage = groupNamed(html, t("taskPage.panel.usage"));
-    expect(usage[0]).toBe(`Tokens ≈ ${short(sum((turn) => turn.inputTokens))} in · ${short(sum((turn) => turn.outputTokens))} out`);
-    expect(usage[1]).toBe(`Reasoning ${short(sum((turn) => turn.reasoningTokens))}`);
-    expect(usage).toContain("Spend $2.14 of $25.00");
-    // ostra's checks in the box, as the newest save counted them, and the code host's CI in jobs.
-    expect(groupNamed(html, t("taskPage.code"))).toEqual(["Repo acme/calculator-web", `Branch ${sceneWorld.branch}`, `PR #${String(calc192.pr.number)} · open`, "Checks 3 of 3 passed · in the box", "CI Running · 2 of 4 jobs"]);
-    expect(groupNamed(html, t("taskPage.session.label"))).toEqual(["Box Idle · stops in 11 min", "Saved work After turn 4 · 193 kB", "Turns 4"]);
+    // 2026-12-10 (the targets' `task-panel-details`): Pull request, Driven by, Agent with its model as a tag, Time; no Status row.
+    const rows = topRows(html);
+    expect(rows.slice(0, 3)).toEqual([`Pull request #${String(calc192.pr.number)} · Open`, "Driven by SR Sam Rivera · you", "Agent OpenCode Claude Sonnet 5.5"]);
+    expect(rows[3]).toMatch(/^Time \d+ min$/);
+    expect(rows).toHaveLength(4);
+    expect(html).not.toContain(">Status<");
     expect(groupNamed(html, t("task.files.group"))[0]).toBe("From people 1 image · 1 file");
+    expect(detailsTitles(html)).toEqual([t("taskPage.panel.task"), t("taskPage.panel.cost"), t("taskPage.code"), t("taskPage.panel.runner")]);
+    expect(groupNamed(html, t("taskPage.panel.task"))).toEqual(["Started by –", "Model Claude Sonnet 5.5", "Profile Careful"]);
+    // The task's totals: every turn's tokens, reasoning and cost (turn 3's estimated), against the cap.
+    const sum = (pick: (turn: UsageTurns[number]) => number): number => turns.reduce((total, turn) => total + pick(turn), 0);
+    const cost = groupNamed(html, t("taskPage.panel.cost"));
+    expect(cost[0]).toBe("So far $2.14 of $25.00");
+    expect(cost[1]).toBe(`Tokens ≈ ${short(sum((turn) => turn.inputTokens))} in · ${short(sum((turn) => turn.outputTokens))} out`);
+    expect(cost[2]).toBe(`Reasoning ${short(sum((turn) => turn.reasoningTokens))}`);
+    // The code host's checks on GitHub, in jobs, and ostra's own before the push, as the newest save counted them.
+    expect(groupNamed(html, t("taskPage.code"))).toEqual(["Repo acme/calculator-web", `Branch ${sceneWorld.branch}`, "Checks Running · 2 of 4 jobs on GitHub", "Before push 3 of 3 passed"]);
+    expect(groupNamed(html, t("taskPage.panel.runner"))).toEqual(["Runs on build-fleet-03", "Kind pool docker", "Box Idle · stops in 11 min", "Saved work After turn 4 · 193 kB", "Turns 4"]);
+    // The Event log is a link at Details' end, no longer a tab.
+    expect(html).toContain(`href="/tasks/${task.id}?tab=events"`);
+    expect(textOf(html, "event-log-link")).toBe(t("taskPage.panel.eventLog"));
+  });
+
+  it("F-151/c3: Details starts folded: its rows stay in the page, out of view and out of the accessibility tree", () => {
+    const { task, turns } = sceneTask(s2, calc192Spend.pr, { state: "in_review", group: "in-review", repos: [repo({ pr: { number: calc192.pr.number, url: calc192.pr.url, state: "open" } })] });
+    const html = renderPanel(task, s2.events, panelTurnsOf(s2.events, turns, false), null, false);
+    expect(html).toContain('data-testid="task-details" data-open="false"');
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-action="task-details"/);
+    expect(html.slice(html.indexOf('data-testid="task-details"'))).toMatch(/<div id="[^"]+" hidden=""/);
+    expect(textOf(html, "task-spend")).toBe(t("taskPage.spendOf", { spent: "$2.14", cap: "$25.00" }));
+  });
+
+  it("F-151/c3: Cost joins the plain rows in amber from 80% of the budget, and only then", () => {
+    const base = sceneTask(s2, calc192Spend.pr, {}).task;
+    const at = (spent: number) => renderPanel({ ...base, spend: { unit: "usd", spent, cap: 25_000_000, reached: false } }, []);
+    expect(at(19_900_000)).not.toContain('data-testid="task-cost-near"');
+    const near = at(21_400_000);
+    expect(topRows(near)).toContain("Cost $21.40 of $25.00");
+    expect(near).toMatch(/data-testid="task-cost-near"><span class="[^"]*text-amber-text/);
   });
 
   it("F-151/c3: mid-turn, S1: the box waits on you, nothing is saved while the turn is open, and no turn has ended to count", () => {
     const { task, turns } = sceneTask(s1, calc192Spend.question, { state: "needs_you", reason: "question", group: "needs-you", box: box({ state: "running" }), repos: [repo({ state: "no_branch" })] });
     const html = renderPanel(task, s1.events, panelTurnsOf(s1.events, turns, true));
-    expect(groupNamed(html, t("taskPage.code"))).toEqual(["Repo acme/calculator-web", `Branch ${sceneWorld.branch}`, `PR ${t("taskPage.noPr")}`]);
-    expect(groupNamed(html, t("taskPage.session.label"))).toEqual(["Box Running · waits on you", "Saved work Not yet: the turn is open"]);
-    expect(groupNamed(html, t("taskPage.panel.usage"))).toContain("Spend $0.62 of $25.00");
+    expect(topRows(html)[0]).toBe(`Pull request ${t("taskPage.noPr")}`);
+    expect(groupNamed(html, t("taskPage.code"))).toEqual(["Repo acme/calculator-web", `Branch ${sceneWorld.branch}`]);
+    expect(groupNamed(html, t("taskPage.panel.runner"))).toEqual(["Runs on build-fleet-03", "Kind pool docker", "Box Running · waits on you", "Saved work Not yet: the turn is open"]);
+    expect(groupNamed(html, t("taskPage.panel.cost"))).toContain("So far $0.62 of $25.00");
   });
 
   it("F-151/c3: a review task's panel, S3: its Result group, no Code group and no saved work", () => {
@@ -383,29 +431,28 @@ describe("the properties panel's groups (F-151/c3)", () => {
       review: { round: 2, limit: 3, state: "posted", blocking: 0, nits: 1, url: review483.reviewUrl, codeTask: { id: calc192.taskId, key: "CALC-192", title: "Add a history panel" }, prNumber: calc192.pr.number },
     });
     const html = renderPanel(task, s3.events, panelTurnsOf(s3.events, turns, false));
-    const titles = groupsOf(html).map((group) => group.title);
-    expect(titles).toEqual([t("taskPage.properties"), t("taskPage.panel.result"), t("taskPage.panel.usage"), t("taskPage.session.label")]);
-    expect(titles).not.toContain(t("taskPage.code"));
-    const properties = groupNamed(html, t("taskPage.properties"));
-    expect(properties).toContain("Status Done");
-    expect(properties).toContain("Kind AI review");
-    expect(properties).toContain(`Reviews PR #${String(calc192.pr.number)} · CALC-192`);
-    expect(properties).toContain("Round 2 of 3");
-    // The released box's runner is the one it last ran on, as `s3.md` draws it.
-    expect(properties).toContain("Runner build-fleet-03");
-    expect(groupNamed(html, t("taskPage.panel.result"))).toEqual(["Blocking None", "Nits 1", "Review Open the review"]);
+    // What it reviews and its result in plain rows, then who drives it, its agent, its time and the review's link.
+    const rows = topRows(html);
+    expect(rows.slice(0, 4)).toEqual([`Reviews PR #${String(calc192.pr.number)} · CALC-192`, "Result Nothing to fix · 1 suggestion", "Driven by SR Sam Rivera · you", "Agent OpenCode Claude Sonnet 5.5"]);
+    expect(rows.at(-1)).toBe("Open the review");
     expect(html).toContain(`href="/tasks/${calc192.taskId}/review"`);
-    // A review keeps no work: its Session group has the box and the turns, and no saved work.
+    const titles = detailsTitles(html);
+    expect(titles).toEqual([t("taskPage.panel.task"), t("taskPage.panel.review"), t("taskPage.panel.cost"), t("taskPage.panel.runner")]);
+    expect(titles).not.toContain(t("taskPage.code"));
+    expect(groupNamed(html, t("taskPage.panel.task"))).toContain("Kind AI review");
+    expect(groupNamed(html, t("taskPage.panel.review"))).toEqual(["Round 2 of 3", "Blocking None", "Nits 1"]);
+    // The released box's runner is the one it last ran on (`s3.md`); a review keeps no work.
     expect(html).not.toContain('data-testid="task-saved-work"');
-    expect(groupNamed(html, t("taskPage.session.label"))).toEqual(["Box Released · its session ended", "Turns 2"]);
+    expect(groupNamed(html, t("taskPage.panel.runner"))).toEqual(["Runs on build-fleet-03", "Box Released · its session ended", "Turns 2"]);
   });
 
-  it("F-151/c3: a review not yet handed in has no Result group", () => {
+  it("F-151/c3: a review not yet handed in has no Result row and no Review group", () => {
     const { task, turns } = sceneTask(s3, review483Spend, {
       kind: "review",
       review: { round: 2, limit: 3, state: "running", blocking: 0, nits: 0, url: null, codeTask: { id: calc192.taskId, key: "CALC-192", title: "Add a history panel" }, prNumber: calc192.pr.number },
     });
     const html = renderPanel(task, s3.events, panelTurnsOf(s3.events, turns, true));
-    expect(groupsOf(html).map((group) => group.title)).not.toContain(t("taskPage.panel.result"));
+    expect(detailsTitles(html)).not.toContain(t("taskPage.panel.review"));
+    expect(html).not.toContain('data-testid="task-result"');
   });
 });

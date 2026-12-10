@@ -209,8 +209,8 @@ export const TaskTopBar = ({ task, expanded, side, onSide, onCollapse, stop, loc
     <>
       {sideToggle}
       <CopyLink />
-
-      <PrButtons prs={prs} />
+      {/* F-155/c8 (2026-12-10): a code task's pull request is the bar above its message box, so the top bar has no PR button. */}
+      {task.kind === "code" ? null : <PrButtons prs={prs} />}
       {task.kind === "code" ? (
         <span className="max-sm:hidden">
           <TakeItLocal pushed={task.repos.some((repo) => repo.headSha !== null)} load={local.load} onOpen={local.onOpen} />

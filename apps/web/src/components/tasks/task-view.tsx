@@ -47,8 +47,11 @@ import { markerWithCi } from "./task-checks/check-words";
 import { ChecksTabMarker } from "./task-checks/task-checks";
 import { NextTurnMenu, TaskEffortRow } from "./task-effort";
 import type { TaskEffort } from "./task-effort";
-import { Properties } from "./task-properties";
-import { headingOf, openTabOf, reviewedOf, statusDoingOf, tabsOf } from "./task-heading";
+import { Properties, useDetailsOpen } from "./task-properties";
+import { headingOf, openTabOf, reviewedOf, shownTabsOf, statusDoingOf } from "./task-heading";
+import { PrBar } from "./pr-bar/pr-bar";
+import { leadOf, phoneStatusOf, placeholderOf, statusOf } from "./pr-bar/pr-bar-words";
+import { prSizeOf } from "@/task/thread/pr-card";
 import type { TaskTab } from "./task-heading";
 import { panelTurnsOf } from "./task-properties-words";
 import { TaskStatusLine } from "./task-status-line";
@@ -67,7 +70,7 @@ import { DraftProperties } from "./draft/draft-properties";
 import { draftTracker } from "./draft/draft-words";
 import { capOf } from "./review/review-words";
 import { RoundsGroup, RoundsInThread, statusWithSubState } from "./review/task-rounds";
-import { AiReviewLine, FollowUpWaiting } from "./review/follow-up";
+import { FollowUpWaiting } from "./review/follow-up";
 import { followUpWaitWords } from "./review/follow-up-words";
 import { formatClock } from "@/lib/format";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -247,6 +250,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const threadProjectId = task.data?.projectId;
   const threadReviewOf = task.data?.kind === "review" ? (task.data.reviewOf?.taskId ?? null) : null;
   const threadAiReview = reviewSettings.data?.aiReview ?? false;
+  // F-155 (F-100/c6): a code task's AI review history line opens its review task.
+  const threadAiReviewTask = task.data?.kind === "code" ? (task.data.aiReview?.taskId ?? null) : null;
   const threadResults = useMemo(
     () =>
       threadProjectId === undefined
@@ -258,9 +263,16 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             prsOf: (repoId: string) =>
               (repos?.find((repo) => repo.repoId === repoId)?.pullRequests ?? []).map((pr) => ({ number: pr.number, state: pr.state, draft: pr.draft, openedAt: pr.openedAt })),
             reviewHref: threadReviewOf === null ? null : `/tasks/${threadReviewOf}/review`,
+            aiReviewHref: threadAiReviewTask === null ? null : `/tasks/${threadAiReviewTask}`,
           },
-    [threadProjectId, threadAiReview, threadReviewOf, repos],
+    [threadProjectId, threadAiReview, threadReviewOf, threadAiReviewTask, repos],
   );
+  // F-155: the pull request bar's size (the Changes tab's compare, one cache) and each member's two remembered folds.
+  const hasPrBar = task.data?.prBar !== null && task.data?.prBar !== undefined;
+  const prDiff = useQuery(trpc.diff.get.queryOptions(hasPrBar ? { taskId } : skipToken));
+  const savePrefs = useMutation(trpc.me.setTaskPagePrefs.mutationOptions());
+  const saveSummaryOpen = useCallback((open: boolean) => { savePrefs.mutate({ prSummaryOpen: open }); }, [savePrefs]);
+  const details = useDetailsOpen(task.data?.prefs.taskDetailsOpen ?? false, (open) => { savePrefs.mutate({ taskDetailsOpen: open }); });
 
   const names = useMemo(() => new Map<string, string>((members.data ?? []).map((member) => [member.memberId, member.name] as const)), [members.data]);
   const memberName = useCallback((memberId: string) => names.get(memberId) ?? t("taskPage.someone"), [names]);
@@ -375,8 +387,12 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const running = view.turnRunning || data.state === "running" || data.state === "preparing";
   // F-137: the level from the newest `effort.changed` on the stream, else `tasks.get`'s.
   const effort: TaskEffort = { level: view.effort ?? data.effort.level, levels: data.effort.levels.map((one) => one.level), runningTurn: view.runningEffort };
-  // Ticket 15: milestone 6's sub-state with the state, as the panel's Status row says it (`In review · CI running`).
-  const stateText = stopping && !stopped ? t("taskPage.stopping") : statusWithSubState(data);
+  // F-155/c8: with a pull request the status follows the bar and names GitHub; otherwise milestone 6's
+  // sub-state with the state (`In review · CI running`).
+  const barStatus = data.prBar === null ? null : statusOf(data.prBar, data.state);
+  const stateText = stopping && !stopped ? t("taskPage.stopping") : (barStatus ?? statusWithSubState(data));
+  // A phone's top bar has room for the step alone (`Waiting for Alex Kim on GitHub`).
+  const phoneStateText = barStatus === null || stopping ? stateText : phoneStatusOf(barStatus);
   // A limit or a crash ended the session: the line says when it stopped (task-limits.md, "Status").
   const stoppedAt = data.state === "needs_you" && (data.limit !== null || data.reason === "crashed") ? (data.sessions.at(-1)?.endedAt ?? null) : null;
   const organizationAdmin = me.data?.organization?.role === "admin";
@@ -464,32 +480,39 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const failingCheck = lastCi?.cause.kind === "ci" ? (lastCi.cause.failing[0]?.name ?? null) : null;
   const lastFindings = roundList.findLast((round) => round.cause.kind === "findings");
   const blockingSent = lastFindings?.cause.kind === "findings" ? lastFindings.cause.findings.filter((finding) => finding.severity === "blocking").length : 0;
-  // 2026-11-21 (F-100/c6): the code task's thread ends with its AI review's state, linking to it.
-  // 2026-12-09 (F-100/c7): before any review it offers one, and after a round it asks again.
-  const aiReviewTail =
-    data.kind === "code" && data.aiReview !== null ? (
-      <AiReviewLine
-        review={data.aiReview}
-        task={{ state: data.state, subState: data.subState }}
-        agent={agentName}
-        ask={{ can: data.capabilities.requestReview, run: () => { requestReview.mutate({ taskId }); }, pending: requestReview.isPending, error: errorText(requestReview.error) }}
-      />
-    ) : null;
+  // 2026-12-10 (F-100/c6, F-155): the AI review's state is the pull request bar's; its result a history line.
   const roundsTail =
-    rounds.data === undefined ? aiReviewTail : (
-      <>
-        <RoundsInThread
-          taskId={taskId}
-          limits={rounds.data.limits}
-          cap={cap}
-          capInput={{ agent: agentName, failing: failingCheck, blocking: blockingSent }}
-          isDriver={isDriver}
-          driver={driverName}
-          keep={{ run: () => { keepWorking.mutate({ taskId }); }, pending: keepWorking.isPending, error: errorText(keepWorking.error) }}
-          onTakeOver={takeOverNow}
-        />
-        {aiReviewTail}
-      </>
+    rounds.data === undefined ? null : (
+      <RoundsInThread
+        taskId={taskId}
+        limits={rounds.data.limits}
+        cap={cap}
+        capInput={{ agent: agentName, failing: failingCheck, blocking: blockingSent }}
+        isDriver={isDriver}
+        driver={driverName}
+        keep={{ run: () => { keepWorking.mutate({ taskId }); }, pending: keepWorking.isPending, error: errorText(keepWorking.error) }}
+        onTakeOver={takeOverNow}
+      />
+    );
+  // F-155: the pull request bar over the message box; its size from the Changes tab's compare of the lead PR's repo.
+  const barLead = data.prBar === null ? undefined : leadOf(data.prBar);
+  const barRepo = barLead === undefined ? undefined : data.repos.find((repo) => repo.pr?.number === barLead.number && repo.fullName.endsWith(`/${barLead.repoName}`));
+  const prBar =
+    data.prBar === null ? null : (
+      <PrBar
+        taskId={taskId}
+        bar={data.prBar}
+        title={data.title}
+        meId={me.data?.memberId ?? null}
+        context={{ agent: agentName, tries: data.roundCounts.ci }}
+        ai={data.aiReview}
+        size={barRepo === undefined ? null : prSizeOf(prDiff.data, barRepo.repoId)}
+        summaryOpen={data.prefs.prSummaryOpen}
+        onSummaryOpen={saveSummaryOpen}
+        aiAsk={data.capabilities.requestReview ? { run: () => { requestReview.mutate({ taskId }); }, pending: requestReview.isPending, error: errorText(requestReview.error) } : null}
+        driver={data.driver === null ? null : { memberId: data.driver.memberId, name: data.driver.name }}
+        now={now}
+      />
     );
   // A review waiting for a runner says why and where it may run, with the way out (F-100/c6).
   const followUpWait =
@@ -589,8 +612,11 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       now={now}
       takingOver={takeOver.isPending}
       onTakeOver={() => { takeOver.mutate({ taskId }); }}
-      ticket={<>{ticketGroups}{draftGroups}</>}
+      ticket={ticketGroups}
+      draft={draftGroups}
       rounds={roundsGroup}
+      details={details}
+      eventLogHref={`/tasks/${taskId}?tab=events`}
       turns={panelTurns}
       effort={
         <TaskEffortRow
@@ -616,7 +642,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
         { label: heading.crumb },
       ]}
       // A phone's top bar: the title over `CALC-192 · ● Running` (app-shell.md, "Phone").
-      phoneTitle={{ title: heading.title, line: <>{heading.key} · <Status tone={stateTone(data.state)} className="min-w-0 gap-1.5"><span className="truncate">{stateText}</span></Status></> }}
+      phoneTitle={{ title: heading.title, line: <>{heading.key} · <Status tone={stateTone(data.state)} className="min-w-0 gap-1.5"><span className="truncate">{phoneStateText}</span></Status></> }}
       actions={
         <TaskTopBar
           task={data}
@@ -677,6 +703,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             review={data.review}
             stoppedAt={stoppedAt}
             reconnecting={log.state.connection === "reconnecting"}
+            followsBar={data.prBar !== null}
           />
 
 
@@ -724,7 +751,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             {data.source === "ticket" && tab !== "draft" && !contextInThread ? <AgentGot files={data.contextFiles} /> : null}
           </div>
           <PhoneTaskSections
-            task={{ ticket: data.ticket, sync: data.sync, repos: data.repos, contextFiles: data.contextFiles, kind: data.kind, canRetry: data.capabilities.retrySync }}
+            // F-155/c9: with a pull request, the bar's row over the message box is the phone's PR section.
+            task={{ ticket: data.ticket, sync: data.sync, repos: data.prBar === null ? data.repos : [], contextFiles: data.contextFiles, kind: data.kind, canRetry: data.capabilities.retrySync }}
             agentGotInThread={contextInThread}
             retry={{ run: () => { retrySync.mutate({ taskId }); }, pending: retrySync.isPending }}
             details={properties}
@@ -738,7 +766,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             selected={tab}
             onSelect={selectTab}
             // A refine or review task changes nothing: no Changes or Checks tab (refine-draft.md; the README's choice 10).
-            tabs={tabsOf(data.kind).map((id) => {
+            // F-151 (2026-12-10): the Event log is a link at Details' end, a tab only while it's open.
+            tabs={shownTabsOf(data.kind, tab).map((id) => {
               switch (id) {
                 case "activity":
                   return { id, label: t("taskAnswers.tabs.activity") };
@@ -804,6 +833,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
                   waits: needs.some((need) => need.kind === "question") ? "question" : needs.some((need) => need.kind === "plan") ? "plan" : replyHint(needs, agentName) === null ? null : "reply",
                   refine: isRefine,
                   review: data.kind === "review",
+                  prPlaceholder: placeholderOf(data.prBar),
                 })
               : null
           }
@@ -889,6 +919,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           onLiveDoing={onLiveDoing}
           // The column fills the page beside the preview from `lg` (its `lg:h-full`), else from `xl`.
           stackedBelow={previewing ? "lg" : "xl"}
+          bar={prBar}
         />
         )}
       </div>

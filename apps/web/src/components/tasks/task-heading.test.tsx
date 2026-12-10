@@ -11,7 +11,7 @@ import type { ComposerSituation } from "@/task/thread/composer-words";
 
 import { PhoneTaskSections } from "./phone-task-sections";
 import { statusWithSubState } from "./review/task-rounds";
-import { headingOf, openTabOf, reviewedOf, statusDoingOf, tabsOf } from "./task-heading";
+import { headingOf, openTabOf, reviewedOf, shownTabsOf, statusDoingOf, tabsOf } from "./task-heading";
 import { nextTickIn, TaskStatusLine } from "./task-status-line";
 import { composerMode } from "./task-ticket";
 import { TaskTopBar } from "./task-top-bar";
@@ -208,15 +208,22 @@ describe("a review task's page (F-151/c7)", () => {
     expect(headingOf(refine)).toEqual({ key: "CALC-192", source: "from a prompt", title: "Shape the history panel's ticket", crumb: "CALC-192" });
   });
 
-  it("F-151/c7: a code task's tabs and top bar: Preview | Properties, copy link, PR #483, Take it local (no Review button)", () => {
+  it("F-151/c7: a code task's tabs and top bar: Preview | Properties, copy link, Take it local (no Review or PR button)", () => {
     expect(tabsOf("code")).toEqual(["activity", "changes", "checks", "events"]);
     expect(openTabOf("code", "checks", false)).toBe("checks");
     expect(openTabOf("code", "draft", false)).toBe("activity");
+    // 2026-12-10 (choice 5): the Event log is Details' link, a tab only while it's open.
+    expect(shownTabsOf("code", "activity")).toEqual(["activity", "changes", "checks"]);
+    expect(shownTabsOf("code", openTabOf("code", "events", false))).toEqual(["activity", "changes", "checks", "events"]);
+    expect(shownTabsOf("review", "activity")).toEqual(["activity"]);
     const bar = topBarOf(s2);
     expect(bar).toContain('data-testid="side-pane-toggle"');
-    const order = ["side-pane-toggle", "copy-link", "PR #483", "take-it-local"].map((mark) => bar.indexOf(mark));
+    const order = ["side-pane-toggle", "copy-link", "take-it-local"].map((mark) => bar.indexOf(mark));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // F-155/c8: the pull request bar over the message box is the code task's PR; its top bar has no PR button.
+    expect(bar).not.toContain("PR #483");
+    expect(bar).not.toContain(`href="${prUrl}"`);
     // Milestone 10 (ticket 17, the maintainer's "Drop them"): the review screen is reached from the
     // status line, the properties panel's Code group and the review's result links, not the bar.
     expect(bar).not.toContain('data-action="open-review"');
@@ -264,6 +271,15 @@ describe("the status line (F-151/c9)", () => {
     vi.advanceTimersByTime(60_000);
     const released = { ...s2, box: { state: "released" as const, idleStopDueAt: null, releasedAt: Date.now(), releaseReason: "idle_expired" as const, runnerName: "build-fleet-03", size: null, waiting: null } };
     expect(lineOf(released, { place: "PR #483" })).toBe("In review · CI running·PR #483·box released");
+  });
+
+  it("F-155/c8: with a pull request the line follows the bar and names GitHub, without the box's words, its place or when it started", () => {
+    const line = textOf(
+      html(<TaskStatusLine task={s2} label="In review · waiting for Alex Kim on GitHub" running={false} doing={[]} place="PR #483" review={null} stoppedAt={null} reconnecting={false} followsBar />),
+    );
+    expect(line).toBe("In review · waiting for Alex Kim on GitHub");
+    // A review task, with no bar, keeps its box words.
+    expect(lineOf(s3)).toContain("box released");
   });
 
   it("F-151/c9: a stopped box reads `box stopped`; S3 reads its round and `box released`", () => {

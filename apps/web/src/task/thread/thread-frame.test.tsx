@@ -97,7 +97,7 @@ const partOf = (item: TurnItem): string => {
     case "notice":
       return "notice";
     case "result":
-      return item.result.kind === "pr" ? "pr-card" : "result";
+      return item.result.kind === "pr" ? "pr-opened" : "result";
     case "needs":
       return item.need.kind === "approval" ? "asking-step" : item.open ? "question" : "receipt";
     default:
@@ -168,10 +168,10 @@ describe("the thread's frame (F-151)", () => {
     for (const message of asked) expect(elementAt(html, `data-message-id="${message.id}"`)).toContain('data-part="bubble"');
     expect(html).toContain("Sam Rivera");
 
-    // Every item kind S2 holds, each drawn by its part: runs, prose, captures, results (the push and the PR's card) and the answered question's receipt.
+    // Every item kind S2 holds, each drawn by its part: runs, prose, captures, results (the push and the line that opened the PR) and the answered question's receipt.
     const kinds = expectEveryItemDrawn(s2, messages, html);
     expect([...kinds].sort()).toEqual(["captures", "needs", "prose", "result", "run"]);
-    expect(html).toContain('data-part="pr-card"');
+    expect(html).toContain('data-part="pr-opened"');
     expect(html).toContain('data-receipt="question"');
   });
 

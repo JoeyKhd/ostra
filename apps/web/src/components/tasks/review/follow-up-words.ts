@@ -1,4 +1,4 @@
-import { plural, t } from "@/lib/messages";
+import { t } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 
 import { waitReasonText } from "../task-waiting-words";
@@ -119,7 +119,7 @@ const aiReviewWaitingWords = (waits: AiReview["waits"]): string => {
 export type AiReviewLineState = "offer" | "waiting" | "running" | "result";
 
 /**
- * The AI review's state on its code task's page: the offer before any review (2026-12-09,
+ * The AI review's state on its code task's page (since 2026-12-10 the pull request bar's AI reviewer row, F-155): the offer before any review (2026-12-09,
  * app-targets/ai-review-optional: `No AI review of PR #483 yet.`), waiting (for a runner, or held
  * by the budget or its model), running, waiting for its driver, or its round's result. A round
  * posted is the result, whatever its review task does after (a member's message to it, answered in
@@ -158,30 +158,6 @@ export const aiReviewLine = (review: AiReview): { readonly state: AiReviewLineSt
 };
 
 /**
- * What follows the line's words (app-targets/ai-review-optional, "The copy"): who asked, while an
- * asked-for review waits or runs (`, asked by Sam Rivera`); the pushes since a round
- * (`1 push since`); and its button: Review with AI on the offer, Review again after a round.
- * Whether the button shows is the server's (`capabilities.requestReview`); none while a review
- * waits or runs.
- */
-export const aiReviewLineTail = (
-  review: AiReview,
-  state: AiReviewLineState,
-): { readonly asker: string | null; readonly since: string | null; readonly action: "review" | "again" | null } => {
-  switch (state) {
-    case "offer":
-      return { asker: null, since: null, action: "review" };
-    case "waiting":
-    case "running":
-      return { asker: review.askedBy === null ? null : t("review.followUp.askedBy", { name: review.askedBy.name }), since: null, action: null };
-    case "result":
-      return { asker: null, since: review.pushesSince > 0 ? plural(review.pushesSince, "review.followUp.pushesSince.one", "review.followUp.pushesSince.other") : null, action: "again" };
-    default:
-      return state satisfies never;
-  }
-};
-
-/**
  * The button's tooltip: what a press starts, on which profile and model, and where the blocking
  * findings go (`Starts a read-only review of PR #483 on the Review profile, Claude Sonnet 5.5. It
  * posts its findings on GitHub, and the blocking ones go to OpenCode.`). In three parts, the
@@ -197,13 +173,3 @@ export const aiReviewTip = (review: AiReview, agent: string): { readonly before:
   return { before, profile: review.profile.name, after };
 };
 
-/**
- * Whether the line ends the code task's thread (rules 1 and 2): while the task is in review or
- * needs you. The offer only once CI on the head has finished and the agent rests (waiting for a
- * reviewer, or a person at a limit); while CI runs or the agent works, the line isn't drawn.
- */
-export const aiReviewLineShown = (state: AiReviewLineState, task: { readonly state: string; readonly subState: string | null }): boolean => {
-  const resting = (task.state === "in_review" && task.subState === "waiting_for_reviewer") || task.state === "needs_you";
-  const inLoop = task.state === "in_review" || task.state === "needs_you";
-  return state === "offer" ? resting : inLoop;
-};

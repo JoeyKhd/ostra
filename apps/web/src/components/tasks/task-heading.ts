@@ -38,6 +38,14 @@ export const tabsOf = (kind: TaskKind): readonly TaskTab[] => {
 };
 
 /**
+ * The tabs the page draws (2026-12-10, the maintainer's choice on `app-targets/task-review-simpler`):
+ * the Event log is a link at the end of the panel's Details, not a tab, so it's drawn only while
+ * it's open (`?tab=events`), selected, beside the way back to Activity.
+ */
+export const shownTabsOf = (kind: TaskKind, open: TaskTab): readonly TaskTab[] =>
+  tabsOf(kind).filter((tab) => tab !== "events" || open === "events");
+
+/**
  * The tab a page opens on: `?tab=` when the kind has that tab, else a refine task's draft while it
  * has one and no tab is named (ticket 34), else Activity. A `?tab=` naming a tab the kind hasn't
  * (a review task's `?tab=changes`) opens Activity.

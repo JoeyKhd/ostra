@@ -30,6 +30,11 @@ export type ComposerSituation = {
   readonly refine: boolean;
   /** Ticket 15: a review task, whose message reopens the review on a fresh box (`s3.md`). */
   readonly review: boolean;
+  /**
+   * F-155 (choice 15): where a change goes, once the task has an open pull request (`Ask for a
+   * change. It goes to PR #483.`), in place of `Message OpenCode…`; absent or `null` before.
+   */
+  readonly prPlaceholder?: string | null;
 };
 
 /** `Interrupt and send` shows only while a turn runs and the driver may interrupt it (`capabilities.interrupt`). */
@@ -52,7 +57,7 @@ const sendHint = (situation: ComposerSituation): string => {
  */
 export const composerWordsOf = (mode: Extract<ComposerMode, { readonly kind: "send" | "reopen" }>, situation: ComposerSituation): ComposerWords => {
   const { agent } = situation;
-  const message = t("task.composer.placeholderAgent", { agent });
+  const message = situation.prPlaceholder ?? t("task.composer.placeholderAgent", { agent });
   const draft = situation.refine ? t("draft.composerHint") : null;
   if (mode.kind === "reopen") {
     if (mode.inBox) return { placeholder: message, hint: draft ?? mode.hint, send: t("task.composer.send") };

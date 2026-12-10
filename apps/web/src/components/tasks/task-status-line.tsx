@@ -62,7 +62,7 @@ const Doing = ({ segments }: { readonly segments: readonly Segment[] }) => (
  * min`, `● Done · round 2 of 3: nothing blocking, 1 nit · box released`. A refine task keeps its
  * read-only note (milestone 6); a limit or a crash says when it stopped (task-limits.md).
  */
-export const TaskStatusLine = ({ task, label, running, doing, place, review, stoppedAt, reconnecting }: {
+export const TaskStatusLine = ({ task, label, running, doing, place, review, stoppedAt, reconnecting, followsBar = false }: {
   readonly task: Pick<Task, "state" | "kind" | "createdAt" | "runner" | "box">;
   /** The state's words, with milestone 6's sub-state (`In review · CI running`, `Needs you · question`). */
   readonly label: string;
@@ -78,18 +78,23 @@ export const TaskStatusLine = ({ task, label, running, doing, place, review, sto
   readonly stoppedAt: number | null;
   /** The live stream is reconnecting. */
   readonly reconnecting: boolean;
+  /**
+   * F-155/c8 (2026-12-10, choice 14): the code task has a pull request, so the words follow its bar
+   * and name GitHub; the line says nothing of its box, its place or when it started (Details does).
+   */
+  readonly followsBar?: boolean;
 }) => {
   const box = task.box;
   const now = useLineClock(box?.state === "idle" ? box.idleStopDueAt : null);
   const boxWords = running || stoppedAt !== null || box === null ? null : boxStatusWords(box, now, t);
   const facts: { readonly key: string; readonly node: ReactNode }[] = [];
   if (running && doing.length > 0) facts.push({ key: "doing", node: <Doing segments={doing} /> });
-  if (place !== null) facts.push({ key: "place", node: <span className="text-muted" data-part="status-place">{place}</span> });
+  if (place !== null && !followsBar) facts.push({ key: "place", node: <span className="text-muted" data-part="status-place">{place}</span> });
   if (review !== null) facts.push({ key: "round", node: <span className="text-muted" data-part="status-round">{reviewStatusWords(review, t)}</span> });
   if (task.kind === "refine") {
     facts.push({ key: "read-only", node: <span className="text-muted" data-testid="task-read-only">{task.state === "done" ? t("draft.readOnlyDone") : t("draft.readOnly")}</span> });
   }
-  facts.push(
+  if (!followsBar) facts.push(
     boxWords === null
       ? {
           key: "when",

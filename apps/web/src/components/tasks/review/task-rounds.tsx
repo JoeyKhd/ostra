@@ -112,7 +112,7 @@ export const RoundsGroup = ({ counts, aiReview, since, held }: {
       }
     >
       <div data-testid="rounds-group">
-        <PropRow labelWidth={124} label={t("review.panel.roundsCi")}>{value(counts.ci)}</PropRow>
+        <PropRow labelWidth={124} label={t("review.panel.roundsChecks")}>{value(counts.ci)}</PropRow>
         {aiReview ? <PropRow labelWidth={124} label={t("review.panel.roundsFindings")}>{value(counts.review)}</PropRow> : null}
         <PropRow labelWidth={124} label={t("review.panel.roundsTurns")}>{value(counts.automaticTurns)}</PropRow>
         {held ? <PropRow labelWidth={124} label={t("review.panel.held")}><span>{t("review.panel.heldNow")}</span></PropRow> : null}

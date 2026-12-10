@@ -272,30 +272,45 @@ export const SectionLink = ({ href, children }: { readonly href: string; readonl
 );
 
 /**
- * How dense a properties panel's rows are: `default` (32px rows, a 92px key), or `compact`, the
- * task page's (milestone 10, parts.md part 15: 28px rows, values at 104px, groups 16px apart).
+ * How dense a properties panel's rows are: `default` (32px rows, a 92px key), `compact`, the task
+ * page's (milestone 10, parts.md part 15: 28px rows, values at 104px, groups 16px apart), or
+ * `details`, the task page's Details (F-151, 2026-12-10, `app-targets/task-review-simpler`'s
+ * `.tp-db`: 24px rows at 13.5px, `--faint` keys and `--text-2` values, groups 9px apart, no rules).
  */
-const PropDensityContext = createContext<"default" | "compact">("default");
+const PropDensityContext = createContext<"default" | "compact" | "details">("default");
 
 /** Sets the density of every `PropRow` and `PropGroup` inside it. */
 export const PropDensity = PropDensityContext.Provider;
 
 /** One key/value row of a properties panel. `labelWidth` widens the key column (storage: 150px). */
 export const PropRow = ({ label, children, labelWidth, labelClassName, className }: { readonly label: string; readonly children: ReactNode; readonly labelWidth?: number; readonly labelClassName?: string; readonly className?: string }) => {
-  const compact = useContext(PropDensityContext) === "compact";
+  const density = useContext(PropDensityContext);
   return (
     <div
-      className={cn("grid items-center gap-2 text-ui", compact ? "min-h-7 grid-cols-[96px_minmax(0,1fr)]" : "min-h-8 grid-cols-[92px_minmax(0,1fr)]", className)}
+      className={cn(
+        "grid items-center gap-2",
+        density === "details" ? "min-h-6 grid-cols-[96px_minmax(0,1fr)] text-[13.5px]" : density === "compact" ? "min-h-7 grid-cols-[96px_minmax(0,1fr)] text-ui" : "min-h-8 grid-cols-[92px_minmax(0,1fr)] text-ui",
+        className,
+      )}
       {...(labelWidth === undefined ? {} : { style: { gridTemplateColumns: `${String(labelWidth)}px minmax(0,1fr)` } })}
     >
-      <span className={cn("min-w-0 truncate text-muted", labelClassName)}>{label}</span>
-      <span className="flex min-w-0 items-center gap-[7px] text-text [&_svg]:size-[14px] [&_svg]:text-muted">{children}</span>
+      <span className={cn("min-w-0 truncate", density === "details" ? "text-faint" : "text-muted", labelClassName)}>{label}</span>
+      <span className={cn("flex min-w-0 items-center gap-[7px] [&_svg]:size-[14px] [&_svg]:text-muted", density === "details" ? "text-text-2" : "text-text")}>{children}</span>
     </div>
   );
 };
 
 export const PropGroup = ({ title, children }: { readonly title: ReactNode; readonly children: ReactNode }) => {
-  const compact = useContext(PropDensityContext) === "compact";
+  const density = useContext(PropDensityContext);
+  if (density === "details") {
+    return (
+      <div className="mt-1.5 [&+&]:mt-[9px]">
+        <h3 className="mb-px text-xs font-medium leading-[18px] text-faint">{title}</h3>
+        {children}
+      </div>
+    );
+  }
+  const compact = density === "compact";
   return (
     <div className={cn("border-b border-line last:border-b-0", compact ? "mb-4 pb-4" : "mb-3.5 pb-3.5")}>
       <h3 className={cn("text-xs font-medium text-faint", compact ? "mb-1.5 leading-[15px]" : "mb-2")}>{title}</h3>

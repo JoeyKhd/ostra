@@ -173,21 +173,21 @@ describe("a turn's numbers", () => {
     expect(footer).toContain("≈$0.47");
   });
 
-  it("F-151/c3: S2's turn 4 tooltip: its span, then Effort, Tokens, Reasoning, Spend and Saved", () => {
+  it("F-151/c3: S2's turn 4 tooltip: its span, then Effort, Tokens, Reasoning, Cost and Saved", () => {
     const tooltip = tooltipRows(metaOf(turnOf(s2, calc192.turns.t4, calc192Spend.pr)), "code", t);
     expect(tooltip.head).toBe(`Turn 4 · ${clock("14:44")} to ${clock("14:47")}`);
     expect(tooltip.rows.map((row) => [row.key, row.value])).toEqual([
       ["Effort", "High"],
       ["Tokens", "22.4k in · 3.8k out"],
       ["Reasoning", "1.1k"],
-      ["Spend", "$0.31"],
+      ["Cost", "$0.31"],
       ["Saved", "archive 193 kB"],
     ]);
   });
 
   it("F-151/c3: an open turn's tooltip runs to now, and a review task's has no Saved row", () => {
     expect(tooltipRows(metaOf(turnOf(s1, calc192.turns.t1, calc192Spend.question)), "code", t).head).toBe(`Turn 1 · ${clock("14:02")} to now`);
-    expect(tooltipRows(metaOf(turnOf(s3, review483.turns.t2, review483Spend)), "review", t).rows.map((row) => row.key)).toEqual(["Effort", "Tokens", "Reasoning", "Spend"]);
+    expect(tooltipRows(metaOf(turnOf(s3, review483.turns.t2, review483Spend)), "review", t).rows.map((row) => row.key)).toEqual(["Effort", "Tokens", "Reasoning", "Cost"]);
   });
 });
 

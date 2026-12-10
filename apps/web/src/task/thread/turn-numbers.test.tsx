@@ -263,13 +263,13 @@ describe("the tooltip on a turn's time", () => {
     runOpenStoreOf(drawn.store).toggleRun(opened);
     const html = drawn.draw();
     const { rows } = tipOf(turnOf(drawn, calc192.turns.t4), "code");
-    expect(rows).toEqual(["Effort High", "Tokens 22.4k in · 3.8k out", "Reasoning 1.1k", "Spend $0.31", "Saved archive 193 kB"]);
+    expect(rows).toEqual(["Effort High", "Tokens 22.4k in · 3.8k out", "Reasoning 1.1k", "Cost $0.31", "Saved archive 193 kB"]);
     // The footer says the same numbers in the same words.
     expect(footerOf(html, opened).facts).toBe("Turn 4 · High · 22.4k in · 3.8k out · 1.1k reasoning · $0.31 · saved, archive 193 kB");
     // And they're what the key proxy counted for the turn, as `tasks.get`'s `usage.turns` gives it.
     const counted = countedOf(s2, calc192.turns.t4, calc192Spend.pr);
     expect(rows[1]).toBe(`Tokens ${short(counted.input)} in · ${short(counted.output)} out`);
     expect(rows[2]).toBe(`Reasoning ${short(counted.reasoning)}`);
-    expect(rows[3]).toBe(`Spend $${(counted.microUsd / 1_000_000).toFixed(2)}`);
+    expect(rows[3]).toBe(`Cost $${(counted.microUsd / 1_000_000).toFixed(2)}`);
   });
 });

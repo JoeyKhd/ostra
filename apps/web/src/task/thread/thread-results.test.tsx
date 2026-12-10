@@ -158,7 +158,7 @@ const textOf = (html: string): string =>
 /** The words inside every red span of some markup. */
 const redWords = (html: string): string[] => [...html.matchAll(/<span class="[^"]*\btext-red\b[^"]*">([^<]*)<\/span>/g)].map((match) => match[1] ?? "");
 
-/** The column's items in order, as `{kind}:{part}` (`result:result`, `result:pr-card`). */
+/** The column's items in order, as `{kind}:{part}` (`result:result`, `result:pr-opened`). */
 const itemsInOrder = (html: string): string[] => [...html.matchAll(/data-item-kind="([a-z]+)"[^>]*><div[^>]*data-part="([a-z-]+)"/g)].map((match) => `${match[1] ?? ""}:${match[2] ?? ""}`);
 
 /** S2 with the CI round's turn after it (states-messages, cell 1): a later push to the open PR #483, an hour on. */
@@ -170,7 +170,7 @@ const s2ThenRound = (): Scene => {
 };
 
 describe("what a turn made (F-151/c6)", () => {
-  it("F-151/c6: S2's push line says 3 checks passed in the box; the card shows once under it, running 2 of 4 jobs, and says passed · 4 jobs when tasks.get does", () => {
+  it("F-151/c6: S2's push line says 3 checks passed in the box; the PR is one history line under it, `Opened pull request #483`, whatever its CI says", () => {
     const messages = fold(s2);
     const html = render(s2, messages, { ci: running(2, 4), results: resultsOf({ ci: running(2, 4) }), diff: s2Diff() });
     // One push line: the hidden ref's three saves are no result.
@@ -178,27 +178,20 @@ describe("what a turn made (F-151/c6)", () => {
     expect(pushes.map(textOf)).toEqual(["Pushed ostra/calc-192-history-panel · 3 checks passed in the box"]);
     expect(redWords(pushes.join(""))).toEqual([]);
     expect(pushes[0]).toContain('aria-expanded="false"');
-    // The card: once, the item right after the push that opened it.
+    // 2026-12-10 (F-155/c8): the PR is a history line, once, the item right after the push that opened it.
     const order = itemsInOrder(html);
-    expect(order.filter((item) => item === "result:pr-card")).toHaveLength(1);
-    expect(order[order.indexOf("result:result") + 1]).toBe("result:pr-card");
-    const card = elementAt(html, 'data-part="pr-card"');
-    expect(card).toContain('data-pr-look="open"');
-    expect(card).toContain("lucide-git-pull-request ");
-    expect(textOf(elementAt(card, 'data-part="pr-size"'))).toBe("+214−18");
-    expect(card).toContain(`href="${calc192.pr.url}"`);
-    const ciLine = elementAt(card, 'data-part="pr-ci"');
-    expect(textOf(ciLine)).toBe("CI on GitHub: running, 2 of 4 jobs done · then the AI review");
-    expect(ciLine).toContain("animate-spin");
-    // `tasks.get` says CI passed: the same card, its line in place, no spinner.
+    expect(order.filter((item) => item === "result:pr-opened")).toHaveLength(1);
+    expect(order[order.indexOf("result:result") + 1]).toBe("result:pr-opened");
+    const line = elementAt(html, 'data-part="pr-opened"');
+    expect(line).toContain('data-pr-look="open"');
+    expect(line).toMatch(/lucide-git-pull-request["\s]/);
+    expect(line).toContain(`href="${calc192.pr.url}"`);
+    expect(textOf(line)).toContain(`${t("task.result.prOpened")} ${t("task.result.prOpenedLink", { n: calc192.pr.number })}`);
+    // Its checks and size are the pull request bar's, over the message box: the line never changes with them.
+    expect(html).not.toContain('data-part="pr-ci"');
+    expect(html).not.toContain('data-part="pr-size"');
     const passed = render(s2, messages, { ci: { state: "passed", jobs: { done: 4, total: 4 }, failingJobs: [] }, results: resultsOf({ ci: null }), diff: s2Diff() });
-    expect(elementsAt(passed, 'data-part="pr-card"')).toHaveLength(1);
-    const passedLine = elementAt(passed, 'data-part="pr-ci"');
-    expect(textOf(passedLine)).toBe("CI on GitHub passed · 4 jobs");
-    expect(passedLine).not.toContain("animate-spin");
-    const failed = elementAt(render(s2, messages, { ci: { state: "failed", jobs: { done: 4, total: 4 }, failingJobs: ["e2e"] }, results: resultsOf({ ci: null }) }), 'data-part="pr-ci"');
-    expect([textOf(failed), redWords(failed)]).toEqual(["CI on GitHub failed: e2e", ["failed"]]);
-    expect(textOf(elementAt(render(s2, messages, { ci: { state: "none", jobs: { done: 0, total: 0 }, failingJobs: [] } }), 'data-part="pr-ci"'))).toBe("No CI on GitHub");
+    expect(elementsAt(passed, 'data-part="pr-opened"').map(textOf)).toEqual([textOf(line)]);
   });
 
   it("F-151/c6: the push opens in place on its commit, how far it is ahead, and a link to the Changes tab", () => {
@@ -216,14 +209,14 @@ describe("what a turn made (F-151/c6)", () => {
     expect(commit).toContain(`href="/tasks/${s2.taskId}?tab=changes"`);
   });
 
-  it("F-151/c6: a second push is one line, `Pushed {sha7} · CI passed` once CI says, with no second card", () => {
+  it("F-151/c6: a second push is one line, `Pushed {sha7} · CI passed` once CI says, with no second PR line", () => {
     const scene = s2ThenRound();
     const messages = fold(scene);
     const later = "9a03d1e".padEnd(40, "0");
     // The PR's head is the later push, and `tasks.get` says its CI passed.
     const html = render(scene, messages, { ci: { state: "passed", jobs: { done: 4, total: 4 }, failingJobs: [] }, results: resultsOf({ head: later, ci: { state: "passed", jobs: { done: 4, total: 4 }, failingJobs: [] }, events: scene.events }) });
     expect(elementsAt(html, 'data-result="push"').map(textOf)).toEqual(["Pushed ostra/calc-192-history-panel · 3 checks passed in the box", "Pushed 9a03d1e · CI passed"]);
-    expect(elementsAt(html, 'data-part="pr-card"')).toHaveLength(1);
+    expect(elementsAt(html, 'data-part="pr-opened"')).toHaveLength(1);
     // A head pushed since: the later push's own verdict is the log's `ci.updated`.
     const since = render(scene, messages, { ci: running(0, 4), results: resultsOf({ head: "1111111".padEnd(40, "0"), ci: running(0, 4), events: scene.events }) });
     expect(textOf(elementsAt(since, 'data-result="push"')[1] ?? "")).toBe("Pushed 9a03d1e · CI passed");
@@ -232,7 +225,7 @@ describe("what a turn made (F-151/c6)", () => {
     expect(textOf(elementsAt(before, 'data-result="push"')[1] ?? "")).toBe("Pushed 9a03d1e");
   });
 
-  it("F-151/c6: a failing check makes the push line's one red word and the card's draft icon", () => {
+  it("F-151/c6: a failing check makes the push line's one red word and the PR line's draft icon", () => {
     const events = s2.events.map((stored) =>
       stored.event.kind === "session.saved" && stored.event.checks !== undefined
         ? storedEventSchema.parse({ ...stored, event: { ...stored.event, checks: stored.event.checks.map((check, index) => (index === 0 ? { ...check, status: "failed" } : check)) } })
@@ -242,10 +235,11 @@ describe("what a turn made (F-151/c6)", () => {
     const push = elementAt(html, 'data-result="push"');
     expect(textOf(push)).toBe("Pushed ostra/calc-192-history-panel · 1 of 3 checks failed in the box, so the PR is a draft");
     expect(redWords(push)).toEqual(["failed"]);
-    const card = elementAt(html, 'data-part="pr-card"');
-    expect(card).toContain('data-pr-look="draft"');
-    expect(card).toMatch(/lucide-git-pull-request-draft[^"]*text-muted/);
-    expect(textOf(card)).toContain(t("task.result.prState.draft"));
+    const line = elementAt(html, 'data-part="pr-opened"');
+    expect(line).toContain('data-pr-look="draft"');
+    expect(line).toContain("lucide-git-pull-request-draft");
+    // The icon's state is said too, never shape alone.
+    expect(textOf(line)).toContain(t("task.result.prState.draft"));
   });
 
   it("F-151/c6: the Checks tab's marker, the stage line, the review screen and Home's board count CI in jobs", () => {
@@ -282,7 +276,7 @@ describe("a review task's and a refine task's results (F-151/c7)", () => {
     expect(reviews[0]).toMatch(/<a href="https:\/\/github\.com\/acme\/calculator-web\/pull\/483[^"]*"[^>]*>PR #483<\/a>/);
     // A review task pushes nothing and opens no PR.
     expect(html).not.toContain('data-result="push"');
-    expect(html).not.toContain('data-part="pr-card"');
+    expect(html).not.toContain('data-part="pr-opened"');
   });
 
   it("F-151/c7: a refine task's draft line and no push or PR line", () => {
@@ -293,7 +287,7 @@ describe("a review task's and a refine task's results (F-151/c7)", () => {
     expect(draft).toContain("lucide-file-pen-line");
     expect(draft).toContain(`href="/tasks/${scene.taskId}?tab=draft"`);
     expect(html).not.toContain('data-result="push"');
-    expect(html).not.toContain('data-part="pr-card"');
+    expect(html).not.toContain('data-part="pr-opened"');
   });
 });
 
