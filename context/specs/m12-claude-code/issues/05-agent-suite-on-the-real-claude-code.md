@@ -22,7 +22,7 @@ Spec: `../spec.md`, sections 3, 6 and 11; milestone 7's tickets 07 and 31 (`wont
 - [x] `F-018/c2`: the suite passes on the real Claude Code with the stub model here, recorded under `## Comments` with the capabilities it set; its Linux and kind halves wait for the launch-gate Proof run.
 - [x] `F-018/c3`: the binary's checksum, installed here, matches the pin from the manifest.
 - [x] ADR 0062's capability table and `VERIFIED_CASES` agree.
-- [ ] The whole-repo checks pass.
+- [x] The whole-repo checks pass. *2026-12-10, after the `kubernetes` agent image: typecheck, lint, every package's tests one package at a time, the root suite and `check:licenses`.*
 - [x] Committed as `✅ run the agent suite on Claude Code`.
 
 ## Comments
