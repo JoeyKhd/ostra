@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- Milestone 14's targets on a phone (390×844), where the layout changes (../README.md, "Phone").
+       ?scene=inbox    inbox-github-complete-phone: Assigned to me chip, two-line rows with type,
+                       priority and assignees, and #39 open in a bottom sheet with Details folded.
+       ?scene=filter   board-github-filter-phone: acme/calculator's Filter tab stacked for touch,
+                       with Paste a GitHub search and condition rows.
+       ?theme=light    the light theme of either.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m14 GitHub Issues, complete · phone</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="m14.css">
+<style>
+  .ph .fbar2 { display: flex; gap: 8px; margin: 10px 0 0; }
+  .ph .fbar2 .fsearch { flex: 1; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); font-size: 15px; color: var(--faint); }
+  .ph .fbar2 .fsearch svg.lucide { width: 16px; height: 16px; color: var(--muted); }
+  .ph .fbar2 .btn { height: 40px; width: 44px; justify-content: center; padding: 0; }
+  .psheet2 .tp-head .tkey { font-size: 13px; }
+  .psheet2 .tp-title { font-size: 17px; margin: 6px 0 8px; }
+  .psheet2 .meta3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 13.5px; color: var(--muted); }
+  .psheet2 .meta3 .ttype, .psheet2 .meta3 .stc { font-size: 13.5px; color: var(--text-2); }
+  .psheet2 .dtl { margin: 10px 0 12px; }
+  .psheet2 .startrow { height: 44px; font-size: 15px; }
+  .psheet2 .startrow .k { width: 96px; }
+  .psheet2 .sline { font-size: 13.5px; }
+  .ph .paste .pin { flex-direction: column; align-items: stretch; gap: 8px; }
+  .ph .paste .btn { height: 38px; justify-content: center; }
+  .ph .cond .cvals { min-height: 40px; padding: 5px 7px; }
+  .ph .cfoot { margin-top: 10px; }
+</style>
+</head>
+<body class="phone">
+<div class="ph" id="ph" style="position:relative"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="m14.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const scene = q.get("scene") ?? "inbox";
+  const { ic } = T;
+  const { gh, tkey, ldot } = G;
+  const bar = (left, title, right = "") => `<div class="pbar"><span class="ib">${ic(left)}</span><span class="tt">${title}</span><span class="r">${right}</span></div>`;
+  let html = "";
+
+  if (scene === "inbox") {
+    const rows = H.ROWS.slice(0, 6);
+    html = `${bar("menu", "Inbox")}
+      <div class="pbody" style="padding-top:10px">
+        <h1>Inbox</h1>
+        <p class="lede">2 boards · most urgent first <span class="faint">· 8s ago</span></p>
+        <div class="fbar2"><span class="fsearch">${ic("search")}Filter by title or key</span><span class="btn">${ic("sliders-horizontal")}</span></div>
+        <div class="fchips">
+          <span class="chipf on" role="switch" aria-checked="true">${ic("user-round-check")}Assigned to me</span>
+          <span class="chipf">Type${ic("chevron-down")}</span>
+          <span class="chipf">Priority${ic("chevron-down")}</span>
+        </div>
+        ${H.inboxList(rows, { phone: true })}
+      </div>
+      <div class="sheet-scrim2"></div>
+      <div class="psheet2">
+        <div class="grab"></div>
+        <div class="tp-head">${tkey("github", "acme/calculator#39")}<span class="link">Open on GitHub ${ic("arrow-up-right")}</span></div>
+        <div class="tp-title">Crash when pasting a 40-digit number</div>
+        <div class="meta3">${H.ttype("Bug")}<span class="faint">·</span>${H.pmk(2)}High<span class="faint">·</span>${H.st("Todo")}<span class="faint">·</span>${H.pas(["ak", "ml"])}</div>
+        ${G.details({ open: false, what: "Effort, Target date and 5 more" })}
+        <div class="startrow"><span class="k">Kind</span>Code${ic("chevron-down", "chev")}</div>
+        <div class="startrow"><span class="k">Run on</span>${ic("server")}The project's pools${ic("chevron-down", "chev")}</div>
+        <p class="sline">${ic("info")}<span>The agent gets the title, the description, the type, the priority, every field and 3 comments.</span></p>
+        <span class="btn primary full">${ic("arrow-up")}Start task</span>
+      </div>`;
+  }
+
+  if (scene === "filter") {
+    html = `${bar("arrow-left", "Boards", '<span class="btn sm primary" style="opacity:.45">Save</span>')}
+      <div class="pbody" style="padding-top:10px">
+        <div class="pbanner">${gh(22)}<div class="t"><span class="mono">acme/calculator</span><span class="f">Acme Issues · public · 9 of 23 open match</span></div></div>
+        <div class="ptabs">
+          <span class="tab">Statuses</span>
+          <span class="tab on">Filter</span>
+          <span class="tab">Priority</span>
+          <span class="tab">Projects</span>
+          <span class="tab">People</span>
+        </div>
+        <div style="margin-top:12px">
+          <div class="paste">
+            <div class="pl">${gh(14)}Paste a GitHub search</div>
+            <div class="pin">
+              <span class="pfld">${ic("search")}<span>label:ostra -label:blocked type:Bug</span></span>
+              <span class="btn">Fill the filter</span>
+            </div>
+          </div>
+        </div>
+        <div class="orl">the filter now</div>
+        <div class="conds">
+          ${H.cond("Labels", "all of", [`${ldot("ostra")}ostra`], "label")}
+          ${H.cond("Labels", "none of", [`${ldot("blocked")}blocked`, `${ldot("wontfix")}wontfix`], "label")}
+          ${H.cond("Type", "any of", [H.ttype("Bug"), H.ttype("Feature")], "type")}
+          ${H.cond("Effort", "is any of", [H.opt("Low", "#1A7F37"), H.opt("Medium", "#4D7EBF")], "", { of: "field" })}
+        </div>
+        <div class="cfoot"><span class="addc">${ic("plus")}Condition</span><span class="r"><b style="font-weight:600;color:var(--text)">9</b> of 23 open match</span></div>
+      </div>`;
+  }
+
+  document.getElementById("ph").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

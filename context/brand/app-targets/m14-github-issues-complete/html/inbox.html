@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- The Inbox with GitHub Issues complete (../README.md, "inbox-github-complete"): calculator, with
+     a Linear team (CALC) and a GitHub repo on GitHub's statuses (acme/calculator, Acme Issues).
+     Rows by priority: the type, ostra's priority mark, the GitHub status, every assignee, a parent's
+     sub-issue progress, the Outside mark. acme/calculator#39 is open, its fields under Details.
+       (default)      inbox-github-complete
+       ?theme=light   inbox-github-complete-light
+     Loads milestone 8's tokens and shell, the m10 gaps' and milestone 11's parts and milestone 13's
+     GitHub parts. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m14 GitHub Issues, complete · Inbox</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="m14.css">
+<style>
+  .props { padding-top: 18px; }
+  .props .prop { min-height: 30px; }
+  .props .tp-title { margin-bottom: 8px; }
+  .props .dtl { margin-top: 8px; }
+  .props .hr2 { margin: 10px 0; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="inbox">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><b>Inbox</b>
+      <div class="right"></div>
+    </div>
+    <div class="content">
+      <div class="page"><div class="inner" id="page"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="m14.js"></script>
+<script>
+(() => {
+  document.getElementById("page").innerHTML = `
+    <h1>Inbox</h1>
+    <p class="inbox-lede" style="margin-top:6px">Open tickets from 2 boards on your trackers, most urgent first <span class="faint">· updated 8s ago</span></p>
+    ${H.filterBar()}
+    ${H.inboxList()}`;
+  document.getElementById("props").innerHTML = H.issuePanel();
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>const n = document.querySelector("aside.ctx .nav.on .n"); if (n) n.textContent = "9";</script>
+</body>
+</html>

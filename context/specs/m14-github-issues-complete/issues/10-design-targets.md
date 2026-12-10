@@ -1,6 +1,6 @@
 # 10: The design targets
 
-Status: ready-for-agent
+Status: in-review (targets drawn and verified with ui-taste; waiting on maintainer approval to release tickets 11 and 12)
 Builder: design
 Blocked by: none
 Features: F-158 to F-165 (their screens)
@@ -15,8 +15,10 @@ Show the targets to the maintainer as image links in the repo, never as an artif
 
 ## Done when
 
-- [ ] Nine targets and their notes are in `context/brand/app-targets/m14-github-issues-complete/`.
+- [x] Nine targets and their notes are in `context/brand/app-targets/m14-github-issues-complete/`.
 - [ ] The maintainer approved them; tickets 11 and 12 are released.
 - [ ] Committed as `🎨 draw milestone 14's targets`.
 
 ## Comments
+
+- **2026-12-11:** All 9 desktop targets (+ `board-github-statuses-fallback`, dark and light), 2 phone targets (dark and light), 2 state boards (26 `.png` + 26 `.webp`), `README.md` and 9 per-target `.md` notes drawn in real HTML on the panel's CSS, inspected via `ui-taste`, and committed to `main`. Tickets 11 and 12 remain held until the maintainer approves the targets.

@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- A GitHub board's settings (../README.md): calculator's Boards, acme/calculator selected, its
+     settings in five tabs under the board list.
+       ?tab=statuses   board-github-statuses: the status source, the steps as GitHub's statuses.
+       ?tab=fallback   board-github-statuses-fallback: statuses gone, back on step labels, one archived.
+       ?tab=filter     board-github-filter: a GitHub search pasted with a refused qualifier, the
+                       conditions, how many open issues match now.
+       ?tab=fields     board-github-fields: the priority field and its options, the Inbox's fields,
+                       the child type, the full field list's line.
+       ?tab=projects   board-github-projects: Projects to read and their fields, the access line,
+                       the Status write and the status sync line.
+       ?tab=people     board-github-people: assigning the driver, /ostra, Link your GitHub account
+                       (viewed by Priya Shah, who hasn't linked hers).
+       ?theme=light    the light theme of any of them.
+     Loads milestone 8's tokens and shell, the m10 gaps' and milestone 11's parts and milestone 13's
+     GitHub parts. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m14 GitHub Issues, complete · a board's settings</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="m14.css">
+<style>
+  .page .section.first { margin-top: 16px; }
+  .shead { margin-bottom: 4px; }
+  .page.scrolled { padding-top: 0; }
+  .page.scrolled .bset-h { margin-top: 0; padding-top: 20px; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="boards">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><b>Boards</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content">
+      <div class="page"><div class="inner" id="page" style="position:relative"></div></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="m14.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const view = q.get("tab") ?? "statuses";
+  const tab = view === "fallback" ? "statuses" : view;
+  const source = view === "fallback" ? "labels" : "statuses";
+  const body = {
+    statuses: H.statusesTab,
+    fallback: H.fallbackTab,
+    filter: H.filterTab,
+    fields: H.fieldsTab,
+    projects: H.projectsTab,
+    people: H.peopleTab,
+  }[view]();
+  document.getElementById("bar-right").innerHTML = `<span class="btn primary" style="opacity:.45">Save board</span>`;
+  document.getElementById("page").innerHTML = `
+    <h1>Boards</h1>
+    <p class="lede">Teams, projects and repos from the organization's trackers whose tickets reach this project's Inbox.</p>
+    <div class="section first">
+      <div class="shead"><h3>Attached</h3><span class="n">2</span></div>
+      ${G.boardRows({ selected: "acme/calculator", list: H.boardsList({ source }) })}
+    </div>
+    <div class="bset-h"><h3>acme/calculator</h3><span class="f">the selected board's settings</span></div>
+    ${H.boardTabs(tab)}
+    <div class="btab-body">${body}</div>`;
+  document.getElementById("props").innerHTML = H.boardPanel(tab, { source });
+  // The scrolled views: the settings start cleanly under the bar with no peeking sliver.
+  const scroll = { filter: 1, people: 1, fields: 1, projects: 1 }[view];
+  if (scroll) {
+    const pageEl = document.querySelector(".page");
+    pageEl.classList.add("scrolled");
+    const inner = document.getElementById("page");
+    const head = inner.querySelector(".bset-h");
+    const top = head.getBoundingClientRect().top - inner.getBoundingClientRect().top;
+    inner.style.marginTop = `-${Math.round(top)}px`;
+  }
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>if (new URLSearchParams(location.search).get("tab") === "people") H.me("PS");</script>
+</body>
+</html>

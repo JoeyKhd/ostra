@@ -1,0 +1,141 @@
+<!doctype html>
+<!-- What the agent got for a GitHub issue (../README.md, "ticket-context-github"): acme/calculator#39
+     open on the task page, its first bubble expanded with type, priority, status, assignees,
+     the Fields block, the Calculator roadmap Project fields, linked issues (parent, blocked-by,
+     blocking, relates-to across acme's repos) and comments.
+       (default)      ticket-context-github
+       ?theme=light   ticket-context-github-light
+     Loads milestone 8's tokens and shell, milestones 9 and 10's thread, the simpler task page's
+     panel, milestone 11's and 13's parts, and milestone 14's parts. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m14 GitHub Issues, complete · ticket context</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../task-review-simpler/html/rb.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="m14.css">
+<style>
+  .chat { -webkit-mask-image: none; mask-image: none; padding-top: 2px; }
+  .key { display: inline-flex; align-items: center; gap: 6px; }
+  .um:first-child { margin-top: 4px; margin-bottom: 12px; }
+  .bubble.got.open { width: 92%; max-width: 92%; padding: 10px 14px 9px; }
+  .bubble.got.open .tt { font-size: 15px; margin-bottom: 1px; }
+  .bubble.got.open .desc2 { font-size: 13.5px; line-height: 1.5; color: var(--text-2); margin-top: 4px; }
+  .bubble.got.open .desc2 code { font-size: 12.5px; }
+  .bubble.got.open .gsec { margin-top: 8px; }
+  .bubble.got.open .gkv .r { min-height: 22px; }
+  .bubble.got.open .glinks .r { min-height: 22px; }
+  .bubble.got.open .gcm { min-height: 24px; }
+  .bubble.got.open .gfoot2 { margin-top: 9px; padding-top: 7px; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="gh-39">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b>acme/calculator#39</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="m14.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { gh, ldot } = G;
+  document.getElementById("bar-right").innerHTML = H.barRight();
+  const thread = `
+    <div class="um">
+      <div class="by"><b>Alex Kim</b><span class="mono">14:12</span><span class="tag">· started from Inbox</span></div>
+      <div class="bubble got open">
+        <div class="src">${gh(13, true)}<span class="mono">acme/calculator#39</span>from GitHub · what the agent got<span class="tlink2" style="margin-left:auto">Open on GitHub ${ic("arrow-up-right")}</span></div>
+        <div class="tt">Crash when pasting a 40-digit number</div>
+        <div class="facts">
+          ${H.ttype("Bug")}
+          <span class="pri">${H.pmk(2)}High</span>
+          ${H.st("In progress")}
+          <span class="who3">${H.pas(["ak", "ml"])}Alex Kim, Marcus Lee</span>
+        </div>
+        <p class="desc2">Pasting a 40-digit number into the display throws <code>RangeError: precision out of range</code> and freezes the keypad. Accept up to 16 significant digits and format the rest in scientific notation.</p>
+        <div class="gcols">
+          <div class="gsec">
+            <div class="gl2">${ic("list")}Fields</div>
+            <div class="gkv">
+              <div class="r"><span class="k">Priority</span><span class="v">${H.opt("High", "#BC4C00")}</span></div>
+              <div class="r"><span class="k">Effort</span><span class="v">${H.opt("Medium", "#4D7EBF")}</span></div>
+              <div class="r"><span class="k">Target date</span><span class="v">Fri 18 Dec</span></div>
+              <div class="r"><span class="k">Customer</span><span class="v">Globex</span></div>
+            </div>
+          </div>
+          <div class="gsec">
+            <div class="gl2">${ic("square-kanban")}Calculator roadmap<span class="mono">#3</span></div>
+            <div class="gkv">
+              <div class="r"><span class="k">Status</span><span class="v">${H.opt("In progress", "#0969DA")}</span></div>
+              <div class="r"><span class="k">Iteration</span><span class="v">Iteration 14 <span class="faint">· 7 to 18 Dec</span></span></div>
+              <div class="r"><span class="k">Estimate</span><span class="v mono">3</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="gsec">
+          <div class="gl2">${ic("git-branch")}Linked issues<span class="faint">· across acme's repos</span></div>
+          <div class="glinks">
+            <div class="r"><span class="k">Parent</span><span class="v"><span class="it"><span class="mono">#61</span><span class="x">Scientific mode: sin, cos and tan</span></span></span></div>
+            <div class="r"><span class="k">Blocked by</span><span class="v"><span class="it"><span class="mono">acme/number-core#14</span><span class="x">Clamp mantissa precision above 16 digits</span></span></span></div>
+            <div class="r"><span class="k">Blocking</span><span class="v"><span class="it"><span class="mono">#47</span><span class="x">Show the last result in the window title</span></span></span></div>
+            <div class="r"><span class="k">Relates to</span><span class="v"><span class="it"><span class="mono">#42</span><span class="x">Percent key rounds 0.5 the wrong way</span></span></span></div>
+          </div>
+        </div>
+        <div class="gsec">
+          <div class="gl2">${ic("message-square")}Comments<span class="faint">3</span></div>
+          <div class="gcm">${H.pa("ml")}<span class="tx2"><b>Marcus Lee</b><span class="mono">3h</span>Reproduces on Safari and Chrome when pasting from Excel.</span></div>
+          <div class="gcm">${H.pa("ar")}<span class="tx2"><b>Ana Ruiz</b><span class="mono">1h</span>Same parser as #42 — check formatDisplay() first.</span></div>
+          <span class="tlink2" style="margin-top:3px">Show 1 more ${ic("chevron-down")}</span>
+        </div>
+        <div class="gfoot2">${ic("paperclip")}<span>Saved for OpenCode with the issue's fields, project fields and links</span><span class="r tlink2">Show full prompt ${ic("chevron-down")}</span></div>
+      </div>
+    </div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Read 4 files, searched the code</span><i data-lucide="chevron-right" class="chev"></i><span class="at">14:12</span></div>
+    <div class="livestep" role="button" aria-expanded="false"><span class="spin"></span><span class="now">Running <span class="mono">pnpm test format</span></span><span class="m">· 6 steps done · <span class="mono">1:18</span></span><i data-lucide="chevron-right" class="chev"></i></div>`;
+
+  const props = `
+    <div class="prop"><span class="k">Ticket</span><span class="v">${gh(14)}<span class="teal">acme/calculator#39${ic("arrow-up-right")}</span></span></div>
+    <div class="prop"><span class="k">Type</span><span class="v">${H.ttype("Bug")}</span></div>
+    <div class="prop"><span class="k">Priority</span><span class="v">${H.pmk(2)}High</span></div>
+    <div class="prop"><span class="k">Driven by</span><span class="v">${H.pa("ak", "s22")}<span>Alex Kim</span><span class="f">· you</span></span></div>
+    <div class="prop"><span class="k">Agent</span><span class="v">OpenCode<span class="tag">Sonnet 5.5</span></span></div>
+    <div class="prop"><span class="k">Time</span><span class="v mono">2 min</span></div>
+    <div class="group ongh">
+      <h5>On GitHub</h5>
+      <div class="sync2"><span class="t">Status → In progress</span><span class="s green">done</span></div>
+      <div class="sync2"><span class="t">Assigned <span class="mono">alex-kim</span></span><span class="s muted">already on issue</span></div>
+      <div class="sync2"><span class="t">Task link and comment</span><span class="s green">posted</span></div>
+      <div class="sync2"><span class="t">Calculator roadmap → In progress</span><span class="s green">done</span></div>
+    </div>
+    <div class="tp-details"><div class="tp-dt" role="button" aria-expanded="false">${ic("chevron-right")}Details</div></div>`;
+
+  document.getElementById("content").innerHTML = `
+    <div class="page">
+      <div class="key">${gh(13, true)}acme/calculator#39 · from GitHub</div>
+      <h1>Crash when pasting a 40-digit number</h1>
+      <p class="doing"><span class="st"><span class="dot teal"></span><span>Running</span></span></p>
+      <div class="tabs"><span class="tab on">Activity</span><span class="tab">Changes <span class="n">1</span></span><span class="tab">Checks</span><span class="tab">Event log <span class="n">14</span></span></div>
+      <div class="chatwrap"><div class="chat"><div class="col">${thread}</div></div></div>
+      ${H.composer("Message OpenCode…", "Send reaches OpenCode at its next step.")}
+    </div>
+    <aside class="props tp">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>H.liveTasks("gh-39");</script>
+</body>
+</html>

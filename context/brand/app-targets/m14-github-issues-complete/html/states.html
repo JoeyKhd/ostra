@@ -1,0 +1,225 @@
+<!doctype html>
+<!-- Boards of states for milestone 14's GitHub Issues, complete targets (../README.md, "States").
+       ?sheet=boards   board-github-states: Assigned to me active, Restricted field hidden on a
+                       public repo, GitHub search accepted, Condition field picker open, full field
+                       list granted, repo without GitHub statuses, Projects read permission missing
+                       & personal account, linked viewer on People, adapter parity (Linear vs Jira).
+       ?sheet=tasks    task-github-states: assignment miss in the thread, steering a running task
+                       via /ostra, reopening a done task via /ostra, /ostra refine child type &
+                       priority, what ostra writes on GitHub (comment, @mention, link artifact, 👀),
+                       unlinked mention without @, unlinked teammate's one-time reply, outside
+                       author's /ostra ignored & audited, takeover assigning the new driver.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m14 GitHub Issues, complete · states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="m14.css">
+<style>
+  body { width: 1440px; }
+  .colw { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .gframe.pp { padding: 14px 16px; }
+  .gframe .ibx14 .ir { grid-template-columns: 14px 154px 56px minmax(0, 1fr) 92px 74px 28px; column-gap: 6px; padding: 0 6px; }
+  .gframe .ibx14 .ir .cb { display: none; }
+  .gframe .fbar { margin-top: 0; margin-bottom: 10px; gap: 6px; }
+  .gframe .fbar .fsearch.narrow { width: 132px; white-space: nowrap; overflow: hidden; }
+  .gframe .fbar .btn.sm { padding: 0 7px; }
+  .gframe .fbar .tot { white-space: nowrap; font-size: 12.5px; }
+  .gframe .readback { max-width: none; }
+  .gframe .noteb { max-width: none; }
+  .gframe .srcs { max-width: none; }
+  .gframe .paste { max-width: none; }
+  .menu-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .menu-pair .fmenu { width: auto; box-shadow: none; }
+  .tframe { padding: 12px 16px; }
+  .tframe .um { margin: 8px 0 8px; }
+  .tframe .divider { margin: 8px 0 10px; }
+  .tframe .fold { margin: 4px 0 4px -6px; }
+  .tframe .fold.result { color: var(--muted); }
+  .tframe .fold.result b { font-weight: 500; color: var(--text); }
+  .tframe .fold.result.ok > svg.lucide:first-child { color: var(--green); }
+  .tframe .prose { margin: 4px 0 4px; }
+  .audit-r { display: grid; grid-template-columns: 64px 168px minmax(0, 1fr); column-gap: 10px; align-items: baseline; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; }
+  .audit-r .mono { font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="gsheet" id="sheet"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="m14.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const sheet = q.get("sheet") ?? "boards";
+  const { ic, logo } = T;
+  const { gh } = G;
+  const cell = (title, note, body, cls = "") => `<div class="gcell"><h4>${title} <span class="w">${note}</span></h4><div class="gframe ${cls}">${body}</div></div>`;
+  let html = "";
+
+  if (sheet === "boards") {
+    const mineRows = [H.ROWS[1], H.ROWS[3]].map((r) => ({ ...r, on: false }));
+    const fmenu = `
+      <div class="fmenu" style="width:320px;box-shadow:none">
+        <div class="gl">Ticket</div>
+        <div class="mi2">${ic("tag")}Labels</div>
+        <div class="mi2 on">${ic("shapes")}Type<span class="f">GitHub, Jira</span></div>
+        <div class="mi2">${ic("signal-high")}Priority</div>
+        <div class="mi2">${ic("circle-dot")}Status</div>
+        <div class="mi2">${ic("milestone")}Milestone</div>
+        <div class="mi2">${ic("users")}Assignee</div>
+        <div class="mi2">${ic("globe")}Authors<span class="f">public repos</span></div>
+        <div class="sep2"></div>
+        <div class="gl">${ic("list")}Fields on acme/calculator</div>
+        <div class="mi2">${ic("list")}Effort<span class="f">single select</span></div>
+        <div class="mi2">${ic("calendar")}Target date<span class="f">date</span></div>
+        <div class="mi2">${ic("type")}Customer<span class="f">text</span></div>
+        <div class="sep2"></div>
+        <div class="gl">${ic("square-kanban")}Calculator roadmap #3</div>
+        <div class="mi2">${ic("list")}Status<span class="f">single select</span></div>
+        <div class="mi2">${ic("repeat")}Iteration<span class="f">iteration</span></div>
+      </div>`;
+
+    const parityMenus = `
+      <div class="menu-pair">
+        <div class="fmenu">
+          <div class="gl">${logo("linear", 13)}Acme Linear · Calculator</div>
+          <div class="mi2">${ic("tag")}Labels</div>
+          <div class="mi2">${ic("signal-high")}Priority</div>
+          <div class="mi2">${ic("circle-dot")}Status</div>
+          <div class="mi2">${ic("users")}Assignee</div>
+          <div class="sep2"></div>
+          <div style="padding:4px 8px;font-size:12px;color:var(--faint);line-height:1.45">No Type, Fields, Projects or Authors rows: Linear doesn't have them, and nothing is shown disabled.</div>
+        </div>
+        <div class="fmenu">
+          <div class="gl">${logo("jira", 13)}Globex Jira · SHOP</div>
+          <div class="mi2">${ic("shapes")}Type<span class="f">Bug, Story, Task</span></div>
+          <div class="mi2">${ic("tag")}Labels</div>
+          <div class="mi2">${ic("signal-high")}Priority</div>
+          <div class="mi2">${ic("circle-dot")}Status</div>
+          <div class="mi2">${ic("users")}Assignee</div>
+          <div class="sep2"></div>
+          <div style="padding:4px 8px;font-size:12px;color:var(--faint);line-height:1.45">Jira declares ticket types, so Type appears here automatically.</div>
+        </div>
+      </div>`;
+
+    html = `
+      <div class="ghead"><h2>Inbox, board filter, fields and Projects: states</h2><span>No amber anywhere here: waiting for a GitHub permission is grey, and a capability a tracker lacks is omitted rather than disabled.</span></div>
+      <div class="ggrid two">
+      <div class="colw">
+        ${cell("Inbox: Assigned to me active", "matches any of the issue's assignees against the viewer's linked GitHub login", `${H.filterBar({ mine: true })}${H.inboxList(mineRows, { selected: false })}`, "pp")}
+        ${cell("Inbox panel: a restricted field on a public repo", "shown as hidden from ostra, never as empty (F-159/c5)", `<div style="max-width:380px">${H.fieldRows({ hidden: true })}</div>`, "pp")}
+        ${cell("Board filter: GitHub search accepted", "valid qualifiers fill the rows; is:open is noted without blocking", H.pasteBox({ state: "ok" }), "pp")}
+        ${cell("Condition picker: fields and Projects grouped", "shared by the board filter and intake rules on a GitHub board", fmenu, "pp")}
+        ${cell("Priority and fields: full field list granted", "optional Issue fields: Read-only allowed on GitHub", `
+          <div class="okline2">${ic("check")}<span>Reading all 12 of acme's issue fields and their options from GitHub. Checked 2 min ago.</span></div>
+          <div class="readback" style="margin-top:10px">
+            <div class="rbh">When not granted yet · optional walk</div>
+            <div class="rb">${ic("list-plus")}<span>In <span class="teal">ostra-acme's Permissions &amp; events ↗</span>, set <b>Organization permissions › Issue fields</b> to <b>Read-only</b>; an owner of acme accepts on <span class="teal">acme's installation ↗</span>.</span></div>
+          </div>`, "pp")}
+      </div>
+      <div class="colw">
+        ${cell("Statuses: repo without GitHub statuses", "when the probe answers 404, only step labels appear — no disabled option", `
+          <div class="srcs"><div class="srco on"><span class="srad"></span><div>
+            <div class="t1">Step labels <span class="tag">the only source acme/legacy has</span></div>
+            <div class="t2">ostra adds a label for each step, such as <span class="mono">ostra: in progress</span>, and closes the issue when the work merges.</div>
+          </div></div></div>
+          <p class="srcnote">${ic("info")}<span>If GitHub turns on issue statuses on acme/legacy later, they appear here automatically on the next check.</span></p>`, "pp")}
+        ${cell("Projects to read: permission missing", "Organization permissions › Projects: Read-only; grey, never amber", `
+          <div class="readback">
+            <div class="rb warn">${ic("circle-x")}<span>ostra can't read acme's projects yet. In <span class="teal">ostra-acme's Permissions &amp; events ↗</span>, set <b style="font-weight:500">Organization permissions › Projects</b> to <b style="font-weight:500">Read-only</b> (or <b style="font-weight:500">Read and write</b> to also update Status); then an owner of acme accepts on <span class="teal">acme's installation ↗</span>.</span></div>
+          </div>
+          <div class="wait" style="margin-top:10px;max-width:none"><span class="spin"></span><span>Waiting for GitHub… <span class="f">Projects appear here once acme's owner accepts.</span></span><span class="r">Check again</span></div>`, "pp")}
+        ${cell("Projects to read: personal account", "GitHub doesn't expose a personal account's Projects to Apps", `
+          <div class="infol">${ic("info")}<span><span class="mono">akim</span> is a personal account, and GitHub doesn't let ostra reach a personal account's projects. Boards on an organization's repos can read and update Projects.</span></div>`, "pp")}
+        ${cell("People: viewer's GitHub account is linked", "no link banner needed; shows the linked login quietly", `
+          <div class="okline2">${ic("check")}<span>Your GitHub account is linked: <span class="mono">alex-kim</span>. Your <span class="slashc">/ostra</span> comments on GitHub start tasks as you.</span></div>`, "pp")}
+        ${cell("Adapter parity: Linear and Jira condition pickers", "each tracker exposes only its declared capabilities — never disabled rows", parityMenus, "pp")}
+      </div>
+      </div>`;
+  }
+
+  if (sheet === "tasks") {
+    html = `
+      <div class="ghead"><h2>Issue commands, assigning, mentions and GitHub writes: states</h2><span>What ostra writes on GitHub is drawn as text, never GitHub's chrome. Missing links never fail a task.</span></div>
+      <div class="ggrid two">
+      <div class="colw">
+        ${cell("Assign driver miss (in the task thread)", "when the driver hasn't linked GitHub; quiet line, never an error (F-164/c4)", `
+          <div class="tframe">
+            <div class="fold result miss" role="note">${ic("user-x")}<span class="tx">Not assigned on GitHub: <b>Priya Shah</b>'s GitHub account isn't linked <span class="teal" style="margin-left:6px">Link GitHub</span></span></div>
+            <p class="help" style="margin-top:4px;line-height:1.5">The task keeps running. On Linear or Jira, a one-assignee tracker leaves an existing assignee untouched unless the board says to replace.</p>
+          </div>`)}
+        ${cell("Steer a running task from GitHub", "a second /ostra comment on #42 arrives as a message in the thread", `
+          <div class="tframe">
+            <div class="um">
+              <div class="by"><b>Ana Ruiz</b><span class="mono">14:18</span><span class="tag">· ${gh(11)}comment on GitHub</span></div>
+              <div class="bubble"><p><span class="slashc">/ostra</span> also cover <code>-0.5%</code> and update the changelog line</p></div>
+            </div>
+            <div class="fold" role="button"><span class="tx">Edited 2 files, ran 1 command</span><i data-lucide="chevron-right" class="chev"></i><span class="at">14:18</span></div>
+            <div class="prose"><p>Added the negative half test and updated <code>CHANGELOG.md</code>. All 18 tests pass.</p></div>
+          </div>`)}
+        ${cell("Reopen a done task from GitHub", "a /ostra comment after merge reopens the task with the new ask", `
+          <div class="tframe">
+            <div class="divider"><span class="tx">${gh(14)}<span><b>Ana Ruiz</b> reopened this task from <span class="tlink2">acme/calculator#42 ${ic("arrow-up-right")}</span></span></span></div>
+            <div class="um">
+              <div class="by"><b>Ana Ruiz</b><span class="mono">16:45</span><span class="tag">· ${gh(11)}comment on GitHub</span></div>
+              <div class="bubble"><p><span class="slashc">/ostra</span> Safari still formats 0.005 down when locale is de-DE</p></div>
+            </div>
+            <div class="livestep"><span class="spin"></span><span class="now">Preparing a fresh box</span><span class="m">· restoring saved work</span></div>
+          </div>`)}
+        ${cell("Takeover assigns the new driver", "adds the new driver on GitHub without removing who was already assigned", `
+          <div class="tframe">
+            <div class="divider"><span class="tx">${ic("arrow-left-right")}<span><b>Alex Kim</b> took over from Ana Ruiz</span></span></div>
+            <div class="fold result ok" role="note">${ic("user-check")}<span class="tx">Assigned <span class="mono sm">acme/calculator#42</span> to <b>Alex Kim</b> (<span class="mono sm">alex-kim</span>) on GitHub · Ana Ruiz stays assigned</span></div>
+          </div>`)}
+        ${cell("/ostra refine creates typed, prioritized sub-issues", "uses the board's Child type and Priority field on every created child", `
+          <div class="tframe">
+            <div class="um">
+              <div class="by"><b>Alex Kim</b><span class="mono">11:02</span><span class="tag">· ${gh(11)}comment on GitHub</span></div>
+              <div class="bubble"><p><span class="slashc">/ostra refine</span> break this into backend and UI sub-issues</p></div>
+            </div>
+            <div class="fold result ok" role="note">${ic("list-tree")}<span class="tx">Created 3 sub-issues on <span class="mono sm">acme/calculator#61</span> · type <b>Task</b>, Priority set on each</span></div>
+          </div>`)}
+      </div>
+      <div class="colw">
+        ${cell("What ostra writes on GitHub: comment, @mention and link artifact", "one updated comment, a link artifact on the issue, and 👀 on the triggering comment", `
+          <div class="ghtext">
+            <div class="h">${gh(13)}<span class="mono">ostra-acme[bot]</span><span>commented on acme/calculator#42</span><span class="rx" style="margin-left:auto"><span class="e">👀</span>on Ana's comment</span></div>
+            <p>Working on this for <span class="mono">@anaruiz</span> in ostra: <span class="teal">Percent key rounds 0.5 the wrong way ↗</span></p>
+            <p style="color:var(--muted)">Status: <b>In progress</b> · PR: none yet</p>
+            <div class="artf">${ic("link-2")}<span><b>ostra task</b> · Percent key rounds 0.5 the wrong way · In progress</span><span class="f">link artifact</span></div>
+          </div>`)}
+        ${cell("Mention when a member isn't linked to GitHub", "writes their plain name without @, and notes why in the panel (F-163/c2)", `
+          <div class="ghtext">
+            <div class="h">${gh(13)}<span class="mono">ostra-acme[bot]</span><span>commented on acme/calculator#47</span></div>
+            <p>Waiting for <b>Priya Shah</b> in ostra: <span class="teal">Show the last result in the window title ↗</span></p>
+            <div class="infol" style="margin-top:10px">${ic("info")}<span>Priya Shah hasn't linked a GitHub account, so ostra named her without an @.</span></div>
+          </div>`)}
+        ${cell("Unlinked teammate comments /ostra", "ostra replies once per issue (recorded in commandReplyAt) and starts nothing", `
+          <div class="ghtext">
+            <div class="h">${gh(13)}<span class="mono">ostra-acme[bot]</span><span>replied once on acme/calculator#47</span></div>
+            <p>To start or steer ostra tasks from GitHub comments, link your GitHub account in <span class="teal">Settings › Account</span>. ostra won't reply again on this issue.</p>
+          </div>`)}
+        ${cell("Outside author comments /ostra on a public repo", "ignored silently: no reaction, no reply, audited with IDs only", `
+          <div style="padding:14px 16px">
+            <p style="font-size:13.5px;color:var(--muted);line-height:1.5;margin-bottom:10px">Someone without access to <span class="mono" style="font-size:12.5px">acme/calculator</span> commented <span class="slashc">/ostra</span>. ostra doesn't react, doesn't reply and starts nothing.</p>
+            <div class="audit-r"><span class="mono faint">14:22</span><span class="mono">tracker.issue-command</span><span class="muted">ignored (outside) · <span class="mono">acme/calculator#57</span></span></div>
+          </div>`)}
+      </div>
+      </div>`;
+  }
+
+  document.getElementById("sheet").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

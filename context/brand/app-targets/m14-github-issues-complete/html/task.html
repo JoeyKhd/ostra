@@ -1,0 +1,114 @@
+<!doctype html>
+<!-- A task started by an issue command (../README.md, "task-from-issue-command"): Ana Ruiz
+     commented `/ostra fix the flaky login test` on acme/calculator#42. The thread's first line
+     names who asked and links the comment, followed by her comment, the collapsed ticket context,
+     the GitHub assignment result line, and OpenCode working.
+       (default)      task-from-issue-command
+       ?theme=light   task-from-issue-command-light
+     Loads milestone 8's tokens and shell, milestones 9 and 10's thread, the simpler task page's
+     panel, milestone 11's and 13's parts, and milestone 14's parts. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m14 GitHub Issues, complete · task from issue command</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../task-review-simpler/html/rb.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="m14.css">
+<style>
+  .chat { -webkit-mask-image: none; mask-image: none; padding-top: 2px; }
+  .key { display: inline-flex; align-items: center; gap: 6px; }
+  .divider.first { margin: 6px 0 14px; }
+  .divider .tx { display: inline-flex; align-items: center; gap: 7px; }
+  .um.cmd { margin: 0 0 12px; }
+  .um.cmd .bubble { max-width: 82%; }
+  .um.got-sm { margin: 10px 0 12px; }
+  .um.got-sm .bubble.got { width: 82%; padding: 10px 14px; }
+  .fold.result.ghsync { margin: 4px 0 10px -6px; color: var(--muted); }
+  .fold.result.ghsync > svg.lucide:first-child { color: var(--green); }
+  .fold.result.ghsync b { font-weight: 500; color: var(--text); }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="gh-42">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b>acme/calculator#42</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="m14.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { gh } = G;
+  document.getElementById("bar-right").innerHTML = H.barRight();
+
+  const thread = `
+    <div class="divider first">
+      <span class="tx">${gh(14)}<span><b>Ana Ruiz</b> asked on <span class="tlink2">acme/calculator#42 ${ic("arrow-up-right")}</span></span></span>
+    </div>
+    <div class="um cmd">
+      <div class="by"><b>Ana Ruiz</b><span class="mono">14:04</span><span class="tag">· ${gh(11)}comment on GitHub</span></div>
+      <div class="bubble"><p><span class="slashc">/ostra</span> fix the rounding on 0.5, and add a test for negative halves too</p></div>
+    </div>
+    <div class="um got-sm">
+      <div class="by"><b>What the agent got</b><span class="mono">14:04</span></div>
+      <div class="bubble got">
+        <div class="src">${gh(13, true)}<span class="mono">acme/calculator#42</span>from GitHub</div>
+        <div class="tt">Percent key rounds 0.5 the wrong way</div>
+        <div class="facts" style="margin:4px 0 4px">${H.ttype("Bug")}<span class="pri">${H.pmk(1)}Urgent</span>${H.st("In progress")}</div>
+        <p style="font-size:14px;color:var(--text-2)">Entering 12.5% of 845 shows <code>105.62</code> instead of <code>105.63</code>. Finance expects half away from zero to the cent.</p>
+        <div class="gmore">${ic("list")}4 fields · 2 project fields · 2 comments <span class="sep">·</span> <span class="teal">Show it all${ic("chevron-right")}</span></div>
+      </div>
+    </div>
+    <div class="fold result ghsync" role="note">${ic("user-check")}<span class="tx">Assigned <span class="mono sm">acme/calculator#42</span> to <b>Ana Ruiz</b> (<span class="mono sm">anaruiz</span>) on GitHub</span></div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Read 3 files, searched the code</span><i data-lucide="chevron-right" class="chev"></i><span class="at">14:04</span></div>
+    <div class="prose">
+      <p><code>roundHalf</code> uses <code>Math.round</code>, which rounds negative halves toward zero instead of away from zero. I've updated the helper and added the positive and negative <code>0.5</code> cases to the percent suite.</p>
+    </div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Edited 2 files</span><i data-lucide="chevron-right" class="chev"></i></div>
+    <div class="livestep" role="button" aria-expanded="false"><span class="spin"></span><span class="now">Running <span class="mono">pnpm test percent</span></span><span class="m">· 5 steps done · <span class="mono">0:48</span></span><i data-lucide="chevron-right" class="chev"></i></div>`;
+
+  const props = `
+    <div class="prop"><span class="k">Ticket</span><span class="v">${gh(14)}<span class="teal">acme/calculator#42${ic("arrow-up-right")}</span></span></div>
+    <div class="prop"><span class="k">Started by</span><span class="v">${H.pa("ar", "s22")}<span>Ana Ruiz</span><span class="f">· /ostra</span></span></div>
+    <div class="prop"><span class="k">Driven by</span><span class="v">${H.pa("ar", "s22")}<span>Ana Ruiz</span><span class="f">· you</span></span></div>
+    <div class="prop"><span class="k">Agent</span><span class="v">OpenCode<span class="tag">Sonnet 5.5</span></span></div>
+    <div class="prop"><span class="k">Time</span><span class="v mono">1 min</span></div>
+    <div class="group ongh">
+      <h5>On GitHub</h5>
+      <div class="sync2"><span class="t"><span class="e">👀</span>Reacted to Ana's comment</span><span class="s green">done</span></div>
+      <div class="sync2"><span class="t">Assigned <span class="mono">anaruiz</span></span><span class="s green">done</span></div>
+      <div class="sync2"><span class="t">Status → In progress</span><span class="s green">done</span></div>
+      <div class="sync2"><span class="t">Task link and comment</span><span class="s green">posted</span></div>
+      <div class="nline">${ic("info")}<span>Commenting <span class="slashc">/ostra</span> again on #42 sends a message here, or reopens the task once it's done.</span></div>
+    </div>
+    <div class="tp-details"><div class="tp-dt" role="button" aria-expanded="false">${ic("chevron-right")}Details</div></div>`;
+
+  document.getElementById("content").innerHTML = `
+    <div class="page">
+      <div class="key">${gh(13, true)}acme/calculator#42 · from GitHub</div>
+      <h1>Percent key rounds 0.5 the wrong way</h1>
+      <p class="doing"><span class="st"><span class="dot teal"></span><span>Running</span></span></p>
+      <div class="tabs"><span class="tab on">Activity</span><span class="tab">Changes <span class="n">2</span></span><span class="tab">Checks</span><span class="tab">Event log <span class="n">19</span></span></div>
+      <div class="chatwrap"><div class="chat"><div class="col">${thread}</div></div></div>
+      ${H.composer("Message OpenCode…", "Send reaches OpenCode at its next step.")}
+    </div>
+    <aside class="props tp">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>H.me("AR"); H.liveTasks("gh-42");</script>
+</body>
+</html>

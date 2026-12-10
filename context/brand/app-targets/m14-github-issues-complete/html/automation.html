@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- An intake rule's conditions on a GitHub board (../README.md, "automation-conditions"):
+     Type, Priority, Status, Labels, Assignee, Effort (issue field), Calculator roadmap Status
+     (Project field), and Authors, beside the live dry-run panel showing matching open issues.
+       (default)      automation-conditions
+       ?theme=light   automation-conditions-light
+     Loads milestone 8's tokens and shell, the m10 gaps', milestone 11's and 13's parts, and
+     milestone 14's parts. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m14 GitHub Issues, complete · automation conditions</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="m14.css">
+<style>
+  .aed { flex: 1; }
+  .aed .shd { margin: 18px 0 8px; }
+  .aed .conds { gap: 7px; }
+  .aed .csel, .aed .cvals { min-height: 36px; }
+  .aed .csel { height: 36px; }
+  .aed .cx { height: 36px; }
+  .aed .then-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; max-width: 760px; }
+  .aed .auth-help { grid-column: 2; margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: var(--faint); }
+  .aed .auth-help b { font-weight: 500; color: var(--muted); }
+  .dry .dr .w .chip2 { font-size: 12px; color: var(--faint); display: inline-flex; align-items: center; gap: 5px; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="automations">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Automations</span><i data-lucide="chevron-right" class="chev"></i><b>Triage urgent bugs</b>
+      <div class="right">
+        <span class="btn sm">Cancel</span>
+        <span class="btn sm primary">Save automation</span>
+      </div>
+    </div>
+    <div class="aed" id="aed"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="m14.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { gh, ldot } = G;
+
+  const conds = `
+    <div class="conds">
+      ${H.cond("Type", "any of", [H.ttype("Bug")], "type")}
+      ${H.cond("Priority", "any of", [`${H.pmk(1)}Urgent`, `${H.pmk(2)}High`], "priority")}
+      ${H.cond("Status", "any of", [H.st("Backlog"), H.st("Todo")], "status")}
+      ${H.cond("Labels", "none of", [`${ldot("blocked")}blocked`], "label")}
+      ${H.cond("Assignee", "is", ['<span class="muted">Nobody</span>'], "")}
+      ${H.cond("Effort", "is any of", [H.opt("Low", "#1A7F37"), H.opt("Medium", "#4D7EBF")], "", { of: "field" })}
+      ${H.cond("Status", "is", [H.opt("Ready", "#1A7F37")], "", { of: "Calculator roadmap" })}
+    </div>`;
+
+  const form = `
+    <div class="form">
+      <div class="eb2">Intake rule · acme/calculator</div>
+      <h1>Triage urgent bugs</h1>
+      <div class="row3" style="margin-top:12px">
+        <div>
+          <div class="lb2">Name</div>
+          <div class="inp2">Triage urgent bugs</div>
+        </div>
+        <div>
+          <div class="lb2">Board</div>
+          ${H.csel(`${gh(15)}<span class="mono" style="font-size:13px">acme/calculator</span>`)}
+        </div>
+      </div>
+      <div class="shd"><h3>When an issue matches</h3><span class="f">every condition must hold</span></div>
+      ${conds}
+      <div class="cfoot"><span class="addc">${ic("plus")}Condition</span><span class="r">Only fields available on GitHub Issues are listed</span></div>
+      <div class="auth">
+        <span class="lb2">Authors</span>
+        <div class="tg"><span class="on">People with access to the repo</span><span>Anyone</span></div>
+        <span class="auth-help">Your members and anyone with access to <span class="mono" style="font-size:12px">acme/calculator</span>. <b>Anyone</b> also takes outside authors; their tasks wait in Needs approval.</span>
+      </div>
+      <div class="shd"><h3>Then start a task</h3><span class="f">runs automatically on the project's pools</span></div>
+      <div class="then-row">
+        <div><div class="lb2">Kind</div>${H.csel("Code")}</div>
+        <div><div class="lb2">Mode</div>${H.csel(`${ic("list-checks")}Plan first`)}</div>
+        <div><div class="lb2">Run on</div>${H.csel(`${ic("server")}The project's pools`)}</div>
+      </div>
+    </div>`;
+
+  const dry = `
+    <aside class="dry">
+      <div class="dh"><span>Matching now</span><span class="mono">acme/calculator</span></div>
+      <div class="big">2 open issues</div>
+      <p class="sm2">Would start a task if this rule ran now.</p>
+      <div class="dl">
+        <div class="dr">
+          ${H.pmk(1)}
+          <div>
+            <div class="k">${gh(12, true)}<span>acme/calculator#42</span><span class="faint">· Todo</span></div>
+            <div class="t">Percent key rounds 0.5 the wrong way</div>
+            <div class="w">${H.ttype("Bug")}<span class="chip2">${H.opt("Low", "#1A7F37")}</span><span class="chip2">${H.opt("Ready", "#1A7F37")}</span></div>
+          </div>
+        </div>
+        <div class="dr">
+          ${H.pmk(2)}
+          <div>
+            <div class="k">${gh(12, true)}<span>acme/calculator#39</span><span class="faint">· Todo</span></div>
+            <div class="t">Crash when pasting a 40-digit number</div>
+            <div class="w">${H.ttype("Bug")}<span class="chip2">${H.opt("Medium", "#4D7EBF")}</span><span class="chip2">${H.opt("Ready", "#1A7F37")}</span></div>
+          </div>
+        </div>
+      </div>
+      <span class="btn full">${ic("play")}Test against all 9 board issues</span>
+      <p class="foot2">Left out 7 other open issues on this board: 4 aren't Bugs, 2 have lower Priority, and 1 was opened by someone outside the repo.</p>
+    </aside>`;
+
+  document.getElementById("aed").innerHTML = form + dry;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>
