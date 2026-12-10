@@ -207,15 +207,15 @@ window.CC = (() => {
   const payRows = ({ chosen = "sub", off = false, connected = "5 of 24" } = {}) => `
     <div class="pays" role="radiogroup" aria-label="Paid by">
       <div class="pay${chosen === "sub" ? " on" : ""}${off ? " dis" : ""}"><span class="rdo"></span><div>
-        <div class="t1">${mark(16, off)}Each member's own Claude subscription</div>
-        <div class="t2">A task is paid by the subscription of the member who started it, for its whole life. Members connect theirs in <b>Account › Claude</b>.</div>
+        <div class="t1">${mark(16, off)}Each member's own Claude subscriptions</div>
+        <div class="t2">Whoever starts a task pays with their own Claude plan. Members connect theirs in <b style="white-space:nowrap">Account › Claude</b>.</div>
         ${off
           ? `<div class="t3">${ic("ban")}<span>Off for Acme Corp: an admin turns members' subscriptions on in <span class="teal">Models</span>.</span></div>`
           : `<div class="t3">${ic("users")}${connected} members have connected one</div>`}
       </div></div>
       <div class="pay${chosen === "key" ? " on" : ""}"><span class="rdo"></span><div>
         <div class="t1">${ic("key-round", "i15")}A provider's key</div>
-        <div class="t2">An Anthropic-format provider pays, as for any profile: ${m("Anthropic")} or ${m("Acme gateway")}. Its spend counts in budgets.</div>
+        <div class="t2">One of your providers pays, as for any profile: Anthropic or Acme gateway. It counts toward spend and budgets.</div>
       </div></div>
     </div>`;
 

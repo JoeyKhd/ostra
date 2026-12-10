@@ -247,17 +247,17 @@
           cell("turning it off", "Models › Keys: the switch asks first, and says what stops.", `
             <div class="dlg">
               <h4>Turn off members' Claude subscriptions?</h4>
-              <p>2 profiles are paid by them. Their tasks can't start, and the 3 running now finish their turn, then wait. Members' tokens stay, unused, until you turn it on again.</p>
+              <p>2 profiles are paid by them. New tasks on them can't start, and the 3 running now finish their current step, then wait. Members stay connected until you turn this back on.</p>
               <div class="acts"><span class="btn">Cancel</span><span class="btn danger">Turn off</span></div>
             </div>`),
           cell("setup, done by a subscription", "Home's checklist: step 2 settled by the admin's own subscription.", `
             <ol class="chk">
-              <li class="settled"><span class="tick done">${ic("check")}</span><div class="tx"><div class="tt">Add a model provider</div><div class="bd">Your Claude subscription is connected. ostra made the profile <span style="color:var(--text-2)">Claude Code</span>, paid by members' subscriptions, the default for new projects. Add a provider for OpenCode and the rest.</div></div></li>
+              <li class="settled"><span class="tick done">${ic("check")}</span><div class="tx"><div class="tt">Add a model provider</div><div class="bd">Your Claude subscription is connected. New projects start on the profile <span style="color:var(--text-2)">Claude Code</span>, paid by each member's own plan. A provider can come later, for OpenCode and other models.</div></div></li>
             </ol>`),
-          cell("needs you, two weeks before", "The member's own needs-you row when their token is about to end.", `
+          cell("needs you, two weeks before", "The member's own needs-you row, one per subscription, when its sign-in is about to end.", `
             <div class="live" style="display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:8px;padding:6px 8px;border-radius:6px">
-              <span class="st"><span class="dot amber"></span></span><span class="t" style="color:var(--text)">Renew your Claude token</span>
-              <span></span><span class="d" style="font-size:13px;color:var(--muted)">Account › Claude · <span class="amber-t">ends 23 Dec</span></span>
+              <span class="st"><span class="dot amber"></span></span><span class="t" style="color:var(--text)">Sign in to Claude again for Work</span>
+              <span></span><span class="d" style="font-size:13px;color:var(--muted);font-family:var(--sans)">Account › Claude · <span class="amber-t">ends 23 Dec</span></span>
             </div>`),
         ),
       ],

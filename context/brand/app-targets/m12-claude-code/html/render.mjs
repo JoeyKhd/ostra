@@ -26,6 +26,7 @@ const desktop = {
   "models-subscriptions": ["models.html", ""],
   "insights-subscriptions": ["insights.html", ""],
   "setup-checklist-claude": ["home.html", ""],
+  "runner-agents-claude": ["runner.html", ""],
 };
 // Phone scenes, 390×844, each dark and `-light`.
 const phones = {
@@ -33,6 +34,7 @@ const phones = {
   "claude-code-phone": ["phone.html", "scene=code"],
   "new-task-claude-phone": ["phone.html", "scene=new-task"],
   "task-claude-limit-phone": ["phone-task.html", ""],
+  "runner-agents-claude-phone": ["runner.html", "scene=phone"],
 };
 const targets = {};
 for (const [name, [page, query]] of Object.entries(desktop)) {
@@ -48,6 +50,7 @@ targets["claude-states"] = ["states.html", "sheet=account", 1440, 956, true];
 targets["new-task-claude-states"] = ["states.html", "sheet=new-task", 1440, 956, true];
 targets["admin-claude-states"] = ["states.html", "sheet=admin", 1440, 956, true];
 targets["task-claude-states"] = ["states-task.html", "", 1440, 956, true];
+targets["runner-agents-states"] = ["runner.html", "scene=states", 1440, 956, true];
 
 const browser = await chromium.launch();
 try {

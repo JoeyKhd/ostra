@@ -1,5 +1,7 @@
 # Target: a runner's agents (milestone 7, screen 8)
 
+> **Revised 2026-12-10 for product people:** build from `../m12-claude-code/runner-agents-claude.webp` (its HTML `../m12-claude-code/html/runner.html`, and that README's section "Revised 2026-12-10 for product people"), which redraws this screen on the live page with plain words and a lead line. This file's behaviour and data still hold where that section doesn't change them.
+
 > **Committed image:** `runner-agents.webp`, downscaled from the 2048×1360 generation to 1440×956, so one image pixel is one CSS pixel. Sizes in this file are CSS px.
 
 - **Prompt:** `runner-agents.prompt.txt`. GPT Image 2.6 through Higgsfield (3:2, 2k, high), 1 generation, kept. References: the approved 2048 original of `../m5/runner` (the screen spec section 13 names as the start), `app-concepts/html/home-graphite.png` and the Hinge logo `kit/logo/export/ostra-hinge-single-color-2048.png`.

@@ -85,7 +85,7 @@
           <span class="sw on"></span>
           <div>
             <div class="lb">Members can use their own Claude subscriptions</div>
-            <div class="ex">A Claude Code profile can be paid by each member's own subscription instead of a key: a task uses the subscription of the member who started it. Members connect theirs in <b>Account › Claude</b>. Their use shows in Insights as turns and tokens, outside spend and budgets.</div>
+            <div class="ex">Claude Code profiles can be paid by the Claude plan of whoever starts each task. Members connect theirs in <b style="white-space:nowrap">Account › Claude</b>. Insights shows their use, outside spend and budgets.</div>
             <div class="meta3"><span><span class="mono">5</span> of 24 members connected</span><span>·</span><span><span class="mono">2</span> profiles paid by them</span></div>
           </div>
         </div>
@@ -103,14 +103,14 @@
       <div class="group">
         <h5>What admins see</h5>
         <ul class="plist2">
-          <li>${ic("chart-no-axes-column")}<span>Each member's turns and tokens on ostra, in Insights.</span></li>
-          <li>${ic("eye-off")}<span>Never a member's limits or how much of them is used: those count their use of Claude outside ostra too.</span></li>
-          <li>${ic("lock")}<span>Never a member's token. It's encrypted in the secret store, as keys are.</span></li>
+          <li>${ic("chart-no-axes-column")}<span>How much each member's tasks used, in Insights.</span></li>
+          <li>${ic("eye-off")}<span>Never how close a member is to their plan's limits: that counts their use of Claude outside ostra too.</span></li>
+          <li>${ic("lock")}<span>Never a member's sign-in. It's stored encrypted, as keys are.</span></li>
         </ul>
       </div>
       <div class="group">
         <h5>When it's off</h5>
-        <p class="pnote">Profiles paid by subscriptions can't start tasks. A running one finishes its turn, then waits, as a task whose key was removed does. Members' tokens stay, unused, until it's on again or they disconnect.</p>
+        <p class="pnote">Profiles paid by subscriptions can't start tasks. Running tasks finish their current step, then wait. Members stay connected until it's back on or they disconnect.</p>
       </div>
     </aside>`;
 })();

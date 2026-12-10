@@ -65,7 +65,7 @@
       </div>
       <div class="section">
         <div class="shead"><h3>Subscription use, by member</h3><span class="chip subchip">${mark(12, true)}Subscription</span></div>
-        <p class="sec-sub">ostra's turns and tokens on members' own Claude plans, outside spend and budgets</p>
+        <p class="sec-sub">What Claude Code tasks used on members' own Claude plans. Not counted in spend or budgets.</p>
         <table class="t mem">
           <colgroup><col><col style="width:90px"><col style="width:90px"><col style="width:100px"><col style="width:220px"></colgroup>
           <thead><tr><th>Member</th><th class="num">Tasks</th><th class="num">Turns</th><th class="num">Tokens</th><th>Share of tokens</th></tr></thead>
@@ -92,7 +92,7 @@
         ${mrow("Output", `2.6M <span class="faint">· $968.11</span>`)}
         ${mrow("Cache reads", `17.4M <span class="faint">· $211.07</span>`)}
         ${mrow("Cache writes", `2.4M <span class="faint">· $101.20</span>`)}
-        <div class="notin">${mark(13, true)}<span>Not in spend: ${m("26.2M")} tokens on members' own Claude subscriptions. Their plans cover those, not Acme Corp's keys.</span></div>
+        <div class="notin">${mark(13, true)}<span>Not in spend: ${m("26.2M")} tokens paid by members' own Claude plans, not Acme Corp's keys.</span></div>
       </div>
       <div class="group">
         <h5>By project</h5>

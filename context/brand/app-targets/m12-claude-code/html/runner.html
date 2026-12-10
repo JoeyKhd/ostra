@@ -1,0 +1,309 @@
+<!doctype html>
+<!-- A runner's Agents (ticket 21; milestone 7's runner-agents.md, revised 2026-12-10 for product
+     people): milestone 5's runner page as the panel builds it (runner-view.tsx), with the Agents
+     section before Capacity and the Agent images group in the panel. The section leads with one
+     plain line ("Ready for OpenCode. Getting Claude Code ready…"); the table keeps the technical
+     facts (version, image, folder) for the engineers.
+       (default)       runner-agents-claude: build-03, docker, OpenCode ready, Claude Code getting
+                       ready after a failed first try.
+       ?scene=phone    runner-agents-claude-phone (390×844): Claude Code couldn't be set up, each
+                       agent a block, Try again full width.
+       ?scene=states   runner-agents-states: every state, the tooltip, the task's wait lines.
+       &theme=light    the light tokens.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m12 · a runner's agents</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="cc.css">
+<style>
+  .page .inner { max-width: 860px; }
+  .title { display: flex; align-items: center; gap: 12px; }
+  .title h1 { margin: 0; }
+  .title .st { font-weight: 400; font-size: 14px; color: var(--text); }
+  .page .lede { margin-top: 4px; }
+  .strows { margin-top: 20px; }
+  .strow { display: flex; align-items: center; min-height: 34px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .strow .k { width: 160px; flex: none; color: var(--muted); }
+  .strow .v { display: flex; align-items: center; gap: 12px; color: var(--text); }
+  .strow .v .mono { font-size: 13.5px; }
+  .strow .v .note { font-size: 13px; color: var(--faint); }
+  .strow .v .note.mono { font-size: 12.5px; }
+  /* The Agents section: one plain line first, then the table. */
+  .alead { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; font-size: 14px; color: var(--text); }
+  .alead svg.lucide { width: 15px; height: 15px; color: var(--muted); }
+  .alead .dot { margin: 0 4px 0 4px; }
+  table.t.ag th, table.t.ag td { padding-right: 14px; }
+  table.t.ag td { height: 40px; }
+  table.t.ag td.ver { font: 400 13.5px var(--mono); }
+  table.t.ag td.act { text-align: right; padding-right: 0; }
+  table.t.ag tr.has td { border-bottom: 0; }
+  .ast { display: inline-flex; align-items: center; gap: 8px; }
+  .ast svg.lucide { width: 14px; height: 14px; }
+  .ast .lc { color: var(--muted); }
+  .ast .cx { color: var(--red); }
+  .ast .rg { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--faint); display: inline-block; }
+  .img { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--faint); }
+  .img .mono { font-size: 12.5px; color: var(--text-2); }
+  .det td { height: auto !important; padding: 0 0 10px 0 !important; white-space: normal !important; }
+  .det .dl { padding-left: 180px; font-size: 12.5px; line-height: 22px; color: var(--faint); }
+  .det .dl.red { color: var(--red); }
+  .det .dl .mono { font-size: 12px; }
+  .det .nt { display: flex; align-items: flex-start; gap: 6px; }
+  .det .nt svg.lucide { margin-top: 5px; flex: none; }
+  .det .nt svg.lucide { width: 13px; height: 13px; }
+  .det .nt .teal { margin-left: 2px; }
+  .btn.o svg.lucide { width: 14px; height: 14px; }
+  .caprow { display: flex; align-items: center; height: 30px; font-size: 14px; }
+  .caprow .k { width: 160px; color: var(--muted); }
+  .caprow .b6 { width: 220px; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; margin-right: 16px; }
+  .caprow .b6 i { display: block; height: 100%; background: var(--muted); border-radius: 3px; }
+  .caprow .mono { font-size: 13.5px; }
+  .hist li { display: flex; align-items: center; height: 26px; font-size: 12.5px; list-style: none; }
+  .hist .at { width: 120px; flex: none; font-family: var(--mono); color: var(--faint); }
+  .hist .w { color: var(--muted); }
+  .props .prop { grid-template-columns: 110px 1fr; }
+  .props .labels { display: flex; flex-wrap: wrap; gap: 6px; }
+  .props .labels .chip { font: 400 12px var(--mono); color: var(--text); }
+  .props .labels .chip.f { color: var(--faint); }
+  .props .cons { font-size: 12.5px; color: var(--faint); line-height: 1.5; }
+  /* The digest's tooltip. */
+  .dtipw { position: relative; display: inline-flex; }
+  .dtip { position: absolute; right: -10px; top: 24px; z-index: 5; width: 380px; padding: 9px 11px; background: var(--raise); border: 1px solid var(--line-2); border-radius: 7px; box-shadow: var(--shadow-pop); font-size: 12.5px; color: var(--muted); white-space: normal; }
+  .dtip .mono { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text); word-break: break-all; }
+  .dtip .row2 { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+  .dtip .teal { display: inline-flex; align-items: center; gap: 4px; }
+  .dtip .teal svg.lucide { width: 13px; height: 13px; }
+  /* States board. */
+  .bcell .fr table.t.ag tr:last-child td { border-bottom: 0; }
+  .bcell .fr .det .dl { padding-left: 150px; }
+  .bcell .wline { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  .bcell .wline svg.lucide { width: 14px; height: 14px; color: var(--faint); }
+  .bcell .wline + .wline { margin-top: 8px; }
+  .bcell .old { font-size: 13px; color: var(--muted); }
+  /* Phone. */
+  body.phone, body.phone html { width: 390px; height: 844px; overflow: hidden; }
+  .ph .top { height: 54px; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+  .ph .top .ib { width: 44px; height: 44px; color: var(--muted); }
+  .ph .top .ib svg.lucide { width: 20px; height: 20px; }
+  .ph .top .crumb { display: flex; align-items: center; gap: 6px; font: 500 16px var(--sans); color: var(--muted); white-space: nowrap; }
+  .ph .top .crumb .chev { width: 15px; height: 15px; color: var(--faint); }
+  .ph .top .crumb b { color: var(--text); font-weight: 600; }
+  .ph .pbody { padding: 16px; }
+  .ph .title h1 { font-size: 24px; }
+  .ph .lede { font-size: 14.5px; }
+  .ph .shead { margin-top: 18px; }
+  .ph .alead { align-items: flex-start; line-height: 1.5; }
+  .ph .alead svg.lucide { margin-top: 3px; }
+  .pag { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .pag:first-of-type { border-top: 1px solid var(--line); }
+  .pag .l1 { display: flex; align-items: baseline; justify-content: space-between; font-size: 15px; color: var(--text); font-weight: 500; }
+  .pag .l1 .mono { font-weight: 400; font-size: 13.5px; color: var(--muted); }
+  .pag .l2 { margin-top: 6px; font-size: 14.5px; }
+  .pag .l3 { margin-top: 6px; }
+  .pag .dl { margin-top: 6px; font-size: 13px; line-height: 1.5; color: var(--faint); }
+  .pag .dl.red { color: var(--red); }
+  .pag .nt { display: flex; align-items: flex-start; gap: 6px; }
+  .pag .nt svg.lucide { width: 13px; height: 13px; margin-top: 3px; flex: none; }
+  .pag .btn.full { display: flex; width: 100%; height: 44px; margin-top: 10px; font-size: 15px; }
+  .ph .caprow .k { width: 96px; }
+  .ph .caprow .b6 { width: 140px; }
+</style>
+</head>
+<body data-space="org" data-panel="org" data-active="runners">
+<div id="root"></div>
+<script src="cc.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const scene = q.get("scene") ?? "page";
+  const { ic, m } = CC;
+  const chev = ic("chevron-right").replace("<i ", '<i class="chev" ');
+
+  // ── The parts ────────────────────────────────────────────────────────────────────────────
+  const state = (s) => {
+    switch (s) {
+      case "ready": return `<span class="ast"><span class="dot green"></span>Ready</span>`;
+      case "preparing": return `<span class="ast"><i data-lucide="loader-circle" class="lc"></i>Getting ready</span>`;
+      case "failed": return `<span class="ast"><i data-lucide="circle-x" class="cx"></i>Couldn't set up</span>`;
+      case "available": return `<span class="ast"><span class="rg"></span><span class="muted">Not set up yet</span></span>`;
+      default: throw new Error(s);
+    }
+  };
+  const digest = (short, tip = false) => `<span class="dtipw"><span class="mono">sha256:${short}…</span>${tip ? `
+    <span class="dtip">The agent image<span class="mono">sha256:9c41e2a07d3b5f18e6a4c2d90b7f1e35a8c6d4e2f0b9a7c5d3e1f2a4b6c8d0e9</span>
+      <span class="row2"><span class="mono" style="margin:0;color:var(--muted)">ostra-agent-claude-code:0.116.0-9c41e2a</span><span class="teal">${ic("copy")}Copy</span></span></span>` : ""}</span>`;
+  const btn = (label, icon, { dis = false } = {}) => `<span class="btn sm o"${dis ? ' style="opacity:.5"' : ""}>${ic(icon)}${label}</span>`;
+  const note = (host = false) => `<div class="dl nt">${ic("info")}<span>${host
+    ? "Downloaded under Anthropic's terms, into this runner's data folder."
+    : "Downloaded under Anthropic's terms, not shipped with ostra."} <span class="teal">Terms</span></span></div>`;
+  const row = ({ name, ver, st, img = `<span class="faint">—</span>`, act = "", lines = [] }) => `
+    <tr class="${lines.length ? "has" : ""}"><td>${name}</td><td class="ver">${ver}</td><td>${state(st)}</td><td>${img}</td><td class="act">${act}</td></tr>
+    ${lines.length ? `<tr class="det"><td colspan="5">${lines.join("")}</td></tr>` : ""}`;
+  const table = (rows, { head = true } = {}) => `
+    <table class="t ag">
+      <colgroup><col style="width:180px"><col style="width:110px"><col style="width:170px"><col><col style="width:130px"></colgroup>
+      ${head ? `<thead><tr><th>Agent</th><th>Version</th><th>State</th><th>Image</th><th></th></tr></thead>` : ""}
+      <tbody>${rows.join("")}</tbody>
+    </table>`;
+  const opencode = row({ name: "OpenCode", ver: "2.3.2", st: "ready", img: `<span class="img">comes with the runner</span>` });
+  const lead = (icon, text) => `<p class="alead">${icon}<span>${text}</span></p>`;
+
+  // ── The page ─────────────────────────────────────────────────────────────────────────────
+  if (scene === "page") {
+    document.getElementById("root").innerHTML = `
+    <div class="app">
+      <nav class="rail" aria-label="Spaces"></nav>
+      <aside class="ctx"></aside>
+      <section class="main">
+        <div class="bar">
+          <span>Acme Corp</span>${chev}<span>Runners</span>${chev}<span>build-fleet</span>${chev}<b>build-03</b>
+          <div class="right"><span class="btn sm">${ic("pause")} Drain</span><span class="btn sm" style="color:var(--red)">${ic("ban")} Revoke</span></div>
+        </div>
+        <div class="content">
+          <div class="page"><div class="inner">
+            <div class="title"><h1>build-03</h1><span class="st"><span class="dot green"></span>Online</span></div>
+            <p class="lede">A docker runner in build-fleet. 2 of 4 slots busy.</p>
+            <div class="strows">
+              <div class="strow"><span class="k">Connection</span><span class="v"><span class="dot green"></span>Connected 5h 02m</span></div>
+              <div class="strow"><span class="k">Carrier</span><span class="v"><span class="mono">WebSocket</span></span></div>
+              <div class="strow"><span class="k">Version</span><span class="v"><span class="mono">v0.12.0</span><span class="note mono">server v0.12.0 · protocol 1.11</span></span></div>
+              <div class="strow"><span class="k">Executor</span><span class="v"><span class="mono">docker</span></span></div>
+              <div class="strow"><span class="k">Containment</span><span class="v">Container<span class="note">each task in its own box</span></span></div>
+            </div>
+            <div class="section">
+              <div class="shead"><h3>Agents</h3><span class="n">2</span></div>
+              ${lead(`<i data-lucide="loader-circle"></i>`, "Ready for OpenCode. Getting Claude Code ready: step 4 of 6.")}
+              ${table([
+                opencode,
+                row({ name: "Claude Code", ver: "0.116.0", st: "preparing", img: `<span class="img">building…</span>`, lines: [
+                  `<div class="dl">Step 4 of 6: installing Claude Code<span class="faint"> · 1m 12s</span></div>`,
+                  note(),
+                ] }),
+              ])}
+            </div>
+            <div class="section">
+              <div class="shead"><h3>Capacity</h3></div>
+              <div class="caprow"><span class="k">Slots</span><span class="b6"><i style="width:50%"></i></span><span class="mono">2 of 4 busy</span></div>
+              <div class="caprow"><span class="k">CPU</span><span class="b6"><i style="width:27%"></i></span><span class="mono">4 of 15 vCPU</span></div>
+            </div>
+            <div class="section">
+              <div class="shead"><h3>History</h3></div>
+              <ul class="hist">
+                <li><span class="at">9 Dec 16:03</span><span class="w">Claude Code 0.116.0 couldn't be set up: building its image failed</span></li>
+                <li><span class="at">9 Dec 10:58</span><span class="w">Connected</span></li>
+                <li><span class="at">2 Dec 09:14</span><span class="w">Joined build-fleet</span></li>
+              </ul>
+            </div>
+          </div></div>
+          <aside class="props">
+            <div class="group">
+              <h5>Runner</h5>
+              <div class="prop"><span class="k">Pool</span><span class="v"><span class="mono">build-fleet</span></span></div>
+              <div class="prop"><span class="k">Host</span><span class="v"><span class="mono">build-03</span></span></div>
+              <div class="prop"><span class="k">System</span><span class="v"><span class="mono">Linux · x64</span></span></div>
+              <div class="prop"><span class="k">Last seen</span><span class="v">now</span></div>
+            </div>
+            <div class="group">
+              <h5>Agent images</h5>
+              <div class="prop"><span class="k">Base</span><span class="v"><span class="mono">sha256:9c41e2a…</span></span></div>
+              <div class="prop"><span class="k">Built here</span><span class="v faint">none yet</span></div>
+            </div>
+            <div class="group">
+              <h5>Labels</h5>
+              <div class="labels"><span class="chip">tier:fast</span><span class="chip">region:eu</span><span class="chip f">executor:docker</span><span class="chip f">os:linux</span><span class="chip f">arch:x64</span></div>
+            </div>
+            <div class="group"><p class="cons">Draining lets its 2 tasks finish and takes no new ones. Revoking stops them at once.</p></div>
+          </aside>
+        </div>
+      </section>
+    </div>`;
+  }
+
+  // ── On a phone ───────────────────────────────────────────────────────────────────────────
+  if (scene === "phone") {
+    document.body.className = "phone";
+    document.documentElement.style.cssText = "width:390px;height:844px;overflow:hidden";
+    const pag = (name, ver, st, rest = "") => `<div class="pag"><div class="l1">${name}<span class="mono">${ver}</span></div><div class="l2">${state(st)}</div>${rest}</div>`;
+    document.getElementById("root").innerHTML = `
+    <div class="ph">
+      <div class="top"><span class="ib">${ic("menu")}</span><span class="crumb"><span>Runners</span>${chev}<b>build-03</b></span></div>
+      <div class="pbody">
+        <div class="title"><h1>build-03</h1><span class="st"><span class="dot green"></span>Online</span></div>
+        <p class="lede">A docker runner in build-fleet. 2 of 4 slots busy.</p>
+        <div class="shead"><h3>Agents</h3><span class="n">2</span></div>
+        ${lead(`<i data-lucide="circle-x" style="color:var(--red)"></i>`, "Ready for OpenCode. Claude Code couldn't be set up.")}
+        ${pag("OpenCode", "2.3.2", "ready", `<div class="l3"><span class="img">comes with the runner</span></div>`)}
+        ${pag("Claude Code", "0.116.0", "failed", `
+          <div class="dl red">Building its image failed: npm exited with code 1.</div>
+          <div class="l3"><span class="img">no image yet</span></div>
+          <span class="btn full">${ic("rotate-ccw")}Try again</span>
+          <div class="dl nt" style="margin-top:10px">${ic("info")}<span>Downloaded under Anthropic's terms, not shipped with ostra. <span class="teal">Terms</span></span></div>`)}
+        <div class="shead"><h3>Capacity</h3></div>
+        <div class="caprow"><span class="k">Slots</span><span class="b6"><i style="width:50%"></i></span><span class="mono">2 of 4 busy</span></div>
+        <div class="caprow"><span class="k">CPU</span><span class="b6"><i style="width:27%"></i></span><span class="mono">4 of 15 vCPU</span></div>
+      </div>
+    </div>`;
+  }
+
+  // ── Every state ──────────────────────────────────────────────────────────────────────────
+  if (scene === "states") {
+    document.body.removeAttribute("data-space");
+    const cell = (n, cap, body) => `<div class="bcell"><span class="lbl2"><b>${n}</b>${cap}</span><div class="fr">${body}</div></div>`;
+    const col = (...cells) => `<div style="display:flex;flex-direction:column;gap:18px;min-width:0">${cells.join("")}</div>`;
+    const small = (rows) => table(rows, { head: false }).replace('<col style="width:180px">', '<col style="width:150px">').replace('<col style="width:170px">', '<col style="width:150px">');
+    document.getElementById("root").innerHTML = `<div class="board" style="height:auto">
+      <div class="bcap">A runner's agents<span class="faint">each state of Claude Code's row, the plain line above the table, and the task's wait lines</span></div>
+      <div class="bgrid" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+      ${col(
+        cell("ready", "Its agent image built here; the digest's tooltip holds the whole digest, the image's tag and Copy.", `
+          ${lead(`<span class="dot green"></span>`, "Ready for OpenCode and Claude Code.")}
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "ready", img: `<span class="img">agent image ${digest("9c41e2a", true)}</span>`, lines: [note()] })])}
+          <div style="height:64px"></div>`),
+        cell("couldn't set up", "The reason in plain words, the runner's own line after it; Try again for an admin or the runner's owner.", `
+          ${lead(`<i data-lucide="circle-x" style="color:var(--red)"></i>`, "Ready for OpenCode. Claude Code couldn't be set up.")}
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "failed", img: `<span class="img">no image yet</span>`, act: btn("Try again", "rotate-ccw"), lines: [
+            `<div class="dl red">Building its image failed: npm exited with code 1.</div>`, note()] })])}`),
+        cell("not set up yet", "A runner sets an agent up the first time a task needs it, or now, from here.", `
+          ${lead(`<span class="rg" style="width:7px;height:7px;border-radius:50%;border:1.5px solid var(--faint);display:inline-block;margin:0 4px"></span>`, "Ready for OpenCode. Claude Code isn't set up here yet.")}
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "available", act: btn("Set up now", "download"), lines: [note()] })])}`),
+        cell("set up only when asked", "The runner turned a task away rather than set it up: it sets agents up only when someone asks.", `
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "available", act: btn("Set up now", "download"), lines: [
+            `<div class="dl">This runner sets agents up only when someone asks.</div>`, note()] })])}`),
+        cell("offline", "Set up now is disabled, and its tooltip says when it happens.", `
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "available", act: btn("Set up now", "download", { dis: true }), lines: [note()] })])}
+          <p class="old" style="margin-top:6px">Tooltip: <span style="color:var(--text)">It's offline. It sets the agent up when it connects and a task needs it.</span></p>`),
+      )}
+      ${col(
+        cell("can't set up agents", "Its settings, or the machine's policy for Claude Code, don't allow it: no button.", `
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "failed", lines: [
+            `<div class="dl red">This runner can't set up Claude Code: its settings or the machine's policy don't allow it.</div>`, note()] })])}`),
+        cell("given by the install", "An image the install named, ready-made: nothing to build here.", `
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "ready", img: `<span class="img">given by the install ${digest("4be17d0")}</span>`, lines: [note()] })])}`),
+        cell("a personal host runner", "alex-mbp: no image; Claude Code goes into the runner's data folder.", `
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "ready", img: `<span class="img"><span class="mono">&lt;data&gt;/agents/claude-code/0.116.0</span></span>`, lines: [note(true)] })])}`),
+        cell("getting ready on a host", "The runner's own step label.", `
+          ${small([row({ name: "Claude Code", ver: "0.116.0", st: "preparing", img: `<span class="img">installing…</span>`, lines: [
+            `<div class="dl">Step 2 of 3: checking the download</div>`, note(true)] })])}`),
+        cell("an older runner", "Below protocol 1.11 a runner reports no agents and runs OpenCode only.", `
+          <p class="old">This runner's version runs OpenCode only. Update it to run Claude Code too. <span class="teal">How to update</span></p>`),
+        cell("the task's wait line", "On the task page, while no runner can take it yet.", `
+          <div class="wline">${ic("loader-circle")}<span>Getting Claude Code ready on a runner of build-fleet.</span></div>
+          <div class="wline">${ic("circle-pause")}<span>No runner of build-fleet can run Claude Code.</span></div>`),
+      )}
+      </div></div>`;
+  }
+
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.body.dataset.ready = "1";
+  });
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>
