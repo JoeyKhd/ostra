@@ -9,7 +9,7 @@ import type { Browser, Locator, Page } from "@playwright/test";
 import { z } from "zod";
 
 import { checkContrast, prepareA11y, walkByTab } from "./a11y/checks.ts";
-import { hydrated, readStack, setFold, signIn } from "./helpers.ts";
+import { expectNoHorizontalScroll, hydrated, readStack, setFold, signIn } from "./helpers.ts";
 import { settleRoute } from "./routes.ts";
 import { e2eAdmin, e2eBaseUrl } from "./settings.ts";
 
@@ -478,10 +478,22 @@ test("at phone width the box docks under the chat with its files above the field
   await page.getByRole("textbox", { name: "Message the agent" }).fill("The phone build too. Finance's rules are in the docx.");
   if (shots !== undefined) await shoot(page, "composer-phone-dock");
   await openTask(page, world.threadTaskId);
-  const chips = page.locator("[data-part='message-files']").getByTestId("message-file-chips");
-  await expect(chips).toHaveCSS("flex-direction", "column");
+  // Milestone 10 (parts.md, part 2) drew a message's files above its bubble, right-aligned, 8px
+  // apart: one strip that wraps inside the column, the chips in it as they are on a desktop.
+  const strip = page.locator("[data-part='message-files']").getByTestId("message-strip");
+  await expect(strip).toHaveCSS("flex-wrap", "wrap");
+  // Right-aligned: Tailwind's `justify-end` is `flow-end` in this version, `flex-end` in others.
+  await expect(strip).toHaveCSS("justify-content", /^(flex-end|flow-end|end)$/);
+  const chips = strip.getByTestId("message-file-chips").locator("> *");
+  await expect(chips.first()).toBeVisible();
+  const viewport = page.viewportSize()?.width ?? 0;
+  for (const chip of await chips.all()) {
+    const box = await chip.boundingBox();
+    expect(box === null ? Number.POSITIVE_INFINITY : box.x + box.width).toBeLessThanOrEqual(viewport);
+  }
+  await expectNoHorizontalScroll(page);
   if (shots !== undefined) {
-    await chips.scrollIntoViewIfNeeded();
+    await strip.scrollIntoViewIfNeeded();
     await shoot(page, "composer-phone-message");
   }
   await page.goto(`/tasks/new?project=${world.projectId}`);
