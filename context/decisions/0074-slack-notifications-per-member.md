@@ -1,6 +1,6 @@
 # Slack notifications, per member, as DMs from an installed app
 
-**Status:** proposed (2026-11-23, with the post-v1 spec `specs/post-v1-slack/`). Covers F-057, which is `later`; nothing is built until the maintainer starts it. Builds on ADR 0025 (everything is an adapter), ADR 0048 (the license split), ADR 0050 (notifications, audiences and what a message may carry), ADR 0053 (organizations and isolation) and ADR 0011 (nothing acted on before it's saved). Nothing here is settled by the maintainer yet; the spec's open questions (section 9) are the places to change it.
+**Status:** superseded by ADR 0078 (2026-12-11, milestone 15, `specs/m15-slack/`), which moves F-057 into v1 alongside two-way Slack conversations (F-167 to F-172). Originally proposed 2026-11-23 with `specs/post-v1-slack/`. Builds on ADR 0025 (everything is an adapter), ADR 0048 (the license split), ADR 0050 (notifications, audiences and what a message may carry), ADR 0053 (organizations and isolation) and ADR 0011 (nothing acted on before it's saved).
 
 ## Context
 
@@ -83,3 +83,4 @@ Sources: `docs.slack.dev/reference/methods/chat.postMessage`, `chat.update`, `us
 ## Amendments
 
 - *2026-11-23:* written with the post-v1 spec; no maintainer decision taken yet.
+- *2026-12-11:* superseded by ADR 0078 (talking to ostra in Slack, milestone 15, `specs/m15-slack/`), on the maintainer's word ("add support for Slack so we can talk to Ostra"): F-057 moves into v1, Socket Mode becomes the default transport, installations key by `(organization, Slack workspace)`, members link via standardized app authentication, and bound project channels, task threads and interactive buttons join per-member DMs.

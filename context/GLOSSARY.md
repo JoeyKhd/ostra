@@ -710,12 +710,24 @@ A GitHub account's install of an App, which grants the App the repos that accoun
 _Avoid_: integration, connection (that's ostra's record of the App itself)
 
 **Slack installation**:
-One organization's install of ostra's Slack app: the workspace, the bot user, the granted scopes and the token's date, with the client secret, the bot token and any refresh token held only as references in the secret store. One per organization; disconnect revokes it and deletes its secrets.
+One organization's install of its own Slack app in one Slack workspace (`(organizationId, teamId)`): the transport (`socket_mode` by default, or `http`), the workspace, the bot user, the granted scopes and any token dates, with every secret (app-level token, bot token, refresh token, client secret, signing secret) held only as a reference in the secret store. Disconnect revokes it, closes its sockets and deletes its secrets.
 _Avoid_: Slack connection (trackers have connections), workspace (that's the Slack side)
 
 **Slack identity**:
-The workspace user whose email is a member's ostra address, matched once and cached: the member's Slack user ID, the workspace's ID and the matched address. No row means no match, and that member's Slack delivery is skipped, never failed.
-_Avoid_: Slack account (the account is the person's; the identity is ostra's cached match), link
+The workspace user whose confirmed email (`is_email_confirmed: true`, neither restricted nor external) matches a member's ostra address, cached for one-way F-057 notification DMs when the member has no verified Slack link. Never authorizes inbound actions from Slack.
+_Avoid_: Slack account (the account is the person's), Slack link (that's the verified link)
+
+**Slack link**:
+A member's verified link to a Slack user in one Slack installation, created through Slack's standardized app authentication (`user_connection` → `apps.user.connection.requestAuth`) or Account › Slack. Required for every inbound action from Slack (starting, steering, stopping, reopening or clicking a needs-you button); unlinking revokes it at once.
+_Avoid_: email match, Slack identity
+
+**Project channel**:
+A Slack channel from one of the organization's Slack installations bound by a project admin to one project so `@ostra` mentions there start tasks in that project. A private Slack channel may be bound only to a restricted project.
+_Avoid_: code channel (Slack's own beta feature, excluded from v1)
+
+**Slack task thread**:
+The Slack `(installationId, channelId, threadTs)` tied to one ostra task, holding its one milestone-edited status card, optional Slack agent session status, steering and reopen replies, and needs-you Block Kit cards.
+_Avoid_: Slack session (a session is the agent's conversation in ostra)
 
 **Adapter**:
 ostra's connection to one specific tracker, code host, agent, model provider, executor, notification channel, secret store or blob store, behind the interface all of its kind share.

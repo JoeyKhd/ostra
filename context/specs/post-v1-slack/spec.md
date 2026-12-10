@@ -1,6 +1,6 @@
 # F-057: Slack notifications, per member
 
-**Status:** spec, 2026-11-23. Tickets in `issues/`, one file each (`docs/agents/issue-tracker.md`).
+**Status:** superseded 2026-12-11 by `context/specs/m15-slack/spec.md` and ADR 0078, which move F-057 into v1 inside milestone 15 alongside two-way Slack conversations (F-167 to F-172). Kept as history from 2026-11-23; build `m15-slack` instead.
 **Feature:** F-057 (Slack), `later` in the ledger, first in `build-order.md`'s "After v1, in this order". This spec is written before v1 ships; nothing here is built until the maintainer starts it.
 **Decisions it builds on:** ADR 0025 (everything is an adapter), 0048 (the license split), 0050 (notifications, their audiences and what a message may carry), 0053 (organizations and isolation), 0035 and 0037 (the event log, the durable queue), 0007 (mail providers; Slack is its own channel). **New for this spec:** ADR 0074 (Slack notifications per member), which records the install choice (a Slack app installed by OAuth, not an incoming webhook), the destination (a DM, not a channel), and the member's identity (email matching, cached).
 **Primary sources for every Slack claim:** `chat.postMessage`, `chat.update`, `users.lookupByEmail`, `auth.test`, `oauth.v2.access`, "Installing via OAuth authorization code flow", "Using token rotation", "Sending messages using incoming webhooks" and "Rate limits", all on `docs.slack.dev`; the sections below cite the page a claim comes from.
