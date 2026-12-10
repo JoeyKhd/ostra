@@ -169,6 +169,18 @@ const githubIssuesDetailSchema = z.object({
    * permissions, `null` when the installation is gone.
    */
   links: z.object({ appPermissions: z.string().nullable(), installation: z.string().nullable() }).nullable(),
+  /** The account's name on GitHub (`Acme Corp`), as the last read gave it; `null` until read. */
+  accountName: z.string().nullable(),
+  /** The App's bot user, whose comments are ostra's (`ostra-acme[bot]`); `null` until read. */
+  botLogin: z.string().nullable(),
+  /** Epoch ms of the last read of the installation's access (Check again, or GitHub's own change). */
+  checkedAt: z.number().int().nullable(),
+  /** Epoch ms of when it last turned active; `null` before. */
+  activatedAt: z.number().int().nullable(),
+  /** Every attached repo is read again this often, so a missed event is found. */
+  reconcileMinutes: z.number().int(),
+  /** Admins: what the installation grants, by GitHub's permission name and level, as last read; `null` for a member. */
+  granted: z.array(z.object({ name: z.string(), level: z.string() })).nullable(),
 });
 
 const getSchema = z.discriminatedUnion("kind", [
@@ -278,6 +290,12 @@ const githubIssuesLinksOf = async (
     appPermissions: appBase === null || slug === null ? null : `${appBase}/apps/${encodeURIComponent(slug)}/permissions`,
     installation: accountBase === null || view.installationId === null ? null : `${accountBase}/installations/${encodeURIComponent(view.installationId)}`,
   };
+};
+
+/** An installation's permissions as last read (`Connection.permissions`): GitHub's names and levels, sorted. */
+const grantedOf = (permissions: unknown): { name: string; level: string }[] => {
+  const parsed = z.record(z.string(), z.string()).safeParse(permissions);
+  return parsed.success ? Object.entries(parsed.data).map(([name, level]) => ({ name, level })).sort((a, b) => a.name.localeCompare(b.name)) : [];
 };
 
 /** What Jira's connect steps need (`JiraConnectionDeps`). */
@@ -697,6 +715,8 @@ const installationSchema = z.object({
   account: z.object({ id: z.string().nullable(), login: z.string(), kind: z.enum(["organization", "user"]).nullable() }),
   app: z.object({ connectionId: connectionIdSchema, slug: z.string().nullable() }),
   heldBy: connectionHolderSchema.nullable(),
+  /** Epoch ms of when it was linked to ostra: the panel's Installed. */
+  linkedAt: z.number().int(),
 });
 
 const trackersGitHubIssuesRouter = router({
@@ -707,7 +727,7 @@ const trackersGitHubIssuesRouter = router({
    */
   installations: adminProcedure.output(z.object({ installations: z.array(installationSchema) })).query(async ({ ctx }) => {
     const listed = unwrap(await listConnectableInstallations({ db: ctx.deps.db, scope: ctx.scope }), { forbidden: "FORBIDDEN" });
-    return { installations: listed.installations.map((row) => ({ id: row.id, installationId: row.installationId, account: row.account, app: row.app, heldBy: row.heldBy })) };
+    return { installations: listed.installations.map((row) => ({ id: row.id, installationId: row.installationId, account: row.account, app: row.app, heldBy: row.heldBy, linkedAt: row.linkedAt })) };
   }),
 
   /**
@@ -767,6 +787,10 @@ export const trackersRouter = router({
           return { ...item, kind: "jira" as const, jira: await jiraDetailOf(ctx.deps, ctx.scope, view) };
         case "github_issues": {
           const admin = isAdmin(ctx.scope);
+          const row = await ctx.deps.db.connection.findFirstOrThrow({
+            where: { id: view.id, organizationId },
+            select: { externalWorkspaceName: true, appUserName: true, accessCheckedAt: true, activatedAt: true, permissions: true },
+          });
           return {
             ...item,
             kind: "github_issues" as const,
@@ -776,6 +800,12 @@ export const trackersRouter = router({
               access: view.access,
               missing: admin ? [...view.missing] : null,
               links: admin ? await githubIssuesLinksOf(ctx.deps, organizationId, view) : null,
+              accountName: row.externalWorkspaceName,
+              botLogin: row.appUserName,
+              checkedAt: row.accessCheckedAt?.getTime() ?? null,
+              activatedAt: row.activatedAt?.getTime() ?? null,
+              reconcileMinutes: ctx.deps.settings.reconcileMinutes,
+              granted: admin ? grantedOf(row.permissions) : null,
             },
           };
         }

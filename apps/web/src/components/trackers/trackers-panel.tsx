@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { formatClock } from "@/lib/format";
 import { t } from "@/lib/messages";
 
+import { accountKindWord } from "./github/github-words";
 import { TrackerMark, trackerMarkAt, trackerName } from "./tracker-mark";
 import { agoText, capabilityRows, failedWords, kindWord, modeWord, rowStatus, statusWord } from "./tracker-words";
 import type { RowStatus, TrackerDetail, TrackerItem } from "./tracker-words";
@@ -86,8 +87,8 @@ const detailOf = (detail: TrackerDetail | undefined): { readonly since: number |
         lastEventAt: detail.linear?.lastEvent?.at ?? null,
       };
     case "github_issues":
-      // Its page is ticket 10's: the list's own last event until then.
-      return { since: null, ticketKey: null, lastEventAt: detail.lastEventAt };
+      // GitHub's deliveries come through the App's own webhook, so the last change has no ticket here.
+      return { since: detail.state === "active" ? detail.githubIssues.activatedAt : null, ticketKey: null, lastEventAt: detail.lastEventAt };
     default:
       return detail satisfies never;
   }
@@ -167,6 +168,13 @@ export const TrackerPanel = ({
             <Faint>{`· ${t("trackers.panel.since", { date: dayOf(more.since, now) })}`}</Faint>
           )}
         </Prop>
+        {connection.kind === "github_issues" ? (
+          // Revised 2026-12-10 for product people: the account, not the mode, the sign-in or a token.
+          <Prop label={t("trackers.github.panel.account")} testId="account">
+            <span className="truncate font-mono text-[13.5px]">{connection.site ?? dash}</span>
+            {detail?.kind === "github_issues" && accountKindWord(detail.githubIssues.account.kind) !== null ? <Faint>{`· ${accountKindWord(detail.githubIssues.account.kind)?.toLowerCase() ?? ""}`}</Faint> : null}
+          </Prop>
+        ) : (
         <Prop label={t("trackers.panel.mode")} testId="mode">
           {connection.state === "active" && connection.silentSince !== null ? (
             <>
@@ -178,7 +186,8 @@ export const TrackerPanel = ({
             modeWord(connection.webhookMode)
           )}
         </Prop>
-        <Prop label={t("trackers.panel.lastEvent")} testId="last-event">
+        )}
+        <Prop label={connection.kind === "github_issues" ? t("trackers.github.ready.lastChange") : t("trackers.panel.lastEvent")} testId="last-event">
           {lastEventAt === null ? (
             <span className="text-faint">{dash}</span>
           ) : (
@@ -188,7 +197,7 @@ export const TrackerPanel = ({
             </>
           )}
         </Prop>
-        {canManage ? (
+        {canManage && connection.kind !== "github_issues" ? (
           <>
             <Prop label={t("trackers.panel.signsInAs")} testId="signs-in-as">
               {connection.signsInAs === null ? (

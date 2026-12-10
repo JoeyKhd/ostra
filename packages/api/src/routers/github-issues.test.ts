@@ -116,7 +116,10 @@ describe("connecting GitHub Issues (F-154/c2, c1)", () => {
     });
     const asMember = await member.trackers.get({ id: connectionId });
     if (asMember.kind !== "github_issues") throw new Error("not a GitHub Issues connection");
-    expect(asMember.githubIssues).toMatchObject({ account: { login: "acme" }, missing: null, links: null });
+    expect(asMember.githubIssues).toMatchObject({ account: { login: "acme" }, missing: null, links: null, granted: null });
+    // The page's rows (ticket 10): when it was checked, and, for an admin, what GitHub granted by name.
+    expect(asAdmin.githubIssues.checkedAt).toEqual(expect.any(Number));
+    expect(asAdmin.githubIssues.granted).toContainEqual({ name: "issues", level: "read" });
     // Check again is an admin's.
     expect((await trpcFailure(member.trackers.githubIssues.recheck({ connectionId }))).code).toBe("FORBIDDEN");
 
@@ -145,6 +148,8 @@ describe("connecting GitHub Issues (F-154/c2, c1)", () => {
       app: { slug: fake.appSlug },
       heldBy: { id: connectionId, name: "acme Issues" },
     });
+    // When the App was installed there, for the connect page's "Installed" row.
+    expect(typeof listed.installations[0]?.linkedAt).toBe("number");
     expect((await adminOfB.trackers.githubIssues.installations()).installations.map((row) => row.id)).toEqual([installationOfB]);
     expect((await trpcFailure(member.trackers.githubIssues.installations())).code).toBe("FORBIDDEN");
     // B's admin can't connect A's installation, and A's admin can't connect B's.

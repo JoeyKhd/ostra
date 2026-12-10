@@ -61,7 +61,9 @@ const jiraCaps: TrackerCapabilities = {
   richText: "adf",
   jqlFilter: true,
 };
-const kinds: PickerKinds = { linear: linearCaps, jira: jiraCaps };
+// GitHub Issues' (`GITHUB_ISSUES_CAPABILITIES`): sub-issues and magic words, no agent mode.
+const githubIssuesCaps: TrackerCapabilities = { ...linearCaps, agentSessions: false, agentScopes: [], agentSessionLink: false, attachments: false, mentions: false, ticketFiles: "none" };
+const kinds: PickerKinds = { linear: linearCaps, jira: jiraCaps, github_issues: githubIssuesCaps };
 
 const id = (n: number) => connectionIdSchema.parse(`01a1f6b2-0000-7000-8000-00000000c0${String(n).padStart(2, "0")}`);
 const calculator = projectIdSchema.parse("01a1f6b2-0000-7000-8000-0000000000c1");
@@ -259,9 +261,10 @@ describe("Organization › Trackers", () => {
       // Nothing in it takes the focus or goes anywhere: no tabindex, no link, no button, no field.
       expect(inner).not.toMatch(/tabindex|<a |<button|<input|href=/);
     }
-    // Linear and Jira are the two to pick, as radios; Jira picked.
+    // Linear, Jira and GitHub Issues are the three to pick, as radios; Jira picked.
     expect(html).toMatch(/<button type="button" role="radio" aria-checked="false" data-kind="linear"/);
     expect(html).toMatch(/<button type="button" role="radio" aria-checked="true" data-kind="jira"/);
+    expect(html).toMatch(/<button type="button" role="radio" aria-checked="false" data-kind="github_issues"/);
 
     // The empty page shows the same tiles, Coming soon included, with Continue.
     const empty = renderTrackers([], true);

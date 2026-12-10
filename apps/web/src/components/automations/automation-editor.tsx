@@ -31,13 +31,14 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
 import { formatAge } from "@/lib/format";
+import { tNodes } from "@/lib/message-nodes";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
 import { useFilterNames } from "./automation-data";
 import { applyPreset, draftOf, emptyCondition, emptyPayloadRow, filterOf, newDraft, payloadRowProblem, poolLabelOk, presetOf, sameDraft, settingsOf } from "./automation-draft";
-import type { Condition, ConditionField, Draft, PayloadRow, Preset, Starts } from "./automation-draft";
+import type { Authors, Condition, ConditionField, Draft, PayloadRow, Preset, Starts } from "./automation-draft";
 import { bulkReasonText, categoryWord, clockText, dryCountText, dryOutcomeText, labelsNoRunnerCarries, occurrenceText } from "./automation-words";
 import type { Automation } from "./automation-words";
 import { cronSentenceText } from "./cron-words";
@@ -525,6 +526,10 @@ const EditorForm = ({
                   ) : <span />}
                   {names.boardCount === 1 ? <span className="text-sm text-muted">{t("automations.editor.boardOne", { name: [...names.boards.values()][0] ?? "" })}</span> : null}
                 </div>
+                {/* Milestone 13: only a GitHub board knows who's outside, so only it offers the choice. */}
+                {(boards ?? []).some((board) => board.connection.kind === "github_issues") ? (
+                  <AuthorsChoice value={draft.authors} disabled={disabled} onChange={(authors) => { update({ authors }); }} />
+                ) : null}
               </>
             )}
           </section>
@@ -771,6 +776,30 @@ const WebhookSection = ({
     </section>
   );
 };
+
+/**
+ * Milestone 13 (F-154/c8): a GitHub board's filter says whose issues start work. People with access
+ * by default; Anyone takes outsiders' issues too, each as an outside task.
+ */
+export const AuthorsChoice = ({ value, disabled, onChange }: { readonly value: Authors; readonly disabled: boolean; readonly onChange: (authors: Authors) => void }) => (
+  <div className="mt-4 border-t border-line pt-3.5" data-testid="editor-authors">
+    <Label id="automation-authors-label">{t("automations.editor.authors.label")}</Label>
+    <ToggleGroup
+      type="single"
+      aria-labelledby="automation-authors-label"
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => { if (next === "with-access" || next === "anyone") onChange(next); }}
+      className="flex h-[34px] w-full max-w-[460px] [&>*]:flex-1 [&>*]:whitespace-nowrap [&>*]:px-3"
+    >
+      <ToggleGroupItem value="with-access" className="data-[state=on]:font-semibold">{t("automations.editor.authors.withAccess")}</ToggleGroupItem>
+      <ToggleGroupItem value="anyone" className="data-[state=on]:font-semibold">{t("automations.editor.authors.anyone")}</ToggleGroupItem>
+    </ToggleGroup>
+    <p className="mt-2 max-w-[460px] text-sm leading-normal text-muted">
+      {tNodes("automations.editor.authors.help", { anyone: <b className="font-medium text-text-2">{t("automations.editor.authors.anyone")}</b> })}
+    </p>
+  </div>
+);
 
 const PLACEHOLDER_EXAMPLE = "{{body.alert.title}}";
 
@@ -1210,7 +1239,7 @@ const DryRunColumn = ({
 }) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const filter = filterOf(draft.conditions);
+  const filter = filterOf(draft.conditions, draft.authors);
   const input = useDebounced(filter === null ? null : { projectId, filter, taskKind: draft.taskKind }, 400);
   const dry = useQuery({ ...trpc.automations.dryRun.queryOptions(input ?? skipToken), placeholderData: (previous) => previous });
   const [bulkStartId, setBulkStartId] = useState<BulkStartId | null>(null);

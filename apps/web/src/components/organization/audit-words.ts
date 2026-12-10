@@ -187,8 +187,8 @@ export const entityKindTitle = (entity: string): string => {
 
 /** Whose labels are names drawn in Plex Mono (audit-log.md): pools, runners and providers. */
 const MONO_KINDS: ReadonlySet<string> = new Set(["runner-pool", "runner", "model-provider"]);
-/** A tracker's ticket key (`CALC-161`), which a task's label is when it has a ticket. */
-const TICKET_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+/** A tracker's ticket key (`CALC-161`, or a GitHub issue's `acme/calculator#42`), which a task's label is when it has a ticket. */
+const TICKET_KEY = /^(?:[A-Z][A-Z0-9_]*-\d+|[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+)$/;
 
 export type EntityLabel = {
   /** What the cell shows. */

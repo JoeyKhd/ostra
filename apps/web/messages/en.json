@@ -102,12 +102,12 @@
     "unused": "used only by automatic review",
     "roundsNote": "Counted since a person last acted on the task. At a limit, the driver decides.",
     "outsideTitle": "Outside tasks need approval",
-    "outsideOnBody": "A task someone starts in Linear who isn't a member of {project} waits until a member approves it.",
-    "outsideOffBody": "Tasks someone starts in Linear who isn't a member of {project} start at once, on its pools.",
+    "outsideOnBody": "A task started from a tracker by someone who isn't a member of {project} waits until a member approves it.",
+    "outsideOffBody": "Tasks started from a tracker by someone who isn't a member of {project} start at once, on its pools.",
     "outsideOrgAdmin": "Only an organization admin can turn this off.",
     "turnedOffBy": "Turned off by {name}",
     "confirmTitle": "Start outside tasks at once?",
-    "confirmBody": "Anyone in Linear who delegates a ticket to ostra on {project}'s boards starts a task without a member's approval. It runs on {project}'s pools, on its default profile, never on a personal runner.",
+    "confirmBody": "Anyone outside {project}'s members whose ticket starts a task, by delegating it in Linear or through an automation on a GitHub board, starts it without a member's approval. It runs on {project}'s pools, on its default profile, never on a personal runner.",
     "confirmAction": "Start them at once",
     "cancel": "Cancel",
     "ciTitle": "CI as ostra last saw it",
@@ -489,6 +489,7 @@
     "copy": "Copy",
     "copied": "Copied",
     "remove": "Remove",
+    "details": "Details",
     "yes": "Yes",
     "unknown": "Unknown",
     "adminsOnly": "Only an admin of the organization can see this page.",
@@ -2362,6 +2363,10 @@
       "fetching": "Fetching the ticket's attachments and comments…",
       "attachmentsLabel": "Attachments",
       "commentsLabel": "Comments",
+      "commentsLeftOut": {
+        "one": "1 comment by someone outside the repo was left out. Comments from anyone is off on this board.",
+        "other": "{n} comments by people outside the repo were left out. Comments from anyone is off on this board."
+      },
       "countOf": "{n} of {of}",
       "showItAll": "Show it all",
       "showLess": "Show less",
@@ -3807,12 +3812,12 @@
 
   "trackers": {
     "title": "Trackers",
-    "lede": "Where the organization's tickets live. Each client can bring its own Linear workspace or Jira site; a project's Boards then attach teams and projects from any of them.",
-    "ledeShort": "Each client's Linear workspace or Jira site. A project's Boards attach teams and projects from any of them.",
+    "lede": "Where the organization's tickets live. Each client can bring its own Linear workspace, Jira site or GitHub account; a project's Boards then attach teams, projects and repos from any of them.",
+    "ledeShort": "Each client's Linear workspace, Jira site or GitHub account. A project's Boards attach teams, projects and repos from any of them.",
     "connections": "Connections",
     "col": {
       "connection": "Connection",
-      "site": "Workspace or site",
+      "site": "Workspace, site or account",
       "mode": "Mode",
       "lastEvent": "Last event",
       "status": "Status"
@@ -3838,7 +3843,12 @@
       "notAuthorized": "Not authorized yet",
       "tokenRefused": "Token refused",
       "tokenExpired": "Token expired",
-      "siteNotFound": "Site not found"
+      "siteNotFound": "Site not found",
+      "needsIssuesAccess": "Needs Issues access",
+      "issuesAccessLost": "Issues access lost",
+      "installationRemoved": "Installation removed",
+      "installationSuspended": "Installation suspended",
+      "githubDisconnected": "GitHub disconnected"
     },
     "ago": "{age} ago",
     "keptApart": "Each connection keeps its own token and webhook. A client's tickets only ever move through its own connection: {first}'s never pass through {second}'s.",
@@ -3849,7 +3859,7 @@
     "memberEmpty": "No tracker is connected yet.",
     "rows": "Tracker connections",
     "picker": {
-      "lede": "Each connection is one Linear workspace or one Jira site, with its own token. Connect one per client.",
+      "lede": "Each connection is one Linear workspace, one Jira site or one GitHub account. Connect one per client.",
       "kinds": "The tracker to connect",
       "continue": "Continue with {kind}",
       "soon": "Coming soon",
@@ -3861,6 +3871,10 @@
       "jira": {
         "sub": "Jira Cloud, by service account",
         "body": "A service account's scoped API token, and an admin webhook signed with a secret ostra makes."
+      },
+      "github_issues": {
+        "sub": "Through your GitHub connection",
+        "body": "Uses the GitHub connection you already have, so there's nothing new to sign in to. One connection per GitHub account."
       }
     },
     "cap": {
@@ -4367,6 +4381,131 @@
     },
     "memberPage": {
       "lede": "Only the organization's admins connect, change or disconnect trackers."
+    },
+    "github": {
+      "connecting": "connecting",
+      "connectTitle": "Connect GitHub Issues",
+      "connectLede": "Uses your GitHub connection, so there's nothing new to sign in to. Pick the GitHub account whose issues ostra should work on.",
+      "account": "Account",
+      "accountNote": "where ostra's GitHub App is installed",
+      "organization": "Organization",
+      "personal": "Personal account",
+      "held": "Already connected as {name}.",
+      "openIt": "Open it",
+      "noAccount": "Don't see an account? Install the GitHub App on it, then link it in Organization › GitHub.",
+      "orgGitHub": "Organization › GitHub",
+      "none": "ostra's GitHub App isn't linked to any GitHub account yet.",
+      "name": "Name",
+      "nameNote": "what boards and tickets call it",
+      "nameDefault": "{account} Issues",
+      "connect": "Connect",
+      "connectingNow": "Connecting…",
+      "connectHelp": "If ostra can read {account}'s issues but not update them yet, the next page shows how to allow it on GitHub.",
+      "installed": "Installed",
+      "app": "GitHub App",
+      "whatTitle": "What ostra does with it",
+      "whatBody": "It reads the issues of the repos a project attaches, moves each one as its task goes, and comments once with a link to the task. Agents never get access to GitHub through it.",
+      "detailsApp": "the App and its permissions",
+      "detailsReady": "the App, its events and how often it checks",
+      "detailsGranted": "what GitHub granted",
+      "needs": "The App needs",
+      "needsIssues": "Issues: Read and write",
+      "needsEvents": "Events: Issues and Sub issues",
+      "noGitHub": {
+        "lede": "GitHub Issues works through your GitHub connection, the same one that opens ostra's pull requests. Connect GitHub first.",
+        "title": "Connect GitHub first",
+        "line": "GitHub isn't connected to {organization} yet.",
+        "step1": "{b} in Organization › GitHub. ostra's setup already asks for access to issues.",
+        "step1b": "Connect GitHub",
+        "step2": "{b} on the GitHub accounts ostra should work in.",
+        "step2b": "Install it",
+        "step3": "{b} and pick an account.",
+        "step3b": "Come back here",
+        "action": "Connect GitHub",
+        "help": "Nothing is saved here until then.",
+        "panelTitle": "GitHub",
+        "status": "Status",
+        "notConnected": "Not connected",
+        "panelBody": "GitHub Issues has no sign-in of its own: it uses the organization's GitHub connection. You can then connect each GitHub account once."
+      },
+      "ready": {
+        "lede": "ostra reads {account}'s issues and moves them as their tasks go, through your GitHub connection.",
+        "memberLede": "ostra reads {account}'s issues and moves them as their tasks go. Only the organization's admins change or disconnect it.",
+        "connection": "Connection",
+        "connected": "Connected",
+        "failed": "Failed",
+        "needsAccess": "Needs Issues access",
+        "issues": "Issues",
+        "readWrite": "Read and write",
+        "readOnly": "Read-only",
+        "lastChange": "Last change",
+        "noChange": "No change yet",
+        "changeOnGitHub": "A change on GitHub",
+        "checked": "Checked",
+        "checkedBody": "ostra checks again whenever GitHub reports a change",
+        "checkAgain": "Check again",
+        "checking": "Checking…",
+        "appRow": "GitHub App",
+        "eventsRow": "Events",
+        "eventsIssues": "Issues",
+        "eventsSubIssues": "Sub issues",
+        "eventsThrough": "through {app}'s webhook",
+        "eventsPolling": "none: ostra reads the repos on a timer",
+        "backstop": "Backstop",
+        "backstopBody": "Every attached repo is also read every {minutes} min, so a missed event is found.",
+        "disconnect": "Disconnect",
+        "disconnectBody": "Stops reading {account}'s issues and pauses its {boards}. Nothing changes on GitHub.",
+        "disconnectTitle": "Disconnect {name}?",
+        "disconnectConfirm": "Stops reading {account}'s issues and pauses its {boards}, which stay attached. Nothing changes on GitHub: the GitHub App keeps its access, which pull requests use too.",
+        "disconnecting": "Disconnecting…",
+        "boards": { "one": "{n} board", "other": "{n} boards" },
+        "openOnGitHub": "Open on GitHub"
+      },
+      "failure": {
+        "issues-access-lost": "ostra can't update {account}'s issues any more: the access changed on GitHub. Its {boards} are paused, and no issue moves. Allow it again with the same two steps.",
+        "installation-removed": "The GitHub App was removed from {account}. Its {boards} are paused. Install it on {account} again and link it in Organization › GitHub: {name} reconnects by itself, and its boards resume.",
+        "installation-suspended": "The GitHub App was suspended on {account}. Its {boards} are paused until an owner of {account} turns it back on.",
+        "github-disconnected": "GitHub was disconnected from the organization, so {name} can't reach {account}. Connect GitHub again with the same App, and it reconnects.",
+        "unknown": "{name} stopped working. Its {boards} are paused."
+      },
+      "access": {
+        "lede": "ostra can read {account}'s issues but can't update them yet, so this connection waits. Allow it on GitHub in two steps: this page turns on by itself once they're done.",
+        "memberLede": "ostra can read {account}'s issues but can't update them yet. An admin of the organization allows it on GitHub.",
+        "addedNoName": "added {time}",
+        "found": "What ostra found on GitHub",
+        "installedOn": "Installed on {account}",
+        "issuesReadOnly": "Issues: {readOnly}. ostra needs {readWrite} to move an issue and leave its one comment.",
+        "issuesOk": "Issues: Read and write",
+        "eventsMissing": "GitHub doesn't tell ostra about new issues yet.",
+        "subEventsMissing": "GitHub doesn't tell ostra when a sub-issue changes yet.",
+        "allow": "Allow it on GitHub",
+        "of": "{done} of {total}",
+        "step1Title": "Change {app}'s permissions",
+        "step1Link": "Permissions & events",
+        "step1Body": "Someone who manages {app} on GitHub opens {pe}, sets these and saves.",
+        "step1Done": "Done: {app} now asks for Issues: Read and write.",
+        "repoPermissions": "Repository permissions",
+        "issuesWord": "Issues",
+        "subscribe": "Subscribe to events",
+        "subIssuesWord": "Sub issues",
+        "note": "Note to the owners",
+        "noteText": "ostra reads and updates issues: their state, their step labels, and one comment of its own.",
+        "step2Title": "An owner of {account} accepts",
+        "step2Link": "{account}'s installation",
+        "step2Body": "GitHub emails {account}'s owners a request. One of them opens it and accepts the new permissions. If that's you, accept it now.",
+        "waiting": "Waiting for GitHub…",
+        "waitingBody": "{name} turns on by itself when {account}'s owner accepts.",
+        "whyTitle": "Why ostra asks",
+        "whyBody": "To move an issue as its task goes, ostra changes its labels, closes it when the work merges and leaves one comment. Reading alone can't do that, so the connection waits instead of half working.",
+        "whoTitle": "Who's asked",
+        "whoBody": "GitHub asks the owners of every account the GitHub App is installed on. Pull requests keep working meanwhile."
+      },
+      "panel": {
+        "account": "Account",
+        "name": "Name",
+        "commentsAs": "Comments as",
+        "boards": "Boards on it"
+      }
     }
   },
   "organizationPreviews": {
@@ -4907,7 +5046,7 @@
   },
   "boards": {
     "title": "Boards",
-    "lede": "Teams and projects from the organization's trackers whose tickets reach this project's Inbox. Each board maps ostra's steps to its own statuses.",
+    "lede": "Teams, projects and repos from the organization's trackers whose tickets reach this project's Inbox. Each board maps ostra's steps to its own statuses.",
     "readOnly": "Only the project's admins change boards.",
     "save": "Save mapping",
     "saved": "Mapping saved.",
@@ -4941,7 +5080,8 @@
       "reconnect": "Reconnect on Trackers",
       "trackers": "Trackers",
       "onJira": "Jira",
-      "onLinear": "Linear"
+      "onLinear": "Linear",
+      "onGitHub": "GitHub"
     },
     "attached": {
       "title": "Attached",
@@ -5065,6 +5205,67 @@
       "completed": "Completed",
       "canceled": "Canceled",
       "other": "Other"
+    },
+    "github": {
+      "repos": "repos",
+      "pendingLine": "Not ready yet: finish connecting it on Trackers",
+      "visibility": {
+        "public": "public",
+        "private": "private",
+        "internal": "internal"
+      },
+      "visibilityName": {
+        "public": "Public",
+        "private": "Private",
+        "internal": "Internal"
+      },
+      "labelFilter": "Label filter",
+      "optional": "optional",
+      "labelPlaceholder": "Every open issue",
+      "labelHelp": "Only open issues labelled {label} come to this project. Another project can take the same repo with another label.",
+      "labelHelpNone": "Every open issue of the repo comes to this project. With a label, another project can take the same repo with another label.",
+      "publicLine": "{repo} is {public}: anyone on GitHub can open an issue there. ostra marks issues from people outside the repo, and the agent doesn't read their comments. Automations skip their issues.",
+      "panelAttach": "Attach a GitHub repo",
+      "connection": "Connection",
+      "repo": "Repo",
+      "visibilityRow": "Visibility",
+      "afterTitle": "After attaching",
+      "afterBody": "You choose how ostra moves this repo's issues. Nothing is created on GitHub unless you ask.",
+      "labelWord": "label {label}",
+      "label": "label",
+      "note": "GitHub has two states, Open and Closed. The steps between are step labels on an open issue.",
+      "openHint": "Issues the Inbox shows",
+      "startedEffect": "adds the label, and takes off the board's other step label",
+      "inReviewEffect": "swaps {label} for this one",
+      "doneEffect": "closes the issue, and takes off its step labels",
+      "comments": "Comments from anyone",
+      "commentsHint": "A public repo only",
+      "commentsOff": "{off} the agent doesn't read comments from people outside {repo}. Their issues still show in the Inbox, marked Outside.",
+      "commentsOn": "{on} the agent reads every comment, whoever wrote it.",
+      "off": "Off:",
+      "on": "On:",
+      "detailsWhat": "who closes the issue, and the line each PR carries",
+      "keyword": "GitHub's keyword",
+      "doneByHint": "GitHub closes an issue from the PR's Closes line only when it merges into the default branch.",
+      "noLabels": "{repo} has no step labels yet. ostra can create {started} and {inReview} on the repo, and pick them here. Or pick any of its own labels.",
+      "inProgressLabel": "ostra: in progress",
+      "inReviewLabel": "ostra: in review",
+      "createLabels": "Create step labels",
+      "creating": "Creating…",
+      "groupState": "State",
+      "groupLabels": "Labels",
+      "groupClosed": "Closed",
+      "next1": "When the task starts, ostra adds {status} and comments once with a link to the task.",
+      "next2": "At the first PR, ostra swaps it for {status} and adds the PR to its comment.",
+      "next2Same": "At the first PR, the issue keeps {status}, and ostra adds the PR to its comment.",
+      "next3": "When the last PR merges, ostra closes it as {status} and takes off the step labels.",
+      "next3Keyword": "When the last PR merges into the default branch, GitHub closes it from the PR's {status} line.",
+      "nextTitle": "What the next task does on the issue",
+      "statusesOn": "Statuses on {repo}",
+      "labelsNote": "Any of the repo's labels can be a step label. An open issue's status is the furthest step label it carries.",
+      "issues": "Issues",
+      "lastChange": "Last change",
+      "stepLabel": "{step} · label"
     }
   },
   "insights": {
@@ -5195,7 +5396,7 @@
     },
     "empty": {
       "noConnection": "No tracker connected",
-      "noConnectionBody": "An admin connects the organization's trackers, Linear or Jira, on the Trackers page. Then a project attaches their teams and projects as boards.",
+      "noConnectionBody": "An admin connects the organization's trackers, Linear, Jira or GitHub Issues, on the Trackers page. Then a project attaches their teams, projects and repos as boards.",
       "connect": "Connect a tracker",
       "noBoards": "No boards yet",
       "noBoardsBody": "Attach a team or project from one of the organization's trackers, and its open tickets show here.",
@@ -5228,6 +5429,11 @@
       "noProfile": "No default profile",
       "runOn": "Run on",
       "context": "The agent gets the title, the description and the labels{extra}.",
+      "author": "Author",
+      "outside": "Outside",
+      "outsideTip": "Outside the repo: no access to {repo}",
+      "outsideLead": "Opened by someone outside the repo.",
+      "outsideLine": "{lead} {name} can't access {repo} and isn't one of your members. The agent treats what they wrote as information, not instructions, as with every ticket.",
       "contextImages": {
         "one": ", {n} image",
         "other": ", {n} images"
@@ -8255,6 +8461,12 @@
       "boardOne": "Board: {name}",
       "noBoardFilter": "Attach a board to filter tickets.",
       "goBoards": "Boards",
+      "authors": {
+        "label": "Authors",
+        "withAccess": "People with access to the repo",
+        "anyone": "Anyone",
+        "help": "Your members, and anyone who can access the repo. {anyone} also takes issues from people outside the repo; those tasks wait in Needs approval when the project asks for it."
+      },
       "sectionTask": "Each task",
       "kind": "Kind",
       "profile": "Agent profile",
@@ -8498,6 +8710,11 @@
     "doneSkipped": "{n} skipped.",
     "done": "Done",
     "footnote": "Up to {max} tickets at once. Each goes through the queue and the budget like any start.",
+    "outside": {
+      "one": "1 issue was opened by someone outside the repo.",
+      "other": "{n} issues were opened by people outside the repo."
+    },
+    "outsideNote": "The agent treats what they wrote as information, not instructions.",
     "subIssueChip": {
       "one": "{n} sub-issue",
       "other": "{n} sub-issues"
@@ -8628,12 +8845,12 @@
 
   "approvals": {
     "title": "Needs approval",
-    "lede": "Tasks started in Linear by people who aren't members of {project}. Nothing runs until a member approves.",
+    "lede": "Tasks started from a tracker by people who aren't members of {project}. Nothing runs until a member approves.",
     "waiting": "Waiting",
     "col": {
       "ticket": "Ticket",
       "title": "Title",
-      "startedBy": "Started in Linear by",
+      "startedBy": "Started by",
       "runsOn": "Runs on",
       "age": "Age"
     },
@@ -8641,7 +8858,7 @@
     "byRule": "the rule {name}",
     "someone": "someone",
     "anyPool": "a pool",
-    "none": "Nothing waits for approval. Tasks started in Linear by people outside {project} show up here.",
+    "none": "Nothing waits for approval. Tasks started from a tracker by people outside {project} show up here.",
     "rejectNote": "Rejecting asks for a reason. It's posted to the ticket's agent session in Linear.",
     "blockTitle": "Needs you · approve an outside task",
     "blockLine": "{name} delegated {key} to ostra in Linear. No member who can open {project} has their Linear address, so they count as outside.",
@@ -8681,7 +8898,7 @@
     },
     "offLine": "Outside tasks start at once in {project}, on a pool and on the default profile.",
     "offTitle": "Let outside tasks start without approval?",
-    "offBody": "Anyone in the Linear workspace who delegates a ticket on one of {project}'s boards starts a task at once, on its pools and its default profile. It spends the organization's budget.",
+    "offBody": "Anyone outside {project}'s members whose ticket starts a task starts it at once, on its pools and its default profile. It spends the organization's budget.",
     "offAction": "Turn off approval",
     "kind": {
       "code": "code",

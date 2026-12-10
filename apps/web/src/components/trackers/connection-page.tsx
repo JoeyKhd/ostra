@@ -13,6 +13,7 @@ import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
 import { ConnectionHeader } from "./connection-header";
+import { GitHubIssuesPage } from "./github/github-settings";
 import { JiraConnect } from "./jira/jira-connect";
 import { JiraSettingsPage } from "./jira/jira-settings";
 import { LinearView } from "./linear/linear-view";
@@ -97,6 +98,7 @@ export const ConnectionPage = ({ connectionId, admin }: { readonly connectionId:
     if (admin && data.state === "pending") return <JiraConnect connectionId={connectionId} />;
     return <JiraSettingsPage detail={data} canManage={admin} now={now} />;
   }
+  if (data?.kind === "github_issues") return <GitHubIssuesPage detail={data} canManage={admin} now={now} />;
   return (
     <PageFrame crumbs={[{ label: me.data?.organization?.name ?? t("shell.organization") }, { label: t("trackers.title"), href: "/organization/trackers" }, { label: t("trackers.title") }]}>
       {detail.isError ? (

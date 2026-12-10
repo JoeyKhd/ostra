@@ -59,6 +59,8 @@ describe("what an entry's entity is called (audit-log.md, the Entity column)", (
   it("F-073/c2: the label the API gives, mono for a ticket key and pool, runner and provider names, sans for people, notes, projects and a task's title", () => {
     expect(entityLabelOf({ entity: "task", entityId: id, entityLabel: "CALC-161" })).toEqual({ text: "CALC-161", full: "CALC-161", mono: true });
     expect(entityLabelOf({ entity: "task", entityId: id, entityLabel: "Fix the cart total" })).toEqual({ text: "Fix the cart total", full: "Fix the cart total", mono: false });
+    // Milestone 13 (F-154/c10): a GitHub issue's key is a ticket key too.
+    expect(entityLabelOf({ entity: "task", entityId: id, entityLabel: "acme/calculator#42" })).toMatchObject({ text: "acme/calculator#42", mono: true });
     expect(entityLabelOf({ entity: "member", entityId: id, entityLabel: "Sam Rivera" })).toMatchObject({ text: "Sam Rivera", mono: false });
     expect(entityLabelOf({ entity: "project", entityId: id, entityLabel: "calculator" })).toMatchObject({ text: "calculator", mono: false });
     expect(entityLabelOf({ entity: "memory-note", entityId: id, entityLabel: "Settings keys" })).toMatchObject({ text: "Settings keys", mono: false });

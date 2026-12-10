@@ -1,7 +1,7 @@
 "use client";
 
 import { skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightIcon, ArrowUpIcon, ArrowUpRightIcon, BotIcon, ChevronDownIcon, CircleAlertIcon, InfoIcon, ListTreeIcon, LoaderCircleIcon, PauseIcon, PlusIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpIcon, ArrowUpRightIcon, BotIcon, ChevronDownIcon, CircleAlertIcon, GlobeIcon, InfoIcon, ListTreeIcon, LoaderCircleIcon, PauseIcon, PlusIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -29,10 +29,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Chip, Status } from "@/components/ui/status";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
+import { tNodes } from "@/lib/message-nodes";
 import { plural, t } from "@/lib/messages";
 import { useTRPC, useTRPCClient } from "@/lib/trpc";
 
-import { cacheAge, contextLine, filtered, filtersFrom, filtersToSearch, ledeSource, listInputOf, priorityText, rowAge } from "./inbox-words";
+import { cacheAge, contextLine, filtered, filtersFrom, filtersToSearch, isOutside, ledeSource, listInputOf, priorityText, rowAge } from "./inbox-words";
 import type { InboxDetail, InboxFilters, InboxSource, InboxTicket } from "./inbox-words";
 
 import { BulkStartPanel, SelectionBar, planOf, useBulkStart } from "./bulk-start";
@@ -110,6 +111,17 @@ export const SubIssueChip = ({ count, kind, className }: { readonly count: numbe
 };
 
 /** One ticket: priority, key, title, labels, (board), status, its task, and the age of its last change. */
+/**
+ * Milestone 13 (F-154/c8): a GitHub issue opened by someone outside its repo. It informs, it doesn't
+ * warn: grey, dashed, with a globe, never amber or red (app-targets/m13-github-issues, "Rules").
+ */
+export const OutsideChip = ({ repo }: { readonly repo: string }) => (
+  <span title={t("inbox.panel.outsideTip", { repo })} data-testid="outside-chip" className="inline-flex h-5 shrink-0 items-center gap-1 rounded-[4px] border border-dashed border-line-2 px-1.5 text-xs font-medium text-muted">
+    <GlobeIcon aria-hidden className="size-3 stroke-[1.75]" />
+    {t("inbox.panel.outside")}
+  </span>
+);
+
 export const TicketRow = ({ ticket, several, tasks = true, selected, onSelect, now, tick }: { readonly ticket: InboxTicket; readonly several: boolean; readonly tasks?: boolean; readonly selected: boolean; readonly onSelect: () => void; readonly now: number; readonly tick?: RowTick }) => (
   <li className="flex items-center border-b border-line" data-ticket={ticket.key} data-selected={selected} data-ticked={tick?.ticked === true}>
     {tick === undefined ? null : (
@@ -163,6 +175,7 @@ export const TicketRow = ({ ticket, several, tasks = true, selected, onSelect, n
       {/* A container: a parent's chip reads the title cell's width, and gives way before the title does. */}
       <span className="@container flex min-w-0 items-center gap-2 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2">
         <span className="min-w-0 flex-1 truncate text-body text-text">{ticket.title}</span>
+        {isOutside(ticket) ? <OutsideChip repo={ticket.board.key ?? ticket.board.name} /> : null}
         {ticket.subIssues > 0 ? (
           tick?.parentHref === null || tick?.parentHref === undefined ? (
             <SubIssueChip count={ticket.subIssues} kind={ticket.board.connection?.kind ?? null} />
@@ -366,10 +379,18 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
         {detail.board.connection?.kind === "jira" ? <CategorySquare category={detail.status.category ?? "open"} /> : <TicketStatusIcon category={detail.status.category} />}
         {detail.status.name ?? "–"}
       </PropRow>
-      <PropRow label={t("inbox.panel.priority")}>
-        <PriorityIcon priority={detail.priority} />
-        {priorityText(detail.priority)}
-      </PropRow>
+      {detail.board.connection?.kind === "github_issues" ? null : (
+        <PropRow label={t("inbox.panel.priority")}>
+          <PriorityIcon priority={detail.priority} />
+          {priorityText(detail.priority)}
+        </PropRow>
+      )}
+      {detail.author === null ? null : (
+        <PropRow label={t("inbox.panel.author")}>
+          <span className="truncate font-mono text-[13.5px]">{detail.author.name}</span>
+          {detail.author.outside ? <OutsideChip repo={detail.board.key ?? detail.board.name} /> : null}
+        </PropRow>
+      )}
       {detail.labels.length === 0 ? null : (
         <PropRow label={t("inbox.panel.labels")}>
           <span className="flex flex-wrap gap-1.5 py-1">
@@ -408,6 +429,18 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
             <InfoIcon aria-hidden className="mt-0.5 size-[13px] shrink-0 stroke-[1.75]" />
             {contextLine(detail)}
           </p>
+          {detail.author?.outside === true ? (
+            <p className="mt-2 flex items-start gap-2 text-xs leading-normal text-muted" data-testid="outside-line">
+              <GlobeIcon aria-hidden className="mt-0.5 size-[13px] shrink-0 stroke-[1.75]" />
+              <span>
+                {tNodes("inbox.panel.outsideLine", {
+                  lead: <b className="font-medium text-text">{t("inbox.panel.outsideLead")}</b>,
+                  name: <span className="font-mono text-text-2">{detail.author.name}</span>,
+                  repo: detail.board.key ?? detail.board.name,
+                })}
+              </span>
+            </p>
+          ) : null}
           {start.subIssues === undefined || start.subIssues === null ? null : (
             <p className="mt-2 text-ui text-text" data-testid="starts-sub-issues">
               {plural(start.subIssues.tasks, "bulkStart.startsSubIssues.one", "bulkStart.startsSubIssues.other", { subTicket: subTicketWords(detail.board.connection?.kind ?? null).one })}{" "}

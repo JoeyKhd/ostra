@@ -1,7 +1,7 @@
 "use client";
 
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, CheckIcon, LoaderCircleIcon } from "lucide-react";
+import { ArrowUpIcon, CheckIcon, GlobeIcon, LoaderCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { TRPCClientError } from "@trpc/client";
 import { useState } from "react";
@@ -24,6 +24,7 @@ import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import { outsideCount } from "./inbox-words";
 import type { InboxTicket } from "./inbox-words";
 
 // Starting many from the Inbox (inbox-bulk-start.md, F-107, F-077): the selection bar, and the
@@ -374,6 +375,20 @@ export const doneHeadText = (startedTasks: number, startedTickets: number, skipp
   return skipped === 0 ? head : `${head} ${t("bulkStart.doneSkipped", { n: skipped })}`;
 };
 
+/** F-154/c8: the issues opened by people outside their repo, counted once for the whole start. */
+export const BulkOutsideLine = ({ tickets }: { readonly tickets: readonly Pick<InboxTicket, "author">[] }) => {
+  const outside = outsideCount(tickets);
+  if (outside === 0) return null;
+  return (
+    <p className="mt-2.5 flex items-start gap-2 text-xs leading-normal text-muted" data-testid="bulk-outside">
+      <GlobeIcon aria-hidden className="mt-0.5 size-[13px] shrink-0 stroke-[1.75]" />
+      <span>
+        <b className="font-medium text-text">{plural(outside, "bulkStart.outside.one", "bulkStart.outside.other")}</b> {t("bulkStart.outsideNote")}
+      </span>
+    </p>
+  );
+};
+
 /** The properties panel while tickets are ticked: the start for all, what each one does, and the results. */
 export const BulkStartPanel = ({
   ticked,
@@ -439,6 +454,7 @@ export const BulkStartPanel = ({
             );
           })}
         </ul>
+        <BulkOutsideLine tickets={ticked} />
       </div>
       <div className="mt-4">
         {bulk.done ? (

@@ -29,6 +29,12 @@ export type PayloadRow = { readonly key: string; readonly path: string; readonly
 
 export type Starts = "match" | "schedule" | "webhook";
 
+/**
+ * Milestone 13 (F-154/c8): whose tickets a GitHub board's filter takes. `with-access`, the default,
+ * is what an absent value means; `anyone` takes outsiders' issues too, each as an outside task.
+ */
+export type Authors = NonNullable<IntakeFilter["authors"]>;
+
 export type Draft = {
   readonly name: string;
   readonly starts: Starts;
@@ -39,6 +45,7 @@ export type Draft = {
   readonly prompt: string;
   readonly skipWhileOpen: boolean;
   readonly conditions: readonly Condition[];
+  readonly authors: Authors;
   readonly taskKind: "code" | "refine";
   readonly agentProfileId: AgentProfileId | null;
   readonly poolLabels: readonly string[];
@@ -103,7 +110,7 @@ export const applyPreset = (preset: Exclude<Preset, "custom">, current: string):
 };
 
 /** The form's conditions as a filter, or `null` while none holds a value (a filter names one at least). */
-export const filterOf = (conditions: readonly Condition[]): FilterInput | null => {
+export const filterOf = (conditions: readonly Condition[], authors: Authors = "with-access"): FilterInput | null => {
   let labels: { mode: "any" | "all"; names: string[] } | null = null;
   const excludeLabels: string[] = [];
   let status: { by: "id"; ids: string[] } | { by: "category"; categories: ("open" | "started" | "done" | "cancelled")[] } | null = null;
@@ -145,8 +152,9 @@ export const filterOf = (conditions: readonly Condition[]): FilterInput | null =
     const parsed = boardIdSchema.safeParse(id);
     return parsed.success ? [parsed.data] : [];
   });
-  // The Authors condition (a GitHub board's, milestone 13) is m13 ticket 10's: absent, a filter takes authors with access.
-  return { labels, excludeLabels, status, assignees, boardIds: boards, trackerProjectIds } satisfies Record<Exclude<keyof IntakeFilter, "authors">, unknown>;
+  const filter = { labels, excludeLabels, status, assignees, boardIds: boards, trackerProjectIds } satisfies Record<Exclude<keyof IntakeFilter, "authors">, unknown>;
+  // Authors (a GitHub board's): absent, a filter takes people with access, so only `anyone` is saved.
+  return authors === "anyone" ? { ...filter, authors } : filter;
 };
 
 /** A saved filter as the form's condition rows. */
@@ -188,6 +196,7 @@ export const newDraft = (starts: Starts, hasBoard: boolean): Draft => ({
   prompt: "",
   skipWhileOpen: true,
   conditions: [emptyCondition("labels")],
+  authors: "with-access",
   taskKind: "code",
   agentProfileId: null,
   poolLabels: [],
@@ -221,6 +230,7 @@ export const draftOf = (automation: Automation): Draft => ({
   prompt: automation.webhook?.prompt ?? automation.schedule?.prompt ?? "",
   skipWhileOpen: automation.webhook?.skipWhileOpen ?? automation.schedule?.skipWhileOpen ?? true,
   conditions: conditionsOf(automation.filter),
+  authors: automation.filter?.authors ?? "with-access",
   taskKind: automation.taskKind === "refine" ? "refine" : "code",
   agentProfileId: automation.agentProfile?.id ?? null,
   poolLabels: automation.poolLabels,
@@ -268,7 +278,7 @@ export const settingsOf = (draft: Draft): { readonly ok: true; readonly settings
       settings: { kind: "webhook", ...base, auth: draft.auth, skipWhileOpen: draft.skipWhileOpen, filter, idempotencyField: field === "" ? null : field, title, prompt: draft.prompt },
     };
   }
-  const filter = filterOf(draft.conditions);
+  const filter = filterOf(draft.conditions, draft.authors);
   if (draft.starts === "match") {
     return filter === null ? { ok: false } : { ok: true, settings: { kind: "intake_rule", ...base, filter } };
   }

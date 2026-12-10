@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { KeyCap } from "@/components/shell/actions/kbd-sequence";
@@ -19,7 +19,7 @@ import { capabilityChips, comingSoonKinds, pickerKinds } from "./tracker-words";
 import type { PickerKinds, PickerKind } from "./tracker-words";
 
 // "Connect a tracker" (F-152, F-008; trackers.md, "Connect a tracker" and "No connection yet"): the
-// kinds as tiles, Linear and Jira to pick, each with its adapter's declared capabilities as chips;
+// kinds as tiles, Linear, Jira and GitHub Issues (milestone 13, F-154/c10) to pick, each with its adapter's declared capabilities as chips;
 // Trello and Notion shown with their marks and one quiet `Coming soon`, disabled, not focusable, no
 // link and no form (choice 1, F-152/c8). Continue makes a pending connection of the kind
 // (`trackers.create`) and opens its page at step 1. The same tiles sit in a dialog over the list
@@ -42,9 +42,18 @@ export const useConnectTracker = () => {
       },
     }),
   );
+  const [leaving, setLeaving] = useState(false);
   return {
-    run: (kind: PickerKind) => { create.mutate({ kind }); },
-    pending: create.isPending || create.isSuccess,
+    // GitHub Issues starts from an account the GitHub App is installed on: its connect page lists them.
+    run: (kind: PickerKind) => {
+      if (kind === "github_issues") {
+        setLeaving(true);
+        router.push("/organization/trackers/new/github-issues");
+        return;
+      }
+      create.mutate({ kind });
+    },
+    pending: create.isPending || create.isSuccess || leaving,
     error: errorText(create.error),
   };
 };
@@ -88,7 +97,7 @@ export const KindTiles = ({
   };
   return (
     <div>
-      <div role="radiogroup" aria-label={t("trackers.picker.kinds")} className={cn("grid gap-3", stacked ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
+      <div role="radiogroup" aria-label={t("trackers.picker.kinds")} className={cn("grid gap-3", stacked ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-3")}>
         {pickerKinds.map((kind, index) => {
           const on = picked === kind;
           return (
@@ -115,7 +124,7 @@ export const KindTiles = ({
                 </span>
               </span>
               <span className="text-[13.5px] leading-normal text-muted">{t(`trackers.picker.${kind}.body`)}</span>
-              <span className="flex flex-wrap gap-1.5">
+              <span className="mt-auto flex flex-wrap gap-1.5">
                 {capabilityChips(kind, kinds[kind]).map((chip) => (
                   <Chip key={chip} className="rounded-[5px] px-[7px] text-xs font-medium">{chip}</Chip>
                 ))}
@@ -124,7 +133,7 @@ export const KindTiles = ({
           );
         })}
       </div>
-      <div role="group" aria-label={t("trackers.picker.soon")} className={cn("mt-2.5 grid gap-3", stacked ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2")}>
+      <div role="group" aria-label={t("trackers.picker.soon")} className={cn("mt-2.5 grid gap-3", stacked ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-3")}>
         {comingSoonKinds.map((kind) => (
           <div
             key={kind}
@@ -180,7 +189,7 @@ export const TrackerPickerDialog = ({
           className={cn(
             "fixed z-50 border border-line-2 bg-raise shadow-(--shadow-palette) focus:outline-none",
             "inset-x-0 bottom-0 max-h-[90dvh] overflow-y-auto rounded-t-[10px] px-4 pb-4 pt-5",
-            "sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[150px] sm:max-h-[calc(100dvh-180px)] sm:w-[600px] sm:-translate-x-1/2 sm:rounded-[10px] sm:px-[22px] sm:pb-[18px] sm:pt-[22px]",
+            "sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[120px] sm:max-h-[calc(100dvh-150px)] sm:w-[min(900px,calc(100vw-48px))] sm:-translate-x-1/2 sm:rounded-[10px] sm:px-[22px] sm:pb-[18px] sm:pt-[22px]",
           )}
         >
           <Dialog.Title className="text-[16px] font-semibold leading-[1.35] text-text">{t("trackers.connect")}</Dialog.Title>

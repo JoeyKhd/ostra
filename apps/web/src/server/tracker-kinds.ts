@@ -22,5 +22,5 @@ export const trackerPickerKinds = async (): Promise<PickerKinds> => {
   // Reading the request's headers makes the page dynamic: nothing runs at build time.
   await headers();
   const { capabilities } = (await getApiDeps()).trackers;
-  return { linear: shown(capabilities.linear), jira: shown(capabilities.jira) };
+  return { linear: shown(capabilities.linear), jira: shown(capabilities.jira), github_issues: shown(capabilities.github_issues) };
 };

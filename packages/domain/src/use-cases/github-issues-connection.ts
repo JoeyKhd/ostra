@@ -120,6 +120,8 @@ export type ConnectableInstallation = {
   readonly app: { readonly connectionId: ConnectionId; readonly slug: string | null };
   /** The GitHub Issues connection that already holds its account, if one does. */
   readonly heldBy: ConnectionHolder | null;
+  /** Epoch ms of when it was linked to ostra. */
+  readonly linkedAt: number;
 };
 
 export type ListConnectableInstallationsResult = UseCaseResult<{ readonly installations: readonly ConnectableInstallation[] }, "forbidden">;
@@ -137,7 +139,7 @@ export const listConnectableInstallations = async (deps: Pick<GitHubIssuesConnec
     deps.db.codeHostInstallation.findMany({
       where: { organizationId, state: "linked", connection: { organizationId, kind: "github", state: { not: "revoked" } } },
       orderBy: [{ linkedAt: "asc" }, { id: "asc" }],
-      select: { id: true, installationId: true, accountId: true, accountLogin: true, accountKind: true, connection: { select: { id: true, slug: true } } },
+      select: { id: true, installationId: true, accountId: true, accountLogin: true, accountKind: true, linkedAt: true, connection: { select: { id: true, slug: true } } },
     }),
     deps.db.connection.findMany({
       where: { organizationId, kind: "github_issues", state: { not: "revoked" } },
@@ -155,6 +157,7 @@ export const listConnectableInstallations = async (deps: Pick<GitHubIssuesConnec
         account: { id: row.accountId, login: row.accountLogin, kind: row.accountKind },
         app: { connectionId: connectionIdSchema.parse(row.connection.id), slug: row.connection.slug },
         heldBy: holder === undefined ? null : { id: connectionIdSchema.parse(holder.id), name: holder.name ?? defaultConnectionName("github_issues", holder.externalWorkspaceKey) },
+        linkedAt: row.linkedAt.getTime(),
       };
     }),
   };

@@ -41,7 +41,8 @@ import { tNodes } from "@/lib/message-nodes";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
-import { AttachPicker } from "./attach-picker";
+import { AttachPicker, VisibilityIcon } from "./attach-picker";
+import type { PickedBoard } from "./attach-picker";
 import {
   categoryName,
   groupStatuses,
@@ -58,6 +59,8 @@ import {
   statusTypeLabel,
 } from "./board-words";
 import type { BoardView, BoardsData, Mapping, NextLine, StatusType, Workflow } from "./board-words";
+import { GitHubAttachPanel, GitHubBoardProperties } from "./github-board-panel";
+import { GitHubMapping, githubNextLines, isGitHub } from "./github-mapping";
 import { CategorySquare, JiraMapping } from "./jira-mapping";
 import { PromptTickets } from "./prompt-tickets";
 
@@ -166,15 +169,35 @@ export const AttachedRows = ({ view, selectedId, onSelect, onDetach, detaching, 
         >
           <TrackerMark kind={board.connection.kind} size={trackerMarkAt.boardRow.size} label={false} className="size-5 sm:size-[18px]" />
           <button type="button" onClick={() => { onSelect(board); }} aria-pressed={selected} className="flex min-w-0 flex-col items-start text-left">
-            <span className={cn("flex min-w-0 items-baseline gap-2 text-body font-medium", paused ? "text-muted" : "text-text")}>
-              <span className="truncate">{board.name}</span>
-              <span className="font-mono text-[13px] font-normal text-faint sm:hidden">{board.key ?? "–"}</span>
-            </span>
-            <span className="truncate text-[12.5px] text-faint">
-              {t("boards.via.line", { connection: board.connection.name, word: t(isJira(board) ? "boards.via.project" : "boards.via.team") })}
-            </span>
+            {isGitHub(board) ? (
+              // A repo's name is its key, `owner/repo`: one mono line, then its connection, visibility and label.
+              <>
+                <span className={cn("truncate font-mono text-body", paused ? "text-muted" : "text-text")}>{board.key ?? board.name}</span>
+                <span className="flex min-w-0 items-center gap-1 truncate text-[12.5px] text-faint">
+                  {board.connection.name}
+                  {board.visibility === null ? null : (
+                    <>
+                      {" · "}
+                      <VisibilityIcon visibility={board.visibility} className="size-3" />
+                      {t(`boards.github.visibility.${board.visibility}`)}
+                    </>
+                  )}
+                  {board.mapping?.labelFilter === undefined ? null : <span className="truncate">{` · ${t("boards.github.labelWord", { label: board.mapping.labelFilter })}`}</span>}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className={cn("flex min-w-0 items-baseline gap-2 text-body font-medium", paused ? "text-muted" : "text-text")}>
+                  <span className="truncate">{board.name}</span>
+                  <span className="font-mono text-[13px] font-normal text-faint sm:hidden">{board.key ?? "–"}</span>
+                </span>
+                <span className="truncate text-[12.5px] text-faint">
+                  {t("boards.via.line", { connection: board.connection.name, word: t(isJira(board) ? "boards.via.project" : "boards.via.team") })}
+                </span>
+              </>
+            )}
           </button>
-          <span className="hidden font-mono text-ui text-faint sm:block">{board.key ?? "–"}</span>
+          <span className="hidden font-mono text-ui text-faint sm:block">{isGitHub(board) ? null : (board.key ?? "–")}</span>
           <span className="hidden text-ui text-muted sm:block">
             <span className="font-mono">{board.openTickets}</span> {plural(board.openTickets, "boards.attached.tickets.one", "boards.attached.tickets.other")}
           </span>
@@ -233,7 +256,7 @@ export const PauseLines = ({ view }: { readonly view: BoardsData }) => (
               connection: board.connection.name,
               date: day(board.state.since),
               key: board.key ?? board.name,
-              kind: t(isJira(board) ? "boards.state.onJira" : "boards.state.onLinear"),
+              kind: t(isJira(board) ? "boards.state.onJira" : isGitHub(board) ? "boards.state.onGitHub" : "boards.state.onLinear"),
             })}{" "}
             <Link href="/organization/trackers" className="inline-flex items-center gap-1 whitespace-nowrap text-teal hover:underline">
               {t(board.state.pausedBy === "failed" ? "boards.state.reconnect" : "boards.state.trackers")}
@@ -446,9 +469,9 @@ const NextLineText = ({ line }: { readonly line: NextLine }) => {
 /** What the next task does on the ticket, one numbered sentence per step, from the unsaved mapping. */
 export const NextTask = ({ board, mapping, workflow }: { readonly board: BoardView; readonly mapping: Mapping; readonly workflow?: Workflow }) => (
   <div className="mt-6" data-testid="next-task">
-    <p className="mb-1.5 text-sm text-muted">{t("boards.next.title")}</p>
+    <p className="mb-1.5 text-sm text-muted">{t(isGitHub(board) ? "boards.github.nextTitle" : "boards.next.title")}</p>
     <ol className="space-y-1">
-      {nextTaskLines(board, mapping, workflow).map((line, i) => (
+      {(isGitHub(board) ? githubNextLines(board, mapping) : nextTaskLines(board, mapping, workflow)).map((line, i) => (
         <li key={line.text} className="grid grid-cols-[28px_minmax(0,1fr)] text-ui text-muted">
           <span className="font-mono text-faint">{i + 1}</span>
           <NextLineText line={line} />
@@ -469,7 +492,10 @@ const Sep = () => <div className="my-3.5 h-px bg-line" />;
 const day = (at: number): string => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(at);
 
 /** The panel: the selected board, its tracker, and its statuses or workflow. */
-export const BoardProperties = ({ view, board, mapping, now, workflow }: { readonly view: BoardsData; readonly board: BoardView | undefined; readonly mapping: Mapping | null; readonly now: number; readonly workflow?: Workflow }) => (
+export const BoardProperties = ({ view, board, mapping, now, workflow }: { readonly view: BoardsData; readonly board: BoardView | undefined; readonly mapping: Mapping | null; readonly now: number; readonly workflow?: Workflow }) =>
+  board !== undefined && isGitHub(board) ? (
+    <GitHubBoardProperties board={board} mapping={mapping} now={now} />
+  ) : (
   <div data-testid="board-properties">
     {board === undefined ? null : (
       <>
@@ -554,7 +580,7 @@ export const BoardProperties = ({ view, board, mapping, now, workflow }: { reado
       </>
     )}
   </div>
-);
+  );
 
 const LoadingRows = ({ rows, height }: { readonly rows: number; readonly height: string }) => (
   <ul aria-busy className="border-t border-line">
@@ -591,12 +617,15 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
     trpc.boards.attach.mutationOptions({
       onSuccess: async (result) => {
         setJustAttached(true);
+        setPickedRepo(undefined);
         select(result.boardId);
         await refresh();
       },
     }),
   );
   const detach = useMutation(trpc.boards.detach.mutationOptions({ onSuccess: refresh }));
+  // Milestone 13 (F-154/c10): a GitHub repo picked to attach, for the panel.
+  const [pickedRepo, setPickedRepo] = useState<PickedBoard | undefined>(undefined);
   // F-097/c2: applies at once, as "Start from Linear" does; `Save mapping` stays the mapping's.
   const promptTickets = useMutation(trpc.projects.setPromptTickets.mutationOptions({ onSuccess: refresh, onError: refresh }));
   const save = useMutation(
@@ -612,6 +641,20 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
   const view = boards.data;
   const board = view?.boards.find((item) => item.id === params.get("board")) ?? view?.boards[0];
   const mapping = board === undefined ? null : (edits[board.id] ?? board.mapping);
+  const edit = (next: Mapping) => {
+    if (board === undefined) return;
+    setSaved(false);
+    setEdits((all) => ({ ...all, [board.id]: next }));
+  };
+  // "Create step labels" (F-154/c4): the repo gets `ostra: in progress` and `ostra: in review`, and the mapping picks them.
+  const stepLabels = useMutation(
+    trpc.boards.createStepLabels.mutationOptions({
+      onSuccess: async (made) => {
+        if (mapping !== null) edit({ ...mapping, started: made.started.id, inReview: made.inReview.id });
+        await refresh();
+      },
+    }),
+  );
   const dirty = board !== undefined && mapping !== null && !sameMapping(mapping, board.mapping);
   const now = boards.dataUpdatedAt === 0 ? mounted : boards.dataUpdatedAt;
   const jiraBoard = board?.capabilities.statusGraph === true ? board : undefined;
@@ -637,7 +680,15 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
           </Button>
         ) : undefined
       }
-      properties={view === undefined ? <Skeleton className="w-[200px]" /> : <BoardProperties view={view} board={board} mapping={mapping} now={now} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />}
+      properties={
+        view === undefined ? (
+          <Skeleton className="w-[200px]" />
+        ) : pickedRepo !== undefined ? (
+          <GitHubAttachPanel picked={pickedRepo} />
+        ) : (
+          <BoardProperties view={view} board={board} mapping={mapping} now={now} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />
+        )
+      }
     >
       <PageHeading title={t("boards.title")} lede={t("boards.lede")}>
         {view !== undefined && !view.canEdit ? <p className="mt-1 text-xs text-faint">{t("boards.readOnly")}</p> : null}
@@ -684,7 +735,10 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
                 connections={attachable.data?.connections}
                 pending={attach.isPending}
                 error={errorText(attachable.error ?? attach.error ?? detach.error)}
-                onAttach={(connectionId, externalId) => { attach.mutate({ projectId, connectionId, externalId }); }}
+                onPick={(picked) => { setPickedRepo(picked?.kind === "github_issues" ? picked : undefined); }}
+                onAttach={(connectionId, externalId, labelFilter) => {
+                  attach.mutate(labelFilter === undefined ? { projectId, connectionId, externalId } : { projectId, connectionId, externalId, labelFilter });
+                }}
               />
             ) : null}
             {justAttached ? <p className="mt-2 text-ui text-muted">{t("boards.attached.justAttached")}</p> : null}
@@ -703,9 +757,15 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
             <Section
               title={t("boards.mapping.title")}
               className="mt-7"
-              note={board.key === null ? board.name : `${board.name} · ${board.key}`}
+              note={
+                isGitHub(board)
+                  ? [board.key ?? board.name, mapping?.labelFilter === undefined ? null : t("boards.github.labelWord", { label: mapping.labelFilter })].filter((part) => part !== null).join(" · ")
+                  : board.key === null
+                    ? board.name
+                    : `${board.name} · ${board.key}`
+              }
             >
-              <p className="mb-3 text-ui text-muted">{t(isJira(board) ? "boards.jira.note" : "boards.mapping.note", { key: board.key ?? board.name })}</p>
+              <p className="mb-3 text-ui text-muted">{isGitHub(board) ? t("boards.github.note") : t(isJira(board) ? "boards.jira.note" : "boards.mapping.note", { key: board.key ?? board.name })}</p>
               {board.statusesError === null ? null : <p role="alert" className="mb-3 text-ui text-red">{t("boards.mapping.statusesError", { reason: board.statusesError })}</p>}
               {mapping === null ? (
                 <p className="text-body text-muted">{t("boards.mapping.noMapping")}</p>
@@ -720,6 +780,14 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
                       workflowError={workflow.error === null ? null : errorText(workflow.error)}
                       workflowUrl={workflowUrl}
                       onChange={(next) => { setSaved(false); setEdits((all) => ({ ...all, [board.id]: next })); }}
+                    />
+                  ) : isGitHub(board) ? (
+                    <GitHubMapping
+                      board={board}
+                      mapping={mapping}
+                      canEdit={canEdit && board.state.state === "attached"}
+                      onChange={edit}
+                      createLabels={{ run: () => { stepLabels.mutate({ boardId: board.id }); }, pending: stepLabels.isPending, error: errorText(stepLabels.error) }}
                     />
                   ) : (
                     <MappingForm board={board} mapping={mapping} canEdit={canEdit && board.state.state === "attached"} onChange={(next) => { setSaved(false); setEdits((all) => ({ ...all, [board.id]: next })); }} />

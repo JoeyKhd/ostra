@@ -17,8 +17,8 @@ export type TrackerCapabilities = TrackerItem["capabilities"];
 
 /** What the picker's tiles show of each kind's adapter: the declared capabilities, read on the server. */
 export type KindCapabilities = Pick<TrackerCapabilities, "agentSessions" | "subIssues" | "magicWords" | "transitions" | "jqlFilter">;
-/** The kinds the picker offers, in its order: Linear, then Jira (GitHub Issues joins with m13 ticket 10). */
-export const pickerKinds = ["linear", "jira"] as const satisfies readonly TrackerKind[];
+/** The kinds the picker offers, in its order: Linear, Jira, then GitHub Issues (milestone 13). */
+export const pickerKinds = ["linear", "jira", "github_issues"] as const satisfies readonly TrackerKind[];
 export type PickerKind = (typeof pickerKinds)[number];
 export type PickerKinds = Readonly<Record<PickerKind, KindCapabilities>>;
 
@@ -43,9 +43,31 @@ export const failedWords = (reason: string | null): string | null => {
       return t("trackers.why.tokenExpired");
     case "site-not-found":
       return t("trackers.why.siteNotFound");
+    case "issues-access-lost":
+      return t("trackers.why.issuesAccessLost");
+    case "installation-removed":
+      return t("trackers.why.installationRemoved");
+    case "installation-suspended":
+      return t("trackers.why.installationSuspended");
+    case "github-disconnected":
+      return t("trackers.why.githubDisconnected");
     default:
       // Linear's token refresh fails with a sentence ("Linear refused the refresh token: …").
       return /\brefused\b/i.test(reason) ? t("trackers.why.tokenRefused") : reason;
+  }
+};
+
+/** What a pending connection waits for: Jira's first delivery, Linear's consent, GitHub's Issues access. */
+const pendingWhy = (kind: TrackerKind): string => {
+  switch (kind) {
+    case "jira":
+      return t("trackers.why.noDelivery");
+    case "linear":
+      return t("trackers.why.notAuthorized");
+    case "github_issues":
+      return t("trackers.why.needsIssuesAccess");
+    default:
+      return kind satisfies never;
   }
 };
 
@@ -59,7 +81,7 @@ export const rowStatus = (connection: Pick<TrackerItem, "kind" | "state" | "fail
     case "failed":
       return { kind: "failed", why: failedWords(connection.failedReason) };
     case "pending":
-      return { kind: "pending", why: connection.kind === "jira" ? t("trackers.why.noDelivery") : t("trackers.why.notAuthorized") };
+      return { kind: "pending", why: pendingWhy(connection.kind) };
     case "active":
       if (connection.tokenExpiry?.state === "expired") return { kind: "failed", why: t("trackers.why.tokenExpired") };
       if (connection.tokenExpiry?.state === "expires-soon") return { kind: "expiring" };

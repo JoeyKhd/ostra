@@ -105,6 +105,12 @@ const priorityKeys = ["inbox.priority.0", "inbox.priority.1", "inbox.priority.2"
 export const priorityText = (priority: number | null): string => t(priorityKeys[priority ?? 0] ?? "inbox.priority.0");
 
 /** What the agent gets, from what the cached ticket holds. */
+/** Milestone 13 (F-154/c8): whether a ticket's author is outside its repo (a GitHub issue on a public repo). */
+export const isOutside = (ticket: Pick<InboxTicket, "author">): boolean => ticket.author?.outside === true;
+
+/** How many of the tickets were opened by people outside their repo: bulk start's line. */
+export const outsideCount = (tickets: readonly Pick<InboxTicket, "author">[]): number => tickets.filter(isOutside).length;
+
 export const contextLine = (detail: Pick<InboxDetail, "imageCount" | "parentKey">): string => {
   const images = detail.imageCount > 0 ? plural(detail.imageCount, "inbox.panel.contextImages.one", "inbox.panel.contextImages.other") : "";
   const parent = detail.parentKey === null ? "" : t("inbox.panel.contextParent");

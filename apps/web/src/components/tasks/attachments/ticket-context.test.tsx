@@ -170,6 +170,17 @@ describe("What the agent got", () => {
     expect(html).toContain("Show the prompt");
   });
 
+  it("F-154/c8: counts the comments by people outside the repo that were left out, and says nothing when none were", () => {
+    const view = context(round({ commentsLeftOut: 2 }), { ticketKey: "acme/calculator#57", connection: { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c3"), kind: "github_issues", name: "Acme Issues" } });
+    const html = renderToStaticMarkup(<TicketContextMessage view={view} tracker="GitHub Issues" agent="OpenCode" now={at + 60_000} retry={null} fileOf={none} onOpenImage={null} defaultOpen />);
+    expect(html).toContain('data-tracker-mark="github_issues"');
+    expect(html).toContain(">acme/calculator#57<");
+    expect(html).toContain('data-testid="comments-left-out"');
+    expect(html).toContain("2 comments by people outside the repo were left out. Comments from anyone is off on this board.");
+    expect(render(context(round({ commentsLeftOut: 1 })))).toContain("1 comment by someone outside the repo was left out.");
+    expect(render(context(round()))).not.toContain("comments-left-out");
+  });
+
   it("lists what the ticket's limits left out, with why", () => {
     const html = render(context(round({ attachments: [ready("a.png", "image"), { state: "left-out", name: "support-call.mp4", size: 84 * MiB, reason: "too-big", from }, { state: "left-out", name: "checkout-flow-7.png", size: null, reason: "too-many", from }] })));
     expect(html).toContain("2 left out, and the agent was told which");

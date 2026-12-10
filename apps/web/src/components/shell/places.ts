@@ -279,6 +279,8 @@ export const pagePlaces: readonly { readonly pattern: string; readonly place: Pl
   { pattern: "/organization/linear", place: organization("trackers") },
   { pattern: "/organization/trackers", place: organization("trackers") },
   { pattern: "/organization/trackers/[connection-id]", place: organization("trackers") },
+  // Milestone 13: connecting GitHub Issues picks one of the GitHub App's installations.
+  { pattern: "/organization/trackers/new/github-issues", place: organization("trackers") },
   { pattern: "/organization/members", place: organization("members") },
   { pattern: "/organization/previews", place: organization("preview-links") },
   { pattern: "/organization/audit", place: organization("audit") },

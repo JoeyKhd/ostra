@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, ImageOffIcon, LoaderCircleIcon, PaperclipIcon, RotateCcwIcon, TicketIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, ImageOffIcon, LoaderCircleIcon, MessageSquareOffIcon, PaperclipIcon, RotateCcwIcon, TicketIcon } from "lucide-react";
 import { Fragment, useState } from "react";
 import type { ImgHTMLAttributes, ReactNode } from "react";
 
@@ -320,6 +320,13 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
                 <LastLine prompt={view.prompt} imagesAsFilesFor={round.imagesAsFilesFor} />
               </>
             ) : null}
+            {/* F-154/c8: comments by people outside a public repo, left out of the agent's context and counted, open or not. */}
+            {round.commentsLeftOut === 0 ? null : (
+              <p className="mt-1.5 flex items-start gap-2 text-sm text-faint" data-testid="comments-left-out">
+                <MessageSquareOffIcon aria-hidden className="mt-[3px] size-[13px] shrink-0 stroke-[1.75]" />
+                {plural(round.commentsLeftOut, "task.ticketContext.commentsLeftOut.one", "task.ticketContext.commentsLeftOut.other")}
+              </p>
+            )}
             {/* What didn't load keeps its place, with Retry for the driver, open or not. */}
             <Failed attachments={attachments} round={round} tracker={tracker} retry={retry} />
           </>
