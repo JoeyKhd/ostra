@@ -200,6 +200,12 @@ export type ReopenTaskDeps = Pick<Ports, "jobs" | "notices" | "audit" | "clock">
    * credited, no person acted, and the audit entry is the system's.
    */
   readonly carryOn?: { readonly text: string } | undefined;
+  /**
+   * Milestone 12 (F-018/c15, Q366): a one-click action reopens it, so no message is needed: the
+   * needs-you's "Reopen on a profile paid by a key" (`reopenOnProfile`). Without the member's
+   * words, the unanswered messages are replayed, else `reopenCarryOnText` is the message.
+   */
+  readonly oneClick?: true | undefined;
 };
 
 /**
@@ -259,7 +265,7 @@ export const reopenTask: ReopenTask = async (deps, input) => {
     return refused("not-reopenable", "The task is still working: there's nothing to reopen");
   }
   const fileIds = input.fileIds ?? [];
-  if (input.text === undefined && fileIds.length === 0 && !oneClick(task) && deps.carryOn === undefined) {
+  if (input.text === undefined && fileIds.length === 0 && !oneClick(task) && deps.carryOn === undefined && deps.oneClick !== true) {
     return refused("text-required", "Say what the agent should do next");
   }
   // Milestone 9 (F-148): the files are the member's own unsent uploads of the project, checked

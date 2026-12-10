@@ -16,6 +16,7 @@ import {
   postgresAuditLog,
   postgresChangeNotices,
   postgresCommandOutbox,
+  reopenOnProfile,
   reopenPlanInTx,
   reopenTask,
   sendMemberMessageInTx,
@@ -28,7 +29,7 @@ import { createFakeClaudeAccountKit, FAKE_CLAUDE_ACCOUNTS } from "@ostra/domain/
 import type { FakeClaudeAccount } from "@ostra/domain/testing";
 import { createJobs } from "@ostra/jobs";
 import type { Jobs } from "@ostra/jobs";
-import { clientMessageIdSchema, leaseEpochSchema, memberIdSchema, organizationIdSchema, projectIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
+import { agentProfileIdSchema, clientMessageIdSchema, leaseEpochSchema, memberIdSchema, organizationIdSchema, projectIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
 import type { AgentProfileId, ClaudeSubscriptionId, EventsFrame, MessageIntent, OrganizationId, ProjectId, SessionId, TaskEvent, TaskEventOf, TaskId, TurnId } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -531,6 +532,49 @@ describe("the switch, spend, a subscription gone and a reopen on another agent (
     expect(await openItems(task)).toEqual([]);
     expect(await kindsOf(task)).toEqual(["credentials_changed", "credentials_changed", "steer"]);
     expect(await steersOf(task)).toEqual([{ text: "Then add a test", intent: "message" }]);
+  });
+
+  it("F-018/c15: with none left, Reopen on a profile paid by a key stops and reopens the task in one transaction; a refused one sends the runner nothing and leaves it waiting", async () => {
+    const sam = await newMember("sam-none-left");
+    const priya = await newMember("priya-none-left");
+    const work = await connect(sam, FAKE_CLAUDE_ACCOUNTS.work);
+    const task = await subscriptionTask(sam, work, { sessionState: "idle" });
+    // Sam's last one is gone between turns: the task waits with his needs-you.
+    expect(await disconnectSubscription(deps(sam), { subscriptionId: work })).toEqual({ ok: true });
+    expect(await openItems(task)).toEqual([{ audience: "driver" }]);
+    const before = await kindsOf(task);
+    const archived = await test.db.agentProfile.create({ data: { organizationId, name: `Archived ${randomUUID()}`, adapter: "opencode", archivedAt: new Date(current) }, select: { id: true } });
+    const reopenOn = (profileId: string) =>
+      test.db.$transaction((tx) =>
+        reopenOnProfile({ tx, scope: priya, ...ports() }, { taskId: task.taskId, clientMessageId: clientMessageIdSchema.parse(randomUUID()), agentProfileId: agentProfileIdSchema.parse(profileId) }),
+      );
+    const stateOf = () => test.db.task.findUniqueOrThrow({ where: { id: task.taskId }, select: { state: true, agentProfileId: true } });
+
+    // Refused: the stop is rolled back with the reopen, so the runner is sent nothing and the task waits as before.
+    expect(await reopenOn(archived.id)).toMatchObject({ ok: false, error: "profile-not-allowed" });
+    expect(await kindsOf(task)).toEqual(before);
+    expect(await stateOf()).toEqual({ state: "running", agentProfileId: null });
+    expect((await test.db.session.findUniqueOrThrow({ where: { id: task.sessionId }, select: { state: true } })).state).toBe("idle");
+    expect(await openItems(task)).toEqual([{ audience: "driver" }]);
+    expect(await test.db.auditEntry.count({ where: { action: "task.stopped", entityId: task.taskId } })).toBe(0);
+
+    // Moved to OpenCode on a key: the runner's stop and the reopen commit together; nobody's subscription pays.
+    const moved = await reopenOn(world.profileId);
+    if (!moved.ok) {
+      throw new Error(moved.message);
+    }
+    expect(moved.stopped).toBe(true);
+    expect(await kindsOf(task)).toEqual([...before, "stop"]);
+    const after = await stateOf();
+    expect(after.agentProfileId).toBe(world.profileId);
+    expect(after.state).not.toBe("stopped");
+    expect(await test.db.session.findUniqueOrThrow({ where: { id: moved.sessionId }, select: { agentProfileId: true, paidByMemberId: true, claudeSubscriptionId: true } })).toEqual({
+      agentProfileId: world.profileId,
+      paidByMemberId: null,
+      claudeSubscriptionId: null,
+    });
+    expect(await openItems(task)).toEqual([]);
+    expect(await test.db.auditEntry.count({ where: { action: "task.stopped", entityId: task.taskId } })).toBe(1);
   });
 
   it("F-018/c17: a Claude Code task reopened on an OpenCode profile, and back, starts in a fresh box from the rebuild template", async () => {

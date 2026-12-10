@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { mapMember } from "@ostra/db";
 import type { SeededMember } from "@ostra/db/testing";
-import { modelNameSchema, SUBSCRIPTION_PROFILE_WORDS } from "@ostra/domain";
+import { modelNameSchema, reopenCarryOnText, SUBSCRIPTION_PROFILE_WORDS } from "@ostra/domain";
 import { FAKE_CLAUDE_ACCOUNTS } from "@ostra/domain/testing";
 import type { FakeClaudeAccount } from "@ostra/domain/testing";
 import { agentProfileIdSchema, clientMessageIdSchema, organizationIdSchema, projectIdSchema, turnIdSchema } from "@ostra/protocol";
@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { NEARLY_USED } from "./new-task.ts";
 import { UNSEEN_SUBSCRIPTION_ID } from "./task-paid-by.ts";
-import { appendEvent, createApiHarness, seedPersonalRunner, seedTask, trpcFailure } from "../testing/index.ts";
+import { appendEvent, createApiHarness, seedLease, seedPersonalRunner, seedTask, trpcFailure } from "../testing/index.ts";
 import type { ApiHarness, AppCaller } from "../testing/index.ts";
 
 // Milestone 12, ticket 13 (F-018/c5, c9, c11, c13, c14, c18): Claude Code through the task and
@@ -435,6 +435,62 @@ describe("a task on Sam's subscriptions, to Sam and to others (F-018/c9, c11, c1
     await reopen(keyProfile);
     expect(await stateOf()).toMatchObject({ agentProfileId: keyProfile });
     expect((await stateOf()).state).not.toBe("stopped");
+  });
+});
+
+describe("Reopen on a profile paid by a key, as one call (F-018/c15, Q366)", () => {
+  it("F-018/c15: a task none of its starter's subscriptions can pay stops and reopens on a key's profile in one call; a refused profile leaves it working, never stopped", async () => {
+    const db = harness.test.db;
+    // Sam's task waits between turns: none of his subscriptions can pay, and a runner holds it.
+    const task = await seedTask(harness, { organizationId, projectId: openProject, creatorMemberId: sam.id, driverMemberId: sam.id, state: "running", sessionState: "idle" });
+    await db.task.update({ where: { id: task.taskId }, data: { agentProfileId: subscriptionProfile } });
+    await db.session.update({ where: { id: task.sessionId }, data: { paidByMemberId: sam.id } });
+    const runner = await seedPersonalRunner(harness, sam.id, "sams-desktop");
+    await seedLease(harness, task, organizationId, openProject, runner);
+    const item = await db.needsYouItem.create({ data: { organizationId, projectId: openProject, taskId: task.taskId, reason: "subscription_unavailable", audience: "driver" }, select: { id: true } });
+    const archived = await asAdmin.agentProfiles.save(profileInput("Archived key profile"));
+    await asAdmin.agentProfiles.archive({ profileId: archived.profileId });
+    const stateOf = () => db.task.findUniqueOrThrow({ where: { id: task.taskId }, select: { state: true, agentProfileId: true, driverMemberId: true } });
+    const stops = () => db.auditEntry.count({ where: { organizationId, action: "task.stopped", entityId: task.taskId } });
+    const call = (caller: AppCaller, agentProfileId: AgentProfileId) => caller.tasks.reopenOnProfile({ taskId: task.taskId, clientMessageId: clientMessageIdSchema.parse(randomUUID()), agentProfileId });
+
+    // Refused: the task is as it was, still running on Sam's profile, never stopped, its item open.
+    expect(await trpcFailure(call(asLee, archived.profileId))).toEqual({ code: "FORBIDDEN", message: "You may not use that agent profile, or it's archived: pick another" });
+    expect(await stateOf()).toEqual({ state: "running", agentProfileId: subscriptionProfile, driverMemberId: sam.id });
+    expect(await stops()).toBe(0);
+    expect(await db.session.findUniqueOrThrow({ where: { id: task.sessionId }, select: { state: true } })).toEqual({ state: "idle" });
+    expect(await db.needsYouItem.findUniqueOrThrow({ where: { id: item.id }, select: { state: true } })).toEqual({ state: "open" });
+    expect(await db.lease.count({ where: { taskId: task.taskId, state: "active" } })).toBe(1);
+    expect((await trpcFailure((await harness.as(harness.fixture.b.admin)).tasks.reopenOnProfile({ taskId: task.taskId, clientMessageId: clientMessageIdSchema.parse(randomUUID()), agentProfileId: keyProfile }))).code).toBe("NOT_FOUND");
+
+    // Lee moves it to the key's profile: stopped, then reopened on it, with no words of his own. (This
+    // harness's outbox is in memory, outside the transaction; core's test, `limits.test.ts`, shows a
+    // refused call leaves no command for the runner in Postgres.)
+    harness.fakes.outbox.clear();
+    const moved = await call(asLee, keyProfile);
+    expect(moved.stopped).toBe(true);
+    const after = await stateOf();
+    expect(after).toMatchObject({ agentProfileId: keyProfile, driverMemberId: lee.id });
+    expect(after.state).not.toBe("stopped");
+    expect(await stops()).toBe(1);
+    expect(await db.session.findUniqueOrThrow({ where: { id: moved.sessionId }, select: { agentProfileId: true, paidByMemberId: true, claudeSubscriptionId: true } })).toEqual({
+      agentProfileId: keyProfile,
+      paidByMemberId: null,
+      claudeSubscriptionId: null,
+    });
+    expect(await db.session.findUniqueOrThrow({ where: { id: task.sessionId }, select: { state: true } })).not.toEqual({ state: "idle" });
+    expect(await db.lease.count({ where: { taskId: task.taskId, state: "active" } })).toBe(0);
+    expect(harness.fakes.outbox.commands).toMatchObject([{ runnerId: runner, kind: "stop", body: { taskId: task.taskId, sessionId: task.sessionId } }]);
+    expect(await db.needsYouItem.findUniqueOrThrow({ where: { id: item.id }, select: { state: true } })).toEqual({ state: "dismissed" });
+    const message = await db.event.findFirstOrThrow({ where: { taskId: task.taskId, sessionId: moved.sessionId, kind: "user.message" }, select: { payload: true } });
+    expect(message.payload).toMatchObject({ memberId: lee.id, text: reopenCarryOnText, reopen: true });
+
+    // A task that's already stopped just reopens: nothing to stop.
+    const stopped = await seedTask(harness, { organizationId, projectId: openProject, creatorMemberId: sam.id, driverMemberId: sam.id, state: "stopped", sessionState: "ended" });
+    await db.task.update({ where: { id: stopped.taskId }, data: { agentProfileId: subscriptionProfile } });
+    const again = await asSam.tasks.reopenOnProfile({ taskId: stopped.taskId, clientMessageId: clientMessageIdSchema.parse(randomUUID()), agentProfileId: keyProfile, text: "Carry on with the key" });
+    expect(again.stopped).toBe(false);
+    expect((await db.task.findUniqueOrThrow({ where: { id: stopped.taskId }, select: { agentProfileId: true } })).agentProfileId).toBe(keyProfile);
   });
 });
 

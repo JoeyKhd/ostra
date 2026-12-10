@@ -26,6 +26,8 @@ import {
   dismissNeedsYouInputSchema,
   followUpOf,
   reopenTask,
+  reopenOnProfile,
+  reopenOnProfileInputSchema,
   restartOnProviderChangeInTx,
   sessionProviderGateInTx,
   reopenTaskInputSchema,
@@ -786,6 +788,33 @@ export const tasksRouter = router({
     });
     return { sessionId: reopened.sessionId };
   }),
+
+  /**
+   * Milestone 12 (F-018/c15, Q366): the needs-you's "Reopen on a profile paid by a key", one call.
+   * When none of its starter's Claude subscriptions can pay, a member who may use another profile
+   * moves the task to it: stopped first if it's still working, then reopened on that profile, which
+   * it keeps, in one transaction. A refused reopen leaves it as it was, never stopped. No message is
+   * needed (`text` may be left out): the unanswered ones are replayed, else ostra's carry-on line.
+   */
+  reopenOnProfile: taskProcedure("read", reopenOnProfileInputSchema.extend({ intent: memberIntentSchema }))
+    .output(z.object({ sessionId: sessionIdSchema, stopped: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const { db, ports, settings, messageFiles } = ctx.deps;
+      const spendCap = { capMicroUsd: settings.taskSpendCapMicroUsd, capTokens: settings.taskTokenCap };
+      const result = await db.$transaction((tx) => reopenOnProfile({ tx, scope: ctx.scope, ...ports, spendCap, files: messageFiles }, input));
+      const reopened = unwrap(result, {
+        "not-found": "NOT_FOUND",
+        forbidden: "FORBIDDEN",
+        merged_reopen_later: "PRECONDITION_FAILED",
+        "ticket-has-task": "CONFLICT",
+        "not-reopenable": "CONFLICT",
+        "text-required": "BAD_REQUEST",
+        "spend-cap-reached": "PRECONDITION_FAILED",
+        "profile-not-allowed": "FORBIDDEN",
+        "file-not-found": "BAD_REQUEST",
+      });
+      return { sessionId: reopened.sessionId, stopped: reopened.stopped };
+    }),
 
   /**
    * The Checks tab (F-054, ticket 39): the environment's checks, and each turn's runs with the end

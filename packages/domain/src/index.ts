@@ -82,6 +82,7 @@ export * from "./use-cases/github-project.ts";
 export * from "./use-cases/tickets.ts";
 export * from "./use-cases/prompt-tickets.ts";
 export * from "./use-cases/reopen.ts";
+export * from "./use-cases/reopen-on-profile.ts";
 export * from "./use-cases/needs-you-items.ts";
 export * from "./use-cases/notifications.ts";
 export * from "./use-cases/email-settings.ts";
