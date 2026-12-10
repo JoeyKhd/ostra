@@ -221,7 +221,8 @@ describe("the Claude Code adapter's launch (F-018)", () => {
     const settings: unknown = JSON.parse(fileOf(launch, "settings.json"));
     expect(settings).toEqual({
       permissions: {
-        allow: ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "mcp__*"],
+        // Each MCP server's tools by the server: Claude Code skips a wildcard server in an allow rule.
+        allow: ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "mcp__ostra", "mcp__docs", "mcp__files"],
         ask: ["Edit(docs/**)", "Write(docs/**)", "MultiEdit(docs/**)", "NotebookEdit(docs/**)", "Bash(pnpm deploy:*)", "WebFetch", "WebSearch", "mcp__files"],
         // A review task never edits, and is offered none of ostra's tools but its own set's.
         deny: [

@@ -259,8 +259,18 @@ export const mcpConfig = (input: PrepareLaunchInput): { readonly mcpServers: Rec
   },
 });
 
-/** The tools every task may use without asking, before the profile's `ask` and the kind's `deny`. */
-const ALLOWED_TOOLS = ["Bash", ...EDIT_TOOLS, "Read", "Glob", "Grep", "WebFetch", "WebSearch", "mcp__*"] as const;
+/**
+ * The tools every task may use without asking, before the profile's `ask` and the kind's `deny`;
+ * each MCP server's tools are allowed by the server's own rule (`allowRules`).
+ */
+const ALLOWED_TOOLS = ["Bash", ...EDIT_TOOLS, "Read", "Glob", "Grep", "WebFetch", "WebSearch"] as const;
+
+/**
+ * The `allow` rules: the tools above, and every tool of ostra's MCP server and of each of the
+ * profile's, by its server. Claude Code 2.1.337 skips a wildcard server (`mcp__*`) in an allow
+ * rule, and says so in the turn's first message (ticket 05, on the real Claude Code).
+ */
+export const allowRules = (servers: readonly LaunchMcpServer[]): readonly string[] => [...ALLOWED_TOOLS, ...[OSTRA_MCP_SERVER, ...servers.map((server) => server.name)].map(mcpRule)];
 
 /**
  * The user settings in `CLAUDE_CONFIG_DIR` (ADR 0062): everything allowed, the profile's rules as
@@ -270,7 +280,7 @@ const ALLOWED_TOOLS = ["Bash", ...EDIT_TOOLS, "Read", "Glob", "Grep", "WebFetch"
  */
 export const buildSettings = (input: PrepareLaunchInput): Record<string, unknown> => ({
   permissions: {
-    allow: [...ALLOWED_TOOLS],
+    allow: allowRules(input.mcpServers ?? []),
     ask: askRules(input.approvalRules ?? [], input.mcpServers ?? []),
     deny: denyRules(input),
     defaultMode: input.mode === "plan" ? "plan" : "default",
