@@ -7,7 +7,7 @@ import type { Browser, Page } from "@playwright/test";
 import { cliDeviceResponseSchema, cliDeviceTokenResponseSchema, cliPaths } from "@ostra/protocol";
 import { z } from "zod";
 
-import { ensureGitHub, expectNoHorizontalScroll, readStack, signIn } from "./helpers.ts";
+import { ensureGitHub, expectNoHorizontalScroll, hydrated, readStack, signIn } from "./helpers.ts";
 import { e2eAdmin, e2eGitHubMember, e2eRepo } from "./settings.ts";
 
 // F-054, F-028, F-103, F-119 (milestone 3's ticket 47): the Checks tab, Take it local, the device
@@ -123,13 +123,21 @@ test("F-054/c2: a failing check shows its output, and Ask the agent to fix sends
   await expectNoHorizontalScroll(page);
 });
 
-test("F-028/c1: Take it local shows the ostra checkout line, the login hint and the git commands, and copies the line", async ({ page, context }) => {
+test("F-028/c1: Take it local shows the ostra checkout line, the login hint and the git commands, and copies the line", async ({ page, context, isMobile }) => {
   test.setTimeout(120_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page);
   const world = await seedChecksWorld(page);
   await page.goto(`/tasks/${world.taskId}`);
-  await page.locator('[data-action="take-it-local"]').click();
+  if (isMobile) {
+    // A phone keeps Take it local in the composer's `…` menu, and its card opens in the menu's sheet (milestone 10, s6.md).
+    const menu = page.locator('[data-action="composer-menu"]');
+    await hydrated(menu);
+    await menu.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Take it local" }).click();
+  } else {
+    await page.locator('[data-action="take-it-local"]').click();
+  }
   const card = page.getByRole("dialog").filter({ hasText: "Take it local" });
   const checkout = card.locator("code").filter({ hasText: /^ostra checkout / });
   await expect(checkout).toBeVisible();
