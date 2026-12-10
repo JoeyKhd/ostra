@@ -9,8 +9,8 @@ import { randomBytes } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 
 import { createDb } from "@ostra/db";
-import { seedMember } from "@ostra/domain";
-import { PROTOCOL_MINOR } from "@ostra/protocol";
+import { recordAudit, seedMember } from "@ostra/domain";
+import { organizationIdSchema, PROTOCOL_MINOR, runnerIdSchema } from "@ostra/protocol";
 import { z } from "zod";
 
 // `samPersonalEndsInDays`: when Sam's Personal subscription's sign-in ends (Home's needs-you row
@@ -169,7 +169,7 @@ const BUILT = `sha256:4be17d0c83a5e9f21b6d7a40c58e3f92d1b7a6c4e0f3d5b2a9c8e7f6d5
 const fleetPool = (await db.runnerPool.findFirst({ where: { organizationId, name: "e2e-claude-fleet" } })) ?? (await db.runnerPool.create({ data: { organizationId, name: "e2e-claude-fleet" } }));
 type AgentSeed = { readonly name: string; readonly version: string; readonly state: "ready" | "preparing" | "failed" | "available"; readonly image: { readonly digest: string } | null; readonly progress?: { readonly step: number; readonly of: number; readonly label: string }; readonly failure?: { readonly reason: string; readonly detail: string }; readonly declined?: true };
 const opencodeAgent: AgentSeed = { name: "opencode", version: "2.3.2", state: "ready", image: null };
-const agentRunner = async (seed: { readonly name: string; readonly executor?: "docker" | "host"; readonly minor?: number; readonly online?: boolean; readonly claude: AgentSeed | null; readonly history?: readonly { readonly action: string; readonly data: Readonly<Record<string, string>>; readonly minutesAgo: number }[] }) => {
+const agentRunner = async (seed: { readonly name: string; readonly executor?: "docker" | "host"; readonly minor?: number; readonly online?: boolean; readonly claude: AgentSeed | null; readonly history?: readonly { readonly action: "agent.prepared" | "agent.prepare_failed"; readonly data: Readonly<Record<string, string>> }[] }) => {
   const minor = seed.minor ?? PROTOCOL_MINOR;
   const executor = seed.executor ?? "docker";
   const agents = seed.claude === null ? [] : [seed.claude, opencodeAgent].map((agent) => ({ ...agent }));
@@ -210,11 +210,14 @@ const agentRunner = async (seed: { readonly name: string; readonly executor?: "d
     });
   }
   await db.agentImage.deleteMany({ where: { organizationId, runnerId: row.id } });
-  await db.auditEntry.deleteMany({ where: { organizationId, entity: "runner", entityId: row.id, action: { in: ["agent.prepared", "agent.prepare_failed"] } } });
-  for (const entry of seed.history ?? []) {
-    await db.auditEntry.create({
-      data: { organizationId, actorKind: "runner", actorId: row.id, actorName: seed.name, action: entry.action, entity: "runner", entityId: row.id, data: entry.data, createdAt: new Date(Date.now() - entry.minutesAgo * 60_000) },
-    });
+  // History's agent lines, once per runner: the audit log is append-only (F-073), so a later run keeps them.
+  const logged = await db.auditEntry.findFirst({ where: { organizationId, entity: "runner", entityId: row.id, action: { in: ["agent.prepared", "agent.prepare_failed"] } }, select: { id: true } });
+  if (logged === null) {
+    for (const entry of seed.history ?? []) {
+      await db.$transaction((tx) =>
+        recordAudit(tx, { organizationId: organizationIdSchema.parse(organizationId), projectId: null, actor: { kind: "runner", id: row.id }, actorName: seed.name, action: entry.action, entity: "runner", entityId: runnerIdSchema.parse(row.id), data: entry.data }),
+      );
+    }
   }
   return row.id;
 };
@@ -224,14 +227,14 @@ const runners = {
   preparing: await agentRunner({
     name: "e2e-build-03",
     claude: claudeAgent({ state: "preparing", progress: { step: 4, of: 6, label: "installing Claude Code" } }),
-    history: [{ action: "agent.prepare_failed", data: { agent: "claude-code", version: "0.116.0", reason: "build" }, minutesAgo: 12 }],
+    history: [{ action: "agent.prepare_failed", data: { agent: "claude-code", version: "0.116.0", reason: "build" } }],
   }),
   failed: await agentRunner({ name: "e2e-build-04", claude: claudeAgent({ state: "failed", failure: { reason: "build", detail: "npm exited with code 1." } }) }),
   available: await agentRunner({ name: "e2e-build-05", claude: claudeAgent({ state: "available" }) }),
   ready: await agentRunner({
     name: "e2e-build-06",
     claude: claudeAgent({ state: "ready", image: { digest: BUILT } }),
-    history: [{ action: "agent.prepared", data: { agent: "claude-code", version: "0.116.0", digest: BUILT }, minutesAgo: 30 }],
+    history: [{ action: "agent.prepared", data: { agent: "claude-code", version: "0.116.0", digest: BUILT } }],
   }),
   offline: await agentRunner({ name: "e2e-build-07", online: false, claude: claudeAgent({ state: "available" }) }),
   older: await agentRunner({ name: "e2e-build-old", minor: 10, claude: null }),
