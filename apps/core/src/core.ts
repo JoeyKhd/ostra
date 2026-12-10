@@ -94,6 +94,7 @@ import { ensureTokenExpirySchedule, failRefusedToken, tokenExpiryHandler } from 
 import { fetchContextHandler } from "./tracker/context.ts";
 import { readChangesHandler } from "./tracker/read-changes.ts";
 import { fetchFollowUpFiles } from "./tracker/ticket-reads.ts";
+import { projectStatusHandler } from "./tracker/project-status.ts";
 import { drainTicketWrites, ticketSyncHandler } from "./tracker/writer.ts";
 import { agentEventHandler } from "./linear/agent-mode/events.ts";
 import { draftApplyHandler, enqueueBuiltInProfileSeeds, seedProfilesHandler } from "./refine/apply.ts";
@@ -689,6 +690,8 @@ export const startCore = async (
   // The tracker writer (ticket 15): `ticket.sync` applies each outbox row; the drain sends the rows
   // written where no queue was at hand (a task's move), every 2 s.
   await jobs.work("ticket.sync", ticketSyncHandler({ db, trackers, clock: systemClock, publicUrl: settings.publicUrl, logger, jobs, tokenRefused, accessLost }), { localConcurrency: 4 });
+  // Milestone 13 (F-154/c11): after a move on a board with a GitHub Project, the item's Status.
+  await jobs.work("tracker.project-status", projectStatusHandler({ db, trackers, audit: postgresAuditLog, notices }), { localConcurrency: 2 });
   // Notifications (ticket 20): a needs-you moment fans out to its audience, and each channel delivers on its own.
   // Mail goes through the install's own settings when they set it (they lock the panel's choice), else the saved row.
   await syncEmailSettingsRow(db, settings.email);

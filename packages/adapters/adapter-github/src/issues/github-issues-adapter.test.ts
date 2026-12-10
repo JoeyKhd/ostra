@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { createFakeGitHub } from "../fake-github.ts";
 import type { FakeAccount, FakeGitHub, FakePullRequest, FakeRepo } from "../fake-github.ts";
-import { GITHUB_ISSUES_CAPABILITIES, GitHubIssuesAdapter, isIssuesAccessLost } from "./github-issues-adapter.ts";
+import { GITHUB_ISSUES_CAPABILITIES, GitHubIssuesAdapter, isIssuesAccessLost, isProjectsAccessLost } from "./github-issues-adapter.ts";
 import type { FakeIssue, FakeIssueSeed } from "./fake-issues.ts";
 
 // F-154/c9 (ADR 0076): the tracker contract suite for `GitHubIssuesAdapter`, on the fake GitHub's
@@ -705,5 +705,131 @@ describe("the GitHub Issues adapter", () => {
     expect(must(await adapter.detectCodeHostIntegration(), "detectCodeHostIntegration")).toEqual({ installed: false, name: null });
     expect(await adapter.health()).toEqual({ status: "ok" });
     expect(await issuesAdapterOn(fake, "4040").health()).toMatchObject({ status: "down" });
+  });
+});
+
+// F-154/c11 (ADR 0076 section 3, research §11): an organization's GitHub Project, on its own fake
+// GitHub: the App asked for `organization_projects: write` and the organization approved it.
+// A person's account installs the same App on their own repo.
+describe("a GitHub Project's Status (F-154/c11)", () => {
+  const PERSON: FakeAccount = { login: "ada-lovelace", id: 9003, type: "User", installationId: 93 };
+  const REPOS: readonly FakeRepo[] = [...ISSUES_REPOS, repo(3003, "ada-lovelace", "notes")];
+  let fake: FakeGitHub;
+  let adapter: GitHubIssuesAdapter;
+  const refOf = (issue: FakeIssue) => ({ externalId: externalTicketIdSchema.parse(String(issue.id)) });
+  const keyOf = (issue: FakeIssue) => ticketKeySchema.parse(`${issue.repo}#${String(issue.number)}`);
+  const optionOf = (name: string): string => {
+    const option = fake.projects.statusField("fake-org", 1).options.find((candidate) => candidate.name === name);
+    if (option === undefined) throw new Error(`no option ${name}`);
+    return option.id;
+  };
+
+  beforeAll(async () => {
+    fake = await createFakeGitHub({ repos: REPOS, otherAccounts: [STRANGER, PERSON], issuesWrite: true });
+    fake.issues.addLabels("fake-org/issues", [...STEP_LABELS]);
+    fake.requestProjectsWrite();
+    fake.approvePermissions();
+    fake.approvePermissions(PERSON.installationId);
+    fake.projects.add({ org: "fake-org", title: "Roadmap" });
+    fake.projects.add({ org: "fake-org", title: "Last year", closed: true });
+    fake.projects.add({ org: "stranger-co", title: "Someone else's" });
+    adapter = issuesAdapterOn(fake);
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+
+  it("F-154/c11: lists the organization's projects and a project's single-select Status with its options", async () => {
+    const roadmap = fake.projects.get("fake-org", 1);
+    const lastYear = fake.projects.get("fake-org", 2);
+    expect(must(await adapter.listProjects(BOARD), "listProjects")).toEqual([
+      { number: 1, nodeId: roadmap?.nodeId, title: "Roadmap", closed: false },
+      { number: 2, nodeId: lastYear?.nodeId, title: "Last year", closed: true },
+    ]);
+    const status = fake.projects.statusField("fake-org", 1);
+    // Only the single select: the title and text fields aren't offered.
+    expect(must(await adapter.listProjectFields(BOARD, 1), "listProjectFields")).toEqual([
+      { id: String(status.id), name: "Status", options: ["Todo", "In Progress", "In Review", "Done"].map((name) => ({ id: optionOf(name), name })) },
+    ]);
+    expect(await adapter.listProjectFields(BOARD, 9)).toMatchObject({ ok: false, error: { code: "not-found" } });
+  });
+
+  it("F-154/c11: a move's Status adds the issue's item when it's missing, then sets the option; the next finds the item past the first page; only the Project calls' tokens hold organization_projects", async () => {
+    const issue = fake.issues.seed({ repo: "fake-org/issues", title: "On the roadmap" });
+    const status = String(fake.projects.statusField("fake-org", 1).id);
+    // More than a hundred items on the project already: every page is read before the issue is added.
+    for (let index = 0; index < 120; index += 1) fake.projects.addItem("fake-org", 1, 900_000 + index);
+    const from = fake.requests.length;
+    must(await adapter.moveTicket(BOARD, refOf(issue), "started", MAPPING), "moveTicket");
+    const added = must(await adapter.setProjectStatus(BOARD, refOf(issue), { projectNumber: 1, statusFieldId: status, optionId: optionOf("In Progress") }), "setProjectStatus");
+    expect(added.added).toBe(true);
+    expect(fake.projects.statusOf("fake-org", 1, issue.id)).toBe("In Progress");
+    // The next move finds the item on the second page, by the issue's key too.
+    const found = must(await adapter.setProjectStatus(BOARD, { key: keyOf(issue) }, { projectNumber: 1, statusFieldId: status, optionId: optionOf("In Review") }), "setProjectStatus again");
+    expect(found).toEqual({ itemId: added.itemId, added: false });
+    expect(fake.projects.statusOf("fake-org", 1, issue.id)).toBe("In Review");
+    expect(fake.projects.get("fake-org", 1)?.items.filter((item) => item.issueId === issue.id)).toHaveLength(1);
+    must(await adapter.listProjects(BOARD), "listProjects");
+
+    const made = fake.requests.slice(from);
+    const onOrg = made.filter((request) => request.path.startsWith("/orgs/"));
+    expect(onOrg.map((request) => `${request.method} ${request.path}`)).toEqual([
+      "GET /orgs/fake-org/projectsV2/1/items",
+      "GET /orgs/fake-org/projectsV2/1/items",
+      "POST /orgs/fake-org/projectsV2/1/items",
+      `PATCH /orgs/fake-org/projectsV2/1/items/${added.itemId}`,
+      "GET /orgs/fake-org/projectsV2/1/items",
+      "GET /orgs/fake-org/projectsV2/1/items",
+      `PATCH /orgs/fake-org/projectsV2/1/items/${added.itemId}`,
+      "GET /orgs/fake-org/projectsV2",
+    ]);
+    for (const request of onOrg) {
+      // The installation's token, on no repo, with `organization_projects` alone: write to set, read to list.
+      expect(request.scope, `${request.method} ${request.path}`).toEqual({
+        installationId: Number(fake.installationId),
+        repos: null,
+        permissions: { organization_projects: request.path.endsWith("/projectsV2") ? "read" : "write" },
+      });
+    }
+    // Every other call's token: never `organization_projects`.
+    const others = made.filter((request) => !onOrg.includes(request) && request.scope !== undefined && request.scope !== null);
+    expect(others.length).toBeGreaterThan(2);
+    for (const request of others) {
+      expect(request.scope?.permissions["organization_projects"], `${request.method} ${request.path}`).toBeUndefined();
+    }
+  });
+
+  it("F-154/c11: a personal account's board is unsupported before GitHub is asked; without the permission a Project call is forbidden naming it, and the move still works; a server without the Projects API is unsupported", async () => {
+    const personal = issuesAdapterOn(fake, String(PERSON.installationId));
+    const notes = { externalId: "3003" } satisfies BoardRef;
+    const from = fake.requests.length;
+    expect(await personal.listProjects(notes)).toMatchObject({ ok: false, error: { code: "unsupported" } });
+    const note = fake.issues.seed({ repo: "ada-lovelace/notes", title: "A note" });
+    expect(await personal.setProjectStatus(notes, refOf(note), { projectNumber: 1, statusFieldId: "1", optionId: "opt" })).toMatchObject({ ok: false, error: { code: "unsupported" } });
+    expect(fake.requests.slice(from).filter((request) => request.path.startsWith("/orgs/"))).toEqual([]);
+
+    // An App made by ostra's manifest: no `organization_projects` (Q367).
+    const without = await createFakeGitHub({ repos: ISSUES_REPOS, otherAccounts: [STRANGER], issuesWrite: true });
+    try {
+      without.issues.addLabels("fake-org/issues", [...STEP_LABELS]);
+      without.projects.add({ org: "fake-org", title: "Roadmap" });
+      const plain = issuesAdapterOn(without);
+      const listed = await plain.listProjects(BOARD);
+      expect(listed).toMatchObject({ ok: false, error: { code: "forbidden" } });
+      expect(!listed.ok && isProjectsAccessLost(listed.error)).toBe(true);
+      expect(!listed.ok && isIssuesAccessLost(listed.error)).toBe(false);
+      const issue = without.issues.seed({ repo: "fake-org/issues", title: "Moves anyway" });
+      const statusField = String(without.projects.statusField("fake-org", 1).id);
+      const set = await plain.setProjectStatus(BOARD, refOf(issue), { projectNumber: 1, statusFieldId: statusField, optionId: "opt000001" });
+      expect(!set.ok && isProjectsAccessLost(set.error)).toBe(true);
+      expect(must(await plain.moveTicket(BOARD, refOf(issue), "started", MAPPING), "moveTicket").status.id).toBe("label:in-progress");
+      // A GitHub Enterprise Server before 3.20: the routes answer 404.
+      without.requestProjectsWrite();
+      without.approvePermissions();
+      without.projects.restApi(false);
+      expect(await plain.listProjects(BOARD)).toMatchObject({ ok: false, error: { code: "unsupported" } });
+    } finally {
+      await without.close();
+    }
   });
 });

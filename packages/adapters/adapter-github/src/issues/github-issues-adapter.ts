@@ -16,6 +16,8 @@ import type {
   MoveTarget,
   NewTicket,
   ParseWebhookInput,
+  ProjectStatusResult,
+  ProjectStatusWrite,
   StatusMapping,
   TaskLink,
   Ticket,
@@ -32,6 +34,8 @@ import type {
   TrackerBoardVisibility,
   TrackerCapabilities,
   TrackerPerson,
+  TrackerProject,
+  TrackerProjectField,
   TrackerStatus,
   TrackerWebhookHint,
   WebhookVerification,
@@ -51,6 +55,10 @@ import {
   issueCommentSchema,
   issueListSchema,
   issueSchema,
+  projectFieldListSchema,
+  projectItemListSchema,
+  projectItemSchema,
+  projectListSchema,
   repoLabelListSchema,
 } from "./schemas.ts";
 import type { GitHubIssue, GitHubIssueComment } from "./schemas.ts";
@@ -115,6 +123,12 @@ export type GitHubIssuesAdapterOptions = {
   readonly subIssues?: boolean;
 };
 
+/** What a 403 names when the App's token lacks the organization's Projects permission (`isProjectsAccessLost`). */
+export const PROJECTS_PERMISSION_MISSING = "GitHub refused the App: it lacks the organization's Projects permission";
+
+/** F-154/c11: whether an error says the installation doesn't grant `organization_projects` at the level a Project call needs. */
+export const isProjectsAccessLost = (error: AdapterError): boolean => error.code === "forbidden" && error.message.endsWith(PROJECTS_PERMISSION_MISSING);
+
 /** What a 403 names when the App's token lacks the Issues permission (`isIssuesAccessLost`). */
 export const ISSUES_PERMISSION_MISSING = "GitHub refused the App: it lacks the Issues permission on the repo";
 
@@ -137,7 +151,12 @@ type RepoInfo = {
   readonly fullName: RepoFullName;
   readonly visibility: TrackerBoardVisibility;
   readonly hasIssues: boolean;
+  /** Milestone 13 (F-154/c11): whose repo it is; `null` when GitHub didn't say. */
+  readonly ownerKind: "organization" | "user" | null;
 };
+
+/** A Project call's organization, and a client with a token holding `organization_projects` alone. */
+type OrgCall = { readonly octokit: Octokit; readonly org: string };
 
 /** A call's repo, and a client with a token for it alone. */
 type RepoCall = { readonly octokit: Octokit; readonly repo: RepoInfo; readonly owner: string; readonly name: string };
@@ -150,6 +169,21 @@ type ParentRef = { readonly externalId: ExternalTicketId | null; readonly key: T
 const NO_PARENT: ParentRef = { externalId: null, key: null };
 
 /** The page a `link` header's `next` names, or `null` on the last page. */
+/** The `after` cursor of a `link` header's next page, as the Projects routes page; `null` on the last. */
+const nextCursorOf = (link: unknown): string | null => {
+  if (typeof link !== "string") {
+    return null;
+  }
+  for (const part of link.split(",")) {
+    const match = /<([^>]+)>\s*;\s*rel="next"/.exec(part);
+    if (match?.[1] !== undefined && URL.canParse(match[1])) {
+      const after = new URL(match[1]).searchParams.get("after");
+      return after === null || after === "" ? null : after;
+    }
+  }
+  return null;
+};
+
 const nextPageOf = (link: unknown): number | null => {
   if (typeof link !== "string") {
     return null;
@@ -249,7 +283,8 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
               continue;
             }
             const visibility = repo.visibility === "public" || repo.visibility === "private" || repo.visibility === "internal" ? repo.visibility : repo.private ? "private" : "public";
-            repos.push({ id: String(repo.id), fullName: fullName.data, visibility, hasIssues: repo.has_issues ?? true });
+            const ownerKind = repo.owner?.type === "Organization" ? "organization" : repo.owner?.type === "User" ? "user" : null;
+            repos.push({ id: String(repo.id), fullName: fullName.data, visibility, hasIssues: repo.has_issues ?? true, ownerKind });
           }
           if (nextPageOf(response.headers.link) === null) {
             break;
@@ -305,6 +340,48 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       this.#repos.delete(repo.value.id);
     }
     return result;
+  }
+
+  /**
+   * Milestone 13 (F-154/c11, ADR 0076 section 3): runs `call` on the board's organization with a
+   * token holding `organization_projects` at `level` alone: the only calls that ask for it. A
+   * personal account's board is `unsupported` before any request (no App token reaches its
+   * projects, research §11); a 403 for the permission is forbidden naming it.
+   */
+  async #onOrg<T>(
+    board: BoardRef,
+    operation: string,
+    level: "read" | "write",
+    call: (on: OrgCall) => Promise<AdapterResult<T>>,
+    options: { readonly notFound?: "unsupported" } = {},
+  ): Promise<AdapterResult<T>> {
+    const repo = await this.#repoOf(board);
+    if (!repo.ok) {
+      return repo;
+    }
+    if (repo.value.ownerKind === "user") {
+      return adapterError("unsupported", "a personal account's projects are out of a GitHub App's reach");
+    }
+    const { owner } = splitRepo(repo.value.fullName);
+    return this.#client.guarded(
+      operation,
+      this.#budgetKey,
+      async () => {
+        const octokit = await this.#client.asInstallationWith(this.#app, this.#installationId, { organization_projects: level });
+        return call({ octokit, org: owner });
+      },
+      {
+        rateLimits: "return",
+        write: level === "write",
+        mapError: (error, mapped) => {
+          if (isMissingPermission(error)) {
+            return adapterError("forbidden", `${operation} failed: ${PROJECTS_PERMISSION_MISSING}`);
+          }
+          // A GHES before 3.20 has no Projects REST API: its routes answer 404.
+          return options.notFound === "unsupported" && statusOf(error) === 404 ? adapterError("unsupported", "the server has no Projects REST API") : mapped;
+        },
+      },
+    );
   }
 
   // ---------- issues ----------
@@ -1146,6 +1223,110 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       },
       { rateLimits: "return", mapError: this.#mapError("reading a GitHub user") },
     );
+  }
+
+  // ---------- an organization's Project (F-154/c11, ADR 0076 section 3) ----------
+
+  /** The board's organization's projects, open and closed (`GET /orgs/{org}/projectsV2`). */
+  override async listProjects(board: BoardRef): Promise<AdapterResult<readonly TrackerProject[]>> {
+    return this.#onOrg(
+      board,
+      "listing the organization's projects",
+      "read",
+      async (on) => {
+        const projects: TrackerProject[] = [];
+        let after: string | null = null;
+        for (let page = 1; page <= MAX_PAGES; page += 1) {
+          const response = await on.octokit.request("GET /orgs/{org}/projectsV2", { org: on.org, per_page: 100, ...(after === null ? {} : { after }) });
+          const parsed = parseVendor(projectListSchema, response.data, "GitHub's projects");
+          if (!parsed.ok) {
+            return parsed;
+          }
+          for (const project of parsed.value) {
+            projects.push({ number: project.number, nodeId: project.node_id, title: project.title, closed: project.state === "closed" || (project.closed_at ?? null) !== null });
+          }
+          after = nextCursorOf(response.headers.link);
+          if (after === null) {
+            break;
+          }
+        }
+        return ok(projects);
+      },
+      { notFound: "unsupported" },
+    );
+  }
+
+  /** A project's single-select fields with their options (`GET …/fields`): a project has at most 50 fields, one page. */
+  override async listProjectFields(board: BoardRef, projectNumber: number): Promise<AdapterResult<readonly TrackerProjectField[]>> {
+    return this.#onOrg(board, "reading a project's fields", "read", async (on) => {
+      const response = await on.octokit.request("GET /orgs/{org}/projectsV2/{project_number}/fields", { org: on.org, project_number: projectNumber, per_page: 100 });
+      const parsed = parseVendor(projectFieldListSchema, response.data, "GitHub's project fields");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      return ok(
+        parsed.value
+          .filter((field) => field.data_type === "single_select")
+          .map((field) => ({
+            id: String(field.id),
+            name: field.name,
+            options: (field.options ?? []).map((option) => ({ id: String(option.id), name: typeof option.name === "string" ? option.name : option.name.raw })),
+          })),
+      );
+    });
+  }
+
+  /**
+   * Sets the issue's item in the project to the option: finds the item (`GET …/items`, paged by
+   * cursor), adds the issue when it's missing (`POST …/items`), then `PATCH …/items/{item_id}`.
+   * ostra writes the Status and never reads it to decide anything (ADR 0076 section 3).
+   */
+  override async setProjectStatus(board: BoardRef, ref: TicketRef, write: ProjectStatusWrite): Promise<AdapterResult<ProjectStatusResult>> {
+    if (!GITHUB_ID.test(write.statusFieldId) || write.optionId.length === 0) {
+      return adapterError("invalid-input", "the Status field isn't a GitHub project field");
+    }
+    let issueId: number;
+    if ("externalId" in ref) {
+      issueId = Number(ref.externalId);
+    } else {
+      const ticket = await this.getTicket(board, ref.key);
+      if (!ticket.ok) {
+        return ticket;
+      }
+      issueId = Number(ticket.value.externalId);
+    }
+    if (!Number.isSafeInteger(issueId) || issueId <= 0) {
+      return adapterError("not-found", "the ticket isn't a GitHub issue");
+    }
+    const fieldId = Number(write.statusFieldId);
+    return this.#onOrg(board, "setting the issue's Project status", "write", async (on): Promise<AdapterResult<ProjectStatusResult>> => {
+      const path = { org: on.org, project_number: write.projectNumber };
+      let itemId: number | null = null;
+      let after: string | null = null;
+      for (let page = 1; page <= MAX_SEARCH_PAGES && itemId === null; page += 1) {
+        const response = await on.octokit.request("GET /orgs/{org}/projectsV2/{project_number}/items", { ...path, per_page: 100, ...(after === null ? {} : { after }) });
+        const parsed = parseVendor(projectItemListSchema, response.data, "GitHub's project items");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        itemId = parsed.value.find((item) => item.content_type !== "PullRequest" && item.content?.id === issueId)?.id ?? null;
+        after = nextCursorOf(response.headers.link);
+        if (after === null) {
+          break;
+        }
+      }
+      const added = itemId === null;
+      if (itemId === null) {
+        const response = await on.octokit.request("POST /orgs/{org}/projectsV2/{project_number}/items", { ...path, type: "Issue", id: issueId });
+        const parsed = parseVendor(projectItemSchema, response.data, "GitHub's project item");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        itemId = parsed.value.id;
+      }
+      await on.octokit.request("PATCH /orgs/{org}/projectsV2/{project_number}/items/{item_id}", { ...path, item_id: itemId, fields: [{ id: fieldId, value: write.optionId }] });
+      return ok({ itemId: String(itemId), added });
+    });
   }
 
   /**

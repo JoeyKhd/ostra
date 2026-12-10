@@ -13,6 +13,8 @@ import { z } from "zod";
 
 import { createFakeIssues } from "./issues/fake-issues.ts";
 import type { FakeIssues } from "./issues/fake-issues.ts";
+import { createFakeProjects } from "./issues/fake-projects.ts";
+import type { FakeProjects } from "./issues/fake-projects.ts";
 
 // A fake GitHub for this package's tests: enough of the REST API for the code host contract suite
 // and the adapter's own cases. Like the real one it refuses a request with no `User-Agent`, checks
@@ -232,6 +234,13 @@ const DEFAULT_INSTALLATION_PERMISSIONS: Readonly<Record<string, string>> = {
 };
 
 const LEVELS: Readonly<Record<string, number>> = { read: 1, write: 2 };
+
+/**
+ * Milestone 13 (F-154/c11): permissions an installation holds only once its owner approved them,
+ * where every other one the fake doesn't list counts as granted. `organization_projects` is never
+ * in an App made by ostra's manifest (Q367): a token asking for it is refused until it's approved.
+ */
+const EXPLICIT_GRANTS: ReadonlySet<string> = new Set(["organization_projects"]);
 
 /** A repo's visibility: as given, else from `private`, which defaults to true. */
 const visibilityOf = (repo: FakeRepo): "public" | "private" | "internal" => repo.visibility ?? (repo.private === false ? "public" : "private");
@@ -471,6 +480,13 @@ export type FakeGitHub = {
   readonly issues: FakeIssues;
   /** The fake App's bot user, the author of what the App writes. */
   readonly bot: { readonly id: number; readonly login: string };
+  // ---- milestone 13 (ticket 11, F-154/c11) ----
+  /** The organizations' Projects, their fields and items, as people change them on GitHub. */
+  readonly projects: FakeProjects;
+  /** The App's owner asks for `organization_projects: write` in its settings; each installation's owner approves it (`approvePermissions`). */
+  readonly requestProjectsWrite: () => void;
+  /** The App's owner drops `organization_projects`, which takes effect on every installation at once. */
+  readonly revokeProjectsWrite: () => void;
   readonly close: () => Promise<void>;
 };
 
@@ -830,6 +846,14 @@ export const createFakeGitHub = async (options: {
   const repoOf = (owner: string, name: string): FakeRepo | undefined =>
     options.repos.find((repo) => repo.owner === owner && repo.name === name);
 
+  /** A repo's owner as GitHub writes it: the fake's accounts with their kind; any other is an organization. */
+  const repoOwnerJson = (login: string): { readonly login: string; readonly id: number; readonly type: "Organization" | "User" } => {
+    if (login === org) {
+      return { login, id: orgId, type: "Organization" };
+    }
+    const account = [...otherAccounts, ...(second === null ? [] : [second.owner])].find((candidate) => candidate.login === login);
+    return account === undefined ? { login, id: 0, type: "Organization" } : { login, id: account.id, type: account.type };
+  };
   const repoJson = (repo: FakeRepo) => ({
     id: repo.id,
     full_name: `${repo.owner}/${repo.name}`,
@@ -838,6 +862,8 @@ export const createFakeGitHub = async (options: {
     // Milestone 13 (F-154): who may see it, and whether it has issues.
     visibility: visibilityOf(repo),
     has_issues: repo.hasIssues ?? true,
+    // Milestone 13 (F-154/c11): whose it is, an organization's or a person's.
+    owner: repoOwnerJson(repo.owner),
     clone_url: `https://github.example/${repo.owner}/${repo.name}.git`,
   });
 
@@ -918,6 +944,14 @@ export const createFakeGitHub = async (options: {
     signWebhook: (body) => `sha256=${createHmac("sha256", webhookSecret).update(body).digest("hex")}`,
     send,
     readBody,
+  });
+  const fakeProjects = createFakeProjects({
+    send,
+    readBody,
+    issueOwner: (id) => {
+      const issue = fakeIssues.issues.issue(id);
+      return issue === undefined ? undefined : ownerOf(issue.repo);
+    },
   });
 
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -1204,7 +1238,9 @@ export const createFakeGitHub = async (options: {
           send(response, 403, { message: "This installation has been suspended" });
           return;
         }
-        const beyond = Object.entries(body.permissions ?? {}).some(([name, level]) => (LEVELS[level] ?? 0) > (LEVELS[grant.permissions[name] ?? "write"] ?? 0));
+        const beyond = Object.entries(body.permissions ?? {}).some(
+          ([name, level]) => (LEVELS[level] ?? 0) > (LEVELS[grant.permissions[name] ?? (EXPLICIT_GRANTS.has(name) ? "none" : "write")] ?? 0),
+        );
         if (beyond) {
           send(response, 422, { message: "The permissions requested are not granted to this installation." });
           return;
@@ -1318,6 +1354,13 @@ export const createFakeGitHub = async (options: {
         return;
       }
       send(response, 200, { id: user.id, login: user.login, type: user.type, name: user.name ?? null, email: user.email ?? null });
+      return;
+    }
+    // Milestone 13 (F-154/c11): an organization's Projects, with `organization_projects`. A permission
+    // the App's owner removes stops working at once, for a token minted before too.
+    const projectsGranted = grantOf(scope.installationId).permissions["organization_projects"] !== undefined;
+    const projectPermissions = projectsGranted ? scope.permissions : Object.fromEntries(Object.entries(scope.permissions).filter(([name]) => name !== "organization_projects"));
+    if (await fakeProjects.route({ method, path, url, request, response, account: accountOf(scope.installationId), permissions: projectPermissions })) {
       return;
     }
     const repoRoute = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(path);
@@ -2149,6 +2192,16 @@ export const createFakeGitHub = async (options: {
     trees: options.trees,
     issues: fakeIssues.issues,
     bot: { id: bot.id, login: bot.login },
+    projects: fakeProjects.projects,
+    requestProjectsWrite: () => {
+      appPermissionsAsked = { ...appPermissionsAsked, organization_projects: "write" };
+    },
+    revokeProjectsWrite: () => {
+      appPermissionsAsked = Object.fromEntries(Object.entries(appPermissionsAsked).filter(([name]) => name !== "organization_projects"));
+      for (const grant of installationGrants.values()) {
+        grant.permissions = Object.fromEntries(Object.entries(grant.permissions).filter(([name]) => name !== "organization_projects"));
+      }
+    },
     setAppEvents: (events) => {
       appEvents = [...events];
     },

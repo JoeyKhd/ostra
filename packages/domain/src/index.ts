@@ -27,6 +27,7 @@ export * from "./postgres-outbox.ts";
 
 // Milestone 2.
 export * from "./tickets/board-mapping.ts";
+export * from "./tickets/board-project.ts";
 export * from "./tickets/ticket-template.ts";
 export * from "./tickets/rebuild-template.ts";
 export * from "./tickets/contracts.ts";
@@ -76,6 +77,7 @@ export * from "./use-cases/runner-approval.ts";
 export * from "./use-cases/sync-provider-models.ts";
 export * from "./use-cases/linear-connection.ts";
 export * from "./use-cases/boards.ts";
+export * from "./use-cases/github-project.ts";
 export * from "./use-cases/tickets.ts";
 export * from "./use-cases/prompt-tickets.ts";
 export * from "./use-cases/reopen.ts";

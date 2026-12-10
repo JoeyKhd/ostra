@@ -62,9 +62,43 @@ export const installationRepoSchema = z.looseObject({
   private: z.boolean(),
   visibility: z.string().optional(),
   has_issues: z.boolean().optional(),
+  /** Milestone 13 (F-154/c11): whose repo it is; only an organization's has Projects an App reaches. */
+  owner: z.looseObject({ login: z.string(), type: z.string().optional() }).optional(),
 });
 
 export const installationReposSchema = z.looseObject({ repositories: z.array(installationRepoSchema) });
+
+// ---------- an organization's Projects (F-154/c11, research §11) ----------
+
+/** "List projects for organization": a project, open or closed. */
+export const projectSchema = z.looseObject({
+  number: z.number().int().positive(),
+  node_id: z.string().min(1),
+  title: z.string(),
+  state: z.string().optional(),
+  closed_at: z.string().nullish(),
+});
+export const projectListSchema = z.array(projectSchema);
+
+/** An option's name: `{ raw, html }` on the REST API. */
+const optionNameSchema = z.union([z.string(), z.looseObject({ raw: z.string() })]);
+
+/** "List project fields for organization": a field, with its options when it's a single select. */
+export const projectFieldSchema = z.looseObject({
+  id: z.number().int().positive(),
+  name: z.string(),
+  data_type: z.string(),
+  options: z.array(z.looseObject({ id: z.union([z.string(), z.number()]), name: optionNameSchema })).nullish(),
+});
+export const projectFieldListSchema = z.array(projectFieldSchema);
+
+/** An item of a project: its ID, and what it holds (an issue's `id` in `content`). */
+export const projectItemSchema = z.looseObject({
+  id: z.number().int().positive(),
+  content_type: z.string().optional(),
+  content: z.looseObject({ id: z.number().int().optional() }).nullish(),
+});
+export const projectItemListSchema = z.array(projectItemSchema);
 
 /** "Get a user using their ID". */
 export const gitHubPersonSchema = z.looseObject({

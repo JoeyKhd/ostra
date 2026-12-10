@@ -70,6 +70,35 @@ export type TrackerBoard = {
 };
 
 /**
+ * Milestone 13 (F-154/c11, ADR 0076 section 3): a project a board may also move, such as one of a
+ * GitHub organization's Projects: its number (the address the tracker reads it by), its node ID and
+ * its title. Closed projects are listed too, marked.
+ */
+export type TrackerProject = {
+  readonly number: number;
+  readonly nodeId: string;
+  readonly title: string;
+  readonly closed: boolean;
+};
+
+/** A project's single-select field (its Status), with its options: IDs and names only. */
+export type TrackerProjectField = {
+  readonly id: string;
+  readonly name: string;
+  readonly options: readonly { readonly id: string; readonly name: string }[];
+};
+
+/** Which option of which field `setProjectStatus` sets on a ticket's item in a project. */
+export type ProjectStatusWrite = {
+  readonly projectNumber: number;
+  readonly statusFieldId: string;
+  readonly optionId: string;
+};
+
+/** What `setProjectStatus` did: the item's ID, and whether it added the ticket to the project first. */
+export type ProjectStatusResult = { readonly itemId: string; readonly added: boolean };
+
+/**
  * Milestone 13 (F-154, ADR 0076): who wrote a ticket or a comment. `outside` is what the tracker
  * says of the author's access to the board: `true` without it (an outsider on a public GitHub
  * repo), `false` with it, `null` or absent when it doesn't say (Linear, Jira). The adapter only
@@ -769,6 +798,32 @@ export abstract class TrackerAdapter {
   createLabels(board: BoardRef, names: readonly string[]): Promise<AdapterResult<readonly TrackerStatus[]>> {
     this.plumbing.logger.debug("createLabels is not supported", { board: board.externalId, count: names.length });
     return Promise.resolve(adapterError("unsupported", `${this.name} can't create labels`));
+  }
+
+  /**
+   * Milestone 13 (F-154/c11, ADR 0076 section 3): the projects a board may also move (a GitHub
+   * organization's Projects). On an adapter that doesn't override it, and where the tracker can't
+   * reach any (a personal account's installation), `unsupported`.
+   */
+  listProjects(board: BoardRef): Promise<AdapterResult<readonly TrackerProject[]>> {
+    this.plumbing.logger.debug("listProjects is not supported", { board: board.externalId });
+    return Promise.resolve(adapterError("unsupported", `${this.name} has no projects`));
+  }
+
+  /** A project's single-select fields and their options (`listProjects`'s note). */
+  listProjectFields(board: BoardRef, projectNumber: number): Promise<AdapterResult<readonly TrackerProjectField[]>> {
+    this.plumbing.logger.debug("listProjectFields is not supported", { board: board.externalId, projectNumber });
+    return Promise.resolve(adapterError("unsupported", `${this.name} has no projects`));
+  }
+
+  /**
+   * Sets the ticket's item in a project to an option of its single-select field, adding the ticket
+   * to the project first when it isn't there. Idempotent: an item already at the option is set
+   * again, which changes nothing. `unsupported` as `listProjects`.
+   */
+  setProjectStatus(board: BoardRef, ref: TicketRef, write: ProjectStatusWrite): Promise<AdapterResult<ProjectStatusResult>> {
+    this.plumbing.logger.debug("setProjectStatus is not supported", { board: board.externalId, ticket: "externalId" in ref ? ref.externalId : ref.key, projectNumber: write.projectNumber });
+    return Promise.resolve(adapterError("unsupported", `${this.name} has no projects`));
   }
 
   // ---------- milestone 6 (spec section 5.2): each `unsupported` until an adapter has it ----------

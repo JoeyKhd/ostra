@@ -125,6 +125,8 @@ export const jobNames = [
   // ---- milestone 12 (F-018, spec sections 4 and 5.6) ----
   "claude.continue",
   "claude.token-expiry",
+  // ---- milestone 13 (F-154/c11, ticket 11) ----
+  "tracker.project-status",
 ] as const;
 
 export type JobName = (typeof jobNames)[number];
@@ -356,6 +358,9 @@ export const jobPayloadSchemas = {
   "claude.continue": z.strictObject({ organizationId: organizationIdSchema, taskId: taskIdSchema, at: epochMsSchema }),
   /** Daily: each subscription 14 days from its end is `ending` (its member told once), and at its end `ended: expired` (F-018, Q374). */
   "claude.token-expiry": z.strictObject({}),
+  // ---- milestone 13 ----
+  /** After a move on a board with a GitHub Project, the issue's item's Status (F-154/c11): one per move. */
+  "tracker.project-status": z.strictObject({ organizationId: organizationIdSchema, ticketWriteId: ticketWriteIdSchema }),
 } as const satisfies Record<JobName, z.ZodType>;
 
 export type JobPayload<N extends JobName> = z.infer<(typeof jobPayloadSchemas)[N]>;
@@ -433,6 +438,7 @@ const jobKeys: { readonly [N in JobName]: (payload: JobPayload<N>) => string } =
   "tracker.token-expiry": () => "trackers:token-expiry",
   "claude.continue": (payload) => `task:${payload.taskId}:claude-continue:${String(payload.at)}`,
   "claude.token-expiry": () => "claude:token-expiry",
+  "tracker.project-status": (payload) => `ticket:${payload.ticketWriteId}:project-status`,
 };
 
 /** How a job is sent (ADR 0037, as amended after spike 8). */
@@ -527,6 +533,7 @@ export const jobSending: Readonly<Record<JobName, JobSending>> = {
   "tracker.token-expiry": { kind: "schedule" },
   "claude.continue": { kind: "timer" },
   "claude.token-expiry": { kind: "schedule" },
+  "tracker.project-status": { kind: "event" },
 };
 
 /** `tracker.token-expiry`'s pg-boss schedule: once a day, early in the morning (UTC). */

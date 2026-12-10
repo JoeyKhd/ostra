@@ -1,6 +1,6 @@
 import { GitHubIssuesAdapter } from "@ostra/adapter-github";
 import { createFakeGitHub } from "@ostra/adapter-github/testing";
-import type { FakeGitHub, FakeRepo } from "@ostra/adapter-github/testing";
+import type { FakeAccount, FakeGitHub, FakeRepo } from "@ostra/adapter-github/testing";
 import type { TicketContext } from "@ostra/adapter-sdk";
 import { seedInstallation } from "@ostra/db/testing";
 import { noTicketFiles, parseBoardMapping, writeTicketStartInTx } from "@ostra/domain";
@@ -42,8 +42,15 @@ let boardId: BoardId;
 const organizationId = () => organizationIdSchema.parse(harness.fixture.a.organization.id);
 const projectId = (): ProjectId => harness.fixture.a.openProject.id;
 
+/** A person's account that installs the same App on their own repo (F-154/c11): no GitHub Project reaches it. */
+const PERSON: FakeAccount = { login: "ada", id: 9101, type: "User", installationId: 93 };
+
 beforeAll(async () => {
-  fake = await createFakeGitHub({ org: "acme", repos: [repo(2001, "calculator", "public"), repo(2002, "vault", "private")] });
+  fake = await createFakeGitHub({
+    org: "acme",
+    repos: [repo(2001, "calculator", "public"), repo(2002, "vault", "private"), { ...repo(3001, "notes", "private"), owner: PERSON.login }],
+    otherAccounts: [PERSON],
+  });
   fake.issues.addLabels("acme/calculator", ["bug", "ostra"]);
   // The kit reads through the App's key from the harness's own secret store, made below.
   harness = await createApiHarness({
@@ -292,5 +299,80 @@ describe("a repo as a board (F-154/c4, c7, c8)", () => {
     expect(got?.rounds[0]).toMatchObject({ round: 1, commentsLeftOut: 2, comments: [{ author: "mlee", body: "A member's note." }] });
     expect(boardIdSchema.parse(boardId)).toBe(boardId);
     expect(connectionIdSchema.parse(connectionId)).toBe(connectionId);
+  });
+});
+
+describe("a GitHub Project on a repo board (F-154/c11)", () => {
+  it("F-154/c11: boards.projects lists the organization's projects and a project's Status; the mapping takes a project checked against GitHub; without the permission the board and the walk say what to grant; a personal account's board is refused a project", async () => {
+    const admin = await harness.as(harness.fixture.a.admin);
+    const member = await harness.as(harness.fixture.a.member);
+    const roadmap = fake.projects.add({ org: "acme", title: "Roadmap" });
+    // Before acme grants Projects: none are listed, and the board says what to grant.
+    const before = await admin.boards.projects({ boardId });
+    expect(before.availability).toBe("needs-permission");
+    expect(JSON.stringify(before)).toContain("organization_projects: write");
+    expect((await trpcFailure(member.boards.projects({ boardId }))).code).toBe("FORBIDDEN");
+
+    // The App asks for Projects and acme approves it; Check again reads it.
+    fake.requestProjectsWrite();
+    fake.approvePermissions();
+    expect(await admin.trackers.githubIssues.recheck({ connectionId })).toMatchObject({ state: "active" });
+    const status = fake.projects.statusField("acme", roadmap.number);
+    const option = (name: string): string => {
+      const found = status.options.find((candidate) => candidate.name === name);
+      if (found === undefined) throw new Error(`no option ${name}`);
+      return found.id;
+    };
+    expect(await admin.boards.projects({ boardId, projectNumber: roadmap.number })).toEqual({
+      availability: "available",
+      projects: [{ number: roadmap.number, nodeId: roadmap.nodeId, title: "Roadmap", closed: false }],
+      fields: [{ id: String(status.id), name: "Status", options: ["Todo", "In Progress", "In Review", "Done"].map((name) => ({ id: option(name), name })) }],
+    });
+
+    // The mapping takes the project, checked against what GitHub lists; an option the field hasn't is refused.
+    const boardOf = async (id: BoardId) => (await admin.boards.get({ projectId: projectId() })).boards.find((board) => board.id === id);
+    const mapping = (await boardOf(boardId))?.mapping;
+    if (mapping === null || mapping === undefined) throw new Error("the board has no mapping");
+    const project = {
+      projectNumber: roadmap.number,
+      projectNodeId: roadmap.nodeId,
+      statusFieldId: String(status.id),
+      options: { started: option("In Progress"), inReview: option("In Review"), done: option("Done") },
+    };
+    expect((await trpcFailure(admin.boards.saveMapping({ boardId, mapping: { ...mapping, project: { ...project, options: { ...project.options, done: "not-an-option" } } } }))).code).toBe(
+      "BAD_REQUEST",
+    );
+    expect((await admin.boards.saveMapping({ boardId, mapping: { ...mapping, project } })).mapping.project).toEqual(project);
+    expect(await boardOf(boardId)).toMatchObject({ mapping: { project }, projectGrant: null });
+    const granted = await admin.trackers.get({ id: connectionId });
+    if (granted.kind !== "github_issues") throw new Error("not a GitHub Issues connection");
+    expect(granted.githubIssues.missing).not.toContain("organization-projects");
+
+    // acme takes Projects back; Check again reads it: the connection stays ready, the board and the walk say what to grant.
+    fake.revokeProjectsWrite();
+    expect(await admin.trackers.githubIssues.recheck({ connectionId })).toMatchObject({ state: "active" });
+    expect(await boardOf(boardId)).toMatchObject({ mapping: { project }, projectGrant: "organization-projects" });
+    const revoked = await admin.trackers.get({ id: connectionId });
+    if (revoked.kind !== "github_issues") throw new Error("not a GitHub Issues connection");
+    expect(revoked.githubIssues).toMatchObject({ access: "ready" });
+    expect(revoked.githubIssues.missing).toContain("organization-projects");
+
+    // ada's own installation of the App: a personal account's repo board is refused a project, before GitHub is asked.
+    const app = await harness.test.db.connection.findFirstOrThrow({ where: { organizationId: organizationId(), kind: "github" } });
+    const personal = await harness.test.db.codeHostInstallation.create({
+      data: { organizationId: organizationId(), connectionId: app.id, installationId: String(PERSON.installationId), accountLogin: PERSON.login, accountKind: "user" },
+    });
+    fake.approvePermissions(PERSON.installationId);
+    harness.fakes.tracker.byConnection.set(
+      String(PERSON.installationId),
+      new GitHubIssuesAdapter({ app: { appId: fake.appId, privateKey: fake.privateKey }, installationId: String(PERSON.installationId), apiUrl: fake.apiUrl, userAgent: "ostra-test", appBotUserId: null }),
+    );
+    const created = await admin.trackers.create({ kind: "github_issues", installationId: personal.id });
+    expect(created).toMatchObject({ kind: "github_issues", state: "active" });
+    const notes = await admin.boards.attach({ projectId: projectId(), connectionId: created.connectionId, externalId: "3001" });
+    const from = fake.requests.length;
+    expect(await admin.boards.projects({ boardId: notes.boardId })).toMatchObject({ availability: "personal-account" });
+    expect((await trpcFailure(admin.boards.saveMapping({ boardId: notes.boardId, mapping: { ...notes.mapping, project } }))).code).toBe("PRECONDITION_FAILED");
+    expect(fake.requests.slice(from).filter((request) => request.path.startsWith("/orgs/"))).toEqual([]);
   });
 });

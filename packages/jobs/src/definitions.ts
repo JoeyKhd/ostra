@@ -119,6 +119,8 @@ export const queueSettings: Readonly<Record<JobName, QueueSettings>> = {
   // Milestone 12: a waiting task's continuation at its reset, and the daily pass over the Claude tokens' ends.
   "claude.continue": { ...base, retryLimit: 5 },
   "claude.token-expiry": { ...base, retryLimit: 2, expireInSeconds: 600 },
+  // Milestone 13 (F-154/c11): a Project's Status after a move, retried over about half an hour; the move never waits on it.
+  "tracker.project-status": { ...base, retryLimit: 6, retryDelayMax: 900 },
 };
 
 /**

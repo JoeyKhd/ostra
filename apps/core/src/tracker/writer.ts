@@ -253,11 +253,15 @@ export const applyTicketWrite = async (
   };
 
   /** A move is done with its outcome on its row, and the progress comment follows when it changes what it says. */
-  const settleMove = async (outcome: TicketMoveOutcome, externalId: string | null): Promise<ApplyOutcome> => {
+  const settleMove = async (outcome: TicketMoveOutcome, externalId: string | null, projectStatus = false): Promise<ApplyOutcome> => {
     await store.complete(row.idempotencyKey, { externalId }, deps.clock.now());
-    await db.$transaction((tx) =>
-      settleMoveInTx({ tx, ...(deps.jobs === undefined ? {} : { jobs: deps.jobs }) }, { ticketWriteId: input.ticketWriteId, outcome, externalId, now: deps.clock.now() }),
-    );
+    await db.$transaction(async (tx) => {
+      await settleMoveInTx({ tx, ...(deps.jobs === undefined ? {} : { jobs: deps.jobs }) }, { ticketWriteId: input.ticketWriteId, outcome, externalId, now: deps.clock.now() });
+      // Milestone 13 (F-154/c11): a board with a GitHub Project sets the item's Status next, as its own job.
+      if (projectStatus && deps.jobs !== undefined) {
+        await deps.jobs.enqueueInTx(tx, "tracker.project-status", { organizationId: input.organizationId, ticketWriteId: input.ticketWriteId });
+      }
+    });
     return { outcome: "done", externalId, how: "written" };
   };
 
@@ -314,7 +318,8 @@ export const applyTicketWrite = async (
       const moved: AdapterResult<MoveResult> = await attempt(() => tracker.moveTicket(board, ref, mapped.target, mapped.statuses), true);
       if (moved.ok) {
         // Milestone 11 (F-008/c5): the transitions it took are kept on the row, for "On Jira".
-        return settleMove({ kind: "moved", via: moved.value.via }, moved.value.status.id);
+        // Milestone 13 (F-154/c11): a step with a Project option sets it after the move.
+        return settleMove({ kind: "moved", via: moved.value.via }, moved.value.status.id, mapping.project !== undefined && data.target !== "ready");
       }
       if (moved.error.code !== "conflict") {
         return fail(moved.error);

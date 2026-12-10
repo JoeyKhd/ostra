@@ -3,3 +3,4 @@
 export { createFakeGitHub, manifestRefusal } from "./fake-github.ts";
 export type { FakeAccount, FakeCheckRun, FakeCompare, FakeGitHub, FakeGitHubUser, FakePullRequest, FakeRepo, FakeRequest, FakeReview, FakeTokenScope, InjectedFailure } from "./fake-github.ts";
 export type { FakeAssociation, FakeIssue, FakeIssueComment, FakeIssues, FakeIssueSeed, FakeIssuesDelivery, FakeIssueUser } from "./issues/fake-issues.ts";
+export type { FakeProject, FakeProjectField, FakeProjectItem, FakeProjectOption, FakeProjects } from "./issues/fake-projects.ts";

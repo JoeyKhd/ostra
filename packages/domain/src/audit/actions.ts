@@ -165,6 +165,8 @@ export const auditActions = {
   "tracker.access-lost": "connection",
   /** "Create step labels" made a repo board's step labels. */
   "tracker.step-labels-created": "project",
+  /** Ticket 11 (F-154/c11): a move's GitHub Project Status couldn't be set (IDs and the error's code); the move stands. */
+  "tracker.project-status-failed": "connection",
   "board.attached": "project",
   "board.mapping-saved": "project",
   "board.detached": "project",

@@ -12,9 +12,13 @@ import {
   createStepLabels,
   createStepLabelsInputSchema,
   detachBoard,
+  listBoardProjects,
+  listBoardProjectsInputSchema,
   mappingReachability,
   mappingSteps,
   parseBoardMapping,
+  projectGrantOf,
+  projectUnavailableReasons,
   saveBoardMapping,
   trackerKindNames,
   trackerKinds,
@@ -120,7 +124,25 @@ const boardViewSchema = z.object({
    * the public-repo line and Comments from anyone. `null` on a tracker that doesn't say.
    */
   visibility: z.enum(boardVisibilities).nullable(),
+  /**
+   * Milestone 13 (F-154/c11): what the board's GitHub Project waits for: `organization-projects`
+   * while the installation doesn't grant it (moves go on, without the Status); `null` otherwise.
+   */
+  projectGrant: z.enum(["organization-projects"]).nullable(),
 });
+
+/** A repo board's GitHub Project choice (F-154/c11): the organization's projects and a project's fields, or why there are none. */
+const boardProjectsSchema = z.union([
+  z.object({
+    availability: z.literal("available"),
+    projects: z.array(z.object({ number: z.number().int(), nodeId: z.string(), title: z.string(), closed: z.boolean() })).readonly(),
+    fields: z
+      .array(z.object({ id: z.string(), name: z.string(), options: z.array(z.object({ id: z.string(), name: z.string() })).readonly() }))
+      .readonly()
+      .nullable(),
+  }),
+  z.object({ availability: z.enum(projectUnavailableReasons), message: z.string() }),
+]);
 
 const boardsViewSchema = z.object({
   /**
@@ -315,7 +337,15 @@ const saveThroughBoard = async (deps: ApiDeps, scope: MemberScope, boardId: Boar
   }
   const tracker = await trackerOf(deps, scope.organizationId, connectionIdSchema.parse(board.connectionId));
   const result = await deps.db.$transaction((tx) => saveBoardMapping({ tx, scope, tracker, ...deps.ports }, { boardId, mapping }), { timeout: 30_000, maxWait: 10_000 });
-  return unwrap(result, { "not-found": "NOT_FOUND", forbidden: "FORBIDDEN", "unknown-status": "BAD_REQUEST", "tracker-failed": "BAD_GATEWAY", "board-paused": "PRECONDITION_FAILED" });
+  return unwrap(result, {
+    "not-found": "NOT_FOUND",
+    forbidden: "FORBIDDEN",
+    "unknown-status": "BAD_REQUEST",
+    "tracker-failed": "BAD_GATEWAY",
+    "board-paused": "PRECONDITION_FAILED",
+    "project-unavailable": "PRECONDITION_FAILED",
+    "unknown-project-field": "BAD_REQUEST",
+  });
 };
 
 /** Per status of a workflow, as a target: the statuses a route reaches it from, those none does, and whether a global transition goes there. */
@@ -409,7 +439,9 @@ export const boardsRouter = router({
         db.board.findMany({
           where: { organizationId, projectId: input.projectId, detachedAt: null },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          include: { connection: { select: { id: true, kind: true, name: true, externalWorkspaceName: true, state: true, webhookMode: true, agentModeAt: true, updatedAt: true } } },
+          include: {
+            connection: { select: { id: true, kind: true, name: true, externalWorkspaceName: true, state: true, webhookMode: true, agentModeAt: true, updatedAt: true, permissions: true } },
+          },
         }),
         ctx.deps.trackers.connectionsOf(organizationId),
         db.ticket.groupBy({ by: ["boardId"], where: { organizationId, projectId: input.projectId, open: true, removedAt: null }, _count: { _all: true } }),
@@ -471,6 +503,7 @@ export const boardsRouter = router({
               startFromLinear: row.agentMode,
               ticketsForPromptTasks: row.ticketsForPromptTasks,
               visibility: boardVisibilityOf(row.visibility),
+              projectGrant: projectGrantOf(mapping, row.connection.permissions),
             },
           ];
         }),
@@ -612,6 +645,24 @@ export const boardsRouter = router({
       const made = unwrap(result, { "not-found": "NOT_FOUND", forbidden: "FORBIDDEN", "board-paused": "PRECONDITION_FAILED", unsupported: "PRECONDITION_FAILED", "tracker-failed": "BAD_GATEWAY" });
       const view = (status: TrackerStatus) => ({ id: status.id, name: status.name, category: status.category, vendorType: status.vendorType, position: status.position });
       return { started: view(made.started), inReview: view(made.inReview) };
+    }),
+
+  /**
+   * A repo board's GitHub Project choice (F-154/c11, boards-github-project): the organization's
+   * projects and, with `projectNumber`, that project's single-select fields and their options,
+   * through the board's own connection. A board that can't take one says why (`availability`):
+   * another tracker's, a personal account's (before GitHub is asked), an installation without
+   * `organization_projects` (what to grant), or a server without the Projects REST API. Project admins.
+   */
+  projects: boardProcedure("admin", listBoardProjectsInputSchema)
+    .output(boardProjectsSchema)
+    .query(async ({ ctx, input }) => {
+      const organizationId = ctx.scope.organizationId;
+      const board = await boardWithConnection(ctx.deps, organizationId, input.boardId);
+      const reads = board.connection.kind === "github_issues" && boardStateOf(board, board.connection).state === "attached";
+      const tracker = reads ? await trackerOf(ctx.deps, organizationId, connectionIdSchema.parse(board.connectionId)) : null;
+      const result = await ctx.deps.db.$transaction((tx) => listBoardProjects({ tx, scope: ctx.scope, tracker }, input), { timeout: 30_000, maxWait: 10_000 });
+      return unwrap(result, { "not-found": "NOT_FOUND", forbidden: "FORBIDDEN", "board-paused": "PRECONDITION_FAILED", "tracker-failed": "BAD_GATEWAY" }).projects;
     }),
 
   /**

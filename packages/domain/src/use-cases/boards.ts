@@ -11,6 +11,7 @@ import { boardMappingSchema, draftBoardMapping, parseBoardMapping, unknownMapped
 import type { BoardMapping } from "../tickets/board-mapping.ts";
 import { boardStateOf } from "../lifecycles/m11-trackers.ts";
 import type { UseCaseResult } from "./common.ts";
+import { checkBoardProject } from "./github-project.ts";
 import { isTrackerKind, trackerServesBoard } from "./tracker-connections.ts";
 import type { ConnectionTracker } from "./tracker-connections.ts";
 
@@ -160,6 +161,13 @@ export type SaveBoardMappingResult = UseCaseResult<
   | "tracker-failed"
   /** Milestone 11 (F-152/c5): the board's connection isn't active: its mapping reads only until it is. */
   | "board-paused"
+  /**
+   * Milestone 13 (F-154/c11): the board can't take a GitHub Project (another tracker's, a personal
+   * account's, an installation without `organization_projects`, a server without the Projects API).
+   */
+  | "project-unavailable"
+  /** Milestone 13 (F-154/c11): the Project, its Status field or an option isn't what GitHub lists. */
+  | "unknown-project-field"
 >;
 
 export type SaveBoardMapping = (deps: AttachBoardDeps, input: SaveBoardMappingInput) => Promise<SaveBoardMappingResult>;
@@ -171,7 +179,10 @@ export const saveBoardMapping: SaveBoardMapping = async (deps, input) => {
   const organizationId = scope.organizationId;
   const board = await tx.board.findFirst({
     where: { id: input.boardId, organizationId },
-    include: { project: { select: { id: true, access: true } }, connection: { select: { state: true } } },
+    include: {
+      project: { select: { id: true, access: true } },
+      connection: { select: { state: true, kind: true, codeHostInstallation: { select: { accountKind: true } } } },
+    },
   });
   if (board === null) {
     return refuseSave("not-found", "No such board");
@@ -195,6 +206,13 @@ export const saveBoardMapping: SaveBoardMapping = async (deps, input) => {
   if (gone.length > 0) {
     return refuseSave("unknown-status", "A mapped status is gone from the tracker. Pick another.");
   }
+  // Milestone 13 (F-154/c11): a GitHub Project is checked against what the board's own tracker lists.
+  if (input.mapping.project !== undefined) {
+    const checked = await checkBoardProject(tracker, board, input.mapping.project);
+    if (!checked.ok) {
+      return refuseSave(checked.error, checked.message);
+    }
+  }
   await tx.board.update({ where: { id: board.id }, data: { statusMap: input.mapping } });
   const projectId = projectIdSchema.parse(board.project.id);
   await deps.audit.recordInTx(tx, {
@@ -204,7 +222,7 @@ export const saveBoardMapping: SaveBoardMapping = async (deps, input) => {
     action: "board.mapping-saved",
     entity: "project",
     entityId: projectId,
-    data: { boardId: input.boardId, doneBy: input.mapping.doneBy, magicWord: input.mapping.magicWord, openStatuses: input.mapping.open.length },
+    data: { boardId: input.boardId, doneBy: input.mapping.doneBy, magicWord: input.mapping.magicWord, openStatuses: input.mapping.open.length, project: input.mapping.project !== undefined },
   });
   await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "project", entityId: projectId });
   return { ok: true, mapping: input.mapping };

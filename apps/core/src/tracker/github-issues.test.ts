@@ -12,16 +12,20 @@ import {
   connectGitHubIssues,
   createPromptTask,
   createTicketForTask,
+  jobPayloadSchemas,
+  parseBoardMapping,
   postgresAuditLog,
   postgresChangeNotices,
+  projectGrantOf,
   reReadGitHubIssuesAccess,
   saveAutomation,
   saveBoardMapping,
   startTicketTask,
   systemClock,
+  trackerConnectionsOf,
   writeTicketStepsInTx,
 } from "@ostra/domain";
-import type { BoardMapping, GitHubIssuesAccessKit, MemberScope } from "@ostra/domain";
+import type { BoardMapping, GitHubIssuesAccessKit, JobQueue, MemberScope } from "@ostra/domain";
 import { createJobs } from "@ostra/jobs";
 import type { Jobs } from "@ostra/jobs";
 import { connectionIdSchema, repoIdSchema, taskEventSchema, taskSeqSchema, ticketIdSchema, ticketKeySchema, ticketWriteIdSchema, webhookDeliveryIdSchema } from "@ostra/protocol";
@@ -42,13 +46,14 @@ import type { World } from "../testing/world.ts";
 import { recordOnlyHandler, webhookProcessHandler } from "../webhooks/process.ts";
 import type { WebhookHandler } from "../webhooks/process.ts";
 import { toPayload } from "../webhooks/inbox.ts";
-import { createConnectionTrackers } from "./connections.ts";
+import { createConnectionTrackers, trackerKindCapabilities } from "./connections.ts";
 import type { ConnectionTrackers } from "./connections.ts";
 import { fetchContextHandler } from "./context.ts";
 import { githubIssuesAccessKit } from "./github-issues-access.ts";
 import { githubAppWebhookHandler } from "./github-issues-events.ts";
 import { pollBoard } from "./ingest.ts";
 import type { TrackerIngestDeps } from "./ingest.ts";
+import { projectStatusHandler } from "./project-status.ts";
 import { ticketSyncHandler } from "./writer.ts";
 
 // Milestone 13's ticket 08 (F-154/c2, c3, c5, c6, c7, c8): GitHub Issues through core, on the HTTP
@@ -153,15 +158,30 @@ const startOn = async (issue: FakeIssue): Promise<Started> => {
   return { taskId: started.taskId, sessionId: started.sessionId, key: ticketKeySchema.parse(cached.key), issue };
 };
 
-/** Applies every pending write of the task through `ticket.sync`, oldest first. */
+/**
+ * Applies every pending write of the task through `ticket.sync`, oldest first, then each
+ * `tracker.project-status` a move sent (F-154/c11). The other jobs a move sends are left: the loop
+ * applies the writes itself.
+ */
 const syncTicket = async (taskId: TaskId): Promise<void> => {
-  const handler = ticketSyncHandler({ db: test.db, trackers, clock: systemClock, publicUrl: PUBLIC_URL, logger, attemptDeadlineMs: 1500, accessLost });
+  const sent: unknown[] = [];
+  const jobsSeen: Pick<JobQueue, "enqueueInTx"> = {
+    enqueueInTx: (_tx, job, payload) => {
+      if (job === "tracker.project-status") sent.push(payload);
+      return Promise.resolve();
+    },
+  };
+  const handler = ticketSyncHandler({ db: test.db, trackers, clock: systemClock, publicUrl: PUBLIC_URL, logger, attemptDeadlineMs: 1500, accessLost, jobs: jobsSeen });
   for (let round = 0; round < 5; round += 1) {
     const pending = await test.db.ticketWrite.findMany({ where: { taskId, state: "pending" }, orderBy: { createdAt: "asc" } });
     if (pending.length === 0) break;
     for (const row of pending) {
       await handler(jobContext("ticket.sync", { organizationId, ticketWriteId: ticketWriteIdSchema.parse(row.id) }, logger)).catch(() => undefined);
     }
+  }
+  const projectStatus = projectStatusHandler({ db: test.db, trackers, audit: postgresAuditLog, notices: postgresChangeNotices });
+  for (const payload of sent) {
+    await projectStatus(jobContext("tracker.project-status", jobPayloadSchemas["tracker.project-status"].parse(payload), logger)).catch(() => undefined);
   }
 };
 
@@ -488,6 +508,72 @@ describe("outside authors (F-154/c8)", () => {
       if (started.length === 0) await new Promise((resolve) => setTimeout(resolve, 100));
     }
     expect(started).toEqual([{ state: "awaiting_approval", poolOnly: true, creatorMemberId: null }]);
+  });
+});
+
+describe("a GitHub Project's Status (F-154/c11)", () => {
+  it("F-154/c11: a move on a board with a project sets the item's Status to the step's option, adding the item first when it's missing; without the permission the board says what to grant, and moves still work", async () => {
+    // acme's App asks for organization Projects and acme approves it: a read keeps what GitHub grants.
+    fake.requestProjectsWrite();
+    fake.approvePermissions();
+    expect(await accessLost({ organizationId, connectionId: issuesConnectionId })).toBe(false);
+    expect((await connectionRow()).permissions).toMatchObject({ organization_projects: "write" });
+    const roadmap = fake.projects.add({ org: "acme", title: "Roadmap" });
+    const status = fake.projects.statusField("acme", roadmap.number);
+    const option = (name: string): string => {
+      const found = status.options.find((candidate) => candidate.name === name);
+      if (found === undefined) throw new Error(`no option ${name}`);
+      return found.id;
+    };
+    // A project admin picks the project, its Status and an option per step: checked against GitHub.
+    const lookup = await trackers.forConnection(organizationId, issuesConnectionId);
+    if (!lookup.ok) throw new Error(lookup.message);
+    const mapping = parseBoardMapping((await test.db.board.findUniqueOrThrow({ where: { id: boardId } })).statusMap);
+    if (mapping === null) throw new Error("the board has no mapping");
+    const project = {
+      projectNumber: roadmap.number,
+      projectNodeId: roadmap.nodeId,
+      statusFieldId: String(status.id),
+      options: { started: option("In Progress"), inReview: option("In Review"), done: option("Done") },
+    };
+    const saved = await test.db.$transaction((tx) =>
+      saveBoardMapping({ tx, scope: admin, tracker: lookup.value, notices: postgresChangeNotices, audit: postgresAuditLog, clock: systemClock }, { boardId, mapping: { ...mapping, project } }),
+    );
+    expect(saved).toMatchObject({ ok: true });
+
+    // Ticket sync moves the issue; then its item is added to the project and set to In Progress.
+    const task = await startOn(seedIssue("Track it on the roadmap"));
+    await syncTicket(task.taskId);
+    expect(fake.issues.issue(task.issue.id)).toMatchObject({ state: "open", labels: ["in-progress"] });
+    expect(fake.projects.statusOf("acme", roadmap.number, task.issue.id)).toBe("In Progress");
+    // The PR opens: the item is found, not added again, and moves to In Review.
+    const repoId = repoIdSchema.parse(world.repoId);
+    await test.db.$transaction((tx) =>
+      writeTicketStepsInTx({ tx }, { taskId: task.taskId, trigger: { kind: "pr-opened", repoId, number: 78, url: "https://github.example/ostra-test/test1/pull/78" } }),
+    );
+    await syncTicket(task.taskId);
+    expect(fake.issues.issue(task.issue.id)).toMatchObject({ state: "open", labels: ["in-review"] });
+    expect(fake.projects.statusOf("acme", roadmap.number, task.issue.id)).toBe("In Review");
+    expect(fake.projects.get("acme", roadmap.number)?.items.filter((item) => item.issueId === task.issue.id)).toHaveLength(1);
+
+    // acme takes the permission back: the next move is made, the Status isn't, and the board says what to grant.
+    fake.revokeProjectsWrite();
+    const next = await startOn(seedIssue("Moves without the roadmap"));
+    await syncTicket(next.taskId);
+    expect(fake.issues.issue(next.issue.id)).toMatchObject({ state: "open", labels: ["in-progress"] });
+    expect(fake.projects.statusOf("acme", roadmap.number, next.issue.id)).toBeUndefined();
+    const moves = await test.db.ticketWrite.findMany({ where: { taskId: next.taskId, kind: "move" }, select: { state: true } });
+    expect(moves.map((move) => move.state)).toEqual(["done"]);
+    const failed = await test.db.auditEntry.findMany({ where: { organizationId, action: "tracker.project-status-failed" }, select: { entityId: true, data: true } });
+    expect(failed).toMatchObject([{ entityId: issuesConnectionId, data: { code: "forbidden", refused: true, boardId } }]);
+    const connection = await connectionRow();
+    expect(connection.state).toBe("active");
+    expect(connection.permissions).not.toHaveProperty("organization_projects");
+    const board = await test.db.board.findUniqueOrThrow({ where: { id: boardId } });
+    expect(projectGrantOf(parseBoardMapping(board.statusMap), connection.permissions)).toBe("organization-projects");
+    const view = (await trackerConnectionsOf(test.db, organizationId, trackerKindCapabilities)).find((one) => one.id === issuesConnectionId);
+    expect(view).toMatchObject({ kind: "github_issues", access: "ready" });
+    expect(view?.kind === "github_issues" ? view.missing : []).toContain("organization-projects");
   });
 });
 

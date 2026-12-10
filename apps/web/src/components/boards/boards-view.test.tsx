@@ -71,6 +71,7 @@ const board: BoardView = {
   startFromLinear: false,
   ticketsForPromptTasks: false,
   visibility: null,
+  projectGrant: null,
 };
 
 const view: BoardsData = {

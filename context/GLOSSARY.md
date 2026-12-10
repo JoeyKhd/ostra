@@ -656,6 +656,10 @@ _Avoid_: status label, column
 The labels a GitHub board takes issues by: with one set, only issues carrying all of them show in the Inbox and reach automations; with none, every issue of the repository does.
 _Avoid_: query, view
 
+**Board's GitHub Project**:
+One of an organization's GitHub Projects that a GitHub board also moves: each move sets the issue's item there to the option a project admin picked for the step in the project's single-select Status field, adding the item when it's missing. ostra writes it and never reads it. It needs the App's organization Projects permission, granted by the same walk as Issues access, and a personal account's board can't have one (ADR 0076).
+_Avoid_: project (that's ostra's), project board
+
 **Outside author**:
 On a public GitHub repository, the author of an issue or comment who isn't a member's linked GitHub account and whose association with the repository isn't owner, member or collaborator. Their issues are marked in the Inbox, automations leave them out unless a project admin widens them, and their comments stay out of the agent's context. A private or internal repository has none.
 _Avoid_: external user, stranger, guest

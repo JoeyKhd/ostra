@@ -9,6 +9,8 @@ import type { MemberScope } from "../access.ts";
 import { trackerConnectionLifecycleOf, transitionTrackerConnection } from "../lifecycles/m11-trackers.ts";
 import type { BoardPauseReason } from "../lifecycles/m11-trackers.ts";
 import type { AuditInput, Ports } from "../ports.ts";
+import { parseBoardMapping } from "../tickets/board-mapping.ts";
+import { projectGrantOf } from "../tickets/board-project.ts";
 import { endAgentSessionInTx } from "./agent-sessions.ts";
 import type { UseCaseResult } from "./common.ts";
 
@@ -203,8 +205,10 @@ export const parseTrackerAccessCheck = (value: unknown): TrackerAccessCheck | nu
 /**
  * What GitHub Issues may lack (ADR 0076 section 1): Issues write on the installation, which its
  * account's owner approves, and the `issues` and `sub_issues` events on the App, which its settings add.
+ * Ticket 11 (F-154/c11): once a board has a GitHub Project, `organization_projects: write` too
+ * (`organization-projects`), granted by the same walk; moves go on without it.
  */
-export const githubIssuesAccessGaps = ["issues-write", "issues-event", "sub-issues-event"] as const;
+export const githubIssuesAccessGaps = ["issues-write", "issues-event", "sub-issues-event", "organization-projects"] as const;
 export type GitHubIssuesAccessGap = (typeof githubIssuesAccessGaps)[number];
 
 /**
@@ -340,6 +344,8 @@ const readConnectionRows = (db: ConnectionReader, where: { readonly organization
       accountEmail: true,
       tokenExpiresOn: true,
       accessCheck: true,
+      // Milestone 13 (F-154/c11): what the installation granted, for a board's Project.
+      permissions: true,
       firstDeliveryAt: true,
       badSignatureAt: true,
       createdAt: true,
@@ -349,7 +355,7 @@ const readConnectionRows = (db: ConnectionReader, where: { readonly organization
       boards: {
         where: { detachedAt: null },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        select: { id: true, name: true, key: true, project: { select: { id: true, name: true, access: true } } },
+        select: { id: true, name: true, key: true, statusMap: true, project: { select: { id: true, name: true, access: true } } },
       },
     },
   });
@@ -405,7 +411,10 @@ const viewOf = (row: ConnectionViewRow, capabilities: TrackerKindCapabilities): 
     }
     case "github_issues": {
       const installation = row.codeHostInstallation;
-      const missing = parseGitHubIssuesAccessCheck(row.accessCheck)?.missing ?? [];
+      const stored = parseGitHubIssuesAccessCheck(row.accessCheck)?.missing ?? [];
+      // Ticket 11 (F-154/c11): a board's Project waits for `organization_projects`, which the walk names.
+      const waits = row.boards.some((board) => projectGrantOf(parseBoardMapping(board.statusMap), row.permissions) !== null);
+      const missing = waits && !stored.includes("organization-projects") ? [...stored, "organization-projects" as const] : stored;
       return {
         ...common,
         kind: "github_issues",

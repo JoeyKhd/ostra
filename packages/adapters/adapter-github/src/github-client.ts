@@ -14,8 +14,11 @@ import { PERMISSIONS_NOT_GRANTED, readHttpFailure, retryDecision, toAdapterError
 //
 // Never in a log line or an error message: a token, the App's private key or a vendor payload.
 
-/** What a narrowed token may do, per permission: the code host's, and the tracker's `issues` (ADR 0076). */
-export type GitHubTokenPermissions = Readonly<Partial<Record<RepoPermission | "issues", PermissionLevel>>>;
+/**
+ * What a narrowed token may do, per permission: the code host's, and the tracker's `issues` and,
+ * for a board's Project alone, `organization_projects` (ADR 0076).
+ */
+export type GitHubTokenPermissions = Readonly<Partial<Record<RepoPermission | "issues" | "organization_projects", PermissionLevel>>>;
 
 /** How `guarded` runs a call. */
 export type GuardedOptions = {
