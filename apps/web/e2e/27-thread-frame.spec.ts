@@ -14,10 +14,10 @@ import { e2eAdmin } from "./settings.ts";
 
 // Milestone 10, ticket 09 (F-151/c1): the compact thread's frame, on the targets' recorded scenes
 // that `seed-thread-world.ts` writes into the stack's database (S1 waiting on OpenCode's question,
-// S1 mid-turn, S2 three turns later): one 720px column left-aligned in the page's padding, the
-// composer as wide, the agent's prose with no avatar or header, a member's message a bubble with
-// their name over it, every turn's items through their parts, and no bookkeeping row or token
-// line. The page shows each scene at its own moment (the clock fixed there, in UTC, as the targets
+// S1 mid-turn, S2 three turns later): one column in the page's padding as wide as the header and
+// the tabs (no 720px cap since 2026-12-10), the composer as wide, the agent's prose at a reading
+// measure inside it with no avatar or header, a member's message a bubble with their name over it,
+// every turn's items through their parts, and no bookkeeping row or token line. The page shows each scene at its own moment (the clock fixed there, in UTC, as the targets
 // draw it). `OSTRA_E2E_SHOTS` names a folder for the screenshots compared with the targets
 // (`app-targets/m10-thread/`), at 1440 × 956 in both themes. Run once, at the milestone's end.
 
@@ -119,24 +119,53 @@ const expectCalmColumn = async (page: Page): Promise<void> => {
   await expect(turns.locator("[data-part='prose']").first()).toBeVisible();
 };
 
-/** One 720px column, left-aligned in the page's padding, and the composer as wide. */
-const expectColumn = async (page: Page): Promise<void> => {
-  const column = await page.locator("[data-part='thread-column']").boundingBox();
-  const title = await page.locator("h1").first().boundingBox();
-  expect(column).not.toBeNull();
-  expect(title).not.toBeNull();
-  if (column === null || title === null) return;
-  expect(column.width).toBeLessThanOrEqual(720);
-  expect(column.width).toBeGreaterThan(700);
+/**
+ * One column in the page's padding, as wide as the main column's content (the header's and the
+ * tabs' edges), and the composer as wide: no 720px cap and no empty band beside it (the maintainer,
+ * 2026-12-10). The agent's prose keeps a reading measure inside it.
+ */
+const expectColumn = async (page: Page, { composer: hasComposer = true }: { readonly composer?: boolean } = {}): Promise<void> => {
+  const box = async (selector: string) => {
+    const found = await page.locator(selector).first().boundingBox();
+    if (found === null) throw new Error(`${selector} isn't on the page`);
+    return found;
+  };
+  const column = await box("[data-part='thread-column']");
+  const title = await box("h1");
+  const tabs = await box("[role='tablist']");
+  // The chat column's content box: its padding on both sides, as the header and the tabs sit in it.
+  const content = await page.locator("[data-chat-column]").evaluate((element) => {
+    const style = getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    return { x: rect.x + parseFloat(style.paddingLeft), width: rect.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) };
+  });
   expect(Math.abs(column.x - title.x)).toBeLessThanOrEqual(1);
-  const composer = await page.locator("[data-part='composer']").boundingBox();
-  if (composer !== null) {
+  expect(Math.abs(column.x - content.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(column.x + column.width - (content.x + content.width))).toBeLessThanOrEqual(1);
+  expect(tabs.x + tabs.width).toBeLessThanOrEqual(column.x + column.width + 1);
+  // The message box spans the column, edge to edge.
+  if (hasComposer) {
+    const composer = await box("[data-part='composer']");
     expect(Math.abs(composer.x - column.x)).toBeLessThanOrEqual(1);
-    expect(composer.width).toBeLessThanOrEqual(720);
+    expect(Math.abs(composer.width - column.width)).toBeLessThanOrEqual(1);
   }
+  // The prose keeps its measure: no paragraph wider than 75ch of its own face.
+  const measures = await page.locator("[data-part='thread-column'] [data-part='prose'] p").evaluateAll((paragraphs) =>
+    paragraphs.map((paragraph) => {
+      const probe = document.createElement("span");
+      probe.textContent = "0".repeat(75);
+      probe.style.whiteSpace = "pre";
+      paragraph.append(probe);
+      const limit = probe.getBoundingClientRect().width;
+      probe.remove();
+      return { width: paragraph.getBoundingClientRect().width, limit };
+    }),
+  );
+  expect(measures.length).toBeGreaterThan(0);
+  for (const measure of measures) expect(measure.width).toBeLessThanOrEqual(measure.limit + 1);
 };
 
-test("F-151/c1: S1, waiting on the question: one 720px column of bubbles, prose and run lines, no bookkeeping, opened at its end", async ({ browser }) => {
+test("F-151/c1: S1, waiting on the question: one column as wide as the page's, the message box as wide, bubbles, prose and run lines, no bookkeeping, opened at its end", async ({ browser }) => {
   const page = await openScene(browser, "s1");
   await expectColumn(page);
   await expectCalmColumn(page);
@@ -200,6 +229,27 @@ const scrollOf = (page: Page) =>
       focused: at === null || !thread.contains(focused) ? null : { top: at.top, bottom: at.bottom },
     };
   });
+
+// The maintainer, 2026-12-10: "chatbox isnt full width": at 1918px the column stopped at 720px and
+// left a band of about 420px empty beside it, the thread's scrollbar far from its text.
+test("F-151/c1: the column and the message box fill the main column at 1280, 1440 and 1920 beside the panel, and without it", { tag: "@desktop-only" }, async ({ browser }) => {
+  for (const width of [1280, 1440, 1920]) {
+    const page = await openScene(browser, "s2", { width, height: 956 });
+    await expectColumn(page);
+    // The panel sits beside the column, which ends where the panel's edge starts, less the padding.
+    await expect(page.getByTestId("task-properties")).toBeVisible();
+    await shoot(page, `width-${String(width)}`);
+    await page.context().close();
+  }
+  // An AI review task's panel can be hidden: its column takes the page's width.
+  for (const width of [1440, 1920]) {
+    const page = await openTask(browser, world.tasks.s3, world.now.s3, { width, height: 956 }, "?pane=none");
+    await expect(page.getByTestId("task-properties")).toHaveCount(0);
+    await expectColumn(page, { composer: false });
+    await shoot(page, `width-${String(width)}-no-panel`);
+    await page.context().close();
+  }
+});
 
 // The maintainer, 2026-12-09: the page scrolled beside the thread, with empty space under the composer.
 // parts.md part 1: the thread scrolls; the header, tabs and composer don't.

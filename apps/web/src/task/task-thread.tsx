@@ -487,9 +487,11 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
                 With `?event=` the thread opens at that event, so it neither follows new messages nor
                 goes to its end once its messages first draw (assistant-ui does both by default). */}
             <ThreadPrimitive.Viewport ref={viewport} autoScroll={focusSeq === null} scrollToBottomOnInitialize={focusSeq === null} className="relative min-h-0 flex-1 overflow-y-auto">
-              {/* Milestone 10 (F-151, parts.md part 1): one 720px column, left-aligned in the page's padding;
-                  a member's message 24px under what came before, 8px when it opens the column. */}
-              <div data-part="thread-column" className="max-w-[720px] pb-2.5 pt-1.5 [&>[data-message-id]:first-child>[data-part=bubble]]:mt-2">
+              {/* Milestone 10 (F-151, parts.md part 1): one column in the page's padding, as wide as the header
+                  and the tabs since 2026-12-10 (the maintainer: no 720px cap and no empty band beside it); the
+                  agent's prose keeps its reading measure inside it (`.thread-prose`). A member's message 24px
+                  under what came before, 8px when it opens the column. */}
+              <div data-part="thread-column" className="pb-2.5 pt-1.5 [&>[data-message-id]:first-child>[data-part=bubble]]:mt-2">
                 {hasEarlier ? (
                   <div className="py-2">
                     <Button size="sm" variant="ghost" data-action="load-earlier" onClick={() => void loadEarlier()}>
@@ -507,16 +509,16 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
             {canSend || canReopen ? (
               // parts.md part 1: the box sits right under the thread's 10px end, the composer as wide as the column.
               // s6.md: at a phone's width the dock spans the page, 10px in (the column's 16px sides undone).
-              <div data-dock className={cn("max-w-[720px] shrink-0 max-md:-mx-4", dock.box, dock.gap)}>
+              <div data-dock className={cn("shrink-0 max-md:-mx-4", dock.box, dock.gap)}>
                 {bar}
                 <Composer interrupt={showsInterrupt({ canSend, running, canInterrupt })} onSend={sendText} reopen={!canSend} words={composerWords} nextTurn={composerNextTurn} phoneMenu={composerPhoneMenu} files={composerFiles} />
               </div>
             ) : instead !== undefined ? (
-              <div data-dock className={cn("max-w-[720px] shrink-0", dock.box, dock.gap)}>{bar}{instead}</div>
+              <div data-dock className={cn("shrink-0", dock.box, dock.gap)}>{bar}{instead}</div>
             ) : notDriver === undefined ? (
-              bar === null ? null : <div data-dock className={cn("max-w-[720px] shrink-0", dock.box, dock.gap)}>{bar}</div>
+              bar === null ? null : <div data-dock className={cn("shrink-0", dock.box, dock.gap)}>{bar}</div>
             ) : (
-              <div data-dock className={cn("max-w-[720px] shrink-0 pt-3", dock.box)}>
+              <div data-dock className={cn("shrink-0 pt-3", dock.box)}>
                 {bar}
                 <div className="text-sm" data-part="not-driver">{notDriver}</div>
               </div>

@@ -39,7 +39,7 @@ export const AttachmentsGroupView = ({ captures, people, pr }: {
         {captures.length === 0 ? null : (
           <PropRow label={t("task.attachments.groupCaptured")}><span className="truncate">{capturedText(captures)}</span></PropRow>
         )}
-        <PropRow label={t("task.attachments.groupSize")}><span className="font-mono">{bytesText(bytes)}</span></PropRow>
+        <PropRow label={t("task.attachments.groupSize")}><span className="tabular-nums" data-testid="attachments-size">{bytesText(bytes)}</span></PropRow>
         <PropRow label={t("task.attachments.groupWhere")}><span className="truncate">{t("task.attachments.groupWhereValue")}</span></PropRow>
         {fromPeople === null || fromPeople.folders.length === 0 ? null : (
           <PropRow label={t("task.files.inTheBox")}><span className="truncate font-mono">{fromPeople.folders.join(" · ")}</span></PropRow>

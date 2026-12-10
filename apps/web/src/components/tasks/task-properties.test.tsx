@@ -414,6 +414,20 @@ describe("the properties panel's groups (F-151/c3)", () => {
     expect(near).toMatch(/data-testid="task-cost-near"><span class="[^"]*text-amber-text/);
   });
 
+  it("F-151/c3: the Agent row keeps the agent's name whole and moves the model's tag under it when they don't fit, and Time reads as one unit", () => {
+    // 2026-12-10 (the maintainer): `Open…` beside `DeepSeek V4.1 Flash`, and `16  d` in mono with a gap.
+    const base = sceneTask(s2, calc192Spend.pr, {}).task;
+    const agent = base.agent ?? fail("S2's agent");
+    const model = agent.model ?? fail("S2's model");
+    const html = renderPanel({ ...base, agent: { ...agent, model: { ...model, name: "DeepSeek V4.1 Flash" } }, createdAt: now - 16 * 24 * 3_600_000 }, []);
+    expect(topRows(html)).toContain("Agent OpenCode DeepSeek V4.1 Flash");
+    expect(html).toMatch(/<span class="[^"]*\bflex-wrap\b[^"]*" data-testid="task-agent"><span class="shrink-0[^"]*" data-testid="task-agent-name">OpenCode<\/span>/);
+    expect(html).toMatch(/<span class="[^"]*\bmax-w-full truncate\b[^"]*" title="DeepSeek V4.1 Flash" data-testid="task-model-tag">DeepSeek V4.1 Flash<\/span>/);
+    expect(textOf(html, "task-time")).toBe("16 d");
+    expect(html).not.toMatch(/font-mono[^"]*"><span data-testid="task-time"/);
+    expect(html).toMatch(/<span class="truncate tabular-nums" data-testid="task-time">/);
+  });
+
   it("F-151/c3: mid-turn, S1: the box waits on you, nothing is saved while the turn is open, and no turn has ended to count", () => {
     const { task, turns } = sceneTask(s1, calc192Spend.question, { state: "needs_you", reason: "question", group: "needs-you", box: box({ state: "running" }), repos: [repo({ state: "no_branch" })] });
     const html = renderPanel(task, s1.events, panelTurnsOf(s1.events, turns, true));

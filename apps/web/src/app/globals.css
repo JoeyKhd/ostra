@@ -358,6 +358,13 @@
   .agent-md.thread-prose :where(p, ul, ol, pre, blockquote) {
     margin: 0;
   }
+  /*
+   * 2026-12-10 (the maintainer: the thread fills the main column): its text keeps a reading measure,
+   * ui-taste's 65–75ch, while code and tables may use the column's width.
+   */
+  .thread-prose :where(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+    max-width: 75ch;
+  }
   .agent-md.thread-prose :where(p, ul, ol, pre, blockquote) + :where(p, ul, ol, pre, blockquote) {
     margin-top: 10px;
   }

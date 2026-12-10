@@ -331,15 +331,21 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
             </Row>
           )}
           {task.agent === null ? null : (
-            <Row label={t("taskPage.agent")} testId="task-agent">
-              <span className="truncate">{task.agent.agentName}</span>
-              {task.agent.model === null ? null : (
-                // The model is a small tag beside the agent's name, as Linear shows it.
-                <span className="inline-flex h-5 min-w-0 shrink items-center truncate rounded-[5px] border border-line-2 px-1.5 text-xs text-muted" data-testid="task-model-tag">{task.agent.model.name}</span>
-              )}
-            </Row>
+            // The agent's name stays whole and the model's tag moves under it when the two don't fit
+            // (the maintainer, 2026-12-10: `Open…` beside `DeepSeek V4.1 Flash`); only a tag wider than
+            // the column truncates, its full name on hover.
+            <PropRow label={t("taskPage.agent")} labelWidth={96} className="min-h-[30px] items-start py-[5px]" labelClassName="leading-5">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-[7px] gap-y-1" data-testid="task-agent">
+                <span className="shrink-0 leading-5" data-testid="task-agent-name">{task.agent.agentName}</span>
+                {task.agent.model === null ? null : (
+                  // The model is a small tag beside the agent's name, as Linear shows it.
+                  <span className="h-5 min-w-0 max-w-full truncate rounded-[5px] border border-line-2 px-1.5 text-xs leading-[18px] text-muted" title={task.agent.model.name} data-testid="task-model-tag">{task.agent.model.name}</span>
+                )}
+              </span>
+            </PropRow>
           )}
-          <Row label={t("taskPage.time")}><Mono><span data-testid="task-time">{formatElapsed(task.createdAt, timeEnd)}</span></Mono></Row>
+          {/* In the panel's own face, tabular: a monospace space read as a gap (`16  d`). */}
+          <Row label={t("taskPage.time")}><span className="truncate tabular-nums" data-testid="task-time">{formatElapsed(task.createdAt, timeEnd)}</span></Row>
           {near ? (
             <Row label={t("taskPage.panel.cost")} testId="task-cost-near">
               <span className="inline-flex items-baseline gap-[5px] text-amber-text">
