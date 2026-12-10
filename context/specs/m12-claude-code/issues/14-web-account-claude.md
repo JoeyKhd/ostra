@@ -37,3 +37,12 @@ Spec: `../spec.md`, sections 4 and 13; targets `claude-connected`, `claude-conne
 - [ ] Committed as `✨ add Account › Claude to the panel`.
 
 ## Comments
+
+- 2026-12-10, web builder: built. The page is `apps/web/src/app/(panel)/account/claude/page.tsx`; the parts are in `apps/web/src/components/claude/` (`claude-words.ts` for the pure logic, `claude-account.tsx` for the parts, `claude-account-view.tsx` for the queries and mutations). `ClaudeMark` is the one on main (`d5ff2c57`); the Settings row draws it mono, the header in Claude's colour.
+  - Tests: `claude-account.test.tsx` names `F-018/c6`, `c7`, `c11`, `c14`, `c15` and `c16` (14 tests, all pass). The browser spec `apps/web/e2e/33-claude-account.spec.ts` (seed `e2e/seed-claude-world.ts`, the fake sign-in in `e2e/library-fetch.ts`) is written but **not run yet**: the e2e stack's ports (3100–3105) were held by another agent's run, and free memory was under 2 GB, so the side-by-side screenshots wait for that run too.
+  - Deliberate differences, so far:
+    - The Disconnect dialog names each running task by its ticket key, or its short key when it has no ticket; `claude.disconnect.preview` now returns `key` for that.
+    - The code and token fields clear after every send, refused or not (the token never stays in the browser); the target draws the refused code still in the field.
+    - "Connect another subscription" and Renew get a Cancel next to Sign in with Claude, so the member can leave the steps without connecting.
+    - The duplicate account's words don't bold the name (it's a plain sentence from `@ostra/domain`, shared with the API's error).
+    - An ending row shows its note in place of the meters, as the target draws it.

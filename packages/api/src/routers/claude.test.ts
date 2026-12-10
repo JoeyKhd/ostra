@@ -11,6 +11,7 @@ import { organizationIdSchema } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { CLAUDE_TEXT_INPUT_MAX } from "./claude.ts";
+import { shortKeyOf } from "./task-follow-up.ts";
 import { createApiHarness, trpcFailure } from "../testing/index.ts";
 import type { ApiHarness, AppCaller } from "../testing/index.ts";
 
@@ -247,7 +248,7 @@ describe("Account › Claude (F-018)", () => {
       select: { id: true },
     });
     const preview = await keep(caller.claude.disconnect.preview({ subscriptionId: personal }));
-    expect(preview.tasks).toEqual([{ taskId: task.id, projectId: openProject, title: "Fix the invoice totals", next: { kind: "subscription", subscriptionId: work, name: "Work" } }]);
+    expect(preview.tasks).toEqual([{ taskId: task.id, projectId: openProject, title: "Fix the invoice totals", key: shortKeyOf(task.id), next: { kind: "subscription", subscriptionId: work, name: "Work" } }]);
     const ref = (await harness.test.db.claudeSubscription.findUniqueOrThrow({ where: { id: personal }, select: { tokenSecretRef: true } })).tokenSecretRef;
     expect(harness.fakes.secretStore.entries.has(ref)).toBe(true);
     await keep(caller.claude.disconnect.confirm({ subscriptionId: personal }));

@@ -67,6 +67,8 @@ export const memberRoutes = (world: RoutesWorld): readonly PanelRoute[] => {
     { pattern: "/search", path: "/search?q=left-pad" },
     { pattern: "/account", path: "/account" },
     { pattern: "/account/notifications", path: "/account/notifications" },
+    // Milestone 12 (F-018, ticket 14): the member's own Claude subscriptions.
+    { pattern: "/account/claude", path: "/account/claude" },
     { pattern: "/device", path: "/device" },
     { pattern: "/instance/accounts", path: "/instance/accounts" },
     // Milestone 8 (ticket 26): the preview domain and its check.

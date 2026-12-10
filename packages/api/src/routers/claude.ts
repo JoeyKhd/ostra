@@ -21,6 +21,7 @@ import { z } from "zod";
 import { fixedWindowLimiter } from "../services/rate-limit.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { memberProcedure, router, unwrap } from "../trpc/init.ts";
+import { shortKeyOf } from "./task-follow-up.ts";
 
 // Account › Claude (milestone 12, F-018/c6, c7, c11; spec section 5.8; ticket 12): the signed-in
 // member's own Claude subscriptions. Every procedure is about the caller and takes no member ID:
@@ -100,8 +101,11 @@ const disconnectRouter = router({
     const { db } = ctx.deps;
     const scope = ctx.scope;
     const preview = unwrap(await previewDisconnect(subscriptionDeps(ctx.deps, scope), input), { "not-found": "NOT_FOUND" });
-    const titles = new Map(
-      (await db.task.findMany({ where: { id: { in: preview.tasks.map((task) => task.taskId) }, organizationId: scope.organizationId }, select: { id: true, title: true } })).map((task) => [task.id, task.title]),
+    const named = new Map(
+      (await db.task.findMany({ where: { id: { in: preview.tasks.map((task) => task.taskId) }, organizationId: scope.organizationId }, select: { id: true, title: true, ticketKey: true } })).map((task) => [
+        task.id,
+        { title: task.title, key: task.ticketKey ?? shortKeyOf(task.id) },
+      ]),
     );
     // The next one is the caller's own too, so its name is theirs to see.
     const names = new Map(
@@ -111,7 +115,9 @@ const disconnectRouter = router({
       tasks: preview.tasks.map((task) => ({
         taskId: task.taskId,
         projectId: task.projectId,
-        title: titles.get(task.taskId) ?? "",
+        title: named.get(task.taskId)?.title ?? "",
+        // The dialog names each task by its key, as the task list does (`CALC-204`).
+        key: named.get(task.taskId)?.key ?? shortKeyOf(task.taskId),
         next: task.next.kind === "subscription" ? { ...task.next, name: names.get(task.next.subscriptionId) ?? "" } : task.next,
       })),
     };

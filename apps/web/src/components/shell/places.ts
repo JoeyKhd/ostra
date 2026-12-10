@@ -8,8 +8,12 @@ import type { MessageKey } from "@/lib/messages";
 export const spaces = ["home", "needs-you", "projects", "organization", "settings"] as const;
 export type Space = (typeof spaces)[number];
 
-/** The Lucide icon a row or a space draws, by name: `shell-icons.tsx` maps each to its component. */
+/**
+ * The Lucide icon a row or a space draws, by name: `shell-icons.tsx` maps each to its component.
+ * `claude` is Claude's mark in one colour (milestone 12's Settings row).
+ */
 export type ShellIcon =
+  | "claude"
   | "house"
   | "bell"
   | "folder"
@@ -62,7 +66,7 @@ export type OrganizationRow =
   | "storage"
   | "email"
   | "previews";
-export type SettingsRow = "account" | "notifications" | "device";
+export type SettingsRow = "account" | "notifications" | "claude" | "device";
 
 /** Where a page sits: its space, and the row of that space's panel that is the page (none for New task). */
 export type Place =
@@ -192,10 +196,12 @@ export const organizationGroups: readonly RowGroup<OrganizationRow>[] = [
   },
 ];
 
-/** The member's own pages: the account, its notifications, and the runner sign-in page. */
+/** The member's own pages: the account, its notifications, its Claude subscriptions, and the runner sign-in page. */
 export const settingsRows: readonly PanelRow<SettingsRow>[] = [
   { id: "account", href: "/account", label: "shell.account", icon: "user", gate: "member" },
   { id: "notifications", href: "/account/notifications", label: "shell.notifications", icon: "bell", gate: "member" },
+  // Milestone 12 (F-018, the targets' choice 1): the member's own Claude subscriptions, third.
+  { id: "claude", href: "/account/claude", label: "shell.claude", icon: "claude", gate: "member" },
   { id: "device", href: "/device", label: "shell.panel.device", icon: "monitor-smartphone", gate: "member" },
 ];
 
@@ -290,6 +296,7 @@ export const pagePlaces: readonly { readonly pattern: string; readonly place: Pl
   { pattern: "/instance/previews", place: organization("previews") },
   { pattern: "/account", place: settings("account") },
   { pattern: "/account/notifications", place: settings("notifications") },
+  { pattern: "/account/claude", place: settings("claude") },
   { pattern: "/device", place: settings("device") },
 ];
 

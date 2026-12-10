@@ -32,10 +32,12 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
+import { ClaudeMark } from "@/components/claude/claude-mark";
+
 import type { ShellIcon } from "./places";
 
-/** Each icon the shell names (`places.ts`), as its Lucide component. */
-const icons: Readonly<Record<ShellIcon, LucideIcon>> = {
+/** Each icon the shell names (`places.ts`), as its Lucide component; `claude` is Claude's mark in one colour. */
+const icons: Readonly<Record<Exclude<ShellIcon, "claude">, LucideIcon>> = {
   house: HouseIcon,
   bell: BellIcon,
   folder: FolderIcon,
@@ -69,6 +71,7 @@ const icons: Readonly<Record<ShellIcon, LucideIcon>> = {
 };
 
 export const ShellIconView = ({ name, className }: { readonly name: ShellIcon; readonly className?: string }) => {
+  if (name === "claude") return <ClaudeMark mono {...(className === undefined ? {} : { className })} />;
   const Icon = icons[name];
   return <Icon aria-hidden {...(className === undefined ? {} : { className })} />;
 };

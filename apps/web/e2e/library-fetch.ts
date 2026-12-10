@@ -36,4 +36,27 @@ const faked = (input: string | URL | Request): boolean => {
   return url.protocol === "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1";
 };
 
-globalThis.fetch = (input, init) => (faked(input) ? fake.fetch(input, init) : real(input, init));
+/**
+ * Milestone 12 (F-018, ticket 14): Claude's sign-in, faked for `3x-claude-account.spec.ts`. The
+ * token endpoint trades any code for a token of the account `<code>@claude.example`, except the code
+ * `refused`, which Claude refuses as used or expired; the profile read answers 403, as it does to a
+ * setup token's scope, so the plan stays unknown. No real Claude address is reached.
+ */
+const claudeFake = (input: string | URL | Request, init: RequestInit | undefined): Response | null => {
+  const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (href === "https://api.anthropic.com/api/oauth/profile") return new Response("{}", { status: 403 });
+  if (href !== "https://platform.claude.com/v1/oauth/token") return null;
+  const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  const code = typeof body === "object" && body !== null && "code" in body && typeof body.code === "string" ? body.code : "";
+  if (code === "refused" || code === "") return new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 });
+  return new Response(
+    JSON.stringify({ access_token: `sk-ant-oat01-e2e-${code}-${crypto.randomUUID()}`, expires_in: 31_536_000, account: { uuid: `e2e-${code}`, email_address: `${code}@claude.example` } }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+};
+
+globalThis.fetch = (input, init) => {
+  const claude = claudeFake(input, init);
+  if (claude !== null) return Promise.resolve(claude);
+  return faked(input) ? fake.fetch(input, init) : real(input, init);
+};

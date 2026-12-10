@@ -60,7 +60,7 @@ export const claudeConnectWords = {
   "unknown-state": "That code isn't from a sign-in you started here: start again.",
   used: "That sign-in was used already: start again.",
   expired: "That sign-in expired after 10 minutes: start again.",
-  "code-refused": "Anthropic refused the code: it was used already, or it expired.",
+  "code-refused": "Claude didn't accept the code: it was used already, or it expired. Sign in with Claude again for a new one.",
   unreachable: "Couldn't reach Claude: try again in a minute.",
   "other-account": "Renew signs in to the same Claude account: this code is for another one.",
   "not-a-token": `That isn't a Claude Code token: it starts ${CLAUDE_OAUTH_TOKEN_PREFIX}.`,
@@ -68,8 +68,9 @@ export const claudeConnectWords = {
   "secret-store": "The secret store couldn't keep the token: try again.",
 } as const;
 
-/** "This Claude account is already connected as Work." */
-export const duplicateAccountWords = (existingName: string): string => `This Claude account is already connected as ${existingName}.`;
+/** "This Claude account is already connected as Work. To add another, …" (the targets' revised words, 2026-12-10). */
+export const duplicateAccountWords = (existingName: string): string =>
+  `This Claude account is already connected as ${existingName}. To add another, sign out at claude.ai, then sign in with Claude again.`;
 
 // ---------- the member's own rows ----------
 
