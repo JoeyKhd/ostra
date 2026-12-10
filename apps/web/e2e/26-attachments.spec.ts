@@ -154,6 +154,13 @@ const openTask = async (page: Page, taskId: string): Promise<void> => {
   await expect(page.getByTestId("task-doing")).toBeVisible();
 };
 
+/** "What the agent got" shows its summary at first (milestone 10); Show it all opens the rest. */
+const showItAll = async (got: Locator): Promise<void> => {
+  const toggle = got.locator("[data-action='show-it-all']");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+};
+
 /** The task page with its box ready for files: hydrated, and the server's limits read. */
 const openBox = async (page: Page, taskId: string): Promise<void> => {
   await openTask(page, taskId);
@@ -323,9 +330,14 @@ test("F-148/c3, F-150/c1: a message's thumbnails open the viewer and its chips d
 test("F-149/c5: the ticket task's first message shows what the agent got: the description, files, links and comments", async ({ page }) => {
   await signIn(page, world.username, e2eAdmin.password);
   await openTask(page, world.ticketTaskId);
-  const got = page.locator("[data-part='ticket-context']");
-  await expect(got).toContainText("What the agent got");
+  // Milestone 10 (F-151, parts.md part 2): "What the agent got" is the thread's first bubble, the
+  // description and a line of counts until Show it all opens the files, the links and the comments.
+  const got = page.getByRole("group", { name: "What the agent got" });
+  await expect(got).toHaveAttribute("data-part", "ticket-context");
+  await expect(got.locator("[data-part='ticket-source']")).toContainText("from Linear · what the agent got");
   await expect(got.locator("[data-part='ticket-description']")).toContainText("Percent mode rounds half-cents down.");
+  await expect(got.locator("[data-part='ticket-more']")).toContainText("7 attachments · 3 comments");
+  await showItAll(got);
   await expect(got.getByTestId("ticket-images").locator("[data-part='file-thumb']")).toHaveCount(3);
   await expect(got.locator("a[data-file]", { hasText: "rounding-rules.docx" }).locator("[data-part='text-extracted']")).toBeVisible();
   await expect(got.getByRole("link", { name: "Sentry · ACME-WEB-4F2, link, opens in a new tab" })).toContainText("Link · not fetched");
@@ -335,8 +347,8 @@ test("F-149/c5: the ticket task's first message shows what the agent got: the de
   await expect(got.getByTestId("ticket-context-where")).toContainText(".ostra/ticket/");
   await expect(page.locator("[data-part='ticket-files']")).toHaveCount(0);
   await expect(page.getByTestId("ticket-context-row")).toHaveText("7 attachments · 3 comments");
-  // The description's picture is its name, opening the viewer on the ticket's pictures.
-  await got.getByRole("button", { name: "Show all" }).click();
+  // The description's picture is its name, opening the viewer on the ticket's pictures; the whole
+  // description shows once the bubble shows it all.
   await got.locator("[data-part='description-image']").click();
   const viewer = page.getByTestId("attachment-viewer");
   await expect(viewer).toContainText("The ticket's attachments");
@@ -354,6 +366,7 @@ test("F-149/c3: a file the ticket's limits left out is named with why, a failed 
   await signIn(page, world.username, e2eAdmin.password);
   await openTask(page, world.skippedTaskId);
   const skipped = page.locator("[data-part='ticket-context']");
+  await showItAll(skipped);
   await expect(skipped.locator("[data-part='files-left-out']")).toContainText("3 left out, and the agent was told which");
   await expect(skipped.locator("[data-part='files-left-out']")).toContainText("support-call.mp4");
   await expect(skipped.locator("[data-part='files-left-out']")).toContainText("84 MB, over the 10 MB a file can be");
@@ -362,9 +375,11 @@ test("F-149/c3: a file the ticket's limits left out is named with why, a failed 
 
   await openTask(page, world.failedTaskId);
   const failed = page.locator("[data-part='ticket-context']");
+  // What didn't load says so with the summary; its places are among the files.
+  await expect(failed.getByTestId("ticket-files-failed")).toContainText("2 attachments didn't load from Linear");
+  await showItAll(failed);
   await expect(failed.locator("[data-part='thumb-missing']")).toHaveCount(1);
   await expect(failed.locator("[data-part='file-missing']")).toHaveCount(1);
-  await expect(failed.getByTestId("ticket-files-failed")).toContainText("2 attachments didn't load from Linear");
   await expect(page.getByTestId("ticket-context-row")).toHaveText("2 attachments didn't load");
   if (shots !== undefined) await shoot(page, "ticket-context-failed");
   await failed.locator("[data-action='retry-ticket-files']").click();
@@ -378,6 +393,7 @@ test("F-149/c3: a file the ticket's limits left out is named with why, a failed 
 test("F-149/c6: a tracker that fetches no files says so in what the agent got", async ({ page }) => {
   await signIn(page, world.username, e2eAdmin.password);
   await openTask(page, world.noneTaskId);
+  await showItAll(page.locator("[data-part='ticket-context']"));
   await expect(page.getByTestId("ticket-files-not-fetched")).toHaveText("The ticket's files weren't fetched: Linear doesn't offer them.");
 });
 
