@@ -10,7 +10,9 @@ import { createDb } from "@ostra/db";
 import { seedMember } from "@ostra/domain";
 import { z } from "zod";
 
-const argsSchema = z.strictObject({ databaseUrl: z.string(), password: z.string() });
+// `samPersonalEndsInDays`: when Sam's Personal subscription's sign-in ends (Home's needs-you row
+// shows from 14 days before; a later end is a renewal).
+const argsSchema = z.strictObject({ databaseUrl: z.string(), password: z.string(), samPersonalEndsInDays: z.number().int().optional() });
 const args = argsSchema.parse(JSON.parse(process.argv[2] ?? "{}"));
 const db = createDb(args.databaseUrl);
 
@@ -42,6 +44,11 @@ await subscription(sam.id, "Work", 0);
 await subscription(sam.id, "Personal", 1);
 await subscription(mia.id, "Mia's Max", 0);
 await subscription(raj.id, "Raj's Pro", 0);
+// Sam's Personal ends in ten days unless the run says otherwise: one needs-you row for Sam.
+await db.claudeSubscription.updateMany({
+  where: { organizationId, memberId: sam.id, name: "Personal" },
+  data: { expiresAt: new Date(Date.now() + (args.samPersonalEndsInDays ?? 10) * DAY), endedAt: null, endedReason: null },
+});
 
 // Providers: Anthropic and a gateway that speak Anthropic's API, and one that speaks OpenAI's.
 const provider = (name: string, apiFormat: "anthropic_messages" | "openai_compatible") =>

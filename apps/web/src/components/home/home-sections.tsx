@@ -20,6 +20,8 @@ import type { ReactNode } from "react";
 
 import { PausedRuleRows } from "@/components/automations/paused-rules";
 import type { PausedRule } from "@/components/automations/paused-rules";
+import { ClaudeEndingRows } from "@/components/needs-you/claude-ending-rows";
+import type { ClaudeEndingRow } from "@/components/needs-you/claude-ending-rows";
 import { Section, SectionLink } from "@/components/shell/page-frame";
 import { SwitcherMenu } from "@/components/shell/panels/project";
 import { BudgetNoticeRows } from "@/components/spend/budget-notices";
@@ -119,21 +121,23 @@ const NeedsYouLine = ({ row, amber, now }: { readonly row: NeedsYouRow; readonly
 };
 
 /** Needs you (home.md): first, amber, at most five rows, newest first; never gone, so the page doesn't jump. */
-export const NeedsYouSection = ({ load, now, budget, paused = [] }: {
+export const NeedsYouSection = ({ load, now, budget, paused = [], claude = [] }: {
   readonly load: Load<Overview["needsYou"]>;
   readonly now: number;
   /** F-037: the member's budget notices this month, above the task rows. */
   readonly budget?: { readonly notices: readonly BudgetNotice[]; readonly organizationAdmin: boolean };
   /** F-011: the rules their hourly limit paused, in projects the member is an admin of. */
   readonly paused?: readonly PausedRule[];
+  /** Milestone 12 (F-018/c16): the member's Claude subscriptions whose sign-in ends soon or has ended. */
+  readonly claude?: readonly ClaudeEndingRow[];
 }) => {
   const notices = budget?.notices ?? [];
-  const empty = load.kind === "ready" && load.data.total === 0 && notices.length === 0 && paused.length === 0;
+  const empty = load.kind === "ready" && load.data.total === 0 && notices.length === 0 && paused.length === 0 && claude.length === 0;
   return (
     <Section
       title={t("home.needsYou.title")}
       tone={empty ? "grey" : "amber"}
-      {...(load.kind === "ready" ? { count: load.data.total + notices.length + paused.length } : {})}
+      {...(load.kind === "ready" ? { count: load.data.total + notices.length + paused.length + claude.length } : {})}
       end={<SectionLink href="/needs-you">{t("home.openAll")}</SectionLink>}
     >
       {load.kind === "loading" ? (
@@ -144,6 +148,7 @@ export const NeedsYouSection = ({ load, now, budget, paused = [] }: {
         <OneRow>{t("home.needsYou.empty")}</OneRow>
       ) : (
         <>
+          <ClaudeEndingRows rows={claude} now={now} />
           <BudgetNoticeRows notices={notices} organizationAdmin={budget?.organizationAdmin ?? false} />
           <PausedRuleRows rules={paused} />
           {load.data.rows.length === 0 ? null : (

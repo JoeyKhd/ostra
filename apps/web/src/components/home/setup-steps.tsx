@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StepTick } from "@/components/ui/step-tick";
 import type { StepLook } from "@/components/ui/step-tick";
+import { ClaudeMark } from "@/components/claude/claude-mark";
 import { TrackerMark, trackerMarkAt, trackerName } from "@/components/trackers/tracker-mark";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/messages";
@@ -86,6 +87,10 @@ const namedBody = (state: "pending" | "failed" | "done", connection: StepConnect
 
 /** The step's body: the tracker step says where its connection stands, in its kind's words. */
 const bodyOf = (step: SetupStep): ReactNode => {
+  // Milestone 12 (F-018/c18): done by a Claude subscription, with no provider, it names the profile ostra made.
+  if (step.id === "model-provider" && step.state === "done" && step.claude !== null && step.claude !== undefined) {
+    return tNodes("checklist.model.doneByClaude", { profile: <span className="text-text-2">{step.claude.profileName}</span> });
+  }
   if (step.id !== "tracker") return t(copy[step.id].body);
   const connection = step.connection ?? null;
   if (connection !== null && step.state !== "open" && step.state !== "skipped") return namedBody(step.state, connection);
@@ -128,6 +133,8 @@ export const SetupSteps = ({ steps, next, admin, skip }: SetupStepsProps) => (
       const canAct = admin || step.id === "first-task";
       const failed = step.id === "tracker" && step.state === "failed";
       const action = actionOf(step);
+      // Milestone 12 (F-018/c18): the model step's second way, the member's own Claude subscription, under its body.
+      const claudeWay = step.id === "model-provider" && step.state === "open";
       return (
         <li
           key={step.id}
@@ -135,10 +142,13 @@ export const SetupSteps = ({ steps, next, admin, skip }: SetupStepsProps) => (
           data-state={step.state}
           data-next={isNext}
           data-done={step.state === "done"}
-          className="flex min-h-[52px] flex-wrap items-center gap-x-3.5 gap-y-2 py-1.5 sm:flex-nowrap"
+          className={cn("flex min-h-[52px] flex-wrap gap-x-3.5 gap-y-2 sm:flex-nowrap", claudeWay ? "items-start pb-[13px] pt-3" : "items-center py-1.5")}
         >
-          <StepTick state={tickLook(step.state, isNext)} n={i + 1} />
-          <div className="min-w-0 flex-1">
+          <span className={cn("flex", claudeWay && "mt-0.5")}>
+            <StepTick state={tickLook(step.state, isNext)} n={i + 1} />
+          </span>
+          {/* On a phone the body takes the row, beside its tick, and the action goes under it (`ml-[40px]`). */}
+          <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-40px)]">
             <div className={cn("font-medium", settled && "text-muted")}>{t(view.title)}</div>
             <div className="flex items-start gap-1.5 text-[13.5px] text-muted">
               {failed ? <TriangleAlertIcon aria-hidden className="mt-[3px] size-[13px] shrink-0 stroke-[1.75] text-red" /> : null}
@@ -157,6 +167,12 @@ export const SetupSteps = ({ steps, next, admin, skip }: SetupStepsProps) => (
                 </a>
               </span>
             </div>
+            {claudeWay ? (
+              <Link href="/account/claude" className={cn(buttonVariants({ size: "sm" }), "mt-2.5 h-7 px-[11px] text-ui")} data-testid="setup-claude-way">
+                <ClaudeMark size={13} mono />
+                {t("checklist.model.claudeAction")}
+              </Link>
+            ) : null}
           </div>
           {!canAct || step.state === "done" ? null : step.state === "skipped" ? (
             <Link href={action.href} className="ml-[40px] shrink-0 text-ui text-teal hover:underline sm:ml-0">

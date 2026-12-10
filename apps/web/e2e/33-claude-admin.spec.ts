@@ -23,14 +23,60 @@ const shots = process.env["OSTRA_E2E_SHOTS"];
 const seededSchema = z.object({ subscriptionProfileId: z.string(), keyProfileId: z.string(), projectId: z.string() });
 let seeded: z.infer<typeof seededSchema> | null = null;
 
-const seed = async (): Promise<z.infer<typeof seededSchema>> => {
-  if (seeded !== null) return seeded;
+/** Runs the seed; `samPersonalEndsInDays` moves the end of Sam's Personal subscription (ten days by default). */
+const runSeed = async (extra: { readonly samPersonalEndsInDays?: number } = {}): Promise<z.infer<typeof seededSchema>> => {
   const { databaseUrl } = await readStack();
-  const { stdout } = await run(process.execPath, [path.join(import.meta.dirname, "seed-claude-admin-world.ts"), JSON.stringify({ databaseUrl, password: e2eAdmin.password })], {
+  const { stdout } = await run(process.execPath, [path.join(import.meta.dirname, "seed-claude-admin-world.ts"), JSON.stringify({ databaseUrl, password: e2eAdmin.password, ...extra })], {
     cwd: path.resolve(import.meta.dirname, ".."),
   });
-  seeded = seededSchema.parse(JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}"));
+  return seededSchema.parse(JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}"));
+};
+
+const seed = async (): Promise<z.infer<typeof seededSchema>> => {
+  seeded ??= await runSeed();
   return seeded;
+};
+
+/** A batch's place for `procedure`, from the tRPC URL's path (`a.b,c.d`), or -1. */
+const batchIndex = (url: string, procedure: string): number => new URL(url).pathname.replace(/^.*\/api\/trpc\//, "").split(",").indexOf(procedure);
+
+/**
+ * Answers `setup.status` as an organization on its first run would see it (step 2 as `modelStep`
+ * says, the rest open): the e2e organization finished setup long ago, so the checklist is drawn
+ * from the real component with this one answer changed.
+ */
+const firstRunSetup = async (page: Page, modelStep: { readonly state: "open" | "done"; readonly claude: { readonly profileId: string; readonly profileName: string } | null }): Promise<void> => {
+  await page.route("**/api/trpc/**", async (route) => {
+    const at = batchIndex(route.request().url(), "setup.status");
+    if (at < 0) {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    const body = z.array(z.unknown()).parse(await response.json());
+    const docs = "https://ostra.dev/docs/";
+    const step = (id: string, state: string) => ({ id, state, docs, ...(id === "tracker" ? { connection: null } : {}) });
+    body[at] = {
+      result: {
+        data: {
+          steps: [
+            step("admin", "done"),
+            { ...step("model-provider", modelStep.state), claude: modelStep.claude },
+            step("github", "open"),
+            step("tracker", "open"),
+            step("project", "open"),
+            step("runner", "open"),
+            step("first-task", "open"),
+          ],
+          next: modelStep.state === "open" ? "model-provider" : "github",
+          complete: false,
+          completedAt: null,
+          runnerOnline: false,
+        },
+      },
+    };
+    await route.fulfill({ response, json: body });
+  });
 };
 
 /** The page as the target draws it, dark then light (the theme set for the picture only). */
@@ -40,9 +86,9 @@ const shoot = async (page: Page, name: string): Promise<void> => {
   await page.mouse.move(0, 0);
   const phone = (page.viewportSize()?.width ?? 1440) < 640;
   const file = (theme: string): string => path.join(shots, `m12-${name}${phone ? "-phone" : ""}${theme}.png`);
-  await page.screenshot({ path: file("") });
+  await page.screenshot({ path: file(""), animations: "disabled" });
   await page.evaluate(() => { document.documentElement.setAttribute("data-theme", "light"); });
-  await page.screenshot({ path: file("-light") });
+  await page.screenshot({ path: file("-light"), animations: "disabled" });
   await page.evaluate(() => { document.documentElement.setAttribute("data-theme", "dark"); });
 };
 
@@ -233,4 +279,54 @@ test("F-018/c11: Insights' subscription use: a member with two subscriptions is 
   }
   const pageText = await page.locator("body").innerText();
   for (const name of ["Work", "Personal", "Mia's Max", "Raj's Pro"]) expect(pageText).not.toContain(name);
+});
+
+test("F-018/c18: Home's model step offers two ways, and done by a subscription names the profile", { tag: "@desktop-only" }, async ({ page }) => {
+  const { subscriptionProfileId } = await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page);
+  await firstRunSetup(page, { state: "open", claude: null });
+  await page.goto("/");
+  const step = page.locator('[data-step="model-provider"]');
+  await expect(step).toContainText("Add a key from Anthropic, OpenRouter or another provider, and ostra checks it. Or connect your own Claude subscription to run Claude Code now, and add a provider later.");
+  await expect(step.getByRole("link", { name: "Add a provider" })).toHaveAttribute("href", "/organization/models");
+  const claudeWay = step.getByRole("link", { name: "Connect your Claude subscription" });
+  await expect(claudeWay).toHaveAttribute("href", "/account/claude");
+  await expectNoHorizontalScroll(page);
+  await shoot(page, "setup-checklist-claude");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await step.scrollIntoViewIfNeeded();
+  await expectNoHorizontalScroll(page);
+  await shoot(page, "setup-checklist-claude");
+  await claudeWay.click();
+  await page.waitForURL((url) => url.pathname === "/account/claude");
+
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await firstRunSetup(page, { state: "done", claude: { profileId: subscriptionProfileId, profileName: "Claude Code" } });
+  await page.goto("/");
+  await expect(step).toHaveAttribute("data-state", "done");
+  await expect(step).toContainText("Your Claude subscription is connected. New projects start on the profile Claude Code, paid by each member's own plan. A provider can come later, for OpenCode and other models.");
+  await expect(step.getByRole("link", { name: "Connect your Claude subscription" })).toHaveCount(0);
+  await shoot(page, "setup-checklist-claude-done");
+});
+
+test("F-018/c16: a member's needs-you row per ending subscription, naming it, from two weeks before its end, gone after its renewal", { tag: "@desktop-only" }, async ({ page }) => {
+  await seed();
+  await page.setViewportSize({ width: 1440, height: 956 });
+  await signIn(page, "e2e-claude-sam", e2eAdmin.password);
+  // Sam's Personal ends in ten days; Work in three hundred.
+  await page.goto("/needs-you");
+  const rows = page.getByTestId("claude-ending-row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toHaveText(/^Sign in to Claude again for PersonalAccount › Claude · ends \d{1,2} [A-Z][a-z]{2}( \d{4})?$/);
+  await expect(rows.first().getByRole("link")).toHaveAttribute("href", "/account/claude");
+  await shoot(page, "claude-ending-needs-you");
+
+  // Renewed: a new end a year on, and the row goes.
+  await runSeed({ samPersonalEndsInDays: 365 });
+  await page.goto("/needs-you");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByTestId("claude-ending-row")).toHaveCount(0);
+  await runSeed();
 });

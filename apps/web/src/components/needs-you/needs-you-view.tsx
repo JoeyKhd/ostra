@@ -18,6 +18,7 @@ import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import { ClaudeEndingRows, useClaudeEndingRows } from "./claude-ending-rows";
 import { DoneList, ListSkeleton, NeedsYouLede, NeedsYouTabs, OpenEmpty, OpenList, ReachPanel } from "./needs-you-list";
 import type { AnswerResult, Answers, NeedsYouTab } from "./needs-you-list";
 import { READ_AFTER_MS, toMarkRead } from "./needs-you-words";
@@ -143,6 +144,9 @@ export const NeedsYouView = () => {
   // F-037 (ticket 36): the member's budget notices this month, above the task rows.
   const budgetNotices = useBudgetNotices();
   const notices = budgetNotices.data ?? [];
+  // Milestone 12 (F-018/c16): the member's Claude subscriptions whose sign-in ends soon or has ended.
+  const [loadedAt] = useState(() => Date.now());
+  const claudeEnding = useClaudeEndingRows(loadedAt);
   const markNotices = useMutation(trpc.notifications.markRead.mutationOptions({ onSettled: () => queryClient.invalidateQueries({ queryKey: trpc.notifications.budgetNotices.queryKey() }) }));
   const unreadNotices = notices.filter((notice) => !notice.read).map((notice) => notice.notificationId).join(",");
   useEffect(() => {
@@ -277,11 +281,12 @@ export const NeedsYouView = () => {
             <p role="alert" className="text-red">{errorText(open.error)}</p>
           ) : open.data === undefined ? (
             <ListSkeleton />
-          ) : rows.length === 0 && notices.length === 0 && shares.length === 0 && awaiting.length === 0 ? (
+          ) : rows.length === 0 && notices.length === 0 && shares.length === 0 && awaiting.length === 0 && claudeEnding.length === 0 ? (
             <OpenEmpty />
           ) : (
             <div className="flex flex-col gap-3">
               {awaiting.length === 0 ? null : <RunnerApprovalsBand runners={awaiting} selected={selectedRunner} onSelect={setSelectedRunner} now={fleet.dataUpdatedAt} />}
+              <ClaudeEndingRows rows={claudeEnding} now={loadedAt} />
               <BudgetNoticeRows notices={notices} organizationAdmin={me.data?.organization?.role === "admin"} />
               <PreviewShareRows shares={shares} />
               {rows.length === 0 ? null : <OpenList rows={rows} now={open.dataUpdatedAt} answers={answers} unreadAtLoad={unreadAtLoad ?? new Set()} />}

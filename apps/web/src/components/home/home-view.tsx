@@ -8,6 +8,7 @@ import { useState } from "react";
 
 import { usePausedRules } from "@/components/automations/paused-rules";
 import { PageFrame, PageHeading } from "@/components/shell/page-frame";
+import { useClaudeEndingRows } from "@/components/needs-you/claude-ending-rows";
 import { useBudgetNotices } from "@/components/spend/budget-notices";
 import { buttonVariants } from "@/components/ui/button";
 import { t } from "@/lib/messages";
@@ -46,6 +47,8 @@ export const HomeView = () => {
   const budgetNotices = useBudgetNotices();
   const pausedRules = usePausedRules();
   const [now] = useState(() => new Date());
+  // Milestone 12 (F-018/c16): the member's Claude subscriptions whose sign-in ends soon or has ended.
+  const claudeEnding = useClaudeEndingRows(now.getTime());
   const router = useRouter();
   const params = useSearchParams();
   const view = viewOf(params);
@@ -96,7 +99,7 @@ export const HomeView = () => {
         </div>
       ) : (
         <>
-          {firstRun ? <SetupChecklist admin={admin} /> : <NeedsYouSection load={load((data) => data.needsYou)} now={at} budget={{ notices: budgetNotices.data ?? [], organizationAdmin: admin }} paused={pausedRules.data ?? []} />}
+          {firstRun ? <SetupChecklist admin={admin} /> : <NeedsYouSection load={load((data) => data.needsYou)} now={at} budget={{ notices: budgetNotices.data ?? [], organizationAdmin: admin }} paused={pausedRules.data ?? []} claude={claudeEnding} />}
           <ProjectsSection load={load((data) => data.projects)} admin={admin} now={now} />
           <ActivitySection load={load((data) => data.activity)} now={at} admin={admin} />
         </>

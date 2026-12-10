@@ -862,8 +862,10 @@
     },
     "model": {
       "title": "Add a model provider",
-      "body": "A base URL and a token. ostra lists the models and tests the connection.",
-      "action": "Add a provider"
+      "body": "Add a key from Anthropic, OpenRouter or another provider, and ostra checks it. Or connect your own Claude subscription to run Claude Code now, and add a provider later.",
+      "action": "Add a provider",
+      "claudeAction": "Connect your Claude subscription",
+      "doneByClaude": "Your Claude subscription is connected. New projects start on the profile {profile}, paid by each member's own plan. A provider can come later, for OpenCode and other models."
     },
     "github": {
       "title": "Connect GitHub",
@@ -7867,6 +7869,12 @@
     "share": "{share} of {budget}",
     "tokens": "Tokens",
     "open": "See spend"
+  },
+  "claudeEnding": {
+    "title": "Sign in to Claude again for {name}",
+    "where": "Account › Claude",
+    "ends": "ends {date}",
+    "ended": "ended {date}"
   },
   "budgetNotice": {
     "warn": "{project} is at {percent}% of its budget",
