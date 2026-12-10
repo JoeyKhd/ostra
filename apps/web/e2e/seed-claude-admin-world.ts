@@ -152,6 +152,11 @@ const subscriptionTask = async (args: { readonly title: string; readonly memberI
     });
   }
 };
+// Insights draws its figures, and the subscription use under them, once `insights.compute` has run
+// (every five minutes): on a fresh stack that hasn't yet, the seed says it has.
+await db.insightRun.upsert({ where: { organizationId }, create: { organizationId, lastRunAt: new Date() }, update: {} });
+await db.insightRun.updateMany({ where: { organizationId, lastRunAt: null }, data: { lastRunAt: new Date() } });
+
 await subscriptionTask({ title: "Fix the login redirect", memberId: sam.id, running: true, turns: [400_000, 300_000], index: 1 });
 await subscriptionTask({ title: "Add CSV export to reports", memberId: mia.id, running: false, turns: [500_000, 200_000, 100_000], index: 2 });
 
