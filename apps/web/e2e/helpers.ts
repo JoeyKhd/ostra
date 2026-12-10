@@ -189,6 +189,34 @@ export const openTaskDetails = async (scope: Page | Locator): Promise<void> => {
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 };
 
+/**
+ * Sets a task page's fold, the panel's Details (`details-fold`) or the pull request bar's summary
+ * (`pr-summary`), open or closed. Each is remembered per member (F-151, F-155/c5), so a spec sets
+ * the one it reads instead of finding it as the last spec left it.
+ */
+export const setFold = async (page: Page, fold: "details-fold" | "pr-summary", open: boolean): Promise<void> => {
+  const toggle = page.locator(`[data-action="${fold}"]`).first();
+  await hydrated(toggle);
+  if ((await toggle.getAttribute("aria-expanded")) === String(open)) return;
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", String(open));
+};
+
+/**
+ * Opens the pull request bar's summary (F-155): under its chevron on a desktop, in its sheet on a
+ * phone (below 640px, where the bar is a row that opens one).
+ */
+export const openPrSummary = async (page: Page): Promise<void> => {
+  if ((page.viewportSize()?.width ?? 1440) >= 640) {
+    await setFold(page, "pr-summary", true);
+    return;
+  }
+  const row = page.locator('[data-part="pr-bar-row"]');
+  await hydrated(row);
+  await row.click();
+  await expect(page.locator('[data-part="pr-sheet"]')).toBeVisible();
+};
+
 /** The first-run checklist's rows on Home (F-076), in the order the page shows them. */
 export const checklistSteps = (page: Page): Promise<string[]> =>
   page

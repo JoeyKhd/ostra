@@ -9,7 +9,7 @@ import type { Browser, Locator, Page } from "@playwright/test";
 import { z } from "zod";
 
 import { checkContrast, prepareA11y, walkByTab } from "./a11y/checks.ts";
-import { hydrated, openTaskDetails, readStack, signIn } from "./helpers.ts";
+import { hydrated, readStack, setFold, signIn } from "./helpers.ts";
 import { settleRoute } from "./routes.ts";
 import { e2eAdmin, e2eBaseUrl } from "./settings.ts";
 
@@ -400,8 +400,8 @@ test("F-149/c6: a tracker that fetches no files says so in what the agent got", 
 test("F-149/c8: Send ticket updates goes for the driver, and says when nothing's new on the ticket", async ({ page }) => {
   await signIn(page, world.username, e2eAdmin.password);
   await openTask(page, world.ticketTaskId);
-  // The Ticket group's rows sit under the panel's Details (the simpler panel, 2026-12-10).
-  await openTaskDetails(page);
+  // The Ticket group is under the panel's Details since 2026-12-10 (`task-review-simpler`).
+  await setFold(page, "details-fold", true);
   await page.locator("[data-action='send-ticket-updates']").click();
   await expect(page.locator("[data-action='send-ticket-updates']")).toHaveText("Reading the ticket…");
   await seed({ scenario: "round", taskId: world.ticketTaskId, answer: "nothing-new", picture: pictures.wrong });

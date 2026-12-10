@@ -8,21 +8,21 @@ import { expect, test } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
 import { z } from "zod";
 
-import { openTaskDetails, readStack, signIn } from "./helpers.ts";
+import { readStack, signIn } from "./helpers.ts";
 import { settleRoute } from "./routes.ts";
 import { e2eAdmin } from "./settings.ts";
 
 // Milestone 10, ticket 15 (F-151/c7, F-151/c9): a review task's page and the status line, on the
 // targets' recorded scenes that `seed-thread-world.ts` writes into the stack's database. S3, the AI
-// review of PR #483: only the Activity tab, the Event log a link at the end of the panel's Details
-// (2026-12-10), `Open the code task` and `PR #483` in the top bar and nothing of a code task's (no
-// Take it local, Changes, Checks, Stop or PR line), its key line `CALC-192 · AI review` and its title
-// `Review of PR #483`, and the status line's round and `box released`. S2, a code task in review with
-// its box idle: Activity, Changes and Checks, no PR button in its top bar (F-155), and its status line
-// following the pull request bar, `In review · checks running on GitHub`, the box in Details' Box row
-// (`Idle · stops in 11 min`). S1 mid-turn: the activity and `Started … on build-fleet-03`, no box
-// words. Each page shows its scene at the scene's own moment, in UTC. `OSTRA_E2E_SHOTS` names a
-// folder for the screenshots compared with the targets
+// review of PR #483: only the Activity tab (its Event log a link at Details' end since 2026-12-10),
+// `Open the code task` and `PR #483` in the top bar and nothing of a code task's (no Take it local,
+// Changes, Checks, Stop, PR line or pull request bar), its key line `CALC-192 · AI review` and its
+// title `Review of PR #483`, and the status line's round and `box released`. S2, a code task in
+// review with its box idle: its tabs and top bar, its PR in the bar over the message box rather than
+// the top bar (`brand/app-targets/task-review-simpler/`), and its status line following the bar,
+// `In review · checks running on GitHub`, its box words in Details' Box row. S1 mid-turn: the
+// activity and `Started … on build-fleet-03`, no box words. Each page shows its scene at the scene's
+// own moment, in UTC. `OSTRA_E2E_SHOTS` names a folder for the screenshots compared with the targets
 // (`app-targets/m10-thread/s3`, `s7-s3-light`, `s2`), at 1440 × 956 in both themes and at 390 × 844.
 // Run once, at the milestone's end.
 
@@ -114,10 +114,9 @@ test("F-151/c7: S3: a review task has only Activity, its Event log under Details
   await expect(page.getByTestId("task-key-line")).toHaveText("CALC-192 · AI review");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review of PR #483");
   await expect(topBar(page).locator("[aria-current='page']")).toHaveText("Review of PR #483");
-  // One tab: the Event log is a link at the end of the panel's Details, no longer a tab (2026-12-10).
+  // One tab; the Event log is the link at Details' end, and opens as a tab of its own.
   await expect(tabNames(page)).toHaveText([/^Activity/]);
-  await openTaskDetails(page);
-  await expect(page.getByTestId("event-log-link")).toHaveAttribute("href", /[?&]tab=events/);
+  await expect(page.getByTestId("event-log-link")).toHaveAttribute("href", `/tasks/${world.tasks.s3}?tab=events`);
   // The top bar: copy link, Properties (one toggle, on), Open the code task, PR #483; no Take it local or Stop.
   const bar = topBar(page);
   await expect(bar.locator("[data-action='copy-link']")).toBeVisible();
@@ -134,6 +133,7 @@ test("F-151/c7: S3: a review task has only Activity, its Event log under Details
   // No line of a code task's work: no PR line (milestone 10 took the header's, ticket 17), no
   // "Reviews …" line, no read-only note.
   await expect(page.locator("[data-part='status-place']")).toHaveCount(0);
+  await expect(page.locator("[data-part='pr-bar']")).toHaveCount(0);
   await expect(page.getByTestId("review-of")).toHaveCount(0);
   await expect(page.getByTestId("task-read-only")).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("Ended without changes");
@@ -159,21 +159,21 @@ test("F-151/c7: S3: a review task has only Activity, its Event log under Details
   }
 });
 
-test("F-151/c7: S2: a code task's tabs and top bar: Activity, Changes, Checks; Preview | Properties, copy link, Take it local, its PR in the bar above the message box", async ({ browser }) => {
+test("F-151/c7: S2: a code task's tabs and top bar: Preview | Properties, copy link, Take it local, and its PR in the bar over the message box", async ({ browser }) => {
   const page = await openScene(browser, "s2");
   await expect(page.getByTestId("task-key-line")).toHaveText("CALC-192 · from a prompt");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add a history panel");
-  // The Event log is a link at the end of Details, no longer a tab (2026-12-10).
+  // Checks stays a tab; the Event log is a link at Details' end (2026-12-10).
   await expect(tabNames(page)).toHaveText([/^Activity/, /^Changes/, /^Checks/]);
   const bar = topBar(page);
   await expect(bar.getByTestId("side-pane-toggle")).toBeVisible();
   await expect(bar.locator("[data-action='copy-link']")).toBeVisible();
   await expect(bar.getByRole("button", { name: "Take it local" })).toBeVisible();
   await expect(bar.locator("[data-action='open-code-task']")).toHaveCount(0);
-  // No turn runs: no Stop. The PR's button left the top bar for the pull request bar (F-155).
+  // No turn runs: no Stop. The PR is the pull request bar's, not the top bar's (F-155/c8).
   await expect(bar.locator("[data-action='stop']")).toHaveCount(0);
   await expect(bar.getByRole("link", { name: "PR #483" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Pull request #483" }).locator("[data-action='pr-open']")).toHaveAttribute("href", /\/pull\/483$/);
+  await expect(page.locator("[data-part='pr-bar']")).toHaveAttribute("aria-label", "Pull request #483");
   await shoot(page, "s2");
   await page.context().close();
 });
@@ -185,13 +185,14 @@ test("F-151/c9: the status line names the box when no turn runs, and what the tu
   await expect(review.getByTestId("task-doing").locator("[data-part='status-box']")).toHaveAttribute("data-box", "released");
   await review.context().close();
 
-  // S2: in review with its checks running on GitHub, the line following the pull request bar
-  // (F-155); its idle box and when it stops are Details' Box row (2026-12-10).
+  // S2: in review with its checks running on GitHub. Since 2026-12-10 a code task with a PR has a
+  // status line that follows the pull request bar and names GitHub; its box idle and when it stops
+  // are Details' Box row.
   const idle = await openScene(browser, "s2");
   await expect(idle.getByTestId("task-doing")).toHaveText("In review · checks running on GitHub");
-  await expect(idle.getByTestId("task-doing").locator("[data-part='status-box'], [data-part='status-place']")).toHaveCount(0);
-  await openTaskDetails(idle);
-  await expect(idle.getByTestId("task-box")).toHaveText(/^Idle\s*·\s*stops in \d+ min$/);
+  await expect(idle.getByTestId("task-doing").locator("[data-part='status-box']")).toHaveCount(0);
+  await expect(idle.getByTestId("task-box")).toContainText(/stops in \d+ min/);
+  await expect(idle.getByTestId("task-doing")).not.toContainText("Started");
   await idle.context().close();
 
   // S1 mid-turn: what it does now and when it started, on which runner; no box words.

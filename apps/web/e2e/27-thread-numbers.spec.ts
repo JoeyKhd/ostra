@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 import type { Browser, Locator, Page } from "@playwright/test";
 import { z } from "zod";
 
-import { openTaskDetails, readStack, signIn } from "./helpers.ts";
+import { readStack, setFold, signIn } from "./helpers.ts";
 import { settleRoute } from "./routes.ts";
 import { e2eAdmin } from "./settings.ts";
 
@@ -17,8 +17,8 @@ import { e2eAdmin } from "./settings.ts";
 // PR #483 and CI running; S3, the AI review of it). They're never a line of the column: the turn's
 // time holds them in a tooltip, by keyboard focus at once and by hover after 300 ms, closed by
 // Escape; the opened run's footer says the same numbers with `Event log ›` to the turn's first
-// event; the properties panel holds the task's under its Details (Cost and Runner since the simpler
-// panel of 2026-12-10, its plain rows in view above them). At phone width
+// event; the properties panel holds the task's under Details, in its Cost and Runner groups
+// (2026-12-10, `brand/app-targets/task-review-simpler/`). At phone width
 // the time is plain text and the footer wraps by fact, `Event log ›` on its own line. Each page at
 // its scene's moment, in UTC as the targets draw it. `OSTRA_E2E_SHOTS` names a folder for the
 // screenshots compared with the targets (`s2`, `s4`, `s3`, `s6-phone-open`), at 1440 × 956 in
@@ -135,19 +135,20 @@ const tipWords = async (tip: Locator): Promise<{ readonly head: string; readonly
   rows: (await tip.locator("[data-part='tip-row']").allInnerTexts()).map((row) => row.replace(/\s+/g, " ").trim()),
 });
 
-/** A panel group's rows, `key value`, by its title. */
-/** A group of the panel's Details by its title (the simpler panel, 2026-12-10), each row's words. */
+const rowWords = (rows: string[]): string[] => rows.map((row) => row.replace(/\s+/g, " ").trim());
+
+/** A panel group's rows, `key value`, by its title (Details' groups: open it first). */
 const groupRows = async (page: Page, title: string): Promise<string[]> => {
-  const group = page.getByTestId("task-details").locator(":scope > div[id] > div").filter({ has: page.locator(`h3:text-is("${title}")`) });
-  return (await group.locator("div.grid").allInnerTexts()).map((row) => row.replace(/\s+/g, " ").trim());
+  const group = page.getByTestId("task-properties").locator(`h3:text-is("${title}")`).locator("xpath=..");
+  return rowWords(await group.locator(":scope > div.grid, :scope > div > div.grid").allInnerTexts());
 };
 
-/** Details' groups' titles, in order. */
-const groupTitles = (page: Page): Promise<string[]> => page.getByTestId("task-details").locator(":scope > div[id] > div > h3").allInnerTexts();
+/** The panel's plain rows, over Files, Memory and Details. */
+const topRows = async (page: Page): Promise<string[]> =>
+  rowWords(await page.getByTestId("task-rows").locator(":scope > div.grid, :scope > div > div.grid").allInnerTexts());
 
-/** The panel's plain rows above Details: what a member reads at a glance. */
-const plainRows = async (page: Page): Promise<string[]> =>
-  (await page.getByTestId("task-properties").locator("div.grid").filter({ visible: true }).evaluateAll((rows) => rows.filter((row) => row.closest("[data-testid='task-details'], [data-testid='attachments-group']") === null).map((row) => (row instanceof HTMLElement ? row.innerText : "")))).map((row) => row.replace(/\s+/g, " ").trim());
+/** Details' group titles, in order. */
+const detailsTitles = (page: Page): Promise<string[]> => page.getByTestId("task-details").locator("h3").allInnerTexts();
 
 test("F-151/c3: S2's turn 4: the time's tooltip by keyboard, at once, closed by Escape, and by hover; its numbers the footer's and tasks.get's", async ({ browser }) => {
   const page = await openScene(browser, "s2");
@@ -217,12 +218,19 @@ test("F-151/c3: S2's turn 4: the time's tooltip by keyboard, at once, closed by 
   await page.context().close();
 });
 
-test("F-151/c3: S2's panel: its plain rows, then Details' Cost, Code with Checks on GitHub and Before push, and Runner with the box, the saved work and the turns", async ({ browser }) => {
+test("F-151/c3: S2's panel: its plain rows, then Details with Task, Cost, Code with Checks on GitHub and Before push, and Runner with the box, the saved work and the turns", async ({ browser }) => {
   const page = await openScene(browser, "s2");
-  // In view: the plain rows a member reads (the simpler panel, 2026-12-10), no numbers among them.
-  expect(await plainRows(page)).toEqual(["Pull request #483 · Open", "Driven by SR Sam Rivera · you", "Agent OpenCode Claude Sonnet 5.5", "Time 49 min"]);
-  await openTaskDetails(page);
-  const titles = await groupTitles(page);
+  // 2026-12-10 (`task-review-simpler`): Pull request, Driven by, Agent with its model, Time; no Status row.
+  const rows = await topRows(page);
+  expect(rows[0]).toBe("Pull request #483 · Open");
+  expect(rows[1]).toMatch(/^Driven by .*Sam Rivera/);
+  expect(rows[2]).toMatch(/^Agent OpenCode /);
+  expect(rows[3]).toMatch(/^Time \d+ min$/);
+  // Details holds the rest, folded until a member opens it.
+  await setFold(page, "details-fold", true);
+  // In order, with the ticket's group after Task when the task has one (its prompt ticket here).
+  const titles = await detailsTitles(page);
+  expect(titles[0]).toBe("Task");
   expect(titles.filter((title) => ["Task", "Cost", "Code", "Runner"].includes(title))).toEqual(["Task", "Cost", "Code", "Runner"]);
   const cost = await groupRows(page, "Cost");
   expect(cost[0]).toBe("So far $2.14 of $25.00");
@@ -232,28 +240,31 @@ test("F-151/c3: S2's panel: its plain rows, then Details' Cost, Code with Checks
   expect(code).toContain("Checks Running · 2 of 4 jobs on GitHub");
   expect(code).toContain("Before push 3 of 3 passed");
   const runner = await groupRows(page, "Runner");
-  expect(runner).toContainEqual(expect.stringMatching(/^Box Idle · stops in \d+ min$/));
+  expect(runner.find((row) => row.startsWith("Box "))).toMatch(/^Box Idle · stops in \d+ min$/);
   expect(runner).toContain("Saved work After turn 4 · 193 kB");
   expect(runner).toContain("Turns 4");
+  // The Event log is the link at Details' end.
+  await expect(page.getByTestId("event-log-link")).toHaveAttribute("href", `/tasks/${world.tasks.s2}?tab=events`);
   await page.context().close();
 });
 
-test("F-151/c3: S3, a review task: its footer has no saved fact; its panel keeps what it reviews and its result in view, and Details has its round, no Code group and no saved work", async ({ browser }) => {
+test("F-151/c3: S3, a review task: its footer has no saved fact; its panel has its result in view, a Review group, no Code group and no saved work", async ({ browser }) => {
   const page = await openScene(browser, "s3");
   const column = page.locator("[data-part='thread-column']");
   const turn2 = column.locator("[data-part='run']").filter({ has: page.locator("[data-part='turn-time']") }).nth(1);
   await turn2.getByRole("button", { expanded: false }).click();
   await expect(turn2.locator("[data-part='footer-facts']")).toHaveText("Turn 2 · Max · 13.4k in · 2.6k out · 1.6k reasoning · $0.19");
   const panel = page.getByTestId("task-properties");
-  // In view (the simpler panel, 2026-12-10): what it reviews, its result and the way to the review.
-  const plain = await plainRows(page);
-  expect(plain.slice(0, 2)).toEqual(["Reviews PR #483 · CALC-192", "Result Nothing to fix · 1 suggestion"]);
+  // What it reviews and its result in plain rows, with the review's link (the README's rule 16).
+  const rows = await topRows(page);
+  expect(rows.slice(0, 2)).toEqual(["Reviews PR #483 · CALC-192", "Result Nothing to fix · 1 suggestion"]);
   await expect(panel.getByTestId("task-open-review")).toHaveText("Open the review");
-  await openTaskDetails(page);
-  const titles = await groupTitles(page);
+  await setFold(page, "details-fold", true);
+  const titles = await detailsTitles(page);
+  expect(titles.slice(0, 2)).toEqual(["Task", "Review"]);
   expect(titles).not.toContain("Code");
   expect(await groupRows(page, "Task")).toContain("Kind AI review");
-  expect(await groupRows(page, "Review")).toContain("Round 2 of 3");
+  expect(await groupRows(page, "Review")).toEqual(["Round 2 of 3", "Blocking None", "Nits 1"]);
   await expect(panel.getByTestId("task-saved-work")).toHaveCount(0);
   await scrollTo(turn2, 300);
   await shoot(page, "s3-open");

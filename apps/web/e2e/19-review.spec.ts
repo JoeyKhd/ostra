@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { z } from "zod";
 
-import { ensureGitHub, expectNoHorizontalScroll, readStack, signIn } from "./helpers.ts";
+import { ensureGitHub, expectNoHorizontalScroll, openPrSummary, readStack, signIn } from "./helpers.ts";
 import { e2eRepo } from "./settings.ts";
 
 // F-102, F-100, F-101, F-035, F-111 (milestone 6's ticket 35): the review screen, the task's
@@ -56,11 +56,13 @@ test("F-102/c1,c4, F-111/c1, F-035/c1: a reviewer reads the PR with its findings
   const world = await seedWorld(page);
 
   // The task page: the status line (milestone 10, ticket 15: no stage strip since ticket 17), the
-  // rounds in the thread and the panel.
+  // rounds in the thread and the panel. Since 2026-12-10 the status follows the pull request bar
+  // and names GitHub (F-155/c8): the admin is asked to review, and the bar holds PR #12.
   await page.goto(`/tasks/${world.taskId}`);
   const doing = page.getByTestId("task-doing");
-  await expect(doing).toContainText("In review · waiting for a reviewer");
-  await expect(doing.locator("[data-part='status-place']")).toHaveText("PR #12");
+  await expect(doing).toContainText("Waiting for your review on GitHub");
+  // On a phone the bar is its row (F-155/c9).
+  await expect(page.locator("[data-part='pr-bar'], [data-part='pr-bar-row']")).toContainText("#12");
   await expect(page.getByTestId("rounds-group")).toContainText("2 of 4");
   // Milestone 10 (ticket 12): each round is its message's outlined bubble in the thread, ostra's own.
   const rounds = page.locator('[data-part="thread-column"]');
@@ -143,13 +145,16 @@ test("F-100/c6, F-147/c8: a review waiting for a runner says what it reviews, wh
     await expect(page.locator(`[data-live-task="${followUp.reviewTaskId}"]`)).not.toContainText(`Review: ${title}`);
   }
 
-  // Its code task's page: the AI review's state at the end of the thread, linking back to it.
+  // Its code task's page: the AI review's state in the pull request bar (2026-12-10, F-155), its
+  // headline and the AI reviewer's row, whose name links back to it.
   await waiting.getByRole("link", { name: "Open the code task" }).click();
   await page.waitForURL(new RegExp(`/tasks/${followUp.codeTaskId}$`));
-  const line = page.getByTestId("ai-review-line");
-  await expect(line).toHaveAttribute("data-state", "waiting");
-  await expect(line).toContainText("AI review: waiting for a runner");
-  await line.getByRole("link", { name: "Open the review task" }).click();
+  await openPrSummary(page);
+  await expect(page.locator("[data-part='pr-summary-head']")).toHaveText("AI review waiting to start");
+  const row = page.locator("[data-reviewer='ai']");
+  await expect(row).toHaveAttribute("data-state", "waiting");
+  await expect(row).toContainText("Waiting to start");
+  await row.getByRole("link", { name: "AI review" }).click();
   await page.waitForURL(new RegExp(`/tasks/${followUp.reviewTaskId}$`));
   await expectNoHorizontalScroll(page);
 });
@@ -196,21 +201,24 @@ test("F-100/c5: automatic AI review starts off, and a project admin turns it on 
   await expectNoHorizontalScroll(page);
 });
 
-test("F-100/c7: a member asks for the next AI review from the end of the thread, and the task goes to its AI review", async ({ page }) => {
+test("F-100/c7: a member asks for the next AI review from the pull request bar, and the task goes to its AI review", async ({ page }) => {
   await signIn(page);
   const world = await seedWorld(page);
   // 2026-12-09 (app-targets/ai-review-optional): the seeded task rests after its second round, CI
-  // passed on its head, so its thread ends with the round's result and Review again.
+  // passed on its head. Since 2026-12-10 (task-review-simpler, choice 10) the round's result is the
+  // AI reviewer's row in the bar's summary, with Review again.
   await page.goto(`/tasks/${world.taskId}`);
-  const line = page.getByTestId("ai-review-line");
-  await expect(line).toHaveAttribute("data-state", "result");
-  await expect(line).toContainText("AI review round 2: nothing blocking");
-  const again = line.locator('[data-action="review-again"]');
+  await openPrSummary(page);
+  const row = page.locator("[data-reviewer='ai']");
+  await expect(row).toHaveAttribute("data-state", "done");
+  await expect(row).toContainText(/Nothing to fix\s*· 1 suggestion/);
+  const again = row.locator('[data-action="review-again"]');
   await expect(again).toHaveText("Review again");
+  await expect(again).toHaveAttribute("title", /^Starts a read-only review of PR #12/);
   await again.click();
-  // The review is asked for: the task is in its AI review, and the line offers no second one.
+  // The review is asked for: the task is in its AI review, and the row offers no second one.
   await expect(again).toHaveCount(0);
-  await expect(page.getByTestId("ai-review-refused")).toHaveCount(0);
+  await expect(page.locator("[data-part='ai-review-refused']")).toHaveCount(0);
   await expect(page.getByTestId("task-doing")).toContainText("In review · AI review");
   await expectNoHorizontalScroll(page);
 });

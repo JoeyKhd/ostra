@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import type { Page, Route } from "@playwright/test";
 import { z } from "zod";
 
-import { readStack, signIn } from "./helpers.ts";
+import { readStack, setFold, signIn } from "./helpers.ts";
 import { e2eAdmin } from "./settings.ts";
 
 // Milestone 3's ticket 43 (F-026, F-063, F-024, F-084): the task page answers what the scripted fake
@@ -246,11 +246,14 @@ test("F-084/c1,c3: the properties panel shows the four kinds of tokens, the spen
   // What the scripted turns counted (seed-answers.ts), as the API sums it.
   expect(totals).toMatchObject({ inputTokens: 28_000, outputTokens: 5_600, cacheReadTokens: 133_000, cacheWriteTokens: 3_500, agentMs: 112_000, estimated: true });
   // Its spend: each call's four kinds at the model's own prices ($3, $15, $0.30 and $3.75 a million),
-  // worked by hand: 102,000 + 49,800 + 55,425 + 13,800 micro-USD. The Spend row reads the same figure.
+  // worked by hand: 102,000 + 49,800 + 55,425 + 13,800 micro-USD. Details' Cost reads the same
+  // figure (2026-12-10, `brand/app-targets/task-review-simpler/`: the panel's figures under Details).
   expect(totals.spentMicroUsd).toBe(221_025);
   expect(spend).toMatchObject({ unit: "usd", spent: 221_025, reached: false });
 
   const properties = page.getByTestId("task-properties");
+  await setFold(page, "details-fold", true);
+  await expect(properties.getByTestId("task-tokens")).toBeVisible();
   await expect(properties.getByTestId("task-tokens")).toHaveText(`≈ ${short(totals.inputTokens)} in · ${short(totals.outputTokens)} out`);
   await expect(properties.getByTestId("task-tokens-estimated")).toHaveText("estimated");
   await expect(properties.getByTestId("task-cache")).toHaveText(`${short(totals.cacheReadTokens)} read · ${short(totals.cacheWriteTokens)} write`);

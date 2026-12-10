@@ -7,7 +7,7 @@ import { expect, test } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
 import { z } from "zod";
 
-import { readStack, signIn } from "./helpers.ts";
+import { readStack, setFold, signIn } from "./helpers.ts";
 import { e2eAdmin } from "./settings.ts";
 
 // F-152/c4, F-008/c6 (ticket-chips.md): every place a ticket shows says which tracker it's from: a
@@ -105,8 +105,9 @@ test("F-152/c4, F-008/c6: a Linear and a Jira ticket each name their tracker in 
   await expect(keyLine).toContainText("PROJ-12 · from Jira");
 
   // The Ticket group: Tracker with its mark and connection, Status with Jira's category square,
-  // Board, and Sub-tasks with its done share.
+  // Board, and Sub-tasks with its done share; under Details since 2026-12-10 (`task-review-simpler`).
   const panel = page.getByTestId("task-properties");
+  await setFold(page, "details-fold", true);
   await expect(panel).toContainText("Tracker");
   await expect(panel).toContainText(world.jiraConnection);
   await expect(panel.locator('[data-tracker-mark="jira"]').first()).toBeVisible();

@@ -9,18 +9,18 @@ import type { Browser, Page } from "@playwright/test";
 import { z } from "zod";
 
 import { checkContrast, prepareA11y } from "./a11y/checks.ts";
-import { openTaskDetails, readStack, signIn } from "./helpers.ts";
+import { openPrSummary, readStack, setFold, signIn } from "./helpers.ts";
 import { settleRoute } from "./routes.ts";
 import { e2eAdmin } from "./settings.ts";
 
 // Milestone 10, ticket 14 (F-151/c6, c7): what a turn made, on the targets' recorded scenes that
 // `seed-thread-world.ts` writes into the stack's database. S2: the push line says the project's
-// checks passed in the box, and the PR is one history line under it, `Opened pull request #483`
-// (F-155 replaced the PR card, 2026-12-10); its state is the pull request bar's, with its size from
-// the Changes tab's compare, and the bar, the Checks tab's marker and Details' Checks row follow CI
-// on GitHub in place when it finishes; the push opens on its commit and its checks; Home's board
-// counts CI in jobs. S3: the review task's result lines, posted and confirmed, neither red, with no
-// push or PR.
+// checks passed in the box, and since 2026-12-10 (`brand/app-targets/task-review-simpler/`, F-155)
+// the PR card is one history line, `Opened pull request #483`, once under it, while the pull
+// request bar above the message box holds the PR's size from the Changes tab's compare and its
+// checks on GitHub, and updates in place when they finish; Details' Checks row counts the jobs; the
+// push opens on its commit and its checks; the Checks tab's marker and Home's board count CI in
+// jobs. S3: the review task's result lines, posted and confirmed, neither red, with no push or PR.
 // `OSTRA_E2E_SHOTS` names a folder for the screenshots compared with the targets, at 1440 × 956 in
 // both themes. Run once, at the milestone's end.
 
@@ -117,47 +117,50 @@ test("F-151/c6: Home's board counts the PR's CI in jobs", async ({ browser }) =>
   await page.context().close();
 });
 
-test("F-151/c6: at phone width the push line and the PR's history line fit the column", async ({ browser }) => {
+test("F-151/c6: at phone width the push line and the pull request's line fit the column, and the bar above the message box is a row", async ({ browser }) => {
   const page = await openScene(browser, "s2", { width: 390, height: 844 });
-  const column = page.locator("[data-part='thread-column']");
-  for (const line of [column.locator("[data-part='result'][data-result='push']"), column.locator("[data-part='pr-opened']")]) {
-    await line.scrollIntoViewIfNeeded();
-    await expect(line).toBeInViewport();
-    const box = await line.boundingBox();
-    expect(box).not.toBeNull();
-    if (box !== null) expect(box.x + box.width).toBeLessThanOrEqual(390 - 16 + 1);
-  }
-  await expect(column.locator("[data-part='pr-opened']")).toContainText("Opened pull request #483");
+  const line = page.locator("[data-part='thread-column'] [data-part='pr-opened']");
+  await line.scrollIntoViewIfNeeded();
+  const box = await line.boundingBox();
+  expect(box).not.toBeNull();
+  if (box !== null) expect(box.x + box.width).toBeLessThanOrEqual(390 - 16 + 1);
+  // F-155/c9: the bar is a 48px row that opens its sheet, where the PR's size is.
+  const row = page.locator("[data-part='pr-bar-row']");
+  await expect(row).toBeInViewport();
+  const rowBox = await row.boundingBox();
+  expect(rowBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await row.click();
+  await expect(page.locator("[data-part='pr-sheet'] [data-part='pr-size'] > span")).toHaveText(["+214", "−18"]);
   await shoot(page, "s2-phone");
   await page.context().close();
 });
 
-test("F-151/c6: S2's push line says 3 checks passed in the box, the PR's history line shows once under it, and the bar, the Checks tab and Details follow CI on GitHub in place when it passes", async ({ browser }) => {
+test("F-151/c6: S2's push line says 3 checks passed in the box, the pull request's line shows once under it, and the bar counts its checks on GitHub and updates in place when they pass", async ({ browser }) => {
   const page = await openScene(browser, "s2");
   const column = page.locator("[data-part='thread-column']");
   const push = column.locator("[data-part='result'][data-result='push']");
   await expect(push).toHaveCount(1);
   await expect(push).toContainText("Pushed ostra/calc-192-history-panel · 3 checks passed in the box");
   await expect(push.locator(".text-red")).toHaveCount(0);
-  // The PR's history line (F-155 replaced the card, 2026-12-10): once, right under the push that
-  // opened it, its number the PR's link on GitHub.
+  // The PR's history line: once, right under the push that opened it (F-155/c8).
   const prLine = column.locator("[data-part='pr-opened']");
   await expect(prLine).toHaveCount(1);
   const order = await partsInOrder(page);
   expect(order.at(order.indexOf("result:push") + 1)).toBe("pr-opened");
+  await expect(prLine.locator("[data-pr-look]")).toHaveAttribute("data-pr-look", "open");
   await expect(prLine).toContainText("Opened pull request #483");
   await expect(prLine.getByRole("link", { name: "PR #483 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/calculator-web/pull/483");
-  // The PR's state is the bar's, above the message box, with its size from the Changes tab's
-  // compare; CI on GitHub reads as checks there, in the header and in Details' Checks row, in jobs.
-  const bar = page.getByRole("region", { name: "Pull request #483" });
+  // The bar over the message box: the PR, its size from the Changes tab's compare, and its checks.
+  const bar = page.locator("[data-part='pr-bar']");
+  await expect(bar).toHaveAttribute("aria-label", "Pull request #483");
   await expect(bar.locator("[data-part='pr-size'] > span")).toHaveText(["+214", "−18"]);
   await expect(bar.locator("[data-part='pr-headline']")).toHaveText("Checks running on GitHub");
+  // The Checks tab's marker follows: CI runs on GitHub, so it spins. The jobs are counted in
+  // Details' Checks row, on the Checks tab and on Home's board; the status line names GitHub.
   await expect(page.getByRole("tab", { name: /Checks/ }).getByLabel("Running")).toBeVisible();
-  await expect(page.getByTestId("task-doing")).toHaveText("In review · checks running on GitHub");
-  await openTaskDetails(page);
-  await expect(page.getByTestId("code-ci")).toHaveAttribute("data-ci", "running");
   await expect(page.getByTestId("code-ci")).toContainText("2 of 4 jobs on GitHub");
-  await expect(page.getByTestId("task-checks-row")).toContainText("3 of 3 passed");
+  await expect(page.getByTestId("task-doing")).toContainText("In review · checks running on GitHub");
+  await expect(page.getByTestId("task-doing").locator("[data-part='status-place']")).toHaveCount(0);
   await shoot(page, "s2");
 
   // Pressed, the push opens its commit and the three checks its turn ran in the box.
@@ -169,12 +172,13 @@ test("F-151/c6: S2's push line says 3 checks passed in the box, the PR's history
   await expect(opened.locator("[data-push-row='check']")).toHaveText(["CheckedTests✓ passed · 13 s", "CheckedLint✓ passed · 6.1 s", "CheckedTypes✓ passed · 9.4 s"]);
   await shoot(page, "s2-push-open");
 
-  // CI finishes on GitHub: the bar and Details' Checks row say so in place, the thread keeps its one
-  // history line, and the tab's marker turns green.
+  // CI finishes on GitHub: the bar says so in place, its Checks meter reads Passed, the thread still
+  // has one line for the PR, and the tab's marker turns green.
   await run(process.execPath, [path.join(import.meta.dirname, "seed-thread-ci.ts"), JSON.stringify({ databaseUrl, taskId: world.tasks.s2, state: "passed" })], { cwd: path.resolve(import.meta.dirname, "..") });
-  await expect(page.getByTestId("code-ci")).toHaveAttribute("data-ci", "passed", { timeout: 20_000 });
-  await expect(page.getByTestId("code-ci")).toContainText("4 jobs on GitHub");
-  await expect(bar.locator("[data-part='pr-headline']")).not.toHaveText("Checks running on GitHub");
+  await expect(bar.locator("[data-part='pr-headline']")).not.toHaveText("Checks running on GitHub", { timeout: 20_000 });
+  await openPrSummary(page);
+  await expect(bar.locator("[data-meter='checks']")).toHaveText(/^Checks\s*Passed$/);
+  await setFold(page, "pr-summary", false);
   await expect(column.locator("[data-part='pr-opened']")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: /Checks/ }).getByLabel("All passed")).toBeVisible();
   await page.context().close();
@@ -188,11 +192,13 @@ test("F-151/c7: S3's result lines: the review posted with its verdict and the re
   await expect(reviews.locator(".text-red")).toHaveCount(0);
   await expect(reviews.first().getByRole("link", { name: "Open the review" })).toHaveAttribute("href", `/tasks/${world.tasks.s2}/review`);
   await expect(column.locator("[data-result='push'], [data-part='pr-opened']")).toHaveCount(0);
+  // An AI review task has no pull request bar (F-155/c1).
+  await expect(page.locator("[data-part='pr-bar']")).toHaveCount(0);
   await shoot(page, "s3");
   await page.context().close();
 });
 
-test("F-151/c6: a later push to the open PR is one line, `Pushed 9a03d1e · CI passed`, with no second PR line", async ({ browser }) => {
+test("F-151/c6: a later push to the open PR is one line, `Pushed 9a03d1e · CI passed`, with no second pull request line", async ({ browser }) => {
   const page = await openCell(browser, "messages-1");
   const column = page.locator("[data-part='thread-column']");
   await expect(column.locator("[data-part='result'][data-result='push']")).toHaveText(["Pushed 9a03d1e · CI passed"]);

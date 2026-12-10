@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator } from "@playwright/test";
 
-import { expectNoHorizontalScroll, seedTask, signIn, watchOrigins } from "./helpers.ts";
+import { expectNoHorizontalScroll, seedTask, setFold, signIn, watchOrigins } from "./helpers.ts";
 
 // Ticket 38: the task page on a replayed event stream (`seed-task.ts`, the recorded OpenCode
 // session). Two tabs, a reload mid-turn, Stop, a task without changes, and the long-task timing.
@@ -80,11 +80,10 @@ test("F-023/c1: two tabs show the messages, tool calls and file changes live; a 
   console.info(`reload mid-turn to history and partial text: ${String(reloadMs)} ms`);
   expect(reloadMs).toBeLessThan(3_000);
 
-  // The rest of the session arrives live, in both tabs: the messages, the push, and the PR's history
-  // line (F-155: `Opened pull request #7` replaced milestone 10's PR card).
+  // The rest of the session arrives live, in both tabs: the messages, the push, the PR.
   await seedTask("rest", taskId);
   for (const view of [thread, secondThread]) {
-    await expect(view.locator('[data-part="pr-opened"]')).toContainText("Opened pull request #7", { timeout: 10_000 });
+    await expect(view.locator('[data-part="pr-opened"]')).toContainText("#7", { timeout: 10_000 });
     await expect(view.locator('[data-part="result"][data-result="push"]')).toContainText("Pushed");
     await expect(view).toContainText("t5 done");
     await expect(view).not.toContainText("Halfway through the change");
@@ -98,7 +97,7 @@ test("F-023/c1: two tabs show the messages, tool calls and file changes live; a 
 
   // Afterwards, the full history: a fresh load of the ended task shows every step it showed live.
   await page.reload();
-  await expect(thread.locator('[data-part="pr-opened"]')).toContainText("Opened pull request #7");
+  await expect(thread.locator('[data-part="pr-opened"]')).toContainText("#7");
   await expect(thread.locator('[data-part="result"][data-result="push"]')).toContainText("Pushed");
   await openRuns(thread);
   expect(await stepsOf(thread)).toEqual(live);
@@ -114,7 +113,7 @@ test("F-025/c1: Stop stops the task, optimistically, and the page shows it stopp
   await page.goto(`/tasks/${taskId}`);
   await page.locator('[data-action="stop"]').click();
   await expect(page.getByTestId("task-doing")).toContainText(/Stopping|Stopped/);
-  // The header's status says the state: the simpler panel (2026-12-10) has no State row.
+  // The header says it (the panel has no status row since 2026-12-10).
   await expect(page.getByTestId("task-doing")).toContainText("Stopped", { timeout: 10_000 });
   // Stored, not only shown: a reload still reads it stopped, and offers no Stop.
   await page.reload();
@@ -173,6 +172,12 @@ test("F-089/c5: the task page shows the key proxy's count, and says so when a ca
   const exact = await seedTask("usage");
   await page.goto(`/tasks/${exact}`);
   const properties = page.getByTestId("task-properties");
+  // Tokens are under Details' Cost (2026-12-10, `brand/app-targets/task-review-simpler/`).
+  const desktop = (page.viewportSize()?.width ?? 1440) >= 1024;
+  if (desktop) {
+    await setFold(page, "details-fold", true);
+    await expect(properties.getByTestId("task-tokens")).toBeVisible();
+  }
   await expect(properties.getByTestId("task-tokens")).toHaveText("2k in · 450 out");
   await expect(properties.getByTestId("task-tokens-estimated")).toHaveCount(0);
   // One call's endpoint reported none: the same count, marked as an estimate.

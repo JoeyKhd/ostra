@@ -178,8 +178,8 @@ test("F-151/c4: the composer is one box: Interrupt and send only while a turn ru
   if (shots !== undefined) await shoot(waiting, "s1");
   await waiting.context().close();
 
-  // S2, in review with its box idle: the driver's message starts the next turn in it, and with a
-  // pull request open the placeholder says where a change goes (F-155, 2026-12-10).
+  // S2, in review with its box idle: the driver's message starts the next turn in it, and the
+  // message box says where a change goes (F-155/c8, 2026-12-10).
   const idle = await openScene(browser, "s2");
   await expect(interrupt(idle)).toHaveCount(0);
   await expect(idle.getByRole("textbox", { name: "Message the agent" })).toHaveAttribute("placeholder", "Ask for a change. It goes to PR #483.");

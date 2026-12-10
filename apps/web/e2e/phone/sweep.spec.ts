@@ -104,7 +104,8 @@ test("F-075/c1: a task's properties don't stack under its thread: the Details ro
   await page.locator('[data-action="task-details"]').tap();
   const sheet = page.getByRole("dialog", { name: "Details" });
   await expect(sheet.getByTestId("task-properties")).toBeVisible();
-  await expect(sheet.getByTestId("task-status")).toBeVisible();
+  // The panel's plain rows (2026-12-10, `task-review-simpler`: the status is the header's alone).
+  await expect(sheet.getByTestId("task-rows")).toBeVisible();
   await sheet.getByRole("button", { name: "Close" }).tap();
   await expect(sheet).toHaveCount(0);
 });
