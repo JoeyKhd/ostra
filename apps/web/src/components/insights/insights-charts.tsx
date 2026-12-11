@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -66,7 +66,23 @@ const labelled = (i: number, count: number, step: number): boolean => count <= 7
  */
 export const PrChart = ({ days, endsToday, narrow }: { readonly days: readonly PrDay[]; readonly endsToday: boolean; readonly narrow: boolean }) => {
   const [active, setActive] = useState<number | null>(null);
-  const width = 760;
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [measuredWidth, setMeasuredWidth] = useState(760);
+  useEffect(() => {
+    const node = boxRef.current;
+    if (node === null || typeof ResizeObserver === "undefined") return undefined;
+    const initial = Math.round(node.clientWidth);
+    if (initial > 0) setMeasuredWidth(initial);
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.round(entries[0]?.contentRect.width ?? node.clientWidth);
+      if (next > 0) setMeasuredWidth(next);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  const width = Math.max(320, measuredWidth);
   const plot = 150;
   const top = 18;
   const base = top + plot;
@@ -98,12 +114,13 @@ export const PrChart = ({ days, endsToday, narrow }: { readonly days: readonly P
   const activeDay = active === null ? undefined : days[active];
   const linePoints = days.map((day, i) => `${(i * slot + slot / 2).toFixed(1)},${(base - h(day.prsOpened)).toFixed(1)}`).join(" ");
   return (
-    <div className="relative">
+    <div ref={boxRef} className="relative">
       <svg
         role="img"
         tabIndex={0}
         aria-label={t("insights.chartLabel", { opened: totals.opened, merged: totals.merged })}
         viewBox={`0 0 ${String(width)} ${String(height)}`}
+        style={{ height }}
         className="block w-full focus-visible:outline-2 focus-visible:outline-teal"
         onKeyDown={onKey}
         onMouseLeave={() => {
@@ -129,7 +146,7 @@ export const PrChart = ({ days, endsToday, narrow }: { readonly days: readonly P
                 {h(day.prsMerged) === 0 ? null : <path d={barPath(mergedX, base, bar, h(day.prsMerged))} fill="var(--chart)" />}
               </g>
               {labelHere ? (
-                <text x={x0 + bar / 2} y={base - h(day.prsOpened) - 6} textAnchor="middle" className="fill-muted font-mono text-[12.5px]">
+                <text x={x0 + bar / 2} y={base - h(day.prsOpened) - 6} textAnchor="middle" className="fill-muted font-mono text-xs">
                   {day.prsOpened}
                 </text>
               ) : null}
@@ -148,7 +165,7 @@ export const PrChart = ({ days, endsToday, narrow }: { readonly days: readonly P
         })}
         {days.map((day, i) =>
           labelled(i, count, step) ? (
-            <text key={`label-${day.day}`} x={i * slot + slot / 2} y={base + 16} textAnchor={i === 0 ? "start" : i === count - 1 ? "end" : "middle"} className="fill-faint font-mono text-[12.5px]">
+            <text key={`label-${day.day}`} x={i * slot + slot / 2} y={base + 16} textAnchor={i === 0 ? "start" : i === count - 1 ? "end" : "middle"} className="fill-faint font-mono text-xs">
               {endsToday && i === count - 1 ? t("insights.today") : count <= 7 ? weekdayLetter(day.day) : dayLabel(day.day)}
             </text>
           ) : null,

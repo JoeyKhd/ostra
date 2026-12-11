@@ -170,10 +170,9 @@ export const AutomationsView = ({ projectId, organizationAdmin }: { readonly pro
   return (
     <PageFrame
       crumbs={[{ label: projectName, href: `/projects/${projectId}` }, { label: t("automations.title") }]}
-      actions={actions}
       {...(empty || data === undefined ? {} : { properties: selected === null ? null : <AutomationPanel automation={selected} canEdit={canEdit} organizationAdmin={organizationAdmin} names={names} startsPerHour={selected.kind === "webhook" ? webhookStartsPerHour : startsPerHour} projectId={projectId} onToggle={toggle} /> })}
     >
-      <PageHeading title={t("automations.title")} lede={t("automations.lede", { project: projectName })} />
+      <PageHeading title={t("automations.title")} lede={t("automations.lede", { project: projectName })} actions={actions} />
       {list.isError ? (
         <p role="alert" className="mt-6 text-sm text-red">{errorText(list.error)}</p>
       ) : data === undefined ? (

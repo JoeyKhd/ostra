@@ -115,11 +115,14 @@ export const MarketplaceView = () => {
     <PageFrame
       crumbs={crumbs}
       wideProperties
-      actions={admin ? <Button asChild aria-label={t("library.addFromSource")}><Link href="/organization/skills?add=skill"><LinkIcon aria-hidden /><span className="hidden sm:inline">{t("library.addFromSource")}</span></Link></Button> : undefined}
       properties={off ? undefined : <ResultDetail chosen={chosen} items={items.data ?? []} look={inspect.data ?? null} looking={inspect.isPending} lookError={inspect.error === null ? null : errorText(inspect.error)} onInstall={(href) => { router.push(href); }} />}
     >
       <div data-testid="marketplace">
-        <PageHeading title={t("library.market.title")} lede={t("library.market.lede")} />
+        <PageHeading
+          title={t("library.market.title")}
+          lede={t("library.market.lede")}
+          actions={admin ? <Button asChild aria-label={t("library.addFromSource")}><Link href="/organization/skills?add=skill"><LinkIcon aria-hidden /><span className="hidden sm:inline">{t("library.addFromSource")}</span></Link></Button> : undefined}
+        />
         <Note icon={<InfoIcon aria-hidden />} className="mt-3.5 max-w-[720px]">
           {t("library.market.notice")}{" "}
           <Link href="/organization/skills" className="text-teal hover:underline">{t("library.props.policy")}</Link>

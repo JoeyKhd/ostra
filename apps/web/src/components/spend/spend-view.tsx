@@ -546,26 +546,29 @@ export const SpendView = ({ organizationName, warnPercent }: { readonly organiza
     <PageFrame
       crumbs={[{ label: organizationName }, { label: t("spend.title") }]}
       wideProperties
-      actions={
-        month === undefined ? null : (
-          <Select value={month} onValueChange={(value) => { go({ month: value, selection: null }); }}>
-            <SelectTrigger aria-label={t("spend.month")} className="font-medium" data-testid="spend-month">
-              <CalendarIcon aria-hidden className="text-muted" />
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              {monthsBack(current.data ?? month).map((value) => (
-                <SelectItem key={value} value={value}>
-                  {monthName(value)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )
-      }
       {...(wide ? { properties: <div data-testid="spend-panel">{panel}</div> } : {})}
     >
-      <PageHeading title={t("spend.title")} lede={t("spend.lede", { warn: warnPercent })} />
+      <PageHeading
+        title={t("spend.title")}
+        lede={t("spend.lede", { warn: warnPercent })}
+        actions={
+          month === undefined ? null : (
+            <Select value={month} onValueChange={(value) => { go({ month: value, selection: null }); }}>
+              <SelectTrigger aria-label={t("spend.month")} className="font-medium" data-testid="spend-month">
+                <CalendarIcon aria-hidden className="text-muted" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {monthsBack(current.data ?? month).map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {monthName(value)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )
+        }
+      />
       {spend.error === null ? null : (
         <p role="alert" className="mt-3 text-sm text-red">
           {errorText(spend.error)}

@@ -250,7 +250,6 @@ export const LibraryPage = () => {
   return (
     <PageFrame
       crumbs={[{ label: t("shell.organization") }, { label: t("shell.skills") }]}
-      actions={actions}
       properties={
         tab === "connectors" ? (
           <ConnectorsPropertiesPanel items={connectorsList} loading={installedConnectors.isPending} />
@@ -274,7 +273,7 @@ export const LibraryPage = () => {
       }
     >
       <div data-testid="library-page">
-        <PageHeading title={t("library.title")} lede={t("library.lede", { organization })} />
+        <PageHeading title={t("library.title")} lede={t("library.lede", { organization })} actions={actions} />
         {oauthError !== null && oauthError.trim() !== "" ? (
           <div role="alert" className="mt-3 flex items-center gap-2 border-l-2 border-red py-1 pl-3 text-ui text-muted" data-testid="connector-oauth-error">
             <CircleAlertIcon aria-hidden className="size-[15px] shrink-0 text-red" />

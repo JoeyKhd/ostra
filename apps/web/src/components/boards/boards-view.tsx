@@ -703,17 +703,6 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
   return (
     <PageFrame
       crumbs={[{ label: project.data?.name ?? "", href: `/projects/${projectId}` }, { label: t("boards.title") }]}
-      actions={
-        canEdit && board !== undefined && mapping !== null ? (
-          <Button
-            variant="primary"
-            disabled={!dirty || !mappingSavable(board, mapping) || save.isPending}
-            onClick={() => { setSaved(false); save.mutate({ boardId: board.id, mapping }); }}
-          >
-            {save.isPending ? t("common.saving") : isGitHub(board) ? t("boards.github.saveBoard") : t("boards.save")}
-          </Button>
-        ) : undefined
-      }
       properties={
         view === undefined ? (
           <Skeleton className="w-[200px]" />
@@ -724,7 +713,21 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
         )
       }
     >
-      <PageHeading title={t("boards.title")} lede={t("boards.lede")}>
+      <PageHeading
+        title={t("boards.title")}
+        lede={t("boards.lede")}
+        actions={
+          canEdit && board !== undefined && mapping !== null ? (
+            <Button
+              variant="primary"
+              disabled={!dirty || !mappingSavable(board, mapping) || save.isPending}
+              onClick={() => { setSaved(false); save.mutate({ boardId: board.id, mapping }); }}
+            >
+              {save.isPending ? t("common.saving") : isGitHub(board) ? t("boards.github.saveBoard") : t("boards.save")}
+            </Button>
+          ) : undefined
+        }
+      >
         {view !== undefined && !view.canEdit ? <p className="mt-1 text-xs text-faint">{t("boards.readOnly")}</p> : null}
       </PageHeading>
       {boards.isError ? (

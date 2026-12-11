@@ -175,25 +175,28 @@ export const ModelsView = () => {
   return (
     <PageFrame
       crumbs={[{ label: me.data?.organization?.name ?? t("shell.organization") }, { label: t("shell.models") }]}
-      actions={
-        edit.editing ? (
-          <>
-            <Button onClick={edit.cancel} disabled={edit.save.isPending}>{t("common.cancel")}</Button>
-            <Button variant="primary" onClick={edit.submit} disabled={!edit.changed || edit.preview.data === undefined || edit.save.isPending}>
-              {edit.save.isPending ? <LoaderCircleIcon className="animate-spin" /> : null}
-              {t("models.keys.saveList")}
-            </Button>
-          </>
-        ) : (
-          <Button onClick={() => { setSelection({ kind: "add" }); }}>
-            <PlusIcon /> {t("models.add")}
-          </Button>
-        )
-      }
       properties={properties}
       wideProperties
     >
-      <PageHeading title={t("models.title")} lede={tab === "models" ? t("models.ledeModels") : t("models.lede")} />
+      <PageHeading
+        title={t("models.title")}
+        lede={tab === "models" ? t("models.ledeModels") : t("models.lede")}
+        actions={
+          edit.editing ? (
+            <>
+              <Button onClick={edit.cancel} disabled={edit.save.isPending}>{t("common.cancel")}</Button>
+              <Button variant="primary" onClick={edit.submit} disabled={!edit.changed || edit.preview.data === undefined || edit.save.isPending}>
+                {edit.save.isPending ? <LoaderCircleIcon className="animate-spin" /> : null}
+                {t("models.keys.saveList")}
+              </Button>
+            </>
+          ) : effective?.kind === "add" ? undefined : (
+            <Button onClick={() => { setSelection({ kind: "add" }); }}>
+              <PlusIcon /> {t("models.add")}
+            </Button>
+          )
+        }
+      />
       {/* Keys and Models as two tabs (model-reasoning.md, "The Models tab"); the URL keeps the tab. */}
       <UnderlineTabs
         tabs={[

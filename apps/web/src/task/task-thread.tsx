@@ -422,7 +422,13 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
     const last = messages.findLast((message) => message.role !== "user");
     return last === undefined ? null : (liveStepOf(last, threadParts.workspace)?.doing ?? null);
   }, [messages, threadParts.workspace]);
-  useEffect(() => { onLiveDoing?.(liveDoing); }, [liveDoing, onLiveDoing]);
+  const lastLiveDoingKey = useRef<string>("");
+  useEffect(() => {
+    const key = JSON.stringify(liveDoing);
+    if (key === lastLiveDoingKey.current) return;
+    lastLiveDoingKey.current = key;
+    onLiveDoing?.(liveDoing);
+  }, [liveDoing, onLiveDoing]);
 
   // F-138: the member's message the turn answered, for the main agent's pane of the window.
   const askedOf = (messageId: string): { readonly name: string; readonly text: string } | null => {

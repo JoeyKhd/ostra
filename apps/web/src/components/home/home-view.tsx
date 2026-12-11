@@ -73,16 +73,20 @@ export const HomeView = () => {
   return (
     <PageFrame
       crumbs={[{ label: organization?.name ?? "" }, { label: t("home.title") }]}
-      actions={
-        // Until setup is done, the checklist's next step is the page's one primary button.
-        <Link href="/tasks/new" className={buttonVariants({ variant: setupDone ? "primary" : "outline" })}>
-          <PlusIcon /> {t("shell.newTask")}
-        </Link>
-      }
       // The board takes the full width: no properties panel in the board view (home-board.md, "Layout").
       {...(setup.data === undefined || (view === "board" && !firstRun) ? {} : { properties: <HomePanel overview={overview.data} now={now} /> })}
     >
-      <PageHeading eyebrow={<span suppressHydrationWarning>{today(now)}</span>} title={organization?.name ?? t("home.title")} lede={lede} />
+      <PageHeading
+        eyebrow={<span suppressHydrationWarning>{today(now)}</span>}
+        title={organization?.name ?? t("home.title")}
+        lede={lede}
+        actions={
+          // Until setup is done, the checklist's next step is the page's one primary button.
+          <Link href="/tasks/new" className={buttonVariants({ variant: setupDone ? "primary" : "outline" })}>
+            <PlusIcon /> {t("shell.newTask")}
+          </Link>
+        }
+      />
       {setupView === "no-runner" ? <NoRunnerNotice admin={admin} /> : null}
       {firstRun ? null : (
         <HomeToolbar

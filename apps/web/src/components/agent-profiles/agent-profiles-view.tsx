@@ -338,16 +338,19 @@ export const AgentProfilesView = () => {
   return (
     <PageFrame
       crumbs={[{ label: me.data?.organization?.name ?? t("shell.organization") }, { label: t("agentProfiles.title") }]}
-      actions={
-        admin ? (
-          <Link href="/organization/agent-profiles/new" className={buttonVariants({ variant: "primary" })} aria-label={t("agentProfiles.newProfile")}>
-            <PlusIcon aria-hidden /> <span className="hidden sm:inline">{t("agentProfiles.newProfile")}</span>
-          </Link>
-        ) : undefined
-      }
       properties={properties}
     >
-      <PageHeading title={t("agentProfiles.title")} lede={t("agentProfiles.lede")} />
+      <PageHeading
+        title={t("agentProfiles.title")}
+        lede={t("agentProfiles.lede")}
+        actions={
+          admin ? (
+            <Link href="/organization/agent-profiles/new" className={buttonVariants({ variant: "primary" })} aria-label={t("agentProfiles.newProfile")}>
+              <PlusIcon aria-hidden /> <span className="hidden sm:inline">{t("agentProfiles.newProfile")}</span>
+            </Link>
+          ) : undefined
+        }
+      />
       {profiles.error === null ? null : <p role="alert" className="mt-3 text-sm text-red">{errorText(profiles.error)}</p>}
       {profiles.error !== null ? null : (
         <Section title={t("agentProfiles.profiles")} {...(profiles.data === undefined ? {} : { count: active.length })}>

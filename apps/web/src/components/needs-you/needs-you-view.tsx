@@ -250,20 +250,6 @@ export const NeedsYouView = () => {
   return (
     <PageFrame
       crumbs={[{ label: me.data?.organization?.name ?? t("shell.organization") }, { label: t("needsYouPage.pageTitle") }]}
-      actions={
-        showMarkAll ? (
-          <Button
-            variant="outline"
-            disabled={markAll.isPending}
-            onClick={() => {
-              setUnreadAtLoad(new Set());
-              markAll.mutate({ ids: openIds.slice(0, 200).map((id) => notificationIdSchema.parse(id)) });
-            }}
-          >
-            <CheckCheckIcon className="stroke-[1.75]" /> {t("needsYouPage.markAll")}
-          </Button>
-        ) : null
-      }
       wideProperties={selectedRunner !== null}
       properties={
         selectedRunner === null ? (
@@ -273,7 +259,24 @@ export const NeedsYouView = () => {
         )
       }
     >
-      <PageHeading title={t("needsYouPage.pageTitle")} lede={<NeedsYouLede unread={open.data?.unread ?? null} />} />
+      <PageHeading
+        title={t("needsYouPage.pageTitle")}
+        lede={<NeedsYouLede unread={open.data?.unread ?? null} />}
+        actions={
+          showMarkAll ? (
+            <Button
+              variant="outline"
+              disabled={markAll.isPending}
+              onClick={() => {
+                setUnreadAtLoad(new Set());
+                markAll.mutate({ ids: openIds.slice(0, 200).map((id) => notificationIdSchema.parse(id)) });
+              }}
+            >
+              <CheckCheckIcon className="stroke-[1.75]" /> {t("needsYouPage.markAll")}
+            </Button>
+          ) : null
+        }
+      />
       <NeedsYouTabs tab={tab} onTab={setTab} openCount={open.data?.total ?? null} />
       <div className="mt-4" data-needs-you-tab={tab}>
         {tab === "open" ? (

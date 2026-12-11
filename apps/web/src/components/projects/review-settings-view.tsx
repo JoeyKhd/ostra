@@ -192,8 +192,8 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
         )
       }
     >
+      <ProjectSettingsTabs projectId={projectId} admin={project.data?.role === "admin"} />
       <div className="max-w-[760px]" data-testid="review-settings">
-        <ProjectSettingsTabs projectId={projectId} admin={project.data?.role === "admin"} />
         <PageHeading title={t("reviewSettings.title")} lede={t("reviewSettings.lede")} />
         {settings.error === null ? null : (
           <p role="alert" className="mt-2 text-red">

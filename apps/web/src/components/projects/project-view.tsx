@@ -97,7 +97,7 @@ const Row = ({ task, now, wide }: { readonly task: TaskRow; readonly now: number
   <li data-task={task.id} data-state={task.state} className="border-b border-line">
     <Link
       href={`/tasks/${task.id}`}
-      className={cn(rowGrid(wide), "h-[37px] pl-[5px] pr-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted")}
+      className={cn(rowGrid(wide), "min-h-[37px] pl-[5px] pr-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted")}
     >
       <span className="grid place-items-center">
         <Mark mark={taskMark(task.state)} />

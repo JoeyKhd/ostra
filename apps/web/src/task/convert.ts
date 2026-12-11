@@ -125,27 +125,34 @@ const convertPart = (part: TaskUIPart): ThreadPart | null => {
   }
 };
 
+const convertedCache = new WeakMap<TaskUIMessage, ThreadMessageLike>();
+
 export const toThreadMessageLike = (message: TaskUIMessage): ThreadMessageLike => {
+  const hit = convertedCache.get(message);
+  if (hit !== undefined) return hit;
   const content = message.parts.map(convertPart).filter((part): part is ThreadPart => part !== null);
   const meta = message.metadata;
+  let result: ThreadMessageLike;
   if (message.role === "user") {
-    return { role: "user", id: message.id, content };
-  }
-  if (message.role === "system") {
+    result = { role: "user", id: message.id, content };
+  } else if (message.role === "system") {
     // assistant-ui takes a system message only with exactly one text part, and ostra's system rows
     // are data parts: they go in as completed assistant-role messages (spike 7), and the page
     // styles them from ostra's own role.
-    return { role: "assistant", id: message.id, content, status: { type: "complete", reason: "stop" } };
+    result = { role: "assistant", id: message.id, content, status: { type: "complete", reason: "stop" } };
+  } else {
+    const waiting = message.parts.some((part) => "state" in part && part.state === "approval-requested");
+    const status: NonNullable<ThreadMessageLike["status"]> = waiting
+      ? { type: "requires-action", reason: "tool-calls" }
+      : meta?.turnState === "running"
+        ? { type: "running" }
+        : meta?.turnState === "failed"
+          ? { type: "incomplete", reason: "error" }
+          : meta?.stopReason === "cancelled"
+            ? { type: "incomplete", reason: "cancelled" }
+            : { type: "complete", reason: "stop" };
+    result = { role: "assistant", id: message.id, content, status };
   }
-  const waiting = message.parts.some((part) => "state" in part && part.state === "approval-requested");
-  const status: NonNullable<ThreadMessageLike["status"]> = waiting
-    ? { type: "requires-action", reason: "tool-calls" }
-    : meta?.turnState === "running"
-      ? { type: "running" }
-      : meta?.turnState === "failed"
-        ? { type: "incomplete", reason: "error" }
-        : meta?.stopReason === "cancelled"
-          ? { type: "incomplete", reason: "cancelled" }
-          : { type: "complete", reason: "stop" };
-  return { role: "assistant", id: message.id, content, status };
+  convertedCache.set(message, result);
+  return result;
 };

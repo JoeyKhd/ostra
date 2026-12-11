@@ -147,7 +147,7 @@ export const LiveStepLine = ({ live, now: fixedNow, steps = null }: {
   const facts = [
     ...(plan.length === 0 ? [] : [<span key="plan" className="min-w-0 truncate"><Segments segments={plan} mono="font-mono text-[12.5px]" /></span>]),
     ...(progress.length === 0 ? [] : [<span key="steps" className="shrink-0"><Segments segments={progress} /></span>]),
-    ...(words.clock === null ? [] : [<span key="clock" className="shrink-0 font-mono text-[12.5px]" data-part="live-clock">{words.clock}</span>]),
+    ...(words.clock === null ? [] : [<span key="clock" className="shrink-0 font-mono text-[12.5px] tabular-nums" data-part="live-clock">{words.clock}</span>]),
   ];
   const line = (
     <>

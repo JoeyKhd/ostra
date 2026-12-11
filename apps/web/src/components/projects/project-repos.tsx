@@ -322,17 +322,6 @@ export const ProjectReposView = ({ projectId, maxRepos }: { readonly projectId: 
   return (
     <PageFrame
       crumbs={[{ label: project.data?.name ?? "", href: `/projects/${projectId}` }, { label: t("projectSettings.title") }, { label: t("projectRepos.title") }]}
-      actions={
-        admin ? (
-          <span className="flex items-center gap-2">
-            <Button onClick={() => { check.mutate({ projectId }); }} disabled={check.isPending}>
-              <RefreshCwIcon className={cn("stroke-[1.75]", check.isPending && "animate-spin motion-reduce:animate-none")} />
-              {check.isPending ? t("repos.checking") : t("repos.checkAgain")}
-            </Button>
-            <AddRepo projectId={projectId} taken={new Set(details.map((repo) => repo.fullName.toLowerCase()))} full={details.length >= maxRepos} onAdded={setDrafted} />
-          </span>
-        ) : undefined
-      }
       properties={
         selected === undefined ? undefined : (
           <RepoPanel
@@ -361,6 +350,17 @@ export const ProjectReposView = ({ projectId, maxRepos }: { readonly projectId: 
               <span className="font-mono text-ui text-muted"><ReposLede repos={details} now={now} /></span>
             </>
           )
+        }
+        actions={
+          admin ? (
+            <span className="flex items-center gap-2">
+              <Button onClick={() => { check.mutate({ projectId }); }} disabled={check.isPending}>
+                <RefreshCwIcon className={cn("stroke-[1.75]", check.isPending && "animate-spin motion-reduce:animate-none")} />
+                {check.isPending ? t("repos.checking") : t("repos.checkAgain")}
+              </Button>
+              <AddRepo projectId={projectId} taken={new Set(details.map((repo) => repo.fullName.toLowerCase()))} full={details.length >= maxRepos} onAdded={setDrafted} />
+            </span>
+          ) : undefined
         }
       />
       {project.isError ? (

@@ -282,8 +282,8 @@ export const ProjectRunnersView = ({ projectId }: { readonly projectId: ProjectI
   return (
     <AlertDialog open={removing !== null} onOpenChange={(open) => { if (!open) setRemoving(null); }}>
       <PageFrame crumbs={[{ label: name, href: `/projects/${projectId}` }, { label: t("projectSettings.settings") }, { label: t("projectRunners.title") }]} properties={properties}>
+        <ProjectSettingsTabs projectId={projectId} admin />
         <div className="max-w-[760px]">
-          <ProjectSettingsTabs projectId={projectId} admin />
           <PageHeading title={t("projectRunners.title")} lede={t("projectRunners.lede", { project: name })} />
 
           <section className="mt-[26px]">

@@ -213,17 +213,20 @@ export const BoxSizesView = () => {
   return (
     <PageFrame
       crumbs={[{ label: me.data?.organization?.name ?? t("shell.organization") }, { label: t("boxSizes.title") }]}
-      actions={
-        admin ? (
-          <Button variant="primary" disabled={!canSave} onClick={() => { void save(); }} data-action="save-sizes">
-            {saving ? t("boxSizes.saving") : t("boxSizes.save")}
-          </Button>
-        ) : undefined
-      }
       properties={properties}
     >
       <div className="max-w-[760px]">
-        <PageHeading title={t("boxSizes.title")} lede={t("boxSizes.lede")} />
+        <PageHeading
+          title={t("boxSizes.title")}
+          lede={t("boxSizes.lede")}
+          actions={
+            admin ? (
+              <Button variant="primary" disabled={!canSave} onClick={() => { void save(); }} data-action="save-sizes">
+                {saving ? t("boxSizes.saving") : t("boxSizes.save")}
+              </Button>
+            ) : undefined
+          }
+        />
         {me.data !== undefined && !admin ? <p className="text-xs text-faint">{t("boxSizes.readOnly")}</p> : null}
 
         <section className="mt-7">

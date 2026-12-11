@@ -28,7 +28,7 @@ export const ProjectSettingsTabs = ({ projectId, admin }: { readonly projectId: 
     ...(admin ? [{ href: `${base}/settings/runners`, label: t("projectSettings.runners") }, { href: `${base}/settings/audit`, label: t("projectSettings.audit") }] : []),
   ];
   return (
-    <nav aria-label={t("projectSettings.tabs")} className="-mt-1 mb-6 flex gap-6 overflow-x-auto border-b border-line">
+    <nav aria-label={t("projectSettings.tabs")} className="-mt-1 mb-6 flex w-full gap-5 overflow-x-auto overflow-y-hidden border-b border-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {tabs.map((tab) => {
         const current = pathname.startsWith(tab.href);
         return (
@@ -36,7 +36,7 @@ export const ProjectSettingsTabs = ({ projectId, admin }: { readonly projectId: 
             key={tab.href}
             href={tab.href}
             aria-current={current ? "page" : undefined}
-            className={cn("-mb-px shrink-0 border-b-2 pb-2 pt-1 text-ui font-medium", current ? "border-text text-text" : "border-transparent text-muted hover:text-text")}
+            className={cn("shrink-0 border-b-2 pb-2 pt-1 text-ui font-medium", current ? "border-text text-text" : "border-transparent text-muted hover:text-text")}
           >
             {tab.label}
           </Link>

@@ -357,22 +357,25 @@ export const MemoryView = ({ memoryRef, projectName, organizationName }: { reado
     <PageFrame
       crumbs={crumbs}
       wideProperties
-      actions={
-        <span className="flex items-center gap-2">
-          <Link href={`${base}/proposals`} className={buttonVariants({ variant: "outline" })} data-testid="proposals-link">
-            <LightbulbIcon aria-hidden />
-            {t("memory.proposals")}
-            {proposals === 0 ? null : <span className="font-mono text-[13px] text-faint">{proposals}</span>}
-          </Link>
-          <Link href={newHref} className={buttonVariants({ variant: "primary" })}>
-            <PlusIcon aria-hidden />
-            {t("memory.newNote")}
-          </Link>
-        </span>
-      }
       {...(wide && !empty ? { properties: panel ?? <p className="text-sm text-muted">{t("memory.pick")}</p> } : {})}
     >
-      <PageHeading title={t("memory.title")} lede={isProject ? t("memory.ledeProject", { project: projectName ?? "" }) : t("memory.ledeOrganization")} />
+      <PageHeading
+        title={t("memory.title")}
+        lede={isProject ? t("memory.ledeProject", { project: projectName ?? "" }) : t("memory.ledeOrganization")}
+        actions={
+          <span className="flex items-center gap-2">
+            <Link href={`${base}/proposals`} className={buttonVariants({ variant: "outline" })} data-testid="proposals-link">
+              <LightbulbIcon aria-hidden />
+              {t("memory.proposals")}
+              {proposals === 0 ? null : <span className="font-mono text-[13px] text-faint">{proposals}</span>}
+            </Link>
+            <Link href={newHref} className={buttonVariants({ variant: "primary" })}>
+              <PlusIcon aria-hidden />
+              {t("memory.newNote")}
+            </Link>
+          </span>
+        }
+      />
       <UnderlineTabs className="mt-4" idPrefix="memory" label={t("memory.tabsLabel")} selected={tab} onSelect={(next) => { go({ tab: next === "project" || next === "notes" ? null : next, note: null }); }} tabs={tabs} />
       {empty ? (
         <div className="mt-10 max-w-[560px]" data-testid="memory-empty">

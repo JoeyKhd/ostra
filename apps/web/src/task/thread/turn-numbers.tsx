@@ -233,7 +233,7 @@ export const TurnTime = ({ message }: { readonly message: TaskUIMessage }) => {
   const meta = message.metadata;
   if (meta?.at === undefined) return null;
   const clock = formatClock(meta.at);
-  if (phone) return <span data-part="turn-time" className="ml-1 shrink-0 font-mono text-[12.5px] text-faint">{clock}</span>;
+  if (phone) return <span data-part="turn-time" className="ml-1 shrink-0 font-mono text-[12.5px] tabular-nums text-faint">{clock}</span>;
   const onKeyDown = (event: ReactKeyboardEvent): void => {
     if (event.key !== "Escape" || !open) return;
     event.stopPropagation();
@@ -250,7 +250,7 @@ export const TurnTime = ({ message }: { readonly message: TaskUIMessage }) => {
         onBlur={control.blur}
         onKeyDown={onKeyDown}
         className={cn(
-          "rounded-sm font-mono text-[12.5px] text-faint decoration-line-3 decoration-dotted underline-offset-[3px] hover:underline focus-visible:underline",
+          "rounded-sm font-mono text-[12.5px] tabular-nums text-faint decoration-line-3 decoration-dotted underline-offset-[3px] hover:underline focus-visible:underline",
           open && "underline",
         )}
       >

@@ -150,7 +150,16 @@ export const PageFrame = ({ crumbs, actions, properties, phoneProperties = "stac
             );
           })}
         </nav>
-        {actions === undefined ? null : <div className="ml-auto flex shrink-0 items-center gap-1.5">{actions}</div>}
+        {actions === undefined || actions === null ? null : (
+          <div
+            className={cn(
+              "ml-auto flex shrink-0 items-center gap-1.5",
+              properties !== undefined && pane === undefined && (wideProperties ? "xl:mr-[380px]" : "xl:mr-[320px]"),
+            )}
+          >
+            {actions}
+          </div>
+        )}
         {phoneAction}
       </header>
       <DefaultPasswordBanner passwordChange={passwordChange} path={path} />
@@ -224,12 +233,39 @@ export const pageKeyLine = "font-mono text-sm leading-[17px] text-faint";
  */
 export const pageTitleGap = (keyed: boolean): string => (keyed ? "mt-1 mb-1.5" : "mt-0 mb-1.5");
 
-/** The page heading: an optional key line, the title (Manrope 700, 26px) and a one-line lede. */
-export const PageHeading = ({ eyebrow, title, lede, children }: { readonly eyebrow?: ReactNode; readonly title: string; readonly lede?: ReactNode; readonly children?: ReactNode }) => (
+/** The page heading: an optional key line, the title (Manrope 700, 26px), a one-line lede, and optional inline actions. */
+export const PageHeading = ({
+  eyebrow,
+  title,
+  lede,
+  actions,
+  children,
+}: {
+  readonly eyebrow?: ReactNode;
+  readonly title: string;
+  readonly lede?: ReactNode;
+  readonly actions?: ReactNode;
+  readonly children?: ReactNode;
+}) => (
   <div className="mb-2">
-    {eyebrow === undefined ? null : <div className={pageKeyLine}>{eyebrow}</div>}
-    <h1 className={cn("page-title break-words", pageTitleGap(eyebrow !== undefined))}>{title}</h1>
-    {lede === undefined ? null : <p className="max-w-[720px] text-lede text-muted">{lede}</p>}
+    {actions === undefined || actions === null ? (
+      <>
+        {eyebrow === undefined ? null : <div className={pageKeyLine}>{eyebrow}</div>}
+        <h1 className={cn("page-title break-words", pageTitleGap(eyebrow !== undefined))}>{title}</h1>
+        {lede === undefined ? null : <p className="max-w-[720px] text-lede text-muted">{lede}</p>}
+      </>
+    ) : (
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
+        <div className="min-w-0 flex-1">
+          {eyebrow === undefined ? null : <div className={pageKeyLine}>{eyebrow}</div>}
+          <h1 className={cn("page-title break-words", pageTitleGap(eyebrow !== undefined))}>{title}</h1>
+          {lede === undefined ? null : <p className="max-w-[720px] text-lede text-muted">{lede}</p>}
+        </div>
+        <div className={cn("flex shrink-0 flex-wrap items-center gap-2", eyebrow !== undefined && "sm:mt-[21px]")}>
+          {actions}
+        </div>
+      </div>
+    )}
     {children}
   </div>
 );

@@ -251,8 +251,8 @@ export const ProjectAccessView = ({ projectId }: { readonly projectId: ProjectId
   return (
     <AlertDialog open={confirm !== null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
       <PageFrame crumbs={[{ label: name, href: `/projects/${projectId}` }, { label: t("projectSettings.settings") }, { label: t("access.title") }]} properties={properties}>
+        <ProjectSettingsTabs projectId={projectId} admin={canEdit} />
         <div className="max-w-[760px]">
-          <ProjectSettingsTabs projectId={projectId} admin={canEdit} />
           <PageHeading title={t("access.title")} lede={t("access.lede", { project: name })} />
           {project.data !== undefined && !canEdit ? <p className="text-xs text-faint">{t("access.readOnly", { project: name })}</p> : null}
 
