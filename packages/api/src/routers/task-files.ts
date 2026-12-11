@@ -5,12 +5,14 @@ import type { FileLimits, ModelImageInput } from "@ostra/domain";
 import type { Db } from "@ostra/db";
 import { mapEventToStored } from "@ostra/db";
 import {
+  DOCS_FILES_FOLDER,
   FILES_ROOT_DIR,
   MESSAGE_FILES_FOLDER,
   TICKET_FILES_FOLDER,
   fileLeftOutReasonSchema,
   fileTextFailureReasonSchema,
   isPromptImageContentType,
+  libraryItemIdSchema,
   memberIdSchema,
   messageFileIdSchema,
   safeFileName,
@@ -20,6 +22,7 @@ import {
 import type {
   FileLeftOutReason,
   ImagesNotSent,
+  LibraryItemId,
   MemberId,
   MessageFileId,
   OrganizationId,
@@ -135,6 +138,76 @@ export type TaskFileView = MessageFileView & {
   readonly seq: number | null;
   readonly memberId: MemberId | null;
   readonly ticketWhere: TicketFileFrom["where"];
+  /** Raw DB origin (`member`, `ticket`, `linked_doc`, `meeting`) for linked-doc and meeting UI (F-178/c4). */
+  readonly dbOrigin: DbEnum.MessageFileOrigin;
+  readonly docTitle: string | null;
+  readonly docTruncated: boolean;
+};
+
+/**
+ * Milestone 16 (F-178/c4, ADR 0079, ticket 09): a pre-fetched or quietly skipped linked Notion or
+ * Google Doc for "What the agent got" (`MessageFile` rows where `origin === "linked_doc"`).
+ */
+export type TaskLinkedDocView = {
+  readonly fileId: MessageFileId;
+  readonly title: string;
+  readonly connectorId: LibraryItemId | null;
+  readonly connectorName: string | null;
+  readonly gallerySlug: string | null;
+  readonly path: string | null;
+  readonly truncated: boolean;
+  readonly skippedReason: string | null;
+  readonly state: "ready" | "skipped";
+  readonly size: number;
+  readonly download: string | null;
+};
+
+/** Loads all pre-fetched or quietly skipped linked documents (`origin === "linked_doc"`) for a task. */
+export const loadTaskLinkedDocs = async (
+  db: Db,
+  organizationId: OrganizationId,
+  taskId: TaskId,
+): Promise<readonly TaskLinkedDocView[]> => {
+  const rows = await db.messageFile.findMany({
+    where: {
+      taskId,
+      organizationId,
+      origin: "linked_doc",
+      state: { in: ["sent", "left_out", "failed"] },
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: 100,
+    select: {
+      id: true,
+      name: true,
+      state: true,
+      reason: true,
+      size: true,
+      blobId: true,
+      boxPath: true,
+      docTitle: true,
+      docTruncated: true,
+      sourceConnectorId: true,
+      sourceConnector: { select: { name: true, gallerySlug: true } },
+    },
+  });
+  return rows.map((row): TaskLinkedDocView => {
+    const ready = row.state === "sent";
+    const fileId = messageFileIdSchema.parse(row.id);
+    return {
+      fileId,
+      title: row.docTitle ?? row.name,
+      connectorId: row.sourceConnectorId === null ? null : libraryItemIdSchema.parse(row.sourceConnectorId),
+      connectorName: row.sourceConnector?.name ?? null,
+      gallerySlug: row.sourceConnector?.gallerySlug ?? null,
+      path: row.boxPath === null ? null : `${FILES_ROOT_DIR}/${row.boxPath}`,
+      truncated: row.docTruncated,
+      skippedReason: ready ? null : (row.reason ?? "unavailable"),
+      state: ready ? "ready" : "skipped",
+      size: row.size,
+      download: ready && row.blobId !== null ? `/api/tasks/${taskId}/files/${fileId}` : null,
+    };
+  });
 };
 
 /** People's files for the `Attachments` group: pictures, other files, their bytes, and their folders in the box. */
@@ -142,23 +215,33 @@ export type PeopleFiles = { readonly images: number; readonly files: number; rea
 
 const taskInput = z.strictObject({ taskId: taskIdSchema });
 
-export const taskFilesProcedure = taskProcedure("read", taskInput).query(async ({ ctx, input }): Promise<{ readonly files: readonly TaskFileView[]; readonly people: PeopleFiles }> => {
-  const rows = await ctx.deps.db.messageFile.findMany({
-    where: { taskId: input.taskId, organizationId: ctx.scope.organizationId, state: "sent" },
-    orderBy: [{ eventSeq: "asc" }, { position: "asc" }, { createdAt: "asc" }],
-    take: 2_000,
-    select: { ...fileSelect, eventSeq: true, memberId: true, ticketWhere: true, boxPath: true },
-  });
-  const files = rows.map((row): TaskFileView => ({
-    ...fileViewOfRow(input.taskId, row),
-    seq: row.eventSeq,
-    memberId: row.memberId === null ? null : memberIdSchema.parse(row.memberId),
-    ticketWhere: whereOf(row.ticketWhere),
-  }));
-  const folders = [MESSAGE_FILES_FOLDER, TICKET_FILES_FOLDER].filter((folder) => rows.some((row) => row.boxPath?.startsWith(`${folder}/`) === true)).map((folder) => `${FILES_ROOT_DIR}/${folder}/`);
-  const images = files.filter((file) => file.kind === "image").length;
-  return { files, people: { images, files: files.length - images, bytes: files.reduce((sum, file) => sum + file.size, 0), folders } };
-});
+export const taskFilesProcedure = taskProcedure("read", taskInput).query(
+  async ({ ctx, input }): Promise<{ readonly files: readonly TaskFileView[]; readonly people: PeopleFiles; readonly linkedDocs: readonly TaskLinkedDocView[] }> => {
+    const [rows, linkedDocs] = await Promise.all([
+      ctx.deps.db.messageFile.findMany({
+        where: { taskId: input.taskId, organizationId: ctx.scope.organizationId, state: "sent" },
+        orderBy: [{ eventSeq: "asc" }, { position: "asc" }, { createdAt: "asc" }],
+        take: 2_000,
+        select: { ...fileSelect, eventSeq: true, memberId: true, ticketWhere: true, boxPath: true, docTitle: true, docTruncated: true },
+      }),
+      loadTaskLinkedDocs(ctx.deps.db, ctx.scope.organizationId, input.taskId),
+    ]);
+    const files = rows.map((row): TaskFileView => ({
+      ...fileViewOfRow(input.taskId, row),
+      seq: row.eventSeq,
+      memberId: row.memberId === null ? null : memberIdSchema.parse(row.memberId),
+      ticketWhere: whereOf(row.ticketWhere),
+      dbOrigin: row.origin,
+      docTitle: row.docTitle,
+      docTruncated: row.docTruncated,
+    }));
+    const folders = [MESSAGE_FILES_FOLDER, TICKET_FILES_FOLDER, DOCS_FILES_FOLDER]
+      .filter((folder) => rows.some((row) => row.boxPath?.startsWith(`${folder}/`) === true))
+      .map((folder) => `${FILES_ROOT_DIR}/${folder}/`);
+    const images = files.filter((file) => file.kind === "image").length;
+    return { files, people: { images, files: files.length - images, bytes: files.reduce((sum, file) => sum + file.size, 0), folders }, linkedDocs };
+  },
+);
 
 // ---------- the ticket's context ----------
 
@@ -237,6 +320,8 @@ export type TicketContextView = {
   readonly canRetry: boolean;
   /** Every read, oldest first: the first is "What the agent got". */
   readonly rounds: readonly TicketRoundView[];
+  /** Milestone 16 (F-178/c4): pre-fetched or quietly skipped linked Notion & Google Docs for "What the agent got". */
+  readonly linkedDocs: readonly TaskLinkedDocView[];
 };
 
 /** A URL in a piece of ticket text: a link's or an image's target, or one written out. */
@@ -278,7 +363,7 @@ export const ticketContextProcedure = taskProcedure("read", taskInput).query(asy
   if (task?.ticketId === null || task?.ticketId === undefined) {
     return null;
   }
-  const [ticket, events, reads, rows, model] = await Promise.all([
+  const [ticket, events, reads, rows, model, linkedDocs] = await Promise.all([
     db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, connection: { select: ticketConnectionSelect } } }),
     db.event.findMany({ where: { taskId: task.id, organizationId, kind: "ticket.context_read" }, orderBy: { seq: "asc" }, take: 500 }),
     db.taskTicketRead.findMany({ where: { taskId: task.id, organizationId }, orderBy: { round: "asc" }, select: { round: true, eventSeq: true, comments: true } }),
@@ -289,6 +374,7 @@ export const ticketContextProcedure = taskProcedure("read", taskInput).query(asy
       select: { ...fileSelect, state: true, reason: true, eventSeq: true, ticketWhere: true, ticketCommentId: true, ticketSourceKey: true, retryOfId: true, createdAt: true },
     }),
     taskModelOf(db, organizationId, task),
+    loadTaskLinkedDocs(db, organizationId, input.taskId),
   ]);
   const roundEvents = events.flatMap((row) => {
     const stored = mapEventToStored(row);
@@ -408,6 +494,7 @@ export const ticketContextProcedure = taskProcedure("read", taskInput).query(asy
     canSendUpdates,
     canRetry: canSendUpdates && rows.some((row) => row.state === "failed" && !retryOf.has(row.id)),
     rounds,
+    linkedDocs,
   };
 });
 

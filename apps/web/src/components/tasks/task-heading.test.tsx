@@ -100,6 +100,7 @@ const taskOf = (over: Partial<Task>): Task => ({
   needsYou: [],
   ticket: null,
   contextFiles: [],
+  linkedDocs: [],
   sync: [],
   sessions: [],
   box: { state: "idle", idleStopDueAt: now + 11 * 60_000, releasedAt: null, releaseReason: null, runnerName: "build-fleet-03", size: null, waiting: null },

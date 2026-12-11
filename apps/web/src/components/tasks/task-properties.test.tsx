@@ -81,6 +81,7 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
   needsYou: [],
   ticket: null,
   contextFiles: [],
+  linkedDocs: [],
   sync: [],
   sessions: [],
   box: null,
@@ -129,7 +130,7 @@ const renderPanel = (task: Task, events: readonly StoredEvent[], turns: PanelTur
   const trpcClient = createTRPCClient({ router: routerType<AppRouter>(), links: [httpBatchLink({ url: "http://127.0.0.1:9/api/trpc" })] });
   if (people !== null) {
     const trpc = createTRPCOptionsProxy<AppRouter>({ client: trpcClient, queryClient });
-    queryClient.setQueryData(trpc.tasks.files.queryKey({ taskId: task.id }), { files: [], people: { ...people, bytes: 61_000, folders: [] } });
+    queryClient.setQueryData(trpc.tasks.files.queryKey({ taskId: task.id }), { files: [], people: { ...people, bytes: 61_000, folders: [] }, linkedDocs: [] });
   }
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>

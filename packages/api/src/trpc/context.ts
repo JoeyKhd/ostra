@@ -70,6 +70,8 @@ export type ApiSettings = Pick<
   | "githubApiUrl"
   // Milestone 15 (F-057, F-167, ticket 07): Slack Web API root (`OSTRA_SLACK_API_URL`).
   | "slackApiUrl"
+  // Milestone 16 (F-173..F-179, ticket 09): linked docs caps and Notion/Google test API overrides.
+  | "connectors"
 >;
 
 /**

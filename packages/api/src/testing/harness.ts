@@ -255,6 +255,12 @@ export type BareHarnessOptions = {
   readonly scheduleMinIntervalMinutes?: number;
   /** Milestone 9 (ticket 14): the file limits (`OSTRA_MESSAGE_FILES_*`, `OSTRA_TICKET_FILES_*`). Default: a fresh install's. */
   readonly files?: Partial<FileSettings>;
+  /** Milestone 16 (ticket 09): override `OSTRA_PUBLIC_URL` in tests (e.g. public HTTPS for CIMD). */
+  readonly publicUrl?: string;
+  /** Milestone 16 (ticket 09): override `settings.connectors` (e.g. `notionApiUrl`, `googleApiUrl`). */
+  readonly connectors?: Partial<ApiDeps["settings"]["connectors"]>;
+  /** Milestone 16 (ticket 09): override `deps.library.fetch` so tests can talk to loopback HTTP fakes. */
+  readonly libraryFetch?: typeof fetch;
 };
 
 /** A harness on an empty install: no account, no organization (the first-run tests). */
@@ -262,7 +268,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
   // A reused database is the caller's to dispose, as its loop harness does at the end.
   const ownsTest = options.test === undefined;
   const test = options.test ?? (await createTestDatabase());
-  const baseUrl = "http://localhost:3000";
+  const baseUrl = options.publicUrl ?? "http://localhost:3000";
   const allowDefaultPassword = options.allowDefaultPassword ?? false;
   const invitationDays = options.invitationDays ?? 7;
   const resetLinkHours = options.resetLinkHours ?? 24;
@@ -347,6 +353,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
       memoryProposalsPerTask: installDefaults.memoryProposalsPerTask,
       githubApiUrl: installDefaults.githubApiUrl,
       slackApiUrl: installDefaults.slackApiUrl,
+      connectors: { ...installDefaults.connectors, ...options.connectors },
       files,
     },
     // Milestone 9 (ticket 14): every send binds its files as the runtime's does; core's upload, faked at its port.
@@ -441,7 +448,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
         },
         request,
       ),
-    library: { fetch: library.fetch, serverVersion: "9.9.9-test" },
+    library: { fetch: options.libraryFetch ?? library.fetch, serverVersion: "9.9.9-test" },
   };
 
   const contextOf = async (member: SeededMember, sessionId = `session-of-${member.id}`): Promise<Context> => {

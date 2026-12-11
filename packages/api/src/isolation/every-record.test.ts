@@ -305,6 +305,10 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "library.searchState": { input: none, about: "organization" },
   // F-145/c6 (ADR 0069, amended 2026-12-10): where the library installs from, an organization admin's.
   "library.sourceRule": { input: none, about: "organization" },
+  // Milestone 16 (F-173..F-179, ticket 09): Connectors gallery, installed connectors list and detail view.
+  "library.connectors.catalog": { input: none, about: "organization" },
+  "library.connectors.list": { input: none, about: "organization" },
+  "library.connectors.get": { input: (target) => ({ itemId: row(target, "LibraryItem") }), about: "organization" },
   "linear.status": { input: none, about: "organization" },
   "me.get": { input: none, about: "organization" },
   "members.invitations": { input: none, about: "organization" },
@@ -527,21 +531,21 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   PreviewLink: ["previews.list"],
   PreviewView: ["previews.list"],
   PreviewCode: [],
-  // Ticket 30: the library's readers.
-  LibraryItem: ["library.list", "library.get", "agentProfiles.get"],
-  LibraryItemVersion: ["library.list", "library.get", "library.file", "agentProfiles.get"],
-  AgentProfileLibraryItem: ["library.list", "library.get", "agentProfiles.get"],
+  // Ticket 30 & milestone 16 ticket 09: the library's and connectors' readers.
+  LibraryItem: ["library.list", "library.get", "agentProfiles.get", "library.connectors.list", "library.connectors.get"],
+  LibraryItemVersion: ["library.list", "library.get", "library.file", "agentProfiles.get", "library.connectors.list", "library.connectors.get"],
+  AgentProfileLibraryItem: ["library.list", "library.get", "agentProfiles.get", "library.connectors.list", "library.connectors.get"],
   LibrarySource: ["library.sources.list", "library.list", "library.searchState"],
   LibrarySuggestion: ["library.suggestions.list", "library.suggestions.mine", "library.counts"],
   // Milestone 9 (its ticket 04; ticket 14's readers): a task's files, the thread's and the
   // Attachments group's, and the ticket's reads with their files ("What the agent got"). A file's
   // download is a route (`serveTaskFile`), whose own suite has its outsider cases.
-  MessageFile: ["tasks.files", "tasks.ticketContext"],
+  MessageFile: ["tasks.files", "tasks.ticketContext", "tasks.get"],
   TaskTicketRead: ["tasks.ticketContext"],
-  // Milestone 16 (F-173..F-179, ADR 0079): connector scoping and OAuth readers are ticket 09's.
-  LibraryItemProject: [],
-  OAuthClientRegistration: [],
-  OAuthGrant: [],
+  // Milestone 16 (F-173..F-179, ADR 0079, ticket 09): connector scoping and OAuth readers.
+  LibraryItemProject: ["library.connectors.list", "library.connectors.get"],
+  OAuthClientRegistration: ["library.connectors.list", "library.connectors.get"],
+  OAuthGrant: ["library.connectors.list", "library.connectors.get"],
   OAuthAttempt: [],
   // Milestone 17 (F-180..F-183, ADR 0080): Google Meet notes readers are ticket 09's.
   MeetingSource: [],
@@ -895,6 +899,11 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "library.suggestions.mine": ["ok", "ok", "ok", "ok", "ok"],
   "library.searchState": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "library.sourceRule": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
+  // Milestone 16 (F-173..F-179, ticket 09): any member reads the gallery and allowed connectors;
+  // the fixture's LibraryItem is a skill (not an mcp_server), so `library.connectors.get` is NOT_FOUND.
+  "library.connectors.catalog": ["ok", "ok", "ok", "ok", "ok"],
+  "library.connectors.list": ["ok", "ok", "ok", "ok", "ok"],
+  "library.connectors.get": ["NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND"],
   "linear.status": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   "me.get": ["ok", "ok", "ok", "ok", "ok"],
   "members.invitations": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],

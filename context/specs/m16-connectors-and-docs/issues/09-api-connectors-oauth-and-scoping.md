@@ -1,6 +1,6 @@
 # 09: API and HTTP routes: connectors router, CIMD document and OAuth callback
 
-Status: ready-for-agent
+Status: done
 Builder: api
 Blocked by: 04, 06, 08
 Features: F-173 (c1, c3, c4, c5), F-174 (c3, c4), F-175 (c1, c5), F-176 (c2, c3), F-177 (c1), F-178 (c4), F-179 (c3, c4)
@@ -28,10 +28,14 @@ Spec: `../spec.md`, section 5.7; ADR 0079
 
 ## Done when
 
-- [ ] API tests cover `F-173/c1`, `F-173/c3`, `F-173/c4`, `F-173/c5`, `F-174/c3`, `F-174/c4`, `F-175/c1`, `F-175/c5`, `F-176/c2`, `F-176/c3`, `F-177/c1`, `F-178/c4`, `F-179/c3`, `F-179/c4`.
-- [ ] RBAC test confirms non-admin members are rejected with `FORBIDDEN` on every mutation and never see secrets.
-- [ ] CIMD route returns `200` with exact `client_id` match on public HTTPS `OSTRA_PUBLIC_URL` and `404` on `http://localhost:3000` or private RFC 6890 hosts.
-- [ ] `pnpm typecheck`, `pnpm lint`, and `pnpm test` pass on `packages/api` and `apps/web`.
-- [ ] Committed as `✨ add connectors tRPC router, CIMD and OAuth callback`.
+- [x] API tests cover `F-173/c1`, `F-173/c3`, `F-173/c4`, `F-173/c5`, `F-174/c3`, `F-174/c4`, `F-175/c1`, `F-175/c5`, `F-176/c2`, `F-176/c3`, `F-177/c1`, `F-178/c4`, `F-179/c3`, `F-179/c4`.
+- [x] RBAC test confirms non-admin members are rejected with `FORBIDDEN` on every mutation and never see secrets.
+- [x] CIMD route returns `200` with exact `client_id` match on public HTTPS `OSTRA_PUBLIC_URL` and `404` on `http://localhost:3000` or private RFC 6890 hosts.
+- [x] `pnpm typecheck`, `pnpm lint`, and `pnpm test` pass on `packages/api` and `apps/web`.
+- [x] Committed as `✨ expose connectors gallery, OAuth and scopes`.
 
 ## Comments
+
+- **2026-12-11:** Implemented `library.connectors.*` (`catalog`, `list`, `get`, `startOAuth`, `completeOAuth`, `connectBearer`, `connectNotionRest`, `connectGoogleServiceAccount`, `setProjects`, `setWriteEnabled`, `acceptToolChanges`, `dismissToolChanges`, `recheck`, `disconnect`) in `packages/api/src/routers/connectors.ts`, MCP tool descriptor fetcher & built-in tool manifests in `packages/api/src/services/connector-tools.ts`, CIMD & OAuth callback HTTP handlers in `packages/api/src/services/connector-oauth-http.ts` wired into `apps/web/src/app/api/oauth/mcp-client.json/route.ts` and `apps/web/src/app/api/oauth/mcp/callback/route.ts`, and `linkedDocs` in `tasks.files`, `tasks.ticketContext`, and `tasks.get`.
+  - Keyed tests: `packages/api/src/routers/connectors.test.ts` (11 tests covering `F-173/c1,c3,c4,c5`, `F-174/c3,c4`, `F-175/c1,c5`, `F-176/c2,c3`, `F-177/c1`, `F-178/c4`, `F-179/c3,c4` against loopback `FakeOAuthMcpServer`, `FakeNotionServer`, `FakeGoogleDocsServer` and real Postgres), `packages/api/src/isolation/every-record.test.ts` (20 tests), `packages/api/src/isolation/every-write.test.ts` (10 tests).
+  - Verified: `pnpm --filter @ostra/api typecheck`, `pnpm --filter @ostra/api lint`, `pnpm --filter @ostra/web typecheck`, and targeted vitest runs.

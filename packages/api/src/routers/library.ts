@@ -54,6 +54,7 @@ import { z } from "zod";
 import { blobBytes } from "../services/blob-store-view.ts";
 import { libraryDepsOf } from "../services/library-deps.ts";
 import { adminProcedure, memberProcedure, router, unwrap } from "../trpc/init.ts";
+import { connectorsRouter } from "./connectors.ts";
 import { fileTextOf, libraryItemSelect, libraryItemViews } from "./library-views.ts";
 
 // F-145, F-146 (milestone 8, ticket 30; ADR 0069, Q315 to Q324): the skills and MCP library, and
@@ -504,6 +505,8 @@ export const libraryRouter = router({
 
   sources: sourcesRouter,
   suggestions: suggestionsRouter,
+  // Milestone 16 (F-173..F-179, ADR 0079, ticket 09): curated Connectors gallery, MCP OAuth 2.1, scoping & health.
+  connectors: connectorsRouter,
 
   /** Where the library installs from (2026-12-10): `any` source, the default, or only the sources on the list (`listed`). */
   sourceRule: adminProcedure.query(async ({ ctx }) => {

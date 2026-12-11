@@ -1,9 +1,10 @@
 import { modelTokenPrices, moveOutcomeOf } from "@ostra/domain";
-import { blobIdSchema, boxSizeNameSchema, sessionIdSchema, ticketIdSchema, ticketWriteIdSchema } from "@ostra/protocol";
+import { blobIdSchema, boxSizeNameSchema, organizationIdSchema, sessionIdSchema, taskIdSchema, ticketIdSchema, ticketWriteIdSchema } from "@ostra/protocol";
 import type { SessionLimit } from "@ostra/protocol";
 import { z } from "zod";
 
 import { ticketConnectionOf, ticketConnectionSelect } from "../services/ticket-trackers.ts";
+import { loadTaskLinkedDocs } from "./task-files.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 
 // F-032, F-033, F-064, F-031, F-068, F-096 (ticket 30): what the task page shows beyond milestone 1's
@@ -97,7 +98,7 @@ export { prStateOf };
 export const loadTaskExtras = async (deps: ApiDeps, task: TaskRow, profileModelId: string | null, runnerName: string | null) => {
   const { db, settings } = deps;
   const { organizationId } = task;
-  const [ticket, writes, sessions, boxes, restored, filesReady] = await Promise.all([
+  const [ticket, writes, sessions, boxes, restored, filesReady, linkedDocs] = await Promise.all([
     task.ticketId === null
       ? Promise.resolve(null)
       : db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, include: { board: { select: { name: true } }, connection: { select: ticketConnectionSelect } } }),
@@ -107,6 +108,7 @@ export const loadTaskExtras = async (deps: ApiDeps, task: TaskRow, profileModelI
     db.box.findMany({ where: { taskId: task.id, organizationId }, orderBy: { createdAt: "desc" }, take: 1 }),
     db.event.findMany({ where: { taskId: task.id, organizationId, kind: "session.restored" }, select: { sessionId: true, payload: true } }),
     db.event.findFirst({ where: { taskId: task.id, organizationId, kind: "ticket.files_ready" }, orderBy: { seq: "desc" }, select: { payload: true } }),
+    loadTaskLinkedDocs(db, organizationIdSchema.parse(organizationId), taskIdSchema.parse(task.id)),
   ]);
   // The spend's unit follows the model row the newest session runs on, as ingest prices the calls
   // and the cap and a reopen read them (F-135, ADR 0065); the profile's before a session recorded one.
@@ -202,6 +204,8 @@ export const loadTaskExtras = async (deps: ApiDeps, task: TaskRow, profileModelI
             removed: ticket.removedAt !== null,
           },
     contextFiles,
+    /** Milestone 16 (F-178/c4): pre-fetched or quietly skipped linked Notion & Google Docs for this task. */
+    linkedDocs,
     /** Each write to the tracker and where it stands; a failed one can be retried. */
     sync: writes.map((write) => {
       // Milestone 11 (F-008/c5): a done move either went through (by the transitions in `via`) or

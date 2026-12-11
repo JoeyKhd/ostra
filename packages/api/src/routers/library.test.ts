@@ -127,7 +127,15 @@ const outcomeOf = async (caller: AppCaller, path: string, input: unknown): Promi
 };
 
 /** The library's procedures any member may call; every other one is an organization admin's. */
-const MEMBER_PROCEDURES = ["library.get", "library.list", "library.suggest", "library.suggestions.mine"];
+const MEMBER_PROCEDURES = [
+  "library.connectors.catalog",
+  "library.connectors.get",
+  "library.connectors.list",
+  "library.get",
+  "library.list",
+  "library.suggest",
+  "library.suggestions.mine",
+];
 const libraryPaths = (): readonly string[] =>
   Object.keys(appRouter._def.procedures)
     .filter((path) => path.startsWith("library."))

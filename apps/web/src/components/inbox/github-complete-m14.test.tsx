@@ -157,6 +157,7 @@ const contextFixture = (over: Partial<TicketContextView> = {}): TicketContextVie
   canSendUpdates: true,
   canRetry: false,
   rounds: [roundFixture()],
+  linkedDocs: [],
   ...over,
 });
 

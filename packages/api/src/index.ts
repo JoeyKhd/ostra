@@ -34,7 +34,7 @@ export { serveMessageFileUpload, UPLOAD_FORM_OVERHEAD_BYTES } from "./services/m
 export { serveTaskFile } from "./services/message-file-download.ts";
 export { corePanelFileUploader, PANEL_FILE_UPLOAD_TIMEOUT_MS } from "./services/panel-files.ts";
 export type { MessageFileUploader, MessageFileUploadInput, MessageFileUploadResult } from "./services/panel-files.ts";
-export type { PeopleFiles, TaskFileView, TicketAttachmentView, TicketContextView, TicketFailure, TicketFileFrom, TicketRoundView } from "./routers/task-files.ts";
+export type { PeopleFiles, TaskFileView, TaskLinkedDocView, TicketAttachmentView, TicketContextView, TicketFailure, TicketFileFrom, TicketRoundView } from "./routers/task-files.ts";
 // Milestone 8 (ticket 20): a view's stream and input, relayed to core, and the viewer page's data.
 export { previewRouteErrorCodeSchema, servePreviewInput, servePreviewStream } from "./services/preview-relay.ts";
 export type { PreviewRouteErrorCode } from "./services/preview-relay.ts";
@@ -51,3 +51,12 @@ export type { AgentEffort, EffortAgent, EffortLevelsInput, ReasoningEffortCapabi
 // Milestone 15 (F-057, F-167..F-169, ticket 07): Slack connect kit for the panel API.
 export { createSlackConnectKit, SLACK_CONNECT_TIMEOUT_MS } from "./services/slack-connect.ts";
 export type { SlackApiKit, SlackChannelSummary, SlackConnectKitOptions, SlackListChannelsResult, SlackPostDmResult } from "./services/slack-connect.ts";
+// Milestone 16 (F-173..F-179, ADR 0079, ticket 09): MCP OAuth CIMD & callback HTTP routes and connector view types.
+export { serveMcpCimdDocument, handleMcpOAuthCallback } from "./services/connector-oauth-http.ts";
+export type {
+  ConnectorAuthKind,
+  ConnectorExternalIdentity,
+  ConnectorPendingToolsDiff,
+  ConnectorView,
+  GalleryConnectorCatalogEntry,
+} from "./routers/connectors.ts";

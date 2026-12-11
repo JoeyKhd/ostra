@@ -77,6 +77,7 @@ const context = (first: TicketRoundView | null, over: Partial<TicketContextView>
   canSendUpdates: true,
   canRetry: false,
   rounds: first === null ? [] : [first],
+  linkedDocs: [],
   ...over,
 });
 
