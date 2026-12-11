@@ -12,7 +12,7 @@ import { z } from "zod";
 
 import { createFakeGitHub } from "../fake-github.ts";
 import type { FakeAccount, FakeGitHub, FakePullRequest, FakeRepo } from "../fake-github.ts";
-import { GITHUB_ISSUES_CAPABILITIES, GitHubIssuesAdapter, isIssuesAccessLost, isProjectsAccessLost } from "./github-issues-adapter.ts";
+import { GITHUB_ISSUES_CAPABILITIES, GitHubIssuesAdapter, isIssuesAccessLost, isProjectsAccessLost, isStatusesUnavailable } from "./github-issues-adapter.ts";
 import type { FakeIssue, FakeIssueSeed } from "./fake-issues.ts";
 import type { IssueImageHosts } from "./issue-images.ts";
 
@@ -71,159 +71,188 @@ const seededOf = (issue: FakeIssue): SeededTicket => ({
 });
 
 const STEP_LABELS = ["in-progress", "in-review"] as const;
+const GITHUB_STATUS_CATEGORIES = {
+  backlog: "open",
+  planned: "open",
+  started: "started",
+  completed: "done",
+  not_planned: "cancelled",
+  duplicate: "cancelled",
+} as const;
 
-defineTrackerContractSuite({
-  name: "F-154/c9: github-issues, on the fake GitHub through the organization's App",
-  create: async () => {
-    const fake = await createFakeGitHub({ repos: ISSUES_REPOS, otherAccounts: [STRANGER, CLIENT], issuesWrite: true });
-    fake.issues.addLabels("fake-org/issues", [...STEP_LABELS, "ostra", "docs", "bug"]);
-    const board = { externalId: "2001", stepLabels: STEP_LABELS };
-    const mapping = { started: "label:in-progress", inReview: "label:in-review", done: "closed:completed" };
-    const issueId = (externalId: ExternalTicketId): number => Number(externalId);
-    const seedAuthored = (): Promise<readonly AuthoredTicket[]> => {
-      const outsider = fake.issues.addUser({ login: `drive-by-${String(fake.issues.now())}` });
-      const member = fake.issues.addUser({ login: `maintainer-${String(fake.issues.now())}` });
-      const fromOutside = fake.issues.seed({
-        repo: "fake-org/open-source",
-        title: "From outside",
-        author: outsider,
-        association: "FIRST_TIME_CONTRIBUTOR",
+const createGitHubSuite = async (mode: "labels" | "statuses") => {
+  const fake = await createFakeGitHub({ repos: ISSUES_REPOS, otherAccounts: [STRANGER, CLIENT], issuesWrite: true });
+  fake.issues.addLabels("fake-org/issues", [...STEP_LABELS, "ostra", "docs", "bug"]);
+  const planning = fake.issues.planningStatusesOf("fake-org/issues");
+  if (planning === null) throw new Error("fake planning statuses missing");
+  const startedStatuses = planning.filter((status) => status.category === "started");
+  const completedStatus = planning.find((status) => status.category === "completed");
+  if (startedStatuses[0] === undefined || startedStatuses[1] === undefined || completedStatus === undefined) {
+    throw new Error("fake planning statuses lack started/completed entries");
+  }
+  const board: BoardRef = mode === "statuses" ? { externalId: "2001", statusSource: "statuses" } : { externalId: "2001", stepLabels: STEP_LABELS };
+  const otherBoard: BoardRef = mode === "statuses" ? { externalId: "2002", statusSource: "statuses" } : { externalId: "2002", stepLabels: STEP_LABELS };
+  const mapping: StatusMapping =
+    mode === "statuses"
+      ? { started: `status:${String(startedStatuses[0].id)}`, inReview: `status:${String(startedStatuses[1].id)}`, done: `status:${String(completedStatus.id)}` }
+      : { started: "label:in-progress", inReview: "label:in-review", done: "closed:completed" };
+  const labelMapping: StatusMapping = { started: "label:in-progress", inReview: "label:in-review", done: "closed:completed" };
+  const issueId = (externalId: ExternalTicketId): number => Number(externalId);
+  const seedAuthored = (): Promise<readonly AuthoredTicket[]> => {
+    const outsider = fake.issues.addUser({ login: `drive-by-${String(fake.issues.now())}` });
+    const member = fake.issues.addUser({ login: `maintainer-${String(fake.issues.now())}` });
+    const fromOutside = fake.issues.seed({
+      repo: "fake-org/open-source",
+      title: "From outside",
+      author: outsider,
+      association: "FIRST_TIME_CONTRIBUTOR",
+      comments: [
+        { body: "Same here", author: outsider, association: "NONE" },
+        { body: "Looking into it", author: member, association: "MEMBER" },
+      ],
+    });
+    const fromMember = fake.issues.seed({ repo: "fake-org/open-source", title: "From a member", author: member, association: "MEMBER" });
+    const onPrivate = fake.issues.seed({ repo: "fake-org/issues", title: "On a private repo", author: outsider, association: "NONE", comments: [{ body: "A note", author: outsider, association: "NONE" }] });
+    const onInternal = fake.issues.seed({ repo: "fake-org/inner", title: "On an internal repo", author: outsider, association: "CONTRIBUTOR" });
+    return Promise.resolve([
+      {
+        board: { externalId: "2003" },
+        ticket: seededOf(fromOutside),
+        authorId: String(outsider.id),
+        outside: true,
         comments: [
-          { body: "Same here", author: outsider, association: "NONE" },
-          { body: "Looking into it", author: member, association: "MEMBER" },
+          { body: "Same here", outside: true },
+          { body: "Looking into it", outside: false },
         ],
-      });
-      const fromMember = fake.issues.seed({ repo: "fake-org/open-source", title: "From a member", author: member, association: "MEMBER" });
-      const onPrivate = fake.issues.seed({ repo: "fake-org/issues", title: "On a private repo", author: outsider, association: "NONE", comments: [{ body: "A note", author: outsider, association: "NONE" }] });
-      const onInternal = fake.issues.seed({ repo: "fake-org/inner", title: "On an internal repo", author: outsider, association: "CONTRIBUTOR" });
-      return Promise.resolve([
-        {
-          board: { externalId: "2003" },
-          ticket: seededOf(fromOutside),
-          authorId: String(outsider.id),
-          outside: true,
-          comments: [
-            { body: "Same here", outside: true },
-            { body: "Looking into it", outside: false },
-          ],
-        },
-        { board: { externalId: "2003" }, ticket: seededOf(fromMember), authorId: String(member.id), outside: false, comments: [] },
-        { board: { externalId: "2001" }, ticket: seededOf(onPrivate), authorId: String(outsider.id), outside: false, comments: [{ body: "A note", outside: false }] },
-        { board: { externalId: "2004" }, ticket: seededOf(onInternal), authorId: String(outsider.id), outside: false, comments: [] },
-      ]);
-    };
-    const seedOn =
-      (fullName: string) =>
-      (input: SeedTicketInput): Promise<SeededTicket> =>
-        Promise.resolve(
-          seededOf(
-            fake.issues.seed({
-              repo: fullName,
-              title: input.title,
-              body: input.withImage === true ? `${input.description ?? ""}\n\n${fake.images.upload({ name: "shot.png" }).markdown}` : (input.description ?? null),
-              labels: input.labels ?? [],
-              comments: (input.comments ?? []).map((body) => ({ body })),
-            }),
-          ),
-        );
-    const signedDelivery: TrackerSuiteFixture["signedDelivery"] = ({ ticket, byOwnUser }) => {
-      const delivery = fake.issues.delivery({ event: "issues", action: "edited", issueId: issueId(ticket.externalId), by: byOwnUser ? "bot" : "person" });
-      return Promise.resolve({ rawBody: new TextEncoder().encode(delivery.body), headers: delivery.headers });
-    };
-    const adapter = issuesAdapterOn(fake);
-    /** An issue showing the upload, read once: GitHub's image is fetched through the issue that shows it (Q369). */
-    const shown = async (upload: { readonly url: string; readonly markdown: string }): Promise<string> => {
-      const issue = fake.issues.seed({ repo: "fake-org/issues", title: "An image", body: upload.markdown });
-      must(await adapter.getTicketContext(board, { externalId: externalTicketIdSchema.parse(String(issue.id)) }), "getTicketContext");
-      return upload.url;
-    };
-    return {
-      adapter,
-      fixture: {
-        board,
-        boardKey: "fake-org/issues",
-        otherBoard: { externalId: "2002", stepLabels: STEP_LABELS },
-        mapping,
-        other: issuesAdapterOn(fake, String(STRANGER.installationId)),
+      },
+      { board: { externalId: "2003" }, ticket: seededOf(fromMember), authorId: String(member.id), outside: false, comments: [] },
+      { board: { externalId: "2001" }, ticket: seededOf(onPrivate), authorId: String(outsider.id), outside: false, comments: [{ body: "A note", outside: false }] },
+      { board: { externalId: "2004" }, ticket: seededOf(onInternal), authorId: String(outsider.id), outside: false, comments: [] },
+    ]);
+  };
+  const seedOn =
+    (fullName: string) =>
+    (input: SeedTicketInput): Promise<SeededTicket> =>
+      Promise.resolve(
+        seededOf(
+          fake.issues.seed({
+            repo: fullName,
+            title: input.title,
+            body: input.withImage === true ? `${input.description ?? ""}\n\n${fake.images.upload({ name: "shot.png" }).markdown}` : (input.description ?? null),
+            labels: input.labels ?? [],
+            comments: (input.comments ?? []).map((body) => ({ body })),
+          }),
+        ),
+      );
+  const signedDelivery: TrackerSuiteFixture["signedDelivery"] = ({ ticket, byOwnUser }) => {
+    const delivery = fake.issues.delivery({ event: "issues", action: "edited", issueId: issueId(ticket.externalId), by: byOwnUser ? "bot" : "person" });
+    return Promise.resolve({ rawBody: new TextEncoder().encode(delivery.body), headers: delivery.headers });
+  };
+  const adapter = issuesAdapterOn(fake);
+  /** An issue showing the upload, read once: GitHub's image is fetched through the issue that shows it (Q369). */
+  const shown = async (upload: { readonly url: string; readonly markdown: string }): Promise<string> => {
+    const issue = fake.issues.seed({ repo: "fake-org/issues", title: "An image", body: upload.markdown });
+    must(await adapter.getTicketContext(board, { externalId: externalTicketIdSchema.parse(String(issue.id)) }), "getTicketContext");
+    return upload.url;
+  };
+  return {
+    adapter,
+    fixture: {
+      board,
+      boardKey: "fake-org/issues",
+      otherBoard,
+      mapping,
+      other: issuesAdapterOn(fake, String(STRANGER.installationId)),
+      webhookSecret: fake.webhookSecret,
+      callbackUrl: "https://ostra.example.test/webhooks/github/connection-1",
+      ownUserId: String(fake.botId),
+      integrationInstalled: false,
+      now: () => fake.issues.now(),
+      advance: (ms: number) => {
+        fake.issues.advance(ms);
+        return Promise.resolve();
+      },
+      seedTicket: seedOn("fake-org/issues"),
+      editTicket: (externalId: ExternalTicketId, title: string) => {
+        fake.issues.edit(issueId(externalId), { title });
+        return Promise.resolve();
+      },
+      moveToOtherBoard: (externalId: ExternalTicketId) => Promise.resolve(ticketKeySchema.parse(fake.issues.transfer(issueId(externalId), "fake-org/issues-two").key)),
+      signedDelivery,
+      second: {
+        adapter: issuesAdapterOn(fake, String(CLIENT.installationId)),
+        board: { externalId: "3002" },
+        // One App, so one webhook secret: its route keeps the two apart by installation.
         webhookSecret: fake.webhookSecret,
         callbackUrl: "https://ostra.example.test/webhooks/github/connection-1",
-        ownUserId: String(fake.botId),
-        integrationInstalled: false,
         now: () => fake.issues.now(),
-        advance: (ms) => {
-          fake.issues.advance(ms);
-          return Promise.resolve();
-        },
-        seedTicket: seedOn("fake-org/issues"),
-        editTicket: (externalId, title) => {
-          fake.issues.edit(issueId(externalId), { title });
-          return Promise.resolve();
-        },
-        moveToOtherBoard: (externalId) => Promise.resolve(ticketKeySchema.parse(fake.issues.transfer(issueId(externalId), "fake-org/issues-two").key)),
+        seedTicket: seedOn("client-co/tracker"),
         signedDelivery,
-        second: {
-          adapter: issuesAdapterOn(fake, String(CLIENT.installationId)),
-          board: { externalId: "3002" },
-          // One App, so one webhook secret: its route keeps the two apart by installation.
-          webhookSecret: fake.webhookSecret,
-          callbackUrl: "https://ostra.example.test/webhooks/github/connection-1",
-          now: () => fake.issues.now(),
-          seedTicket: seedOn("client-co/tracker"),
-          signedDelivery,
-        },
-        rateLimitNext: (retryAfterSeconds) => {
-          fake.failures.push({ pathPattern: /^\/repos\//, status: 429, headers: { "retry-after": String(retryAfterSeconds) } });
-          return Promise.resolve();
-        },
-        milestone6: {
-          seedPerson: ({ name, email }) => Promise.resolve({ userId: String(fake.issues.addUser({ login: name.toLowerCase().replace(/\s+/g, "-"), name, email }).id) }),
-        },
-        labels: { board: { ...board, labelFilter: "ostra", stepLabels: STEP_LABELS }, mapping, openStatusId: "open" },
-        authors: { seedAuthored },
-        webhookVerification: "route",
-        ticketKeyPrefix: "fake-org/issues#",
-        links: "comment",
-        // Q369: an issue's images, on the fake's signed host; GitHub has no attachments, so its "attached"
-        // file is one no text shows, and its link is a Figma frame written in the body.
-        files: {
-          seedTicketWithFiles: () => {
-            const descriptionImage = fake.images.upload({ name: "screen.png" });
-            const commentImage = fake.images.upload({ name: "after.png" });
-            const spareImage = fake.images.upload({ name: "progress.png" });
-            const descriptionFile = fake.images.fileLink("report.docx");
-            const linkAttachment = "https://www.figma.com/file/0196f1a0/frame";
-            const issue = fake.issues.seed({
-              repo: "fake-org/issues",
-              title: "With files",
-              body: `${descriptionImage.markdown}\n\n[report.docx](${descriptionFile})\n\nThe frame: ${linkAttachment}`,
-              comments: [{ body: `After: ${commentImage.markdown}` }],
-            });
-            const comment = fake.issues.comments(issue.id)[0];
-            if (comment === undefined) throw new Error("the fake made no comment");
-            return Promise.resolve({
-              ...seededOf(issue),
-              descriptionImage: descriptionImage.url,
-              descriptionFile,
-              commentId: String(comment.id),
-              commentImage: commentImage.url,
-              attachedFile: fake.images.fileLink("spec.pdf"),
-              linkAttachment,
-              spareImage: spareImage.url,
-            });
-          },
-          followUpText: () => {
-            const image = fake.images.upload({ name: "shot.png" });
-            const file = fake.images.fileLink("notes.docx");
-            const offHost = "https://files.example.test/shot.png";
-            return Promise.resolve({ text: `${image.markdown}\n\n[notes.docx](${file})\n\n![elsewhere](${offHost})`, image: image.url, file, offHost });
-          },
-          seedFile: (size) => shown(fake.images.upload({ name: "big.png", size })),
-          seedEndlessFile: () => shown(fake.images.uploadEndless()),
-        },
       },
-      dispose: () => fake.close(),
-    };
-  },
+      rateLimitNext: (retryAfterSeconds: number) => {
+        fake.failures.push({ pathPattern: /^\/repos\//, status: 429, headers: { "retry-after": String(retryAfterSeconds) } });
+        return Promise.resolve();
+      },
+      milestone6: {
+        seedPerson: ({ name, email }: { readonly name: string; readonly email: string }) =>
+          Promise.resolve({ userId: String(fake.issues.addUser({ login: name.toLowerCase().replace(/\s+/g, "-"), name, email }).id) }),
+      },
+      labels: { board: { externalId: "2001", statusSource: "labels" as const, labelFilter: "ostra", stepLabels: STEP_LABELS }, mapping: labelMapping, openStatusId: "open" },
+      statuses: { board: { externalId: "2001", statusSource: "statuses" as const }, categories: GITHUB_STATUS_CATEGORIES },
+      authors: { seedAuthored },
+      webhookVerification: "route" as const,
+      ticketKeyPrefix: "fake-org/issues#",
+      links: "comment" as const,
+      // Q369: an issue's images, on the fake's signed host; GitHub has no attachments, so its "attached"
+      // file is one no text shows, and its link is a Figma frame written in the body.
+      files: {
+        seedTicketWithFiles: () => {
+          const descriptionImage = fake.images.upload({ name: "screen.png" });
+          const commentImage = fake.images.upload({ name: "after.png" });
+          const spareImage = fake.images.upload({ name: "progress.png" });
+          const descriptionFile = fake.images.fileLink("report.docx");
+          const linkAttachment = "https://www.figma.com/file/0196f1a0/frame";
+          const issue = fake.issues.seed({
+            repo: "fake-org/issues",
+            title: "With files",
+            body: `${descriptionImage.markdown}\n\n[report.docx](${descriptionFile})\n\nThe frame: ${linkAttachment}`,
+            comments: [{ body: `After: ${commentImage.markdown}` }],
+          });
+          const comment = fake.issues.comments(issue.id)[0];
+          if (comment === undefined) throw new Error("the fake made no comment");
+          return Promise.resolve({
+            ...seededOf(issue),
+            descriptionImage: descriptionImage.url,
+            descriptionFile,
+            commentId: String(comment.id),
+            commentImage: commentImage.url,
+            attachedFile: fake.images.fileLink("spec.pdf"),
+            linkAttachment,
+            spareImage: spareImage.url,
+          });
+        },
+        followUpText: () => {
+          const image = fake.images.upload({ name: "shot.png" });
+          const file = fake.images.fileLink("notes.docx");
+          const offHost = "https://files.example.test/shot.png";
+          return Promise.resolve({ text: `${image.markdown}\n\n[notes.docx](${file})\n\n![elsewhere](${offHost})`, image: image.url, file, offHost });
+        },
+        seedFile: (size: number) => shown(fake.images.upload({ name: "big.png", size })),
+        seedEndlessFile: () => shown(fake.images.uploadEndless()),
+      },
+    } satisfies TrackerSuiteFixture,
+    dispose: () => fake.close(),
+  };
+};
+
+defineTrackerContractSuite({
+  name: "F-154/c9: github-issues (labels board), on the fake GitHub through the organization's App",
+  create: () => createGitHubSuite("labels"),
+});
+
+defineTrackerContractSuite({
+  name: "F-158: github-issues (statuses board), on the fake GitHub through the organization's App",
+  create: () => createGitHubSuite("statuses"),
 });
 
 const must = <T,>(result: AdapterResult<T>, what: string): T => {
@@ -1050,9 +1079,232 @@ describe("a GitHub Project's Status (F-154/c11)", () => {
       without.requestProjectsWrite();
       without.approvePermissions();
       without.projects.restApi(false);
-      expect(await plain.listProjects(BOARD)).toMatchObject({ ok: false, error: { code: "unsupported" } });
+    expect(await plain.listProjects(BOARD)).toMatchObject({ ok: false, error: { code: "unsupported" } });
     } finally {
       await without.close();
+    }
+  });
+});
+
+// Milestone 14, ticket 03 (F-158, ADR 0077 section 1): GitHub's issue statuses, probed per repo,
+// mapped by category (never by name), moved in one PATCH, with statuses-unavailable fallback and
+// archived step label conflicts.
+describe("GitHub issue statuses (F-158)", () => {
+  let fake: FakeGitHub;
+  let adapter: GitHubIssuesAdapter;
+  const context = memoryAdapterContext();
+  const STATUSES_BOARD: BoardRef = { externalId: "2001", statusSource: "statuses" };
+  const LABELS_BOARD: BoardRef = { externalId: "2001", statusSource: "labels", stepLabels: STEP_LABELS };
+  const STATUSES_MAPPING: StatusMapping = { started: "status:1004", inReview: "status:1005", done: "status:1006" };
+  const seed = (title: string, more: Partial<FakeIssueSeed> = {}): FakeIssue => fake.issues.seed({ repo: "fake-org/issues", title, ...more });
+  const refOf = (issue: FakeIssue) => ({ externalId: externalTicketIdSchema.parse(String(issue.id)) });
+  const keyOf = (issue: FakeIssue) => ticketKeySchema.parse(`${issue.repo}#${String(issue.number)}`);
+  const requestsFrom = (from: number) => fake.requests.slice(from);
+
+  beforeAll(async () => {
+    fake = await createFakeGitHub({ repos: ISSUES_REPOS, otherAccounts: [STRANGER], issuesWrite: true });
+    fake.issues.addLabels("fake-org/issues", [...STEP_LABELS, "bug"]);
+    adapter = issuesAdapterOn(fake, fake.installationId, { context });
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+
+  it("F-158/c1: probeStatuses reads planning-statuses with Issues read alone, returns available on 200 and unavailable on 404, and propagates other errors", async () => {
+    const from = fake.requests.length;
+    const probed = must(await adapter.probeStatuses(STATUSES_BOARD), "probeStatuses 200");
+    expect(probed.available).toBe(true);
+    if (probed.available) {
+      expect(probed.statuses.map((status) => [status.id, status.name, status.category, status.vendorType])).toEqual([
+        ["status:1001", "Draft", "open", ""],
+        ["status:1002", "Backlog", "open", "backlog"],
+        ["status:1003", "Todo", "open", "planned"],
+        ["status:1004", "In progress", "started", "started"],
+        ["status:1005", "In review", "started", "started"],
+        ["status:1006", "Done", "done", "completed"],
+        ["status:1007", "Not planned", "cancelled", "not_planned"],
+        ["status:1008", "Duplicate", "cancelled", "duplicate"],
+      ]);
+    }
+    const probeReq = requestsFrom(from).find((request) => request.path === "/repos/fake-org/issues/planning-statuses");
+    expect(probeReq?.scope).toEqual({
+      installationId: Number(fake.installationId),
+      repos: ["issues"],
+      permissions: { issues: "read", metadata: "read" },
+    });
+
+    // Repo without planning statuses (404): available is false, not an error.
+    fake.issues.setPlanningStatuses("fake-org/issues-two", null);
+    expect(must(await adapter.probeStatuses({ externalId: "2002" }), "probeStatuses 404")).toEqual({ available: false });
+
+    // Non-404 errors propagate as today.
+    fake.failures.push({ pathPattern: /\/planning-statuses$/, status: 429, headers: { "retry-after": "5" } });
+    expect(await adapter.probeStatuses(STATUSES_BOARD)).toMatchObject({ ok: false, error: { code: "rate-limited", retryAfterMs: 5000 } });
+  });
+
+  it("F-158/c2: maps every category, maps Draft (no category) and any unknown category to open shown by name, and still maps a renamed status by category and ID", async () => {
+    const repoName = "fake-org/open-source";
+    const board: BoardRef = { externalId: "2003", statusSource: "statuses" };
+    fake.issues.setPlanningStatuses(repoName, [
+      { id: 2001, name: "Draft", category: null },
+      { id: 2002, name: "Icebox", category: "backlog" },
+      { id: 2003, name: "Ready to pick", category: "planned" },
+      { id: 2004, name: "Active work", category: "started" },
+      { id: 2005, name: "Code review", category: "started" },
+      { id: 2006, name: "Shipped", category: "completed" },
+      { id: 2007, name: "Won't do", category: "not_planned" },
+      { id: 2008, name: "Dup", category: "duplicate" },
+      { id: 2009, name: "Future bucket", category: "future_category" },
+    ]);
+    const listed = must(await adapter.listStatuses(board), "listStatuses");
+    expect(listed.map((status) => ({ id: status.id, name: status.name, category: status.category, vendorType: status.vendorType }))).toEqual([
+      { id: "status:2001", name: "Draft", category: "open", vendorType: "" },
+      { id: "status:2002", name: "Icebox", category: "open", vendorType: "backlog" },
+      { id: "status:2003", name: "Ready to pick", category: "open", vendorType: "planned" },
+      { id: "status:2004", name: "Active work", category: "started", vendorType: "started" },
+      { id: "status:2005", name: "Code review", category: "started", vendorType: "started" },
+      { id: "status:2006", name: "Shipped", category: "done", vendorType: "completed" },
+      { id: "status:2007", name: "Won't do", category: "cancelled", vendorType: "not_planned" },
+      { id: "status:2008", name: "Dup", category: "cancelled", vendorType: "duplicate" },
+      { id: "status:2009", name: "Future bucket", category: "open", vendorType: "future_category" },
+    ]);
+
+    // Rename a status on GitHub (e.g. "Active work" -> "Done" in name, still category `started`!):
+    // ID and category still govern; name never decides the category.
+    fake.issues.renamePlanningStatus(repoName, 2004, "Done (renamed)");
+    const renamed = must(await adapter.listStatuses(board), "listStatuses after rename");
+    expect(renamed.find((status) => status.id === "status:2004")).toMatchObject({ id: "status:2004", name: "Done (renamed)", category: "started", vendorType: "started" });
+
+    // An issue in Draft reads with its GitHub name and open category.
+    const draft = fake.issues.seed({ repo: repoName, title: "Draft issue", status: "Draft" });
+    expect(must(await adapter.getTicket(board, refOf(draft)), "getTicket Draft").status).toEqual({ id: "status:2001", name: "Draft", category: "open" });
+  });
+
+  it("F-158/c3: moves in one PATCH by current name (cached per poll period), writes nothing when already there, conflicts on dropped status, and reads old issues with null status by state and reason", async () => {
+    const issue = seed("Move by status");
+    const patches = (from: number): number =>
+      requestsFrom(from).filter((request) => request.method === "PATCH" && request.path === `/repos/fake-org/issues/issues/${String(issue.number)}`).length;
+    const planningReads = (from: number): number =>
+      requestsFrom(from).filter((request) => request.method === "GET" && request.path === "/repos/fake-org/issues/planning-statuses").length;
+
+    // Prime the cache via probeStatuses; moves within the poll period reuse it without extra GETs.
+    must(await adapter.probeStatuses(STATUSES_BOARD), "probeStatuses");
+    let from = fake.requests.length;
+    const started = must(await adapter.moveTicket(STATUSES_BOARD, refOf(issue), "started", STATUSES_MAPPING), "moveTicket started");
+    expect(started).toEqual({ moved: true, status: { id: "status:1004", name: "In progress", category: "started" }, via: [] });
+    expect(patches(from)).toBe(1);
+    expect(planningReads(from)).toBe(0);
+
+    // Already there: writes nothing at all.
+    from = fake.requests.length;
+    const again = must(await adapter.moveTicket(STATUSES_BOARD, refOf(issue), "started", STATUSES_MAPPING), "moveTicket started again");
+    expect(again).toEqual({ moved: false, status: { id: "status:1004", name: "In progress", category: "started" }, via: [] });
+    must(await adapter.updateStatus(STATUSES_BOARD, keyOf(issue), "status:1004"), "updateStatus already there");
+    expect(patches(from)).toBe(0);
+
+    // Move to Done: closes the issue on GitHub in one PATCH.
+    from = fake.requests.length;
+    const done = must(await adapter.moveTicket(STATUSES_BOARD, refOf(issue), "done", STATUSES_MAPPING), "moveTicket done");
+    expect(done).toEqual({ moved: true, status: { id: "status:1006", name: "Done", category: "done" }, via: [] });
+    expect(patches(from)).toBe(1);
+    expect(fake.issues.issue(issue.id)).toMatchObject({ state: "closed", stateReason: "completed" });
+
+    // Status renamed while cached: 422 triggers a single re-probe and retries with the new name.
+    fake.issues.renamePlanningStatus("fake-org/issues", 1005, "Reviewing");
+    try {
+      const reviewed = must(await adapter.moveTicket(STATUSES_BOARD, refOf(issue), "in-review", STATUSES_MAPPING), "moveTicket after rename");
+      expect(reviewed).toEqual({ moved: true, status: { id: "status:1005", name: "Reviewing", category: "started" }, via: [] });
+    } finally {
+      fake.issues.renamePlanningStatus("fake-org/issues", 1005, "In review");
+    }
+
+    // Status dropped by GitHub (mismatch on read-back): conflict.
+    fake.issues.dropStatus(true);
+    try {
+      const dropped = seed("Dropped status");
+      const refused = await adapter.moveTicket(STATUSES_BOARD, refOf(dropped), "started", STATUSES_MAPPING);
+      expect(refused).toMatchObject({ ok: false, error: { code: "conflict" } });
+      expect(!refused.ok && isStatusesUnavailable(refused.error)).toBe(false);
+    } finally {
+      fake.issues.dropStatus(false);
+    }
+
+    // Old issue with null status: reads by state and reason, and moves cleanly to a planning status.
+    const oldOpen = seed("Old open", { status: null });
+    const oldClosed = seed("Old closed", { status: null, state: "closed", stateReason: "not_planned" });
+    expect(must(await adapter.getTicket(STATUSES_BOARD, refOf(oldOpen)), "getTicket old open").status).toEqual({ id: "open", name: "Open", category: "open" });
+    expect(must(await adapter.getTicket(STATUSES_BOARD, refOf(oldClosed)), "getTicket old closed").status).toEqual({ id: "closed:not_planned", name: "Closed as not planned", category: "cancelled" });
+    const migrated = must(await adapter.moveTicket(STATUSES_BOARD, refOf(oldOpen), "started", STATUSES_MAPPING), "moveTicket old issue");
+    expect(migrated).toEqual({ moved: true, status: { id: "status:1004", name: "In progress", category: "started" }, via: [] });
+
+    // status_changed deliveries with opened/closed in either order parse cleanly as ticket updates.
+    for (const order of ["status-first", "action-first"] as const) {
+      const pair = fake.issues.statusChangeDeliveries({ issueId: issue.id, withAction: "closed", order, previousStatus: { id: 1005, name: "In review", category: "started" } });
+      expect(pair).toHaveLength(2);
+      for (const delivery of pair) {
+        const hint = must(adapter.parseWebhook({ body: JSON.parse(delivery.body), ownUserId: String(fake.botId) }), "parseWebhook status_changed");
+        expect(hint).toMatchObject({ event: "issues", subject: "ticket", action: "update", ticketExternalId: String(issue.id) });
+      }
+    }
+  });
+
+  it("F-158/c5: returns typed statuses-unavailable on a 404 from planning-statuses and on a 422 naming status", async () => {
+    const fresh = issuesAdapterOn(fake, fake.installationId, { context });
+    const repoName = "fake-org/inner";
+    const board: BoardRef = { externalId: "2004", statusSource: "statuses" };
+    const issue = fake.issues.seed({ repo: repoName, title: "Withdrawn statuses" });
+
+    // Case 1: planning-statuses turns 404 (preview withdrawn or GHES).
+    fake.issues.setPlanningStatuses(repoName, null);
+    try {
+      const listed = await fresh.listStatuses(board);
+      expect(listed.ok).toBe(false);
+      expect(!listed.ok && isStatusesUnavailable(listed.error)).toBe(true);
+
+      const moved = await fresh.moveTicket(board, refOf(issue), "started", STATUSES_MAPPING);
+      expect(moved.ok).toBe(false);
+      expect(!moved.ok && isStatusesUnavailable(moved.error)).toBe(true);
+    } finally {
+      fake.issues.setPlanningStatuses(repoName, [
+        { id: 1004, name: "In progress", category: "started" },
+        { id: 1005, name: "In review", category: "started" },
+        { id: 1006, name: "Done", category: "completed" },
+      ]);
+    }
+
+    // Case 2: PATCH returns 422 naming `status`.
+    fake.failures.push({
+      pathPattern: new RegExp(`^/repos/${repoName}/issues/${String(issue.number)}$`),
+      method: "PATCH",
+      status: 422,
+      body: { message: "Validation Failed", errors: [{ resource: "Issue", field: "status", code: "invalid" }] },
+    });
+    const rejected = await fresh.moveTicket(board, refOf(issue), "started", STATUSES_MAPPING);
+    expect(rejected.ok).toBe(false);
+    expect(!rejected.ok && isStatusesUnavailable(rejected.error)).toBe(true);
+  });
+
+  it("F-158/c6: moving to an archived step label returns conflict naming the label, and archived labels stay off listStatuses", async () => {
+    const repoName = "fake-org/issues";
+    const existing = seed("Already had archived label", { labels: ["in-progress"] });
+    const fresh = seed("Needs step label");
+    fake.issues.archiveLabels(repoName, ["in-progress"]);
+    try {
+      // Archived labels disappear from pickers (`listStatuses`).
+      const statuses = must(await adapter.listStatuses(LABELS_BOARD), "listStatuses with archived label");
+      expect(statuses.map((status) => status.id)).not.toContain("label:in-progress");
+      expect(statuses.map((status) => status.id)).toContain("label:in-review");
+
+      // Existing issues carrying the archived label still read normally.
+      expect(must(await adapter.getTicket(LABELS_BOARD, refOf(existing)), "getTicket existing with archived label").status.id).toBe("label:in-progress");
+
+      // Moving a new issue to the archived step label returns conflict naming the label.
+      const moved = await adapter.moveTicket(LABELS_BOARD, refOf(fresh), "started", MAPPING);
+      expect(moved).toMatchObject({ ok: false, error: { code: "conflict" } });
+      expect(moved.ok ? "" : moved.error.message).toContain("in-progress");
+      expect(moved.ok ? "" : moved.error.message).toContain("archived");
+    } finally {
+      fake.issues.unarchiveLabels(repoName, ["in-progress"]);
     }
   });
 });

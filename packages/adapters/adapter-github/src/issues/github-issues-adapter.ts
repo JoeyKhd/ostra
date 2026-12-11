@@ -19,6 +19,7 @@ import type {
   ProjectStatusResult,
   ProjectStatusWrite,
   StatusMapping,
+  StatusProbe,
   TaskLink,
   Ticket,
   TicketAuthor,
@@ -47,7 +48,7 @@ import type {
 import { externalTicketIdSchema, repoFullNameSchema, ticketKeySchema } from "@ostra/protocol";
 import type { ExternalTicketId, RepoFullName, TicketKey } from "@ostra/protocol";
 
-import { isMissingPermission, statusOf } from "../errors.ts";
+import { isArchivedLabelError, isMissingPermission, isStatusFieldValidationError, statusOf } from "../errors.ts";
 import { createGitHubAppClient, installationBudgetKey, splitRepo } from "../github-client.ts";
 import type { GitHubAppClient } from "../github-client.ts";
 import { assetOf, GITHUB_COM_IMAGE_HOSTS, imageFileName, shownImagesIn, stableImageUrl, uploadedImagesIn } from "./issue-images.ts";
@@ -61,14 +62,27 @@ import {
   issueCommentSchema,
   issueListSchema,
   issueSchema,
+  planningStatusListSchema,
   projectFieldListSchema,
   projectItemListSchema,
   projectItemSchema,
   projectListSchema,
   repoLabelListSchema,
+  repoLabelSchema,
 } from "./schemas.ts";
-import type { GitHubIssue, GitHubIssueComment } from "./schemas.ts";
-import { isOutside, issueTarget, moveWrite, parseStatusId, repoStatuses, sameLabel, statusOfTarget, stepLabelsOf } from "./statuses.ts";
+import type { GitHubIssue, GitHubIssueComment, GitHubPlanningStatus } from "./schemas.ts";
+import {
+  isOutside,
+  issueTarget,
+  moveWrite,
+  parseStatusId,
+  repoStatuses,
+  sameLabel,
+  statusOfTarget,
+  stepLabelsOf,
+  ticketStatusOfPlanning,
+  trackerStatusesOfPlanning,
+} from "./statuses.ts";
 import type { IssueStatusTarget } from "./statuses.ts";
 import { parseIssuesWebhook } from "./webhooks.ts";
 
@@ -157,6 +171,12 @@ export const ISSUES_PERMISSION_MISSING = "GitHub refused the App: it lacks the I
 /** F-154: whether an error says the installation no longer grants the Issues permission ostra needs. */
 export const isIssuesAccessLost = (error: AdapterError): boolean => error.code === "forbidden" && error.message.endsWith(ISSUES_PERMISSION_MISSING);
 
+/** What an error names when GitHub's issue statuses aren't available on the repo (F-158/c5, `isStatusesUnavailable`). */
+export const STATUSES_UNAVAILABLE = "statuses-unavailable: GitHub issue statuses aren't available on this repo";
+
+/** F-158/c5: whether a status read or move failed because GitHub's issue statuses aren't available on the repo. */
+export const isStatusesUnavailable = (error: AdapterError): boolean => error.code === "conflict" && error.message.endsWith(STATUSES_UNAVAILABLE);
+
 const DEFAULT_API_URL = "https://api.github.com";
 const DEFAULT_USER_AGENT = "ostra-github-issues/0.0.0";
 /** A list is read at most this many pages in one call. */
@@ -174,6 +194,8 @@ const HTML_MEDIA = "application/vnd.github.html+json";
 const MAX_IMAGE_PLACES = 2000;
 /** How long an image's download may take. */
 const IMAGE_TIMEOUT_MS = 30_000;
+/** How long a repo's planning statuses stay cached for status moves (one poll period). */
+const PLANNING_STATUS_CACHE_MS = 60_000;
 
 /** A repo of the installation: a board. */
 type RepoInfo = {
@@ -285,6 +307,8 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   readonly #linkComments = new Map<string, number>();
   /** Where each image was last shown, by its upload's ID: `downloadFile` reads it again there. */
   readonly #imagesAt = new Map<string, ImagePlace>();
+  /** Milestone 14 (F-158): each repo's planning statuses as last read, by repo ID, cached for a poll period. */
+  readonly #planningStatuses = new Map<string, { readonly statuses: readonly GitHubPlanningStatus[]; readonly fetchedAt: number }>();
 
   constructor(options: GitHubIssuesAdapterOptions, context?: AdapterContext) {
     super(context);
@@ -585,6 +609,17 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return user === null || user === undefined ? null : { id: String(user.id), name: user.login, outside: isOutside(repo.visibility, association) };
   }
 
+  #statusOfIssue(issue: GitHubIssue, board: BoardRef): TicketStatus {
+    if (board.statusSource === "statuses") {
+      if (issue.status !== undefined && issue.status !== null) {
+        return ticketStatusOfPlanning(issue.status);
+      }
+      // An issue made before statuses has `status: null`: read by its state and reason alone (ADR 0077 section 1).
+      return statusOfTarget(issueTarget({ state: issue.state, stateReason: issue.state_reason ?? null, labels: labelNames(issue) }, []));
+    }
+    return statusOfTarget(issueTarget({ state: issue.state, stateReason: issue.state_reason ?? null, labels: labelNames(issue) }, board.stepLabels ?? []));
+  }
+
   #ticketOf(issue: GitHubIssue, repo: RepoInfo, board: BoardRef, parent: ParentRef): Ticket {
     const labels = labelNames(issue);
     const assignee = issue.assignees?.[0] ?? issue.assignee ?? null;
@@ -593,7 +628,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       key: keyOf(repoOfIssue(issue, repo.fullName), issue.number),
       title: issue.title,
       description: issue.body ?? null,
-      status: statusOfTarget(issueTarget({ state: issue.state, stateReason: issue.state_reason ?? null, labels }, board.stepLabels ?? [])),
+      status: this.#statusOfIssue(issue, board),
       url: issue.html_url,
       priority: null,
       parentKey: parent.key,
@@ -612,7 +647,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       key: keyOf(repoOfIssue(issue, repo.fullName), issue.number),
       title: issue.title,
       url: issue.html_url,
-      status: statusOfTarget(issueTarget({ state: issue.state, stateReason: issue.state_reason ?? null, labels: labelNames(issue) }, board.stepLabels ?? [])),
+      status: this.#statusOfIssue(issue, board),
     };
   }
 
@@ -671,17 +706,145 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return ok(issues);
   }
 
+  /**
+   * Milestone 14 (F-158): reads `GET /repos/{o}/{r}/planning-statuses` (Issues read). A 200 caches
+   * and returns the list; a 404 clears the cache and answers `null` (statuses unavailable).
+   */
+  async #fetchPlanningStatuses(on: RepoCall): Promise<AdapterResult<readonly GitHubPlanningStatus[] | null>> {
+    try {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/planning-statuses", { owner: on.owner, repo: on.name });
+      const parsed = parseVendor(planningStatusListSchema, response.data, "GitHub's planning statuses");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      this.#planningStatuses.set(on.repo.id, { statuses: parsed.value, fetchedAt: this.plumbing.clock.now() });
+      return ok(parsed.value);
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        this.#planningStatuses.delete(on.repo.id);
+        return ok(null);
+      }
+      throw error;
+    }
+  }
+
+  /** Resolves a planning status's current name by its ID, from the poll-period cache or freshly fetched. */
+  async #resolvePlanningStatus(
+    on: RepoCall,
+    statusId: number,
+    forceFresh: boolean,
+  ): Promise<AdapterResult<{ readonly status: GitHubPlanningStatus; readonly fromCache: boolean }>> {
+    if (!forceFresh) {
+      const cached = this.#planningStatuses.get(on.repo.id);
+      if (cached !== undefined && this.plumbing.clock.now() - cached.fetchedAt < PLANNING_STATUS_CACHE_MS) {
+        const hit = cached.statuses.find((status) => status.id === statusId);
+        if (hit !== undefined) {
+          return ok({ status: hit, fromCache: true });
+        }
+      }
+    }
+    const fetched = await this.#fetchPlanningStatuses(on);
+    if (!fetched.ok) {
+      return fetched;
+    }
+    if (fetched.value === null) {
+      return adapterError("conflict", `moving an issue failed: ${STATUSES_UNAVAILABLE}`);
+    }
+    const found = fetched.value.find((status) => status.id === statusId);
+    if (found === undefined) {
+      return adapterError("conflict", "the repo has no such GitHub issue status");
+    }
+    return ok({ status: found, fromCache: false });
+  }
+
+  /**
+   * Milestone 14 (F-158): one `PATCH { status }` by name, read back by `status.id`. A 404 from the
+   * probe or a 422 naming `status` answers `statuses-unavailable`; a dropped status is `conflict`.
+   */
+  async #writePlanningStatus(on: RepoCall, issue: GitHubIssue, statusId: number): Promise<AdapterResult<TicketStatus>> {
+    const resolved = await this.#resolvePlanningStatus(on, statusId, false);
+    if (!resolved.ok) {
+      return resolved;
+    }
+    const patch = (name: string) =>
+      on.octokit.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
+        owner: on.owner,
+        repo: on.name,
+        issue_number: issue.number,
+        status: name,
+      });
+    let response;
+    try {
+      response = await patch(resolved.value.status.name);
+    } catch (error) {
+      if (!isStatusFieldValidationError(error)) {
+        throw error;
+      }
+      if (!resolved.value.fromCache) {
+        this.#planningStatuses.delete(on.repo.id);
+        return adapterError("conflict", `moving an issue failed: ${STATUSES_UNAVAILABLE}`);
+      }
+      // Cached name may be stale after a rename on GitHub: re-probe once; if unchanged or 404, statuses are unavailable.
+      const fresh = await this.#resolvePlanningStatus(on, statusId, true);
+      if (!fresh.ok) {
+        return fresh;
+      }
+      if (fresh.value.status.name === resolved.value.status.name) {
+        this.#planningStatuses.delete(on.repo.id);
+        return adapterError("conflict", `moving an issue failed: ${STATUSES_UNAVAILABLE}`);
+      }
+      try {
+        response = await patch(fresh.value.status.name);
+      } catch (retryError) {
+        if (isStatusFieldValidationError(retryError)) {
+          this.#planningStatuses.delete(on.repo.id);
+          return adapterError("conflict", `moving an issue failed: ${STATUSES_UNAVAILABLE}`);
+        }
+        throw retryError;
+      }
+    }
+    const parsed = parseVendor(issueSchema, response.data, "GitHub's issue");
+    if (!parsed.ok) {
+      return parsed;
+    }
+    this.#remember(parsed.value, on.repo);
+    const nextStatus = parsed.value.status;
+    if (nextStatus?.id !== statusId) {
+      return adapterError("conflict", "GitHub didn't keep the issue's status");
+    }
+    return ok(ticketStatusOfPlanning(nextStatus));
+  }
+
+  /** Checks whether a repo label is archived, only on the error path when GitHub didn't apply it. */
+  async #isLabelArchived(on: RepoCall, labelName: string): Promise<boolean> {
+    try {
+      const response = await on.octokit.request("GET /repos/{owner}/{repo}/labels/{name}", { owner: on.owner, repo: on.name, name: labelName });
+      const parsed = repoLabelSchema.safeParse(response.data);
+      return parsed.success && parsed.data.archived === true;
+    } catch {
+      return false;
+    }
+  }
+
   /** The one write that puts an issue at a status, and the status: `conflict` when GitHub didn't keep it (research §1). */
   async #writeStatus(on: RepoCall, issue: GitHubIssue, target: IssueStatusTarget, stepLabels: readonly string[]): Promise<AdapterResult<TicketStatus>> {
     const write = moveWrite({ state: issue.state, labels: labelNames(issue) }, target, stepLabels);
-    const response = await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
-      owner: on.owner,
-      repo: on.name,
-      issue_number: issue.number,
-      state: write.state,
-      ...(write.state_reason === undefined ? {} : { state_reason: write.state_reason }),
-      labels: [...write.labels],
-    });
+    let response;
+    try {
+      response = await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}", {
+        owner: on.owner,
+        repo: on.name,
+        issue_number: issue.number,
+        state: write.state,
+        ...(write.state_reason === undefined ? {} : { state_reason: write.state_reason }),
+        labels: [...write.labels],
+      });
+    } catch (error) {
+      if (target.kind === "label" && isArchivedLabelError(error)) {
+        return adapterError("conflict", `moving an issue failed: step label "${target.label}" is archived`);
+      }
+      throw error;
+    }
     const parsed = parseVendor(issueSchema, response.data, "GitHub's issue");
     if (!parsed.ok) {
       return parsed;
@@ -691,6 +854,9 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       return adapterError("conflict", "GitHub didn't keep the issue's state");
     }
     if (target.kind === "label" && !labelNames(parsed.value).some((label) => sameLabel(label, target.label))) {
+      if (await this.#isLabelArchived(on, target.label)) {
+        return adapterError("conflict", `moving an issue failed: step label "${target.label}" is archived`);
+      }
       // A writer without push access has its labels dropped, silently (research §1).
       return adapterError("conflict", "GitHub didn't keep the label: the App may lack push access to the repo");
     }
@@ -713,8 +879,34 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return ok(repos.value.filter((repo) => repo.hasIssues).map((repo) => ({ externalId: repo.id, key: repo.fullName, name: repo.fullName, visibility: repo.visibility })));
   }
 
-  /** Open, each of the repo's labels, then closed as completed, not planned and duplicate. */
+  /**
+   * Milestone 14 (F-158/c1, ADR 0077 section 1): probes `GET /repos/{o}/{r}/planning-statuses`
+   * (Issues read): 200 answers the repo's issue statuses mapped by category; 404 answers none.
+   */
+  override async probeStatuses(board: BoardRef): Promise<AdapterResult<StatusProbe>> {
+    return this.#onRepo(board, "probing a repo's issue statuses", "read", async (on) => {
+      const fetched = await this.#fetchPlanningStatuses(on);
+      if (!fetched.ok) {
+        return fetched;
+      }
+      return ok(fetched.value === null ? { available: false } : { available: true, statuses: trackerStatusesOfPlanning(fetched.value) });
+    });
+  }
+
+  /** On a `statuses` board, GitHub's planning statuses by category; otherwise Open, labels, and closed reasons. */
   async listStatuses(board: BoardRef): Promise<AdapterResult<readonly TrackerStatus[]>> {
+    if (board.statusSource === "statuses") {
+      return this.#onRepo(board, "reading a repo's issue statuses", "read", async (on) => {
+        const fetched = await this.#fetchPlanningStatuses(on);
+        if (!fetched.ok) {
+          return fetched;
+        }
+        if (fetched.value === null) {
+          return adapterError("conflict", `reading a repo's issue statuses failed: ${STATUSES_UNAVAILABLE}`);
+        }
+        return ok(trackerStatusesOfPlanning(fetched.value));
+      });
+    }
     return this.#onRepo(board, "reading a repo's labels", "read", async (on) => {
       const names: string[] = [];
       for (let page = 1; page <= MAX_PAGES; page += 1) {
@@ -723,7 +915,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
         if (!parsed.ok) {
           return parsed;
         }
-        names.push(...parsed.value.map((label) => label.name));
+        names.push(...parsed.value.filter((label) => label.archived !== true).map((label) => label.name));
         if (nextPageOf(response.headers.link) === null) {
           break;
         }
@@ -926,6 +1118,13 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       if (!found.ok) {
         return found;
       }
+      if (target.kind === "status") {
+        if (found.value.status?.id === target.statusId) {
+          return ok(undefined);
+        }
+        const written = await this.#writePlanningStatus(on, found.value, target.statusId);
+        return written.ok ? ok(undefined) : written;
+      }
       const stepLabels = stepLabelsOf(board);
       const labels = labelNames(found.value);
       if (statusOfTarget(issueTarget({ state: found.value.state, stateReason: found.value.state_reason ?? null, labels }, stepLabels)).id === statusOfTarget(target).id) {
@@ -936,7 +1135,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     });
   }
 
-  /** One `PATCH` with the state, its reason and the labels; nothing when the issue is there already. */
+  /** One `PATCH` with the status or with state, reason and labels; nothing when the issue is there already. */
   async moveTicket(board: BoardRef, ref: TicketRef, target: MoveTarget, mapping: StatusMapping): Promise<AdapterResult<MoveResult>> {
     const statusId = target === "started" ? mapping.started : target === "in-review" ? mapping.inReview : mapping.done;
     const to = parseStatusId(statusId);
@@ -947,6 +1146,14 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       const found = await this.#find(on, board, ref);
       if (!found.ok) {
         return found;
+      }
+      if (to.kind === "status") {
+        const currentStatus = found.value.status;
+        if (currentStatus?.id === to.statusId) {
+          return ok({ moved: false, status: ticketStatusOfPlanning(currentStatus), via: [] });
+        }
+        const written = await this.#writePlanningStatus(on, found.value, to.statusId);
+        return written.ok ? ok({ moved: true, status: written.value, via: [] }) : written;
       }
       const stepLabels = stepLabelsOf(board, mapping);
       const now = statusOfTarget(issueTarget({ state: found.value.state, stateReason: found.value.state_reason ?? null, labels: labelNames(found.value) }, stepLabels));

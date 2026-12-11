@@ -31,6 +31,13 @@ export type FakeIssueUser = { readonly id: number; readonly login: string; reado
 /** How GitHub says an author relates to the repo (docs.github.com, "author_association"). */
 export type FakeAssociation = "OWNER" | "MEMBER" | "COLLABORATOR" | "CONTRIBUTOR" | "FIRST_TIME_CONTRIBUTOR" | "FIRST_TIMER" | "NONE" | "MANNEQUIN";
 
+/** Milestone 14 (F-158, research §1): a repo's GitHub planning status (`GET /repos/{o}/{r}/planning-statuses`). */
+export type FakePlanningStatus = {
+  readonly id: number;
+  name: string;
+  readonly category: string | null;
+};
+
 export type FakeIssue = {
   readonly id: number;
   repo: string;
@@ -39,6 +46,8 @@ export type FakeIssue = {
   body: string | null;
   state: "open" | "closed";
   stateReason: "completed" | "not_planned" | "duplicate" | "reopened" | null;
+  /** Milestone 14 (F-158): GitHub's issue status, `null` for issues made before statuses or on repos without them. */
+  status: FakePlanningStatus | null;
   labels: string[];
   assignees: readonly { readonly id: number; readonly login: string }[];
   milestone: { readonly id: number; readonly number: number; readonly title: string } | null;
@@ -77,6 +86,8 @@ export type FakeIssueSeed = {
   readonly milestone?: { readonly id: number; readonly number: number; readonly title: string };
   readonly state?: "open" | "closed";
   readonly stateReason?: "completed" | "not_planned" | "duplicate";
+  /** Milestone 14 (F-158): planning status by name or ID, or `null` for an old issue with no status. */
+  readonly status?: string | number | null;
 };
 
 /** A delivery as GitHub posts it to the App's webhook: the body, and the headers the App's route checks. */
@@ -92,7 +103,17 @@ export type FakeIssues = {
   readonly seed: (input: FakeIssueSeed) => FakeIssue;
   readonly issue: (id: number) => FakeIssue | undefined;
   /** A person edits an issue. */
-  readonly edit: (id: number, change: { readonly title?: string; readonly body?: string; readonly labels?: readonly string[]; readonly state?: "open" | "closed"; readonly stateReason?: FakeIssue["stateReason"] }) => FakeIssue;
+  readonly edit: (
+    id: number,
+    change: {
+      readonly title?: string;
+      readonly body?: string;
+      readonly labels?: readonly string[];
+      readonly state?: "open" | "closed";
+      readonly stateReason?: FakeIssue["stateReason"];
+      readonly status?: string | null;
+    },
+  ) => FakeIssue;
   /** A person (or, with `byApp`, the fake's App, through its bot) comments on an issue: the comment. */
   readonly comment: (issueId: number, input: { readonly body: string; readonly author?: FakeIssueUser; readonly association?: FakeAssociation; readonly byApp?: boolean }) => FakeIssueComment;
   readonly comments: (issueId: number) => readonly FakeIssueComment[];
@@ -110,6 +131,18 @@ export type FakeIssues = {
   readonly addLabels: (repo: string, names: readonly string[]) => void;
   /** Deletes labels from a repo and from its issues, as a person does in its settings. */
   readonly removeLabels: (repo: string, names: readonly string[]) => void;
+  /** Milestone 14 (F-158/c6): archives labels on a repo: they stay on existing issues and can't be newly applied. */
+  readonly archiveLabels: (repo: string, names: readonly string[]) => void;
+  /** Unarchives labels on a repo. */
+  readonly unarchiveLabels: (repo: string, names: readonly string[]) => void;
+  /** Milestone 14 (F-158): the repo's planning statuses, or `null` when unavailable (404). */
+  readonly planningStatusesOf: (repo: string) => readonly FakePlanningStatus[] | null;
+  /** Milestone 14 (F-158): sets a repo's planning statuses, or `null` so `GET /planning-statuses` answers 404. */
+  readonly setPlanningStatuses: (repo: string, statuses: readonly FakePlanningStatus[] | null) => void;
+  /** Milestone 14 (F-158/c2): renames one of a repo's planning statuses in place, keeping its ID and category. */
+  readonly renamePlanningStatus: (repo: string, id: number, name: string) => void;
+  /** Milestone 14 (F-158/c3): writes drop `status`, simulating GitHub not keeping a status write. */
+  readonly dropStatus: (drop: boolean) => void;
   /** Writes keep their state and body but drop every label, as GitHub does for a writer without push access. */
   readonly dropLabels: (drop: boolean) => void;
   /** A GitHub Enterprise Server without the sub-issues routes: they answer 404. */
@@ -129,7 +162,20 @@ export type FakeIssues = {
     readonly by?: "person" | "bot" | "app";
     /** A PR's number, for an `issue_comment` on a PR, which the tracker never reads. */
     readonly pullRequestNumber?: number;
+    /** Milestone 14 (F-158): previous status for `status_changed` deliveries. */
+    readonly previousStatus?: FakePlanningStatus | null;
   }) => FakeIssuesDelivery;
+  /**
+   * Milestone 14 (F-158): pair of deliveries GitHub sends when a status change also opens, closes,
+   * reopens or assigns an issue, in either order (`status-first` or `action-first`).
+   */
+  readonly statusChangeDeliveries: (input: {
+    readonly issueId: number;
+    readonly withAction: "opened" | "closed" | "reopened" | "assigned";
+    readonly order: "status-first" | "action-first";
+    readonly previousStatus?: FakePlanningStatus | null;
+    readonly by?: "person" | "bot" | "app";
+  }) => readonly [FakeIssuesDelivery, FakeIssuesDelivery];
 };
 
 /** What the fake GitHub gives the issues: its clock, its repos and PRs, its bot and its secret. */
@@ -186,6 +232,7 @@ const writeSchema = z.looseObject({
   body: z.string().nullish(),
   state: z.enum(["open", "closed"]).optional(),
   state_reason: z.enum(["completed", "not_planned", "duplicate", "reopened"]).nullish(),
+  status: z.string().optional(),
   labels: z.array(z.union([z.string(), z.looseObject({ name: z.string() })])).optional(),
 });
 const commentSchema = z.looseObject({ body: z.string() });
@@ -195,24 +242,79 @@ const subIssueSchema = z.looseObject({ sub_issue_id: z.number().int() });
 const MAX_SUB_ISSUES = 100;
 const FIRST_ISSUE_NUMBER = 100;
 
+/** GitHub's planning statuses in deterministic display order (research/github-issues-complete.md §1). */
+const DEFAULT_PLANNING_STATUSES: readonly { readonly id: number; readonly name: string; readonly category: string | null }[] = [
+  { id: 1001, name: "Draft", category: null },
+  { id: 1002, name: "Backlog", category: "backlog" },
+  { id: 1003, name: "Todo", category: "planned" },
+  { id: 1004, name: "In progress", category: "started" },
+  { id: 1005, name: "In review", category: "started" },
+  { id: 1006, name: "Done", category: "completed" },
+  { id: 1007, name: "Not planned", category: "not_planned" },
+  { id: 1008, name: "Duplicate", category: "duplicate" },
+];
+
 const person = (id: number, login: string): FakeIssueUser => ({ id, login, type: "User" });
 
 export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeIssues; readonly route: (input: FakeIssuesRequest) => Promise<boolean>; readonly user: (id: number) => FakeIssueUser | undefined } => {
   const issues: FakeIssue[] = [];
   const comments: FakeIssueComment[] = [];
   const labels = new Map<string, string[]>();
+  const archivedLabels = new Map<string, Set<string>>();
+  const planningStatuses = new Map<string, FakePlanningStatus[] | null>();
   const users = new Map<number, FakeIssueUser>();
   /** `owner/repo#N` an issue left by a transfer, to where it went. */
   const moved = new Map<string, { readonly repo: string; readonly number: number }>();
   let nextIssueId = 50_000_001;
   let nextCommentId = 60_000_001;
   let nextUserId = 70_001;
+  let deliveryCounter = 0;
   let dropping = false;
+  let droppingStatus = false;
   let subIssuesOn = true;
   let remaining = 4990;
 
   const someone = person(583_231, "octocat");
   users.set(someone.id, someone);
+
+  const repoPlanningStatuses = (repo: string): FakePlanningStatus[] | null => {
+    if (planningStatuses.has(repo)) {
+      return planningStatuses.get(repo) ?? null;
+    }
+    const seeded = DEFAULT_PLANNING_STATUSES.map((status) => ({ ...status }));
+    planningStatuses.set(repo, seeded);
+    return seeded;
+  };
+  const statusJson = (status: FakePlanningStatus) => ({
+    id: status.id,
+    name: status.name,
+    ...(status.category === null ? {} : { category: status.category }),
+  });
+  const archivedSet = (repo: string): Set<string> => {
+    const held = archivedLabels.get(repo);
+    if (held !== undefined) return held;
+    const made = new Set<string>();
+    archivedLabels.set(repo, made);
+    return made;
+  };
+  const isLabelArchived = (repo: string, name: string): boolean => archivedLabels.get(repo)?.has(name.toLowerCase()) === true;
+  const defaultStatusFor = (repo: string, state: "open" | "closed", reason: string | null): FakePlanningStatus | null => {
+    const list = repoPlanningStatuses(repo);
+    if (list === null) return null;
+    if (state === "closed") {
+      const cat = reason === "not_planned" ? "not_planned" : reason === "duplicate" ? "duplicate" : "completed";
+      return list.find((s) => s.category === cat) ?? null;
+    }
+    return list.find((s) => s.category === "backlog") ?? list[0] ?? null;
+  };
+  const resolveSeedStatus = (repo: string, input: string | number | null | undefined, state: "open" | "closed", reason: string | null): FakePlanningStatus | null => {
+    if (input === null) return null;
+    if (input === undefined) return defaultStatusFor(repo, state, reason);
+    const list = repoPlanningStatuses(repo);
+    if (list === null) return null;
+    if (typeof input === "number") return list.find((s) => s.id === input) ?? null;
+    return list.find((s) => s.name.toLowerCase() === input.toLowerCase()) ?? null;
+  };
 
   const repoLabels = (repo: string): string[] => {
     const held = labels.get(repo);
@@ -242,6 +344,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     name,
     color: "ededed",
     default: false,
+    archived: isLabelArchived(repo, name),
   });
   const userJson = (user: FakeIssueUser) => ({ id: user.id, login: user.login, type: user.type });
   /** A JSON body as the request's media asks: its markdown, plus `body_text` and `body_html` (`full`), or `body_html` alone (`html`). */
@@ -265,6 +368,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       body: issue.body,
       state: issue.state,
       state_reason: issue.stateReason,
+      status: issue.status === null ? null : statusJson(issue.status),
       labels: issue.labels.map((name) => labelJson(issue.repo, name)),
       assignee: issue.assignees[0] === undefined ? null : { ...issue.assignees[0], type: "User" },
       assignees: issue.assignees.map((assignee) => ({ ...assignee, type: "User" })),
@@ -365,14 +469,49 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     return items.sort((a, b) => (key(a) - key(b) || a.id - b.id) * (direction === "asc" ? 1 : -1));
   };
 
-  const write = (issue: FakeIssue, change: z.infer<typeof writeSchema>, byApp: boolean): void => {
-    if (change.title !== undefined) issue.title = change.title;
-    if (change.body !== undefined) issue.body = change.body;
+  const write = (
+    issue: FakeIssue,
+    change: z.infer<typeof writeSchema> & { readonly clearStatus?: boolean },
+    byApp: boolean,
+  ): { readonly status: number; readonly body: unknown } | null => {
     if (change.labels !== undefined && !(dropping && byApp)) {
       const names = change.labels.map((label) => (typeof label === "string" ? label : label.name));
+      const newlyArchived = names.find((name) => isLabelArchived(issue.repo, name) && !issue.labels.some((held) => held.toLowerCase() === name.toLowerCase()));
+      if (newlyArchived !== undefined) {
+        return {
+          status: 422,
+          body: { message: "Validation Failed", errors: [{ resource: "Label", field: "labels", code: "archived", message: `Label "${newlyArchived}" is archived and cannot be applied` }] },
+        };
+      }
       ensureLabels(issue.repo, names);
       issue.labels = [...new Set(names)];
     }
+    if (change.clearStatus === true) {
+      issue.status = null;
+    } else if (change.status !== undefined && !(droppingStatus && byApp)) {
+      const list = repoPlanningStatuses(issue.repo);
+      const next = list?.find((s) => s.name.toLowerCase() === change.status?.toLowerCase());
+      if (next === undefined) {
+        return {
+          status: 422,
+          body: { message: "Validation Failed", errors: [{ resource: "Issue", field: "status", code: "invalid", message: "status is not valid for this repository" }] },
+        };
+      }
+      issue.status = next;
+      const atStatus = deps.tick();
+      if (next.category === "completed" || next.category === "not_planned" || next.category === "duplicate") {
+        issue.state = "closed";
+        issue.stateReason = next.category;
+        issue.closedAt = atStatus;
+      } else if (issue.state === "closed") {
+        issue.state = "open";
+        issue.stateReason = "reopened";
+        issue.closedAt = null;
+      }
+      issue.updatedAt = atStatus;
+    }
+    if (change.title !== undefined) issue.title = change.title;
+    if (change.body !== undefined) issue.body = change.body;
     const at = deps.tick();
     if (change.state === "closed" && issue.state === "open") {
       issue.state = "closed";
@@ -386,6 +525,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       issue.stateReason = "reopened";
     }
     issue.updatedAt = at;
+    return null;
   };
 
   const route = async (input: FakeIssuesRequest): Promise<boolean> => {
@@ -394,7 +534,33 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     const read = (): boolean => input.needs("issues", "read");
     const writes = (): boolean => input.needs("issues", "write");
 
+    // ---- planning statuses (milestone 14, F-158)
+    if (rest === "/planning-statuses" && method === "GET") {
+      if (!read()) {
+        input.forbid();
+        return true;
+      }
+      const list = repoPlanningStatuses(fullName);
+      if (list === null) {
+        return notFound(input);
+      }
+      sendOne(input, 200, list.map(statusJson));
+      return true;
+    }
+
     // ---- labels
+    const oneLabel = /^\/labels\/([^/]+)$/.exec(rest);
+    if (oneLabel !== null && method === "GET") {
+      if (!read() && !input.needs("metadata", "read")) {
+        input.forbid();
+        return true;
+      }
+      const wantedName = decodeURIComponent(oneLabel[1] ?? "");
+      const found = repoLabels(fullName).find((name) => name.toLowerCase() === wantedName.toLowerCase());
+      if (found === undefined) return notFound(input);
+      sendOne(input, 200, labelJson(fullName, found));
+      return true;
+    }
     if (rest === "/labels") {
       if (method === "GET") {
         if (!read() && !input.needs("metadata", "read")) {
@@ -505,7 +671,14 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           return true;
         }
         const names = (body.data.labels ?? []).map((label) => (typeof label === "string" ? label : label.name));
-        if (!dropping) ensureLabels(fullName, names);
+        if (!dropping) {
+          const newlyArchived = names.find((name) => isLabelArchived(fullName, name));
+          if (newlyArchived !== undefined) {
+            sendOne(input, 422, { message: "Validation Failed", errors: [{ resource: "Label", field: "labels", code: "archived", message: `Label "${newlyArchived}" is archived and cannot be applied` }] });
+            return true;
+          }
+          ensureLabels(fullName, names);
+        }
         const at = deps.tick();
         const issue: FakeIssue = {
           id: nextIssueId++,
@@ -515,6 +688,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           body: body.data.body ?? null,
           state: "open",
           stateReason: null,
+          status: resolveSeedStatus(fullName, body.data.status, "open", null),
           labels: dropping ? [] : [...new Set(names)],
           assignees: [],
           milestone: null,
@@ -588,7 +762,11 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           sendOne(input, 422, { message: "Validation Failed" });
           return true;
         }
-        write(issue, body.data, true);
+        const failed = write(issue, body.data, true);
+        if (failed !== null) {
+          sendOne(input, failed.status, failed.body);
+          return true;
+        }
         sendOne(input, 200, issueJson(issue));
         return true;
       }
@@ -686,14 +864,17 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     ensureLabels(input.repo, input.labels ?? []);
     const author = input.author ?? someone;
     users.set(author.id, author);
+    const state = input.state ?? "open";
+    const stateReason = state === "closed" ? (input.stateReason ?? "completed") : null;
     const issue: FakeIssue = {
       id: nextIssueId++,
       repo: input.repo,
       number: numberFor(input.repo),
       title: input.title,
       body: input.body ?? null,
-      state: input.state ?? "open",
-      stateReason: input.state === "closed" ? (input.stateReason ?? "completed") : null,
+      state,
+      stateReason,
+      status: resolveSeedStatus(input.repo, input.status, state, stateReason),
       labels: [...(input.labels ?? [])],
       assignees: input.assignees ?? [],
       milestone: input.milestone ?? null,
@@ -723,7 +904,21 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     issue: byId,
     edit: (id, change) => {
       const issue = mustIssue(id);
-      write(issue, { ...(change.title === undefined ? {} : { title: change.title }), ...(change.body === undefined ? {} : { body: change.body }), ...(change.labels === undefined ? {} : { labels: [...change.labels] }), ...(change.state === undefined ? {} : { state: change.state }), ...(change.stateReason === undefined ? {} : { state_reason: change.stateReason }) }, false);
+      const failed = write(
+        issue,
+        {
+          ...(change.title === undefined ? {} : { title: change.title }),
+          ...(change.body === undefined ? {} : { body: change.body }),
+          ...(change.labels === undefined ? {} : { labels: [...change.labels] }),
+          ...(change.state === undefined ? {} : { state: change.state }),
+          ...(change.stateReason === undefined ? {} : { state_reason: change.stateReason }),
+          ...(change.status === null ? { clearStatus: true } : change.status === undefined ? {} : { status: change.status }),
+        },
+        false,
+      );
+      if (failed !== null) {
+        throw new Error(`fake issue edit failed (${String(failed.status)})`);
+      }
       return issue;
     },
     comment: (issueId, input) => {
@@ -770,9 +965,42 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     removeLabels: (repo, names) => {
       const gone = (label: string): boolean => names.some((name) => name.toLowerCase() === label.toLowerCase());
       labels.set(repo, repoLabels(repo).filter((label) => !gone(label)));
+      for (const name of names) {
+        archivedLabels.get(repo)?.delete(name.toLowerCase());
+      }
       for (const issue of issues) {
         if (issue.repo === repo && issue.labels.some(gone)) issue.labels = issue.labels.filter((label) => !gone(label));
       }
+    },
+    archiveLabels: (repo, names) => {
+      ensureLabels(repo, names);
+      const set = archivedSet(repo);
+      for (const name of names) {
+        set.add(name.toLowerCase());
+      }
+    },
+    unarchiveLabels: (repo, names) => {
+      const set = archivedLabels.get(repo);
+      if (set === undefined) return;
+      for (const name of names) {
+        set.delete(name.toLowerCase());
+      }
+    },
+    planningStatusesOf: (repo) => {
+      const list = repoPlanningStatuses(repo);
+      return list === null ? null : list.map((status) => ({ ...status }));
+    },
+    setPlanningStatuses: (repo, list) => {
+      planningStatuses.set(repo, list === null ? null : list.map((status) => ({ ...status })));
+    },
+    renamePlanningStatus: (repo, id, name) => {
+      const list = repoPlanningStatuses(repo);
+      const found = list?.find((status) => status.id === id);
+      if (found === undefined) throw new Error(`the fake repo ${repo} has no planning status ${String(id)}`);
+      found.name = name;
+    },
+    dropStatus: (drop) => {
+      droppingStatus = drop;
     },
     dropLabels: (drop) => {
       dropping = drop;
@@ -793,7 +1021,19 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       const parent = issue.parentId === null ? undefined : byId(issue.parentId);
       const payload =
         input.event === "issues"
-          ? { action: input.action, issue: issueBody, repository, installation: { id: deps.installationId }, sender: userJson(sender) }
+          ? {
+              action: input.action,
+              issue: issueBody,
+              ...(input.action === "status_changed"
+                ? {
+                    status: issue.status === null ? null : statusJson(issue.status),
+                    ...(input.previousStatus === undefined ? {} : { changes: { status: { from: input.previousStatus === null ? null : statusJson(input.previousStatus) } } }),
+                  }
+                : {}),
+              repository,
+              installation: { id: deps.installationId },
+              sender: userJson(sender),
+            }
           : input.event === "issue_comment"
             ? { action: input.action, issue: issueBody, comment: comment === undefined ? undefined : { ...commentJson(comment), performed_via_github_app: viaApp }, repository, installation: { id: deps.installationId }, sender: userJson(sender) }
             : {
@@ -808,10 +1048,31 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
                 sender: userJson(sender),
               };
       const body = JSON.stringify(payload);
+      deliveryCounter += 1;
       return {
         body,
-        headers: { "x-github-event": input.event, "x-github-delivery": `delivery-${input.event}-${String(issue.id)}-${String(deps.now())}`, "x-hub-signature-256": deps.signWebhook(body) },
+        headers: {
+          "x-github-event": input.event,
+          "x-github-delivery": `delivery-${input.event}-${String(issue.id)}-${String(deps.now())}-${String(deliveryCounter)}`,
+          "x-hub-signature-256": deps.signWebhook(body),
+        },
       };
+    },
+    statusChangeDeliveries: (input) => {
+      const statusChanged = issuesApi.delivery({
+        event: "issues",
+        action: "status_changed",
+        issueId: input.issueId,
+        ...(input.previousStatus === undefined ? {} : { previousStatus: input.previousStatus }),
+        ...(input.by === undefined ? {} : { by: input.by }),
+      });
+      const companion = issuesApi.delivery({
+        event: "issues",
+        action: input.withAction,
+        issueId: input.issueId,
+        ...(input.by === undefined ? {} : { by: input.by }),
+      });
+      return input.order === "status-first" ? [statusChanged, companion] : [companion, statusChanged];
     },
   };
 

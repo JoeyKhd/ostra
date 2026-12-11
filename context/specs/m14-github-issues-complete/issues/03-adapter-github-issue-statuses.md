@@ -1,6 +1,6 @@
 # 03: adapter-github: GitHub's issue statuses
 
-Status: ready-for-agent
+Status: done
 Builder: adapters
 Blocked by: 02
 Features: F-158 (c1, c2, c3, c5, c6)
@@ -18,8 +18,10 @@ Spec: `../spec.md`, sections 4 and 5.3; ADR 0077 section 1; `research/github-iss
 
 ## Done when
 
-- [ ] Tests named for `F-158/c1` (the probe), `F-158/c2` (the category map, `Draft`, never by name: a renamed status still maps), `F-158/c3` (one `PATCH`, already there, a dropped status as conflict, an issue with no status), `F-158/c5` (`statuses-unavailable` on a 404 and on a `422`) and `F-158/c6` (an archived step label).
-- [ ] The tracker suite passes for `GitHubIssuesAdapter` on a statuses board and a labels board.
-- [ ] Committed as `✨ move GitHub issues by their statuses`.
+- [x] Tests named for `F-158/c1` (the probe), `F-158/c2` (the category map, `Draft`, never by name: a renamed status still maps), `F-158/c3` (one `PATCH`, already there, a dropped status as conflict, an issue with no status), `F-158/c5` (`statuses-unavailable` on a 404 and on a `422`) and `F-158/c6` (an archived step label).
+- [x] The tracker suite passes for `GitHubIssuesAdapter` on a statuses board and a labels board.
+- [x] Committed as `✨ move GitHub issues by their statuses`.
 
 ## Comments
+
+- **2026-12-11:** Implemented `probeStatuses`, category-mapped `listStatuses` for `statusSource: "statuses"` boards, `PATCH { status }` with poll-period caching and rename retry, `isStatusesUnavailable`/`STATUSES_UNAVAILABLE` on 404 or 422 naming `status`, archived step label conflict handling, and `FakeIssues` extensions (planning statuses with 404 toggle, `Draft`, `status_changed` double deliveries, archived labels). Verified `typecheck`, `lint`, and `src/issues/github-issues-adapter.test.ts` (114 passed, both labels and statuses contract suites).

@@ -1,26 +1,29 @@
-import type { BoardRef, StatusMapping, TicketStatus, TrackerBoardVisibility, TrackerStatus } from "@ostra/adapter-sdk";
+import type { BoardRef, StatusMapping, TicketStatus, TicketStatusCategory, TrackerBoardVisibility, TrackerStatus } from "@ostra/adapter-sdk";
 
-// A GitHub issue's statuses (spec section 5.3, ADR 0076 section 3): GitHub has two states and a
-// closed issue's reason; ostra adds the board's step labels, labels on an open issue that stand for
-// its started and in-review steps. Pure: every function here reads what it's given.
-//
-// - `open` "Open": an open issue with none of the board's step labels;
-// - `label:<name>`: an open issue whose last step label, in step order, is `<name>` (started);
-// - `closed:completed`, `closed:not_planned`, `closed:duplicate`: a closed issue, by its reason
-//   (a `null` or unknown reason is `completed`, as GitHub's own close is).
+// A GitHub issue's statuses (spec section 5.3, ADR 0076 section 3, ADR 0077 section 1):
+// - On a `labels` board: GitHub has two states and a closed issue's reason; ostra adds the board's
+//   step labels (`open`, `label:<name>`, `closed:<reason>`).
+// - On a `statuses` board (milestone 14, F-158): GitHub's own planning statuses (`status:<id>`),
+//   mapped strictly by category, never by name, with an issue carrying no status falling back to
+//   its state and reason. Pure: every function here reads what it's given.
 
 export const OPEN_STATUS_ID = "open";
 const LABEL_PREFIX = "label:";
 const CLOSED_PREFIX = "closed:";
+export const PLANNING_STATUS_PREFIX = "status:";
+const POSITIVE_INT = /^[1-9]\d{0,19}$/;
 
 export const closedReasons = ["completed", "not_planned", "duplicate"] as const;
 export type ClosedReason = (typeof closedReasons)[number];
 
-/** Where a status puts an issue. */
+/** Where a label/state status puts an issue. */
 export type IssueStatusTarget =
   | { readonly kind: "open" }
   | { readonly kind: "label"; readonly label: string }
   | { readonly kind: "closed"; readonly reason: ClosedReason };
+
+/** Any GitHub status ID: either a state/step-label target or a GitHub planning status (`status:<id>`). */
+export type ParsedStatusId = IssueStatusTarget | { readonly kind: "status"; readonly statusId: number };
 
 const closedNames: Readonly<Record<ClosedReason, string>> = {
   completed: "Closed as completed",
@@ -35,8 +38,46 @@ export const sameLabel = (a: string, b: string): boolean => a.toLowerCase() === 
 
 export const labelStatusId = (label: string): string => `${LABEL_PREFIX}${label}`;
 
+export const planningStatusId = (id: number): string => `${PLANNING_STATUS_PREFIX}${String(id)}`;
+
+/**
+ * Milestone 14 (F-158, ADR 0077 section 1): maps a GitHub planning status's category to ostra's
+ * four categories, never by name. Unknown or absent categories (such as `Draft`) map to `open`.
+ */
+export const planningCategory = (category: string | null | undefined): TicketStatusCategory => {
+  switch (category ?? "") {
+    case "backlog":
+    case "planned":
+      return "open";
+    case "started":
+      return "started";
+    case "completed":
+      return "done";
+    case "not_planned":
+    case "duplicate":
+      return "cancelled";
+    default:
+      return "open";
+  }
+};
+
+export const ticketStatusOfPlanning = (status: { readonly id: number; readonly name: string; readonly category?: string | null | undefined }): TicketStatus => ({
+  id: planningStatusId(status.id),
+  name: status.name,
+  category: planningCategory(status.category),
+});
+
+export const trackerStatusesOfPlanning = (
+  statuses: readonly { readonly id: number; readonly name: string; readonly category?: string | null | undefined }[],
+): readonly TrackerStatus[] =>
+  statuses.map((status, index) => ({
+    ...ticketStatusOfPlanning(status),
+    vendorType: status.category ?? "",
+    position: index,
+  }));
+
 /** What a status ID says, or `null` for one that isn't a GitHub issue's. */
-export const parseStatusId = (id: string): IssueStatusTarget | null => {
+export const parseStatusId = (id: string): ParsedStatusId | null => {
   if (id === OPEN_STATUS_ID) {
     return { kind: "open" };
   }
@@ -46,6 +87,14 @@ export const parseStatusId = (id: string): IssueStatusTarget | null => {
   if (id.startsWith(CLOSED_PREFIX)) {
     const reason = id.slice(CLOSED_PREFIX.length);
     return isClosedReason(reason) ? { kind: "closed", reason } : null;
+  }
+  if (id.startsWith(PLANNING_STATUS_PREFIX)) {
+    const raw = id.slice(PLANNING_STATUS_PREFIX.length);
+    if (POSITIVE_INT.test(raw)) {
+      const statusId = Number(raw);
+      return Number.isSafeInteger(statusId) ? { kind: "status", statusId } : null;
+    }
+    return null;
   }
   return null;
 };

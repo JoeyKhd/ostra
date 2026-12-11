@@ -14,6 +14,16 @@ export const issueUserSchema = z.looseObject({ id: z.number().int(), login: z.st
 /** The App a write was made through, when it was. */
 export const viaAppSchema = z.looseObject({ id: z.number().int() }).nullish();
 
+/** Milestone 14 (F-158, research §1): a GitHub planning status (`GET /repos/{o}/{r}/planning-statuses` and `issue.status`). */
+export const planningStatusSchema = z.looseObject({
+  id: z.number().int().positive(),
+  name: z.string(),
+  category: z.string().nullish(),
+});
+export type GitHubPlanningStatus = z.infer<typeof planningStatusSchema>;
+
+export const planningStatusListSchema = z.array(planningStatusSchema);
+
 export const issueSchema = z.looseObject({
   id: z.number().int().positive(),
   number: z.number().int().positive(),
@@ -21,6 +31,8 @@ export const issueSchema = z.looseObject({
   body: z.string().nullish(),
   state: z.string(),
   state_reason: z.string().nullish(),
+  /** Milestone 14 (F-158): GitHub's issue status, `null` for issues made before statuses. */
+  status: planningStatusSchema.nullish(),
   labels: z.array(issueLabelSchema).default([]),
   assignee: issueUserSchema.nullish(),
   assignees: z.array(issueUserSchema).nullish(),
@@ -57,7 +69,8 @@ export type GitHubIssueComment = z.infer<typeof issueCommentSchema>;
 
 export const issueCommentListSchema = z.array(issueCommentSchema);
 
-export const repoLabelListSchema = z.array(z.looseObject({ name: z.string() }));
+export const repoLabelSchema = z.looseObject({ name: z.string(), archived: z.boolean().optional() });
+export const repoLabelListSchema = z.array(repoLabelSchema);
 
 /** A repo of the installation, as `GET /installation/repositories` lists it. */
 export const installationRepoSchema = z.looseObject({

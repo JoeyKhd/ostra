@@ -140,3 +140,86 @@ export const statusOf = (error: unknown): number | undefined => {
   const status: unknown = Reflect.get(Object(error), "status");
   return typeof status === "number" ? status : undefined;
 };
+
+const validationErrorSchema = z.looseObject({
+  message: z.string().optional(),
+  response: z
+    .looseObject({
+      data: z
+        .looseObject({
+          message: z.string().optional(),
+          errors: z
+            .array(
+              z.union([
+                z.string(),
+                z.looseObject({
+                  field: z.string().optional(),
+                  message: z.string().optional(),
+                  code: z.string().optional(),
+                }),
+              ]),
+            )
+            .optional(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+});
+
+/**
+ * Milestone 14 (F-158/c5): whether a 422 from GitHub names the `status` field, meaning issue
+ * statuses aren't available or accepted on this repo. Vendor words stay here and never leave.
+ */
+export const isStatusFieldValidationError = (error: unknown): boolean => {
+  if (statusOf(error) !== 422) {
+    return false;
+  }
+  const parsed = validationErrorSchema.safeParse(error);
+  if (!parsed.success) {
+    return false;
+  }
+  const data = parsed.data.response?.data;
+  const top = data?.message ?? parsed.data.message ?? "";
+  if (/\bstatus\b/i.test(top)) {
+    return true;
+  }
+  for (const entry of data?.errors ?? []) {
+    if (typeof entry === "string") {
+      if (/\bstatus\b/i.test(entry)) {
+        return true;
+      }
+    } else if (entry.field?.toLowerCase() === "status" || /\bstatus\b/i.test(entry.message ?? "")) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Milestone 14 (F-158/c6): whether a 422 from GitHub refuses an archived label.
+ * Vendor words stay here and never leave.
+ */
+export const isArchivedLabelError = (error: unknown): boolean => {
+  if (statusOf(error) !== 422) {
+    return false;
+  }
+  const parsed = validationErrorSchema.safeParse(error);
+  if (!parsed.success) {
+    return false;
+  }
+  const data = parsed.data.response?.data;
+  const top = data?.message ?? parsed.data.message ?? "";
+  if (/archived/i.test(top)) {
+    return true;
+  }
+  for (const entry of data?.errors ?? []) {
+    if (typeof entry === "string") {
+      if (/archived/i.test(entry)) {
+        return true;
+      }
+    } else if (/archived/i.test(entry.message ?? "") || /archived/i.test(entry.code ?? "")) {
+      return true;
+    }
+  }
+  return false;
+};
