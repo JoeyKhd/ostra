@@ -105,6 +105,8 @@ type Issue = {
   archivedAt: number | null;
   /** Milestone 6: who the issue is delegated to (Linear's `delegate`): the app's user starts a session. */
   delegateId: string | null;
+  /** Milestone 14 (F-164): the human assigned to the issue, if any. */
+  assigneeId: string | null;
   readonly relations: { readonly id: string; readonly type: "blocks" | "related" | "duplicate"; readonly relatedId: string }[];
 };
 
@@ -288,8 +290,10 @@ export type FakeLinear = {
     readonly parentId?: string;
     /** Milestone 6 (F-011): the Linear project it's in. */
     readonly project?: { readonly id: string; readonly name: string };
+    /** Milestone 14 (F-164): the user assigned to the issue. */
+    readonly assigneeId?: string | null;
   }) => Promise<{ readonly id: ExternalTicketId; readonly identifier: TicketKey }>;
-  readonly editIssue: (id: ExternalTicketId, change: { readonly title?: string; readonly description?: string }) => Promise<void>;
+  readonly editIssue: (id: ExternalTicketId, change: { readonly title?: string; readonly description?: string; readonly assigneeId?: string | null }) => Promise<void>;
   /** A person moves the issue to another team: its identifier changes. */
   readonly moveIssue: (id: ExternalTicketId, teamId: string) => Promise<TicketKey>;
   /** A person comments (the admin, unless `byUserId` names another). */
@@ -313,6 +317,7 @@ export type FakeLinear = {
   readonly issueView: (id: ExternalTicketId) => {
     readonly identifier: TicketKey;
     readonly stateId: string;
+    readonly assigneeId: string | null;
     /** `mentions`: the IDs of the users the comment's markdown mentions, as Linear reads it. */
     readonly comments: readonly { readonly id: string; readonly body: string; readonly userId: string; readonly mentions: readonly string[] }[];
     readonly attachments: readonly { readonly id: string; readonly url: string }[];
@@ -620,7 +625,7 @@ export const createFakeLinear = async (options: FakeLinearOptions = {}): Promise
       comments: connection(comments.filter((comment) => comment.issueId === issue.id).sort((a, b) => a.createdAt - b.createdAt).map(commentJson)),
       attachments: connection(attachments.filter((attachment) => attachment.issueId === issue.id).map(attachmentJson)),
       creator: userJson(issue.creatorId),
-      assignee: null,
+      assignee: issue.assigneeId === null ? null : userJson(issue.assigneeId),
     };
   };
 
@@ -1174,6 +1179,19 @@ export const createFakeLinear = async (options: FakeLinearOptions = {}): Promise
         if (teamId !== undefined && teamId !== issue.teamId) {
           moveTo(issue, teamId);
         }
+        if ("assigneeId" in input) {
+          const raw = input["assigneeId"];
+          if (raw === null) {
+            issue.assigneeId = null;
+          } else {
+            const assigneeId = stringArg(raw);
+            const assignee = assigneeId === undefined ? undefined : people.get(assigneeId);
+            if (assignee === undefined || !profileOf(assignee).active) {
+              throw invalid("Invalid assigneeId");
+            }
+            issue.assigneeId = assignee.id;
+          }
+        }
         touch(issue);
         send(issue, "Issue", "update", principal.userId);
         if ("delegateId" in input) delegate(issue, stringArg(input["delegateId"]) ?? null, principal.userId);
@@ -1299,6 +1317,7 @@ export const createFakeLinear = async (options: FakeLinearOptions = {}): Promise
       updatedAt: now,
       archivedAt: null,
       delegateId: null,
+      assigneeId: null,
       relations: [],
     };
     issues.set(issue.id, issue);
@@ -1709,6 +1728,7 @@ export const createFakeLinear = async (options: FakeLinearOptions = {}): Promise
       });
       issue.labels = [...(input.labels ?? [])];
       issue.project = input.project === undefined ? null : { id: input.project.id, name: input.project.name };
+      if (input.assigneeId !== undefined) issue.assigneeId = input.assigneeId;
       for (const [index, body] of (input.comments ?? []).entries()) {
         comments.push({ id: `comment-${randomUUID()}`, issueId: issue.id, body, userId: admin.id, parentId: null, createdAt: issue.createdAt + index, updatedAt: issue.createdAt + index });
       }
@@ -1720,6 +1740,7 @@ export const createFakeLinear = async (options: FakeLinearOptions = {}): Promise
       const issue = issueOf(id);
       if (change.title !== undefined) issue.title = change.title;
       if (change.description !== undefined) issue.description = change.description;
+      if (change.assigneeId !== undefined) issue.assigneeId = change.assigneeId;
       touch(issue);
       send(issue, "Issue", "update", admin.id);
       await settle();
@@ -1779,6 +1800,7 @@ export const createFakeLinear = async (options: FakeLinearOptions = {}): Promise
       return {
         identifier: issue.identifier,
         stateId: issue.stateId,
+        assigneeId: issue.assigneeId,
         comments: comments
           .filter((comment) => comment.issueId === issue.id)
           .map((comment) => ({ id: comment.id, body: comment.body, userId: comment.userId, mentions: mentionsIn(comment.body) })),
@@ -1839,6 +1861,7 @@ export const fakeLinearSuiteFixture = (input: {
     return state.id;
   };
   const seeded = (issue: { readonly id: ExternalTicketId; readonly identifier: TicketKey }): SeededTicket => ({ externalId: issue.id, key: issue.identifier });
+  let assignableCount = 0;
   return {
     board: { externalId: fake.team.id },
     boardKey: fake.team.key,
@@ -1886,6 +1909,19 @@ export const fakeLinearSuiteFixture = (input: {
     },
     ...(input.milestone6 === true ? { milestone6: milestone6Hooks(fake) } : {}),
     files: linearFilesHooks(fake),
+    // Milestone 14 (F-164): Linear's one assignee.
+    people: {
+      maxAssignees: 1,
+      seedAssignable: () => {
+        assignableCount += 1;
+        const user = fake.addUser({ name: `Assignee ${String(assignableCount)}`, email: `assignee-${String(assignableCount)}@example.test` });
+        return Promise.resolve({ userId: user.id, name: null, mention: `[@${user.displayName}](${user.url})` });
+      },
+      seedAssigned: async (assignees) => {
+        const first = assignees[0];
+        return seeded(await fake.createIssue({ title: first === undefined ? "Unassigned" : "Assigned", assigneeId: first?.userId ?? null }));
+      },
+    },
   };
 };
 

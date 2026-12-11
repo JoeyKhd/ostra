@@ -86,6 +86,7 @@ export const fakeJiraSuiteFixture = (input: {
     if (found === undefined) throw new Error(`the fake Jira has no status ${name}`);
     return found.id;
   };
+  let assignableCount = 0;
   return {
     board: { externalId: fake.project.id },
     boardKey: fake.project.key,
@@ -133,5 +134,27 @@ export const fakeJiraSuiteFixture = (input: {
     // Milestone 6: people by account ID; Jira has no agent sessions, so no session hooks.
     milestone6: { seedPerson: (person) => Promise.resolve({ userId: fake.addAccount({ displayName: person.name, email: person.email }).accountId }) },
     files: fakeJiraFilesHooks(fake, input.mode),
+    // Milestone 14 (F-160, F-164): Jira's issue types, and its one assignee.
+    types: {
+      seedTyped: () => {
+        const bug = fake.issueTypes.find((type) => type.name === "Bug") ?? fake.issueTypes[0];
+        if (bug === undefined) throw new Error("the fake Jira has no issue types");
+        const created = fake.createIssue({ summary: "A typed bug", issueTypeId: bug.id });
+        return Promise.resolve({ ticket: { externalId: created.id, key: created.key }, type: { id: bug.id, name: bug.name } });
+      },
+    },
+    people: {
+      maxAssignees: 1,
+      seedAssignable: () => {
+        assignableCount += 1;
+        const account = fake.addAccount({ displayName: `Assignee ${String(assignableCount)}`, email: `assignee-${String(assignableCount)}@globex.example` });
+        return Promise.resolve({ userId: account.accountId, name: null, mention: `[~accountid:${account.accountId}]` });
+      },
+      seedAssigned: (assignees) => {
+        const first = assignees[0];
+        const created = fake.createIssue({ summary: first === undefined ? "Unassigned" : "Assigned", assigneeId: first?.userId ?? null });
+        return Promise.resolve({ externalId: created.id, key: created.key });
+      },
+    },
   };
 };

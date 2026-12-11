@@ -77,6 +77,8 @@ export const documents = {
   agentSessionActivities: `query OstraAgentSessionActivities($id: String!, $after: String) { agentSession(id: $id) { id activities(first: ${String(ACTIVITIES_PER_PAGE)}, after: $after) { nodes { id } ${PAGE_INFO} } } }`,
   agentActivityCreate: "mutation OstraAgentActivityCreate($input: AgentActivityCreateInput!) { agentActivityCreate(input: $input) { success agentActivity { id } } }",
   agentSessionUpdateUrls: "mutation OstraAgentSessionUpdateUrls($id: String!, $input: AgentSessionUpdateInput!) { agentSessionUpdate(id: $id, input: $input) { success } }",
+  // ---------- milestone 14 (ticket 06) ----------
+  issueUpdateAssignee: "mutation OstraIssueUpdateAssignee($id: String!, $assigneeId: String!) { issueUpdate(id: $id, input: { assigneeId: $assigneeId }) { success issue { id assignee { id name } } } }",
 } as const;
 
 export type DocumentName = keyof typeof documents;
@@ -110,6 +112,7 @@ export const worstCaseVariables: Readonly<Record<DocumentName, Readonly<Record<s
   agentSessionActivities: {},
   agentActivityCreate: {},
   agentSessionUpdateUrls: {},
+  issueUpdateAssignee: {},
 };
 
 // ---------- what Linear answers, read loosely ----------
@@ -234,4 +237,10 @@ export const answers = {
     agentActivityCreate: z.looseObject({ success: z.boolean(), agentActivity: z.looseObject({ id: z.string() }).nullish() }),
   }),
   agentSessionUpdate: z.looseObject({ agentSessionUpdate: z.looseObject({ success: z.boolean() }) }),
+  issueUpdateAssignee: z.looseObject({
+    issueUpdate: z.looseObject({
+      success: z.boolean(),
+      issue: z.looseObject({ id: z.string(), assignee: z.looseObject({ id: z.string(), name: z.string() }).nullish() }).nullish(),
+    }),
+  }),
 } as const;

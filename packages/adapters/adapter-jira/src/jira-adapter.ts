@@ -18,6 +18,9 @@ import type {
   AdapterContext,
   AdapterError,
   AdapterResult,
+  AssignOutcome,
+  AssignRequest,
+  AssignResult,
   AttachedFile,
   BoardRef,
   ChildTicket,
@@ -42,16 +45,19 @@ import type {
   TicketImage,
   TicketLinkKind,
   TicketPage,
+  TicketPerson,
   TicketQuery,
   TicketRef,
   TicketStatus,
   TicketSummary,
+  TicketType,
   TicketUpdate,
   TrackerBoard,
   TrackerCapabilities,
   TrackerPerson,
   TrackerStatus,
   TrackerUser,
+  TrackerUserMatch,
   TrackerWebhookHint,
   TrackerWebhookRequest,
   TrackerWorkflow,
@@ -193,8 +199,8 @@ export const JIRA_CAPABILITIES: TrackerCapabilities = {
   richText: "adf",
   jqlFilter: true,
   // Milestone 14 (spec section 6, ADR 0077): an issue's `issuetype` is its type, and its one
-  // `assignee` is set (both read and written from milestone 14's ticket 06); a board is a project,
-  // narrowed by its own JQL, not ostra's filter; Jira takes no commands in a comment.
+  // `assignee` is set; a board is a project, narrowed by its own JQL, not ostra's filter; Jira
+  // takes no commands in a comment.
   ticketTypes: true,
   boardFilter: false,
   assign: true,
@@ -326,6 +332,25 @@ type Markers = Readonly<Record<string, string>>;
 /** Jira's refusal: the credential, or a scope or permission it lacks. */
 const isRefusal = (error: AdapterError): boolean => error.code === "unauthorized" || error.code === "forbidden";
 
+const assignOneOutcomes = (
+  requested: readonly TrackerUserMatch[],
+  before: TicketPerson | null,
+  after: TicketPerson | null,
+  attempted: TrackerUserMatch | null,
+): readonly { readonly userId: string; readonly outcome: AssignOutcome }[] =>
+  requested.map((user, index) => {
+    if (attempted === null) {
+      return { userId: user.userId, outcome: before !== null && user.userId === before.id ? "already" : "kept" };
+    }
+    if (index === 0) {
+      return { userId: user.userId, outcome: after?.id === user.userId ? "added" : "dropped" };
+    }
+    if (after !== null && user.userId === after.id) {
+      return { userId: user.userId, outcome: "already" };
+    }
+    return { userId: user.userId, outcome: after === null ? "dropped" : "kept" };
+  });
+
 export class JiraAdapter extends TrackerAdapter {
   readonly name = "jira";
   readonly capabilities: TrackerCapabilities;
@@ -443,6 +468,15 @@ export class JiraAdapter extends TrackerAdapter {
     // Jira's board shows its statuses by category: to do, in progress, done.
     const ordered = [...listed.value].map((status, index) => ({ status, index })).sort((a, b) => categoryRank(a.status.statusCategory?.key) - categoryRank(b.status.statusCategory?.key) || a.index - b.index);
     return ok(ordered.map(({ status }, position) => ({ ...toStatus(status), vendorType: status.statusCategory?.key ?? "undefined", position })));
+  }
+
+  /** Milestone 14 (F-160, ADR 0077 section 3): the project's issue types, in Jira's order. */
+  override async listTicketTypes(board: BoardRef): Promise<AdapterResult<readonly TicketType[]>> {
+    const project = await this.#project(board);
+    if (!project.ok) {
+      return project;
+    }
+    return ok((project.value.issueTypes ?? []).map((type) => ({ id: type.id, name: type.name })));
   }
 
   /**
@@ -845,6 +879,48 @@ export class JiraAdapter extends TrackerAdapter {
 
   // ---------- people ----------
 
+  /**
+   * Milestone 14 (F-164, ADR 0077 section 5): sets the issue's one assignee and reads it back.
+   * When another holds the issue, they stay (`kept`) unless `replace` is true; an assignee who
+   * already holds it writes nothing (`already`).
+   */
+  override async assignTicket(board: BoardRef, ref: TicketRef, request: AssignRequest): Promise<AdapterResult<AssignResult>> {
+    const found = await this.#issueOnBoard(board, ref, ["assignee", "project"]);
+    if (!found.ok) {
+      return found;
+    }
+    const before = this.#assignee(found.value);
+    const [first] = request.add;
+    if (first === undefined || (before !== null && (first.userId === before.id || request.replace !== true))) {
+      return ok({
+        assignees: before === null ? [] : [before],
+        outcomes: assignOneOutcomes(request.add, before, before, null),
+      });
+    }
+    if (first.userId.trim() === "") {
+      return adapterError("invalid-input", "assigning a ticket failed: the user has no account ID");
+    }
+    const assigned = await this.#write("Jira's issue assignee", {
+      method: "PUT",
+      path: `/rest/api/3/issue/${found.value.id}/assignee`,
+      json: { accountId: first.userId },
+      writesIssue: found.value.id,
+    });
+    if (!assigned.ok) {
+      return assigned;
+    }
+    const reread = await this.#issueOnBoard(board, { externalId: externalTicketIdSchema.parse(found.value.id) }, ["assignee", "project"]);
+    if (!reread.ok) {
+      return reread;
+    }
+    const after = this.#assignee(reread.value);
+    this.plumbing.logger.debug("jira.assignee.written", { board: board.externalId, ticket: found.value.id, assigned: after !== null });
+    return ok({
+      assignees: after === null ? [] : [after],
+      outcomes: assignOneOutcomes(request.add, before, after, first),
+    });
+  }
+
   /** A site user by account ID. The address only when Jira shows it to the token. */
   override async getUser(userId: string): Promise<AdapterResult<TrackerPerson>> {
     const found = await this.#call("Jira's user", { method: "GET", path: "/rest/api/3/user", query: { accountId: userId } }, accountSchema);
@@ -968,6 +1044,12 @@ export class JiraAdapter extends TrackerAdapter {
     return ok([...statuses.values()]);
   }
 
+  #assignee(issue: JiraIssue): TicketPerson | null {
+    return issue.fields.assignee === null || issue.fields.assignee === undefined
+      ? null
+      : { id: issue.fields.assignee.accountId, name: issue.fields.assignee.displayName ?? issue.fields.assignee.accountId };
+  }
+
   #ticket(issue: JiraIssue): AdapterResult<Ticket> {
     const key = ticketKeySchema.safeParse(issue.key);
     const externalId = externalTicketIdSchema.safeParse(issue.id);
@@ -979,6 +1061,8 @@ export class JiraAdapter extends TrackerAdapter {
       return adapterError("invalid-response", "Jira's issue could not be read");
     }
     const description = issue.fields.description;
+    const assignee = this.#assignee(issue);
+    const type = issue.fields.issuetype === undefined ? null : { id: issue.fields.issuetype.id, name: issue.fields.issuetype.name ?? issue.fields.issuetype.id };
     const ticket: Ticket = {
       externalId: externalId.data,
       key: key.data,
@@ -990,7 +1074,9 @@ export class JiraAdapter extends TrackerAdapter {
       parentKey: parentKey?.success === true ? parentKey.data : null,
       parentExternalId: parentId?.success === true ? parentId.data : null,
       labels: [...(issue.fields.labels ?? [])],
-      assignee: issue.fields.assignee === null || issue.fields.assignee === undefined ? null : { id: issue.fields.assignee.accountId, name: issue.fields.assignee.displayName ?? issue.fields.assignee.accountId },
+      assignee,
+      assignees: assignee === null ? [] : [assignee],
+      type,
       // The Jira project is the board itself (F-011's tracker project).
       trackerProject: { id: issue.fields.project.id, name: issue.fields.project.name ?? issue.fields.project.key ?? issue.fields.project.id },
       updatedAt,

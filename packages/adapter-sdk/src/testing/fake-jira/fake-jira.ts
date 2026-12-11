@@ -100,6 +100,7 @@ type Issue = {
   statusId: string;
   labels: string[];
   priority: string;
+  assigneeId: string | null;
   parentId: string | null;
   readonly created: number;
   updated: number;
@@ -182,8 +183,9 @@ export type FakeJira = {
     readonly parentId?: string;
     readonly issueTypeId?: string;
     readonly priority?: string;
+    readonly assigneeId?: string | null;
   }) => { readonly id: ExternalTicketId; readonly key: TicketKey };
-  readonly editIssue: (id: string, change: { readonly summary?: string }) => void;
+  readonly editIssue: (id: string, change: { readonly summary?: string; readonly assigneeId?: string | null }) => void;
   /** Moves an issue to another project: its key changes, its ID doesn't, and its old key still finds it. */
   readonly moveIssue: (id: string, projectId: string) => TicketKey;
   readonly setStatus: (id: string, statusId: string) => void;
@@ -200,6 +202,8 @@ export type FakeJira = {
   readonly issueView: (id: string) => {
     readonly key: TicketKey;
     readonly statusId: string;
+    readonly issueTypeId: string;
+    readonly assigneeId: string | null;
     readonly description: AdfNode | null;
     readonly comments: readonly { readonly id: string; readonly body: AdfNode; readonly authorId: string }[];
     readonly remoteLinks: readonly { readonly id: string; readonly globalId: string | null; readonly url: string; readonly relationship: string | null }[];
@@ -499,6 +503,7 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
       statusId: todo,
       labels: [],
       priority: "Medium",
+      assigneeId: null,
       parentId: input.parentId,
       created: now,
       updated: now,
@@ -587,7 +592,10 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
       priority: () => ({ id: String(["Highest", "High", "Medium", "Low", "Lowest"].indexOf(issue.priority) + 1), name: issue.priority }),
       parent: () => (parent === undefined ? undefined : refJson(parent)),
       labels: () => [...issue.labels],
-      assignee: () => null,
+      assignee: () => {
+        const assigned = issue.assigneeId === null ? undefined : accountOf(issue.assigneeId);
+        return assigned === undefined ? null : accountJson(assigned, viewer);
+      },
       project: () => (owner === undefined ? null : projectJson(owner, false)),
       updated: () => jiraTime(issue.updated, viewer.timeZone),
       created: () => jiraTime(issue.created, viewer.timeZone),
@@ -775,6 +783,11 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
         }
         case "priority":
           return issue.priority.toLowerCase() === lower;
+        case "assignee": {
+          if (issue.assigneeId === null) return false;
+          const assigned = accountOf(issue.assigneeId);
+          return issue.assigneeId === value || assigned?.email.toLowerCase() === lower || assigned?.displayName.toLowerCase() === lower;
+        }
         default:
           throw answer(400, `Field '${field}' does not exist or you do not have permission to view it.`);
       }
@@ -793,7 +806,7 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
           case "parent":
             return issue.parentId === null;
           case "assignee":
-            return true;
+            return issue.assigneeId === null;
           default:
             throw answer(400, `Field '${field}' does not support EMPTY in the fake`);
         }
@@ -964,6 +977,30 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
           else if (customFields.has(name)) issue.fields.set(name, value === null ? null : docOrRefuse(value, name));
           else throw answer(400, `Field '${name}' cannot be set. It is not on the appropriate screen, or unknown.`);
         }
+        touch(issue);
+        response.writeHead(204);
+        response.end();
+        return;
+      }
+      case "PUT issue/:id/assignee": {
+        needScope(call, "write:jira-work");
+        const issue = visibleIssue(call, idOrKey ?? "");
+        needPermission(call, issue, "ASSIGN_ISSUES");
+        const body = await json(call);
+        const raw = body["accountId"];
+        if (raw === null) {
+          countWrite(issue);
+          issue.assigneeId = null;
+          touch(issue);
+          response.writeHead(204);
+          response.end();
+          return;
+        }
+        if (typeof raw !== "string" || raw.trim() === "") throw answer(400, "accountId: a valid accountId is required");
+        const target = accountOf(raw);
+        if (!target?.active) throw answer(400, `User '${raw}' cannot be assigned issues.`);
+        countWrite(issue);
+        issue.assigneeId = target.accountId;
         touch(issue);
         response.writeHead(204);
         response.end();
@@ -1276,6 +1313,7 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
     });
     issue.labels = [...(input.labels ?? [])];
     if (input.priority !== undefined) issue.priority = input.priority;
+    if (input.assigneeId !== undefined) issue.assigneeId = input.assigneeId;
     for (const [index, text] of (input.comments ?? []).entries()) {
       issue.comments.push({ id: nextId(), body: markdownToAdf(text), authorId: person.accountId, updateAuthorId: person.accountId, created: issue.created + index, updated: issue.created + index });
     }
@@ -1328,6 +1366,7 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
     editIssue: (id, change) => {
       const issue = mustIssue(id);
       if (change.summary !== undefined) issue.summary = change.summary;
+      if (change.assigneeId !== undefined) issue.assigneeId = change.assigneeId;
       touch(issue);
     },
     moveIssue: (id, projectId) => {
@@ -1375,6 +1414,8 @@ export const createFakeJira = async (options: FakeJiraOptions = {}): Promise<Fak
       return {
         key: issue.key,
         statusId: issue.statusId,
+        issueTypeId: issue.issueTypeId,
+        assigneeId: issue.assigneeId,
         description: issue.description,
         comments: issue.comments.map((comment) => ({ id: comment.id, body: comment.body, authorId: comment.authorId })),
         remoteLinks: issue.remoteLinks.map((link) => ({ id: link.id, globalId: link.globalId, url: link.object.url, relationship: link.relationship })),

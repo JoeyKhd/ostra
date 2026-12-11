@@ -492,4 +492,91 @@ describe("the Jira adapter", () => {
     }
     expect(context.logger.records.some((record) => record.message === "jira.call.failed")).toBe(true);
   });
+
+  it("F-160/c1: reads issuetype as Ticket.type and lists the project's issue types in Jira's order", async () => {
+    const bug = fake.issueTypes.find((type) => type.name === "Bug");
+    const epic = fake.issueTypes.find((type) => type.name === "Epic");
+    if (bug === undefined || epic === undefined) throw new Error("the fake Jira lacks Bug or Epic");
+    const created = fake.createIssue({ summary: "A bug", issueTypeId: bug.id });
+    const read = must(await adapter.getTicket(board(), { externalId: created.id }), "getTicket");
+    expect(read.type).toEqual({ id: bug.id, name: "Bug" });
+    const ctx = must(await adapter.getTicketContext(board(), { externalId: created.id }), "getTicketContext");
+    expect(ctx.ticket.type).toEqual({ id: bug.id, name: "Bug" });
+    const listed = must(await adapter.listTickets({ board: board(), updatedSince: context.clock.now() }), "listTickets");
+    expect(listed.tickets.find((ticket) => ticket.externalId === created.id)?.type).toEqual({ id: bug.id, name: "Bug" });
+    expect(must(await adapter.listTicketTypes(board()), "listTicketTypes")).toEqual(
+      fake.issueTypes.map((type) => ({ id: type.id, name: type.name })),
+    );
+    expect(await adapter.listTicketTypes({ externalId: "999999" })).toMatchObject({ ok: false, error: { code: "not-found" } });
+  });
+
+  it("F-164/c1,c3: reads one assignee in assignees, assigns by accountId, keeps an existing assignee without replace, and enforces permissions", async () => {
+    const ada = fake.addAccount({ displayName: "Ada Lovelace", email: "ada-assign@globex.example" });
+    const grace = fake.addAccount({ displayName: "Grace Hopper", email: "grace-assign@globex.example" });
+    const adaMatch = { userId: ada.accountId, name: null, mention: `[~accountid:${ada.accountId}]` };
+    const graceMatch = { userId: grace.accountId, name: null, mention: `[~accountid:${grace.accountId}]` };
+    const created = fake.createIssue({ summary: "Assign me" });
+    const ref = { externalId: created.id };
+
+    const empty = must(await adapter.getTicket(board(), ref), "getTicket unassigned");
+    expect(empty.assignee).toBeNull();
+    expect(empty.assignees).toEqual([]);
+
+    const beforeAssign = fake.calls().length;
+    const assigned = must(await adapter.assignTicket(board(), ref, { add: [adaMatch] }), "assignTicket");
+    expect(assigned).toEqual({
+      assignees: [{ id: ada.accountId, name: "Ada Lovelace" }],
+      outcomes: [{ userId: ada.accountId, outcome: "added" }],
+    });
+    expect(fake.calls().slice(beforeAssign).map((call) => call.route)).toContain(`PUT /rest/api/3/issue/${created.id}/assignee`);
+    expect(fake.issueView(created.id).assigneeId).toBe(ada.accountId);
+
+    const read = must(await adapter.getTicket(board(), ref), "getTicket assigned");
+    expect(read.assignee).toEqual({ id: ada.accountId, name: "Ada Lovelace" });
+    expect(read.assignees).toEqual([{ id: ada.accountId, name: "Ada Lovelace" }]);
+
+    // Already assigned and kept: neither writes to Jira.
+    const beforeNoops = fake.calls().length;
+    expect(must(await adapter.assignTicket(board(), ref, { add: [adaMatch] }), "assignTicket already")).toEqual({
+      assignees: [{ id: ada.accountId, name: "Ada Lovelace" }],
+      outcomes: [{ userId: ada.accountId, outcome: "already" }],
+    });
+    expect(must(await adapter.assignTicket(board(), ref, { add: [graceMatch] }), "assignTicket kept")).toEqual({
+      assignees: [{ id: ada.accountId, name: "Ada Lovelace" }],
+      outcomes: [{ userId: grace.accountId, outcome: "kept" }],
+    });
+    expect(fake.calls().slice(beforeNoops).some((call) => call.route.startsWith("PUT"))).toBe(false);
+
+    // Replacing writes the new assignee and reads it back.
+    const replaced = must(await adapter.assignTicket(board(), ref, { add: [graceMatch], replace: true }), "assignTicket replace");
+    expect(replaced).toEqual({
+      assignees: [{ id: grace.accountId, name: "Grace Hopper" }],
+      outcomes: [{ userId: grace.accountId, outcome: "added" }],
+    });
+    expect(fake.issueView(created.id).assigneeId).toBe(grace.accountId);
+
+    // Unknown account is invalid-input; missing ASSIGN_ISSUES is forbidden.
+    expect(await adapter.assignTicket(board(), ref, { add: [{ userId: "no-such-account", name: null, mention: "[~accountid:none]" }], replace: true })).toMatchObject({
+      ok: false,
+      error: { code: "invalid-input" },
+    });
+    const restricted = fake.addAccount({ displayName: "No Assign", email: "no-assign@serviceaccount.atlassian.com", accountType: "app" });
+    fake.revokePermissions(restricted.accountId, fake.project.id, ["ASSIGN_ISSUES"]);
+    const restrictedToken = fake.mintToken(restricted.accountId, ["read:jira-work", "write:jira-work", "read:jira-user"]);
+    expect(await adapterOn(fake, "gateway", { token: restrictedToken, email: restricted.email }).assignTicket(board(), ref, { add: [adaMatch], replace: true })).toMatchObject({
+      ok: false,
+      error: { code: "forbidden" },
+    });
+  });
+
+  it("F-163/c1: mentionFor matches by verified email via findUsersByEmail, ignoring hidden addresses and GitHub links", async () => {
+    const shown = fake.addAccount({ displayName: "Shown Sam", email: "sam-mention@globex.example" });
+    fake.addAccount({ displayName: "Hidden Hal", email: "hal-mention@globex.example", emailVisible: false });
+    expect(
+      must(await adapter.mentionFor(board(), { emails: ["hal-mention@globex.example", "SAM-MENTION@globex.example"], github: { userId: "42", login: "sam" } }), "mentionFor"),
+    ).toEqual({ userId: shown.accountId, name: null, mention: `[~accountid:${shown.accountId}]` });
+    expect(
+      must(await adapter.mentionFor(board(), { emails: ["hal-mention@globex.example"], github: { userId: "42", login: "hal" } }), "mentionFor hidden"),
+    ).toBeNull();
+  });
 });

@@ -10,6 +10,9 @@ import type { AdapterResult, HealthReport } from "../common/result.ts";
 import { hmacSha256Hex, sha256Hex, verifyHmacSha256Hex } from "../plumbing/signature.ts";
 import { filesForCapability, isOpenCategory, isOwnAttachment, isOwnComment, mappedStatusId, ticketFileList, TrackerAdapter } from "../tracker/base.ts";
 import type {
+  AssignOutcome,
+  AssignRequest,
+  AssignResult,
   AttachedFile,
   BoardRef,
   CodeHostIntegration,
@@ -27,15 +30,18 @@ import type {
   TicketContextOptions,
   TicketFileWhere,
   TicketPage,
+  TicketPerson,
   TicketQuery,
   TicketRef,
   TicketStatus,
   TicketStatusCategory,
+  TicketType,
   TicketFile,
   TicketUpdate,
   TrackerBoard,
   TrackerPerson,
   TrackerStatus,
+  TrackerUserMatch,
   TrackerWebhookHint,
   TrackerWebhookRequest,
   WebhookVerification,
@@ -242,6 +248,7 @@ type JiraIssue = {
   readonly id: ExternalTicketId;
   key: TicketKey;
   projectId: string;
+  issueTypeId: string;
   summary: string;
   description: AdfNode | null;
   /** Milestone 6: the criteria, as a field of its own (`ticketFields.acceptanceCriteria`). */
@@ -249,6 +256,7 @@ type JiraIssue = {
   statusId: string;
   labels: string[];
   priority: number | null;
+  assigneeId: string | null;
   parentId: ExternalTicketId | null;
   readonly links: { readonly kind: "blocks" | "relates"; readonly to: ExternalTicketId }[];
   readonly comments: JiraComment[];
@@ -278,6 +286,8 @@ export type JiraSite = {
   readonly projects: readonly JiraProject[];
   readonly statuses: readonly JiraStatus[];
   readonly transitions: readonly JiraTransition[];
+  /** Milestone 14 (F-160): the site's issue types. */
+  readonly issueTypes: readonly TicketType[];
   /** Jira's development panel for GitHub (F-031). */
   devPanelInstalled: boolean;
   /** Writes per issue in the window before Jira answers 429. */
@@ -286,7 +296,15 @@ export type JiraSite = {
   /** A person creates an issue. */
   readonly createIssue: (
     projectId: string,
-    input: { readonly summary: string; readonly description?: string | null; readonly labels?: readonly string[]; readonly comments?: readonly string[]; readonly imageUrl?: string },
+    input: {
+      readonly summary: string;
+      readonly description?: string | null;
+      readonly labels?: readonly string[];
+      readonly comments?: readonly string[];
+      readonly imageUrl?: string;
+      readonly issueTypeId?: string;
+      readonly assigneeId?: string | null;
+    },
   ) => { readonly externalId: ExternalTicketId; readonly key: TicketKey };
   /** A person edits an issue. */
   readonly editIssue: (id: ExternalTicketId, change: { readonly summary?: string }) => void;
@@ -351,6 +369,12 @@ const defaultTransitions: readonly JiraTransition[] = [
   { id: "61", name: "Reopen", from: ["10003", "10004"], to: "10000" },
 ];
 
+const defaultIssueTypes: readonly TicketType[] = [
+  { id: "10001", name: "Task" },
+  { id: "10002", name: "Bug" },
+  { id: "10003", name: "Story" },
+];
+
 let sitesMade = 0;
 
 /** A fresh in-memory Jira site with one project, `JIRA`, and the default workflow. */
@@ -393,6 +417,7 @@ export const createJiraSite = (options: { readonly clock?: ManualClock; readonly
     projects,
     statuses: defaultStatuses,
     transitions: defaultTransitions,
+    issueTypes: defaultIssueTypes,
     devPanelInstalled: false,
     writeLimit: { count: 20, windowMs: 2000 },
     files: new Map(),
@@ -416,6 +441,7 @@ export const createJiraSite = (options: { readonly clock?: ManualClock; readonly
         id,
         key: nextKey(projectId),
         projectId,
+        issueTypeId: input.issueTypeId ?? defaultIssueTypes[0]?.id ?? "10001",
         summary: input.summary,
         description:
           input.imageUrl === undefined
@@ -431,6 +457,7 @@ export const createJiraSite = (options: { readonly clock?: ManualClock; readonly
         statusId: "10000",
         labels: [...(input.labels ?? [])],
         priority: 3,
+        assigneeId: input.assigneeId ?? null,
         parentId: null,
         links: [],
         comments: (input.comments ?? []).map((text, index) => ({
@@ -581,6 +608,25 @@ export type JiraFakeAdapterOptions = {
   readonly workflowAccess?: boolean;
 };
 
+const assignOneOutcomes = (
+  requested: readonly TrackerUserMatch[],
+  before: TicketPerson | null,
+  after: TicketPerson | null,
+  attempted: TrackerUserMatch | null,
+): readonly { readonly userId: string; readonly outcome: AssignOutcome }[] =>
+  requested.map((user, index) => {
+    if (attempted === null) {
+      return { userId: user.userId, outcome: before !== null && user.userId === before.id ? "already" : "kept" };
+    }
+    if (index === 0) {
+      return { userId: user.userId, outcome: after?.id === user.userId ? "added" : "dropped" };
+    }
+    if (after !== null && user.userId === after.id) {
+      return { userId: user.userId, outcome: "already" };
+    }
+    return { userId: user.userId, outcome: after === null ? "dropped" : "kept" };
+  });
+
 /** A `TrackerAdapter` over an in-memory Jira site. Test-only. */
 export class JiraFakeAdapter extends TrackerAdapter {
   readonly name = "jira-fake";
@@ -608,9 +654,8 @@ export class JiraFakeAdapter extends TrackerAdapter {
     magicWords: false,
     richText: "adf",
     jqlFilter: true,
-    // Milestone 14 (spec section 6): Jira's issue types, and its one assignee, declared as Jira's
-    // adapter declares them (their reads and writes are milestone 14's ticket 06); a project is
-    // its own filter, and Jira takes no commands in a comment.
+    // Milestone 14 (spec section 6): Jira's issue types, and its one assignee; a project is its
+    // own filter, and Jira takes no commands in a comment.
     ticketTypes: true,
     boardFilter: false,
     assign: true,
@@ -697,6 +742,42 @@ export class JiraFakeAdapter extends TrackerAdapter {
     return this.#read(() => {
       const project = this.#project(board);
       return project.ok ? ok(this.#statuses()) : project;
+    });
+  }
+
+  /** Milestone 14 (F-160): the site's issue types. */
+  override listTicketTypes(board: BoardRef): Promise<AdapterResult<readonly TicketType[]>> {
+    return this.#read(() => {
+      const project = this.#project(board);
+      return project.ok ? ok(this.#site.issueTypes.map((type) => ({ id: type.id, name: type.name }))) : project;
+    });
+  }
+
+  /** Milestone 14 (F-164): sets the issue's one assignee; keeps an existing one unless `replace` is true. */
+  override async assignTicket(board: BoardRef, ref: TicketRef, request: AssignRequest): Promise<AdapterResult<AssignResult>> {
+    const found = await this.#read(() => this.#find(board, ref));
+    if (!found.ok) {
+      return found;
+    }
+    const before = this.#assignee(found.value);
+    const [first] = request.add;
+    if (first === undefined || (before !== null && (first.userId === before.id || request.replace !== true))) {
+      return ok({
+        assignees: before === null ? [] : [before],
+        outcomes: assignOneOutcomes(request.add, before, before, null),
+      });
+    }
+    return this.#write(ref, board, (issue) => {
+      const target = this.#site.users.find((user) => user.accountId === first.userId && user.active);
+      if (target === undefined) {
+        return adapterError("invalid-input", "no such user on the site");
+      }
+      issue.assigneeId = target.accountId;
+      const after = this.#assignee(issue);
+      return ok({
+        assignees: after === null ? [] : [after],
+        outcomes: assignOneOutcomes(request.add, before, after, first),
+      });
     });
   }
 
@@ -1072,8 +1153,18 @@ export class JiraFakeAdapter extends TrackerAdapter {
     return `https://jira-fake.invalid/browse/${issue.key}`;
   }
 
+  #assignee(issue: JiraIssue): TicketPerson | null {
+    if (issue.assigneeId === null) {
+      return null;
+    }
+    const user = this.#site.users.find((candidate) => candidate.accountId === issue.assigneeId);
+    return user === undefined ? null : { id: user.accountId, name: user.name };
+  }
+
   #ticket(issue: JiraIssue): Ticket {
     const parent = issue.parentId === null ? undefined : this.#site.issues.get(issue.parentId);
+    const assignee = this.#assignee(issue);
+    const type = this.#site.issueTypes.find((candidate) => candidate.id === issue.issueTypeId) ?? null;
     return {
       externalId: issue.id,
       key: issue.key,
@@ -1085,6 +1176,9 @@ export class JiraFakeAdapter extends TrackerAdapter {
       parentKey: parent?.key ?? null,
       parentExternalId: parent?.id ?? null,
       labels: [...issue.labels],
+      assignee,
+      assignees: assignee === null ? [] : [assignee],
+      type,
       // Jira's own project is the one the issue is in (F-011): the board's, here.
       trackerProject: { id: issue.projectId, name: this.#site.projects.find((project) => project.id === issue.projectId)?.name ?? issue.projectId },
       updatedAt: issue.updated,
@@ -1150,6 +1244,7 @@ export const createJiraFakeSuiteSubject = (
   const otherSite = createJiraSite({ projectKey: "JIRA" });
   const board = { externalId: site.projects[0]?.id ?? "" };
   let images = 0;
+  let assignableCount = 0;
   const adapter = new JiraFakeAdapter({ site }, context);
   return {
     site,
@@ -1223,6 +1318,27 @@ export const createJiraFakeSuiteSubject = (
       },
       // Milestone 11 (F-152/c3): the organization's second Jira site, with its own secret.
       second: jiraFakeSecondSubject(),
+      // Milestone 14 (F-160, F-164): Jira's issue types and its one assignee.
+      types: {
+        seedTyped: () => {
+          const bug = site.issueTypes.find((type) => type.name === "Bug") ?? site.issueTypes[0];
+          if (bug === undefined) throw new Error("the Jira fake has no issue types");
+          const ticket = site.createIssue(board.externalId, { summary: "A typed bug", issueTypeId: bug.id });
+          return Promise.resolve({ ticket, type: { id: bug.id, name: bug.name } });
+        },
+      },
+      people: {
+        maxAssignees: 1,
+        seedAssignable: () => {
+          assignableCount += 1;
+          const userId = site.addUser(`assignee-${String(assignableCount)}@jira-fake.invalid`, `Assignee ${String(assignableCount)}`);
+          return Promise.resolve({ userId, name: null, mention: `[~accountid:${userId}]` });
+        },
+        seedAssigned: (assignees) => {
+          const first = assignees[0];
+          return Promise.resolve(site.createIssue(board.externalId, { summary: first === undefined ? "Unassigned" : "Assigned", assigneeId: first?.userId ?? null }));
+        },
+      },
     },
   };
 };

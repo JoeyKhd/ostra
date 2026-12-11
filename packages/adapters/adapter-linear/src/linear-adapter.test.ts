@@ -317,6 +317,77 @@ describe("the Linear adapter", () => {
       commentCommands: false,
     });
   });
+
+  it("F-160/c1: reports no ticket type and answers listTicketTypes unsupported", async () => {
+    const issue = await fake.createIssue({ title: "No ticket type" });
+    const read = must(await adapter.getTicket(board(), { externalId: issue.id }), "getTicket");
+    expect(read.type).toBeUndefined();
+    expect(await adapter.listTicketTypes(board())).toMatchObject({ ok: false, error: { code: "unsupported" } });
+  });
+
+  it("F-164/c1,c3: reads one assignee in assignees, assigns by user ID, and keeps an existing assignee without replace", async () => {
+    const ada = fake.addUser({ name: "Ada Lovelace", email: "ada-assign@example.test", displayName: "ada-assign" });
+    const grace = fake.addUser({ name: "Grace Hopper", email: "grace-assign@example.test", displayName: "grace-assign" });
+    const inactive = fake.addUser({ name: "Gone User", email: "gone-assign@example.test", active: false });
+    const adaMatch = { userId: ada.id, name: null, mention: `[@ada-assign](${ada.url})` };
+    const graceMatch = { userId: grace.id, name: null, mention: `[@grace-assign](${grace.url})` };
+    const issue = await fake.createIssue({ title: "Assign me" });
+    const ref = { externalId: issue.id };
+
+    const empty = must(await adapter.getTicket(board(), ref), "getTicket unassigned");
+    expect(empty.assignee).toBeNull();
+    expect(empty.assignees).toEqual([]);
+
+    const beforeAssign = fake.apiCalls()["issueUpdate"] ?? 0;
+    const assigned = must(await adapter.assignTicket(board(), ref, { add: [adaMatch] }), "assignTicket");
+    expect(assigned).toEqual({
+      assignees: [{ id: ada.id, name: "Ada Lovelace" }],
+      outcomes: [{ userId: ada.id, outcome: "added" }],
+    });
+    expect((fake.apiCalls()["issueUpdate"] ?? 0) - beforeAssign).toBe(1);
+    expect(fake.issueView(issue.id).assigneeId).toBe(ada.id);
+
+    const read = must(await adapter.getTicket(board(), ref), "getTicket assigned");
+    expect(read.assignee).toEqual({ id: ada.id, name: "Ada Lovelace" });
+    expect(read.assignees).toEqual([{ id: ada.id, name: "Ada Lovelace" }]);
+
+    // Already assigned and kept: neither writes to Linear.
+    const beforeNoops = fake.apiCalls()["issueUpdate"] ?? 0;
+    expect(must(await adapter.assignTicket(board(), ref, { add: [adaMatch] }), "assignTicket already")).toEqual({
+      assignees: [{ id: ada.id, name: "Ada Lovelace" }],
+      outcomes: [{ userId: ada.id, outcome: "already" }],
+    });
+    expect(must(await adapter.assignTicket(board(), ref, { add: [graceMatch] }), "assignTicket kept")).toEqual({
+      assignees: [{ id: ada.id, name: "Ada Lovelace" }],
+      outcomes: [{ userId: grace.id, outcome: "kept" }],
+    });
+    expect(fake.apiCalls()["issueUpdate"] ?? 0).toBe(beforeNoops);
+
+    // Replacing writes the new assignee and reads it back.
+    const replaced = must(await adapter.assignTicket(board(), ref, { add: [graceMatch], replace: true }), "assignTicket replace");
+    expect(replaced).toEqual({
+      assignees: [{ id: grace.id, name: "Grace Hopper" }],
+      outcomes: [{ userId: grace.id, outcome: "added" }],
+    });
+    expect(fake.issueView(issue.id).assigneeId).toBe(grace.id);
+
+    // Inactive or unknown user is invalid-input.
+    expect(await adapter.assignTicket(board(), ref, { add: [{ userId: inactive.id, name: null, mention: "@gone" }], replace: true })).toMatchObject({
+      ok: false,
+      error: { code: "invalid-input" },
+    });
+  });
+
+  it("F-163/c1: mentionFor matches active users by email via findUsersByEmail, ignoring GitHub links", async () => {
+    const active = fake.addUser({ name: "Active Ann", email: "ann-mention@example.test", displayName: "ann" });
+    fake.addUser({ name: "Inactive Ian", email: "ian-mention@example.test", active: false });
+    expect(
+      must(await adapter.mentionFor(board(), { emails: ["ian-mention@example.test", "ANN-MENTION@example.test"], github: { userId: "42", login: "ann" } }), "mentionFor"),
+    ).toEqual({ userId: active.id, name: null, mention: `[@ann](${active.url})` });
+    expect(
+      must(await adapter.mentionFor(board(), { emails: ["ian-mention@example.test"], github: { userId: "42", login: "ian" } }), "mentionFor inactive"),
+    ).toBeNull();
+  });
 });
 
 // Milestone 9 (F-149, ticket 08): every file of a Linear ticket, on the fake Linear. The tracker

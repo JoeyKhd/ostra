@@ -17,6 +17,9 @@ import type {
   AdapterResult,
   AgentActivity,
   AgentSessionEvent,
+  AssignOutcome,
+  AssignRequest,
+  AssignResult,
   AttachedFile,
   BoardRef,
   CodeHostIntegration,
@@ -41,6 +44,7 @@ import type {
   TicketImage,
   TicketLinkKind,
   TicketPage,
+  TicketPerson,
   TicketQuery,
   TicketRef,
   TicketStatus,
@@ -52,6 +56,7 @@ import type {
   TrackerPerson,
   TrackerStatus,
   TrackerUser,
+  TrackerUserMatch,
   TrackerWebhookHint,
   TrackerWebhookRequest,
   WebhookVerification,
@@ -153,6 +158,28 @@ const toStatus = (state: { readonly id: string; readonly name: string; readonly 
   category: linearStateCategory(state.type),
 });
 
+const assigneeOf = (assignee: { readonly id: string; readonly name: string } | null | undefined): TicketPerson | null =>
+  assignee === null || assignee === undefined ? null : { id: assignee.id, name: assignee.name };
+
+const assignOneOutcomes = (
+  requested: readonly TrackerUserMatch[],
+  before: TicketPerson | null,
+  after: TicketPerson | null,
+  attempted: TrackerUserMatch | null,
+): readonly { readonly userId: string; readonly outcome: AssignOutcome }[] =>
+  requested.map((user, index) => {
+    if (attempted === null) {
+      return { userId: user.userId, outcome: before !== null && user.userId === before.id ? "already" : "kept" };
+    }
+    if (index === 0) {
+      return { userId: user.userId, outcome: after?.id === user.userId ? "added" : "dropped" };
+    }
+    if (after !== null && user.userId === after.id) {
+      return { userId: user.userId, outcome: "already" };
+    }
+    return { userId: user.userId, outcome: after === null ? "dropped" : "kept" };
+  });
+
 const toTicket = (issue: LinearIssue): AdapterResult<Ticket> => {
   const key = ticketKeySchema.safeParse(issue.identifier);
   const externalId = externalTicketIdSchema.safeParse(issue.id);
@@ -164,6 +191,7 @@ const toTicket = (issue: LinearIssue): AdapterResult<Ticket> => {
   if (unreadable) {
     return adapterError("invalid-response", "Linear's issue could not be read");
   }
+  const assignee = assigneeOf(issue.assignee);
   return ok({
     externalId: externalId.data,
     key: key.data,
@@ -176,7 +204,8 @@ const toTicket = (issue: LinearIssue): AdapterResult<Ticket> => {
     parentKey: parent?.success === true ? parent.data : null,
     parentExternalId: parentId?.success === true ? parentId.data : null,
     labels: issue.labels?.nodes.map((label) => label.name) ?? [],
-    assignee: issue.assignee === null || issue.assignee === undefined ? null : { id: issue.assignee.id, name: issue.assignee.name },
+    assignee,
+    assignees: assignee === null ? [] : [assignee],
     trackerProject: issue.project === null || issue.project === undefined ? null : { id: issue.project.id, name: issue.project.name },
     updatedAt: updated,
   });
@@ -285,8 +314,8 @@ export const LINEAR_CAPABILITIES: TrackerCapabilities = {
   richText: "markdown",
   jqlFilter: false,
   // Milestone 14 (spec section 6, ADR 0077): Linear has no ticket types; a board is a team, which
-  // takes no filter of ostra's; an issue's one assignee is set (milestone 14's ticket 06); agent
-  // mode (F-012), not a comment, is how Linear asks ostra.
+  // takes no filter of ostra's; an issue's one assignee is set; agent mode (F-012), not a comment,
+  // is how Linear asks ostra.
   ticketTypes: false,
   boardFilter: false,
   assign: true,
@@ -862,6 +891,43 @@ export class LinearAdapter extends TrackerAdapter {
   }
 
   // ---------- people ----------
+
+  /**
+   * Milestone 14 (F-164, ADR 0077 section 5): sets the issue's one assignee and reads it back.
+   * When another holds the issue, they stay (`kept`) unless `replace` is true; an assignee who
+   * already holds it writes nothing (`already`).
+   */
+  override async assignTicket(board: BoardRef, ref: TicketRef, request: AssignRequest): Promise<AdapterResult<AssignResult>> {
+    const found = await this.#issueOnBoard(board, ref);
+    if (!found.ok) {
+      return found;
+    }
+    const before = assigneeOf(found.value.assignee);
+    const [first] = request.add;
+    if (first === undefined || (before !== null && (first.userId === before.id || request.replace !== true))) {
+      return ok({
+        assignees: before === null ? [] : [before],
+        outcomes: assignOneOutcomes(request.add, before, before, null),
+      });
+    }
+    if (first.userId.trim() === "") {
+      return adapterError("invalid-input", "assigning a ticket failed: the user has no ID");
+    }
+    const updated = await this.#query("issueUpdateAssignee", { id: found.value.id, assigneeId: first.userId }, answers.issueUpdateAssignee);
+    if (!updated.ok) {
+      return updated;
+    }
+    const { success, issue } = updated.value.issueUpdate;
+    if (!success || issue === null || issue === undefined) {
+      return adapterError("conflict", "Linear did not assign the ticket");
+    }
+    const after = assigneeOf(issue.assignee);
+    this.plumbing.logger.debug("linear.assignee.written", { board: board.externalId, ticket: found.value.id, assigned: after !== null });
+    return ok({
+      assignees: after === null ? [] : [after],
+      outcomes: assignOneOutcomes(request.add, before, after, first),
+    });
+  }
 
   /**
    * The workspace's active users with these emails (F-036), each with the markdown mention that
