@@ -45,6 +45,7 @@ import { catalogRefreshHandler, catalogSource, enqueueStaleProviderRefreshes, en
 import { admitHandler, applyOfferResultsInTx, dispatchHandler, offerTimeoutHandler, requeueQueuedTasks } from "./dispatch/dispatcher.ts";
 import type { DispatcherDeps } from "./dispatch/dispatcher.ts";
 import { handleTaskEndpoint } from "./dispatch/endpoints.ts";
+import { handleBuiltinMcpEndpoint } from "./connectors/builtin-mcp.ts";
 import { createConnectorOAuthBroker, handleCimdEndpoint } from "./connectors/oauth-broker.ts";
 import { handleMemoryEndpoint } from "./memory/endpoints.ts";
 import { blobCiLogStore, ciEvaluateHandler } from "./review-loop/ci.ts";
@@ -412,6 +413,18 @@ export const startCore = async (
     googleApiUrl: settings.connectors.googleApiUrl,
   });
   const cimdEndpoint = handleCimdEndpoint({ publicUrl: settings.publicUrl });
+  const builtinMcpEndpoint = handleBuiltinMcpEndpoint({
+    db,
+    secretStore: adapters.secretStore,
+    oauthBroker,
+    audit: postgresAuditLog,
+    signingKey,
+    logger,
+    fetch: connectorFetch,
+    serverVersion: CORE_VERSION,
+    googleApiUrl: settings.connectors.googleApiUrl,
+    notionApiUrl: settings.connectors.notionApiUrl,
+  });
   const taskEndpoints = handleTaskEndpoint({
     db,
     tokens: gateway.context.tokens,
@@ -432,6 +445,7 @@ export const startCore = async (
       memoryLimits: { indexMaxNotes: settings.memoryIndexMaxNotes, indexMaxBytes: settings.memoryIndexMaxBytes, alwaysMaxBytes: settings.memoryAlwaysMaxBytes },
     },
     oauthBroker,
+    builtinMcpBaseUrl: settings.corePublicUrl,
   });
   // The memory tools' endpoints (ticket 15): the sidecar's `memory_*` calls, by the task's token.
   const memoryEndpoints = handleMemoryEndpoint({
@@ -1016,7 +1030,7 @@ export const startCore = async (
     logger,
   });
   const server = createCoreServer({
-    routes: [cimdEndpoint, previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle, slackWebhooks.handle],
+    routes: [cimdEndpoint, builtinMcpEndpoint, previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle, slackWebhooks.handle],
     upgrade: (request, socket, head) => {
       if (!previews.handleUpgrade(request, socket, head)) {
         gateway.handleUpgrade(request, socket, head);

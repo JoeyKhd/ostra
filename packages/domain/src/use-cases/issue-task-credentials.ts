@@ -1,10 +1,37 @@
 import { secretRefSchema } from "@ostra/adapter-sdk";
 import { apiFormatFromDb, authSchemeFromDb } from "@ostra/db";
 import type { Tx } from "@ostra/db";
-import { agentProfileIdSchema, HTTP_HEADER_VALUE, organizationIdSchema, projectIdSchema, repoFullNameSchema, repoIdSchema, runnerIdSchema, taskCredentialsRequestSchema, taskCredentialsSchema } from "@ostra/protocol";
-import type { ClaudeSubscriptionId, LeaseEpoch, MemberId, ModelEndpointCredentials, OrganizationId, ProjectId, RepoSecret, RunnerId, ServiceSecrets, TaskCredentials, TaskId } from "@ostra/protocol";
+import {
+  agentProfileIdSchema,
+  HTTP_HEADER_VALUE,
+  organizationIdSchema,
+  projectIdSchema,
+  repoFullNameSchema,
+  repoIdSchema,
+  runnerIdSchema,
+  runnerPaths,
+  taskCredentialsRequestSchema,
+  taskCredentialsSchema,
+} from "@ostra/protocol";
+import type {
+  ClaudeSubscriptionId,
+  LeaseEpoch,
+  LibraryItemId,
+  MemberId,
+  ModelEndpointCredentials,
+  OrganizationId,
+  ProjectId,
+  RepoSecret,
+  RunnerId,
+  ServiceSecrets,
+  TaskCredentials,
+  TaskId,
+} from "@ostra/protocol";
 import type { z } from "zod";
 
+import { connectorAuditActions } from "../audit/actions.ts";
+import { isLoopbackOrigin } from "../connectors/mcp-oauth.ts";
+import { connectorAllowedInProject } from "../connectors/scoping.ts";
 import { subscriptionModelInTx } from "../claude/credentials.ts";
 import { serviceVariablesFromDb } from "../environment/services.ts";
 import type { Ports } from "../ports.ts";
@@ -39,10 +66,32 @@ export type IssueTaskCredentialsResult =
   /** Milestone 12 (F-018): none of the payer's Claude subscriptions can pay this session now; the runner ends the start. */
   | { readonly ok: false; readonly error: "subscription-unavailable"; readonly message: string };
 
+/** Built-in core MCP sentinel URLs (`google-docs`, `notion-rest`, ADR 0079). */
+const BUILTIN_MCP_SENTINEL_URLS = new Set([
+  "https://builtin.ostra.internal/google-docs",
+  "https://builtin.ostra.internal/notion-rest",
+]);
+
+/** Milestone 16 (F-174, F-175, F-176, F-177, ADR 0079): connector credential hooks provided by core. */
+export type TaskConnectorCredentialsPort = {
+  /** Base URL where the sidecar reaches core's built-in MCP endpoints (e.g. `http://127.0.0.1:8787`). */
+  readonly builtinBaseUrl: string;
+  /** Proactively reads or refreshes an OAuth access token under core's distributed lock. */
+  readonly getValidAccessToken: (
+    organizationId: OrganizationId,
+    itemId: LibraryItemId,
+  ) => Promise<
+    | { readonly ok: true; readonly accessToken: string; readonly expiresAtMs: number | null }
+    | { readonly ok: false; readonly error: "not-found" | "needs-reauth" | "secret-unreadable" | "unavailable" }
+  >;
+};
+
 export type IssueTaskCredentialsDeps = Pick<Ports, "audit" | "clock" | "adapters"> & {
   readonly tx: Tx;
   /** The token the runner sends with this task's MCP calls: core signs it, for this task and epoch. */
   readonly mcpToken: (taskId: TaskId, leaseEpoch: LeaseEpoch) => string;
+  /** Milestone 16: resolves OAuth access tokens and core built-in MCP endpoint URLs. */
+  readonly connectors?: TaskConnectorCredentialsPort;
 };
 
 export type IssueTaskCredentials = (
@@ -238,10 +287,18 @@ export const issueTaskCredentials: IssueTaskCredentials = async (deps, input) =>
     }
   }
 
+  const mcpTokenValue = deps.mcpToken(input.taskId, input.leaseEpoch);
   // The profile's HTTP MCP servers, for the sidecar alone. A column that doesn't parse gives none:
   // the spec's builder refuses such a profile, so the agent never sees a server without its headers.
   const stored = storedMcpServersSchema.safeParse(profile?.mcpServers ?? []);
-  const mcpServers: { name: string; url: string; headers: Record<string, string>; plainHeaders?: string[] }[] = [];
+  const mcpServers: {
+    name: string;
+    url: string;
+    headers: Record<string, string>;
+    plainHeaders?: string[];
+    refreshable?: boolean;
+    expiresAt?: number;
+  }[] = [];
   for (const server of stored.success ? stored.data : []) {
     if (server.transport !== "http") {
       continue;
@@ -263,17 +320,119 @@ export const issueTaskCredentials: IssueTaskCredentials = async (deps, input) =>
     }
     mcpServers.push({ name: server.name, url: server.url, headers });
   }
-  // Milestone 8 (F-145, ADR 0069, ticket 28): the profile's library servers, attached or on every
-  // profile, at their current versions: the address with its variables put in and the headers,
-  // the secret ones read from the secret store, for the sidecar alone, as the spec names them. A
-  // profile's own server's headers are all secrets; a library server's plain ones (a fixed header,
-  // a plain input) are named, so the runner's environment check searches only for the secret ones
-  // (minor 7; a runner below it is sent none, and searches for every header).
+  // Milestone 8 (F-145, ADR 0069, ticket 28) & Milestone 16 (F-174, F-175, F-176, F-177, F-179, ADR 0065 & 0079):
+  // the profile's library servers filtered for this task's project (`connectorAllowedInProject`) and
+  // connector health (`needs_reauth` / `disconnected` / `listed`-held `tools_changed` omitted non-blockingly).
   if (profile !== null) {
-    const library = await profileLibraryOf(tx, { organizationId, profileId: agentProfileIdSchema.parse(profile.id) });
+    const library = await profileLibraryOf(tx, {
+      organizationId,
+      profileId: agentProfileIdSchema.parse(profile.id),
+      projectId,
+      mode: task.kind === "refine" ? "refine" : task.kind === "review" ? "review" : "work",
+    });
     for (const server of library.servers) {
+      // Defense-in-depth ADR 0065 re-verification before issuing any connector credentials.
+      if (!connectorAllowedInProject(server, projectId)) {
+        await deps.audit.recordInTx(tx, {
+          organizationId,
+          projectId,
+          actor: { kind: "runner", id: input.runnerId },
+          action: connectorAuditActions.credentialsRefused,
+          entity: "library-item",
+          entityId: server.itemId,
+          data: { taskId: input.taskId, projectId, leaseEpoch: input.leaseEpoch, reason: "connector-not-allowed" },
+        });
+        continue;
+      }
+
+      // Case A: Built-in core Streamable HTTP MCP endpoint (`google-docs`, `notion-rest`).
+      // Google and Notion secrets stay strictly inside core; the sidecar authenticates with `mcpToken`.
+      if (BUILTIN_MCP_SENTINEL_URLS.has(server.entry.remoteUrl)) {
+        if (deps.connectors === undefined) {
+          continue;
+        }
+        const builtinBase = deps.connectors.builtinBaseUrl.replace(/\/+$/, "");
+        mcpServers.push({
+          name: server.name,
+          url: `${builtinBase}${runnerPaths.taskBuiltinMcp(input.taskId, server.name)}`,
+          headers: { Authorization: `Bearer ${mcpTokenValue}` },
+        });
+        continue;
+      }
+
+      // Case B: OAuth-backed remote MCP server (`OAuthGrant` exists).
+      // Proactively refresh access token under core's lock; refresh tokens NEVER leave core.
+      if (server.hasOAuthGrant) {
+        if (deps.connectors === undefined) {
+          continue;
+        }
+        const tokenResult = await deps.connectors.getValidAccessToken(organizationId, server.itemId);
+        if (!tokenResult.ok) {
+          // F-179/c2: `needs_reauth` or transient OAuth failure omits the connector non-blockingly.
+          continue;
+        }
+        const fixedHeaders: Record<string, string> = {};
+        const plainHeaders: string[] = [];
+        for (const [headerName, headerValue] of Object.entries(server.entry.fixedHeaders)) {
+          const trimmed = headerValue.trim();
+          if (trimmed !== "" && HTTP_HEADER_VALUE.test(trimmed)) {
+            fixedHeaders[headerName] = trimmed;
+            if (headerName.toLowerCase() !== "authorization") {
+              plainHeaders.push(headerName);
+            }
+          }
+        }
+        mcpServers.push({
+          name: server.name,
+          url: server.entry.remoteUrl,
+          headers: { ...fixedHeaders, Authorization: `Bearer ${tokenResult.accessToken}` },
+          ...(plainHeaders.length === 0 ? {} : { plainHeaders }),
+          refreshable: true,
+          ...(tokenResult.expiresAtMs === null ? {} : { expiresAt: tokenResult.expiresAtMs }),
+        });
+        continue;
+      }
+
+      // Case C: Static Bearer / custom HTTP library MCP server.
       const request = await serverRequestOf(secretStore, organizationId, server.entry, server.inputs);
       if (!request.ok) {
+        // Test-only loopback override for gallery static-bearer connectors (e.g. `OSTRA_NOTION_API_URL`).
+        if (request.error === "bad-address" && server.gallerySlug !== null && isLoopbackOrigin(server.entry.remoteUrl)) {
+          const headers: Record<string, string> = {};
+          const plainHeaders: string[] = [];
+          for (const [headerName, headerValue] of Object.entries(server.entry.fixedHeaders)) {
+            const trimmed = headerValue.trim();
+            if (trimmed !== "" && HTTP_HEADER_VALUE.test(trimmed)) {
+              headers[headerName] = trimmed;
+              plainHeaders.push(headerName);
+            }
+          }
+          let secretMissing = false;
+          for (const [headerName, storedInput] of Object.entries(server.inputs.headers)) {
+            if (storedInput.kind === "plain") {
+              headers[headerName] = storedInput.value.trim();
+              if (!plainHeaders.includes(headerName)) plainHeaders.push(headerName);
+            } else {
+              const ref = secretRefSchema.safeParse(storedInput.ref);
+              const val = ref.success ? await secretStore.get(organizationId, ref.data) : null;
+              if (val?.ok !== true) {
+                secretMissing = true;
+                break;
+              }
+              headers[headerName] = val.value.trim();
+            }
+          }
+          if (secretMissing) {
+            return failed("a library MCP server's input couldn't be read from the secret store");
+          }
+          mcpServers.push({
+            name: server.name,
+            url: server.entry.remoteUrl,
+            headers,
+            ...(plainHeaders.length === 0 ? {} : { plainHeaders }),
+          });
+          continue;
+        }
         return failed(request.error === "secret-unreadable" ? "a library MCP server's input couldn't be read from the secret store" : "a library MCP server's address or header can't be sent");
       }
       mcpServers.push({
@@ -291,7 +450,7 @@ export const issueTaskCredentials: IssueTaskCredentials = async (deps, input) =>
     model: issued.model,
     repos,
     secrets,
-    mcpToken: deps.mcpToken(input.taskId, input.leaseEpoch),
+    mcpToken: mcpTokenValue,
     ...(services.length === 0 ? {} : { services }),
     ...(mcpServers.length === 0 ? {} : { mcpServers }),
   });

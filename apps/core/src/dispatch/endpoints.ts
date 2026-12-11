@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Logger } from "@ostra/adapter-sdk";
@@ -11,6 +11,7 @@ import {
   encodeRunnerHttpErrorForMinor,
   encodeTaskCredentialsForMinor,
   encodeTaskSpecForMinor,
+  leaseEpochSchema,
   libraryItemIdSchema,
   minorFromHeader,
   organizationIdSchema,
@@ -25,6 +26,7 @@ import {
   taskTokenRequestSchema,
 } from "@ostra/protocol";
 import type { LeaseEpoch, RunnerId, TaskId, TaskTokenResponse } from "@ostra/protocol";
+import { z } from "zod";
 
 import type { ConnectorOAuthBroker } from "../connectors/oauth-broker.ts";
 import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
@@ -55,6 +57,45 @@ export const mcpTokenFor =
     return `ostra-mcp-${body}.${createHmac("sha256", key).update(`mcp\n${body}`).digest("base64url")}`;
   };
 
+const mcpTokenPayloadSchema = z.strictObject({
+  v: z.literal(1),
+  t: taskIdSchema,
+  e: leaseEpochSchema,
+});
+
+export type VerifiedMcpToken = {
+  readonly taskId: TaskId;
+  readonly leaseEpoch: LeaseEpoch;
+};
+
+/** Timing-safe HMAC verification of a task's `mcpToken` (`ostra-mcp-<payload>.<sig>`). */
+export const verifyMcpToken = (key: Buffer, rawToken: string): VerifiedMcpToken | null => {
+  const prefix = "ostra-mcp-";
+  if (!rawToken.startsWith(prefix)) {
+    return null;
+  }
+  const rest = rawToken.slice(prefix.length);
+  const dot = rest.indexOf(".");
+  if (dot <= 0 || dot === rest.length - 1) {
+    return null;
+  }
+  const body = rest.slice(0, dot);
+  const sig = rest.slice(dot + 1);
+  const expectedSig = createHmac("sha256", key).update(`mcp\n${body}`).digest("base64url");
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (sigBuf.length !== expectedBuf.length || !timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+  try {
+    const parsedJson: unknown = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    const parsed = mcpTokenPayloadSchema.safeParse(parsedJson);
+    return parsed.success ? { taskId: parsed.data.t, leaseEpoch: parsed.data.e } : null;
+  } catch {
+    return null;
+  }
+};
+
 const taskPath = new RegExp(`^${RUNNER_PATH_PREFIX}/tasks/([^/]+)/(spec|credentials|token)$`);
 const mcpRefreshPath = new RegExp(`^${RUNNER_PATH_PREFIX}/tasks/([^/]+)/mcp/([^/]+)/refresh$`);
 
@@ -78,8 +119,10 @@ export type TaskEndpointDeps = {
   readonly blobs?: Pick<BlobService, "put" | "read">;
   /** Milestone 4 (F-110): how each agent adapter takes memory, and the index's limits. */
   readonly memory?: Pick<SpecDeps, "agentMemory" | "memoryLimits">;
-  /** Milestone 16 (F-174, F-175, ADR 0079): OAuth broker for mid-session 401 MCP access-token refresh. */
+  /** Milestone 16 (F-174, F-175, ADR 0079): OAuth broker for mid-session 401 MCP access-token refresh & credentials. */
   readonly oauthBroker?: Pick<ConnectorOAuthBroker, "getValidAccessToken" | "recordInsufficientScope">;
+  /** Milestone 16 (F-176, F-177, ADR 0079): base URL where sidecars reach core's built-in MCP endpoints. */
+  readonly builtinMcpBaseUrl?: string;
 };
 
 export const handleTaskEndpoint =
@@ -263,6 +306,16 @@ export const handleTaskEndpoint =
               clock: deps.clock,
               adapters: deps.adapters,
               mcpToken: mcpTokenFor(deps.signingKey),
+              ...(deps.oauthBroker === undefined
+                ? {}
+                : {
+                    connectors: {
+                      builtinBaseUrl: deps.builtinMcpBaseUrl ?? "http://127.0.0.1:8787",
+                      getValidAccessToken: (organizationId, itemId) =>
+                        deps.oauthBroker?.getValidAccessToken(organizationId, itemId) ??
+                        Promise.resolve({ ok: false as const, error: "not-found" as const }),
+                    },
+                  }),
             },
             { taskId: parsed.data.taskId, leaseEpoch: parsed.data.leaseEpoch, runnerId: caller.runnerId },
           ),

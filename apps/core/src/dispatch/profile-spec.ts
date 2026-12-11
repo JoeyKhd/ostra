@@ -44,7 +44,13 @@ export type ProfileSpecResult =
   /** The profile's stored rules or servers don't parse, or a skill's file can't be copied: the task doesn't run without them. */
   | { readonly ok: false; readonly message: string };
 
-type Task = { readonly id: string; readonly organizationId: string; readonly projectId: string; readonly planState: "none" | "proposed" | "approved" };
+type Task = {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly projectId: string;
+  readonly planState: "none" | "proposed" | "approved";
+  readonly kind?: "code" | "refine" | "review";
+};
 type Profile = { readonly id: string; readonly approvalRules: unknown; readonly planFirst: boolean; readonly mcpServers: unknown };
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -132,11 +138,24 @@ export const profileSpecParts = async (
     skills.push({ name: skill.name, blobId: body, files: copied });
   }
 
-  // Milestone 8 (F-145, ticket 28): the library's, after the profile's own.
+  // Milestone 8 (F-145, ticket 28) & Milestone 16 (F-175/c2, F-179/c2, ADR 0065 & 0079):
+  // the library's items filtered by ADR 0065 project scoping and connector health state.
+  // Disallowed, `needs_reauth`, `disconnected`, or `listed`-held `tools_changed` connectors are
+  // omitted non-blockingly and logged by ID only.
   const organizationId = organizationIdSchema.parse(task.organizationId);
-  const library = await profileLibraryOf(db, { organizationId, profileId: agentProfileIdSchema.parse(profile.id) });
+  const projectId = projectIdSchema.parse(task.projectId);
+  const executionMode = task.kind === "refine" ? "refine" : task.kind === "review" ? "review" : "work";
+  const library = await profileLibraryOf(db, {
+    organizationId,
+    profileId: agentProfileIdSchema.parse(profile.id),
+    projectId,
+    mode: executionMode,
+  });
   for (const left of library.leftOut) {
-    deps.logger?.warn("dispatch.library-item-left-out", { taskId: task.id, profileId: profile.id, itemId: left.itemId, reason: left.reason });
+    deps.logger?.warn("dispatch.library-item-left-out", { taskId: task.id, projectId, profileId: profile.id, itemId: left.itemId, reason: left.reason });
+  }
+  for (const omitted of library.omittedConnectors) {
+    deps.logger?.warn("dispatch.connector-omitted", { taskId: task.id, projectId, profileId: profile.id, itemId: omitted.itemId, reason: omitted.reason });
   }
   if (library.skills.length > 0 && deps.blobs === undefined) {
     return { ok: false, message: "the profile has library skills, and this server has no blob store to hand them over" };

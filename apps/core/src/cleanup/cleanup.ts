@@ -20,6 +20,7 @@ import { organizationIdSchema, releaseBodySchema, repoFullNameSchema } from "@os
 import type { BlobId, OrganizationId, TaskId } from "@ostra/protocol";
 
 import type { AckedCommand, RunnerRef } from "../gateway/context.ts";
+import { releaseConnectorBoxes } from "../connectors/project-scope.ts";
 
 // Cleanup and retention on the server (ticket 20, F-079, ADR 0039). `box.release` (the task's last
 // PR merged or closed: ticket 16 sends it) and `box.release-after-idle` (ticket 17 sends it when a
@@ -139,8 +140,12 @@ export const providerBoxesHandler =
   (deps: CleanupDeps): JobHandler<"providers.release-boxes"> =>
   async (context) => {
     const { payload } = context;
-    const result = await releaseProviderBoxes(deps, { organizationId: payload.organizationId, projectId: payload.projectId });
-    if (result.waiting > 0) {
+    const [providerResult, connectorResult] = await Promise.all([
+      releaseProviderBoxes(deps, { organizationId: payload.organizationId, projectId: payload.projectId }),
+      releaseConnectorBoxes(deps, { organizationId: payload.organizationId, projectId: payload.projectId }),
+    ]);
+    const totalWaiting = providerResult.waiting + connectorResult.waiting;
+    if (totalWaiting > 0) {
       await deps.db.$transaction((tx) =>
         deps.jobs.enqueueInTx(
           tx,
@@ -150,7 +155,12 @@ export const providerBoxesHandler =
         ),
       );
     }
-    context.logger.info("providers.release-boxes", { projectId: payload.projectId, released: result.released, waiting: result.waiting, reset: result.reset });
+    context.logger.info("providers.release-boxes", {
+      projectId: payload.projectId,
+      released: providerResult.released + connectorResult.released,
+      waiting: totalWaiting,
+      reset: providerResult.reset,
+    });
   };
 
 /** One retention pass, the idle-box backstop and the ended tasks' open items: what they did, counted. */

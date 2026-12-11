@@ -1,10 +1,14 @@
-import type { Db, Tx } from "@ostra/db";
-import { agentItemNameSchema, libraryItemIdSchema, libraryItemVersionIdSchema } from "@ostra/protocol";
-import type { AgentProfileId, LibraryItemId, LibraryItemVersionId, OrganizationId } from "@ostra/protocol";
+import type { Db, DbEnum, Tx } from "@ostra/db";
+import { agentItemNameSchema, libraryItemIdSchema, libraryItemVersionIdSchema, projectIdSchema } from "@ostra/protocol";
+import type { AgentProfileId, LibraryItemId, LibraryItemVersionId, OrganizationId, ProjectId } from "@ostra/protocol";
 
+import { effectiveConnectorReadOnly, filterConnectorsForProject } from "../connectors/scoping.ts";
+import type { ConnectorExecutionMode, ConnectorHealthState, ConnectorOmitReason, ConnectorProjectScope } from "../connectors/scoping.ts";
 import { storedMcpServersSchema } from "../use-cases/task-profile.ts";
+import type { SourceRule } from "./allowed.ts";
 import { profileItems } from "./profile-items.ts";
 import type { ProfileItemsRefusal, ProfileLibraryItem, ProfileOwnItems } from "./profile-items.ts";
+import { sourceRuleOf } from "./sources.ts";
 import { libraryVersionFilesSchema, storedServerEntrySchema, storedServerInputsSchema } from "./stored.ts";
 import type { LibraryVersionFile, StoredServerEntry, StoredServerInputs } from "./stored.ts";
 
@@ -35,6 +39,13 @@ export type LibraryServerDelivery = {
   readonly readOnly: boolean;
   readonly entry: StoredServerEntry;
   readonly inputs: StoredServerInputs;
+  /** Milestone 16 (F-173..F-179, ADR 0079): connector metadata for project scoping, OAuth & write gating. */
+  readonly gallerySlug: string | null;
+  readonly projectScope: ConnectorProjectScope;
+  readonly projectIds: readonly ProjectId[];
+  readonly healthState: ConnectorHealthState;
+  readonly writeEnabled: boolean;
+  readonly hasOAuthGrant: boolean;
 };
 
 /** Why a library item on a profile doesn't reach its tasks. */
@@ -44,6 +55,8 @@ export type ProfileLibrary = {
   readonly skills: readonly LibrarySkillDelivery[];
   readonly servers: readonly LibraryServerDelivery[];
   readonly leftOut: readonly { readonly itemId: LibraryItemId; readonly reason: LeftOutReason }[];
+  /** Milestone 16 (F-175/c2, F-179/c2): MCP connectors omitted by project scope or health state. */
+  readonly omittedConnectors: readonly { readonly itemId: LibraryItemId; readonly reason: ConnectorOmitReason }[];
 };
 
 type Pinned = { readonly kind: "skill"; readonly delivery: LibrarySkillDelivery } | { readonly kind: "server"; readonly delivery: LibraryServerDelivery } | { readonly kind: "unreadable" } | { readonly kind: "needs-oauth" };
@@ -54,6 +67,12 @@ type ItemRow = {
   readonly name: string;
   readonly readOnly: boolean;
   readonly everyProfile: boolean;
+  readonly gallerySlug: string | null;
+  readonly projectScope: DbEnum.ConnectorProjectScope;
+  readonly healthState: DbEnum.ConnectorHealthState;
+  readonly writeEnabled: boolean;
+  readonly projects: readonly { readonly projectId: string }[];
+  readonly oauthGrant: { readonly id: string } | null;
   readonly profiles: readonly { readonly attachedAt: Date }[];
   readonly currentVersion: {
     readonly id: string;
@@ -92,6 +111,12 @@ const libraryRowsOf = async (db: Db | Tx, organizationId: OrganizationId, profil
       name: true,
       readOnly: true,
       everyProfile: true,
+      gallerySlug: true,
+      projectScope: true,
+      healthState: true,
+      writeEnabled: true,
+      projects: { select: { projectId: true } },
+      oauthGrant: { select: { id: true } },
       profiles: { where: { profileId }, select: { attachedAt: true } },
       currentVersion: { select: { id: true, files: true, serverEntry: true, serverInputs: true, needsOAuth: true } },
     },
@@ -104,7 +129,7 @@ const libraryRowsOf = async (db: Db | Tx, organizationId: OrganizationId, profil
   };
 };
 
-const pinnedOf = (row: ItemRow): Pinned => {
+const pinnedOf = (row: ItemRow, mode: ConnectorExecutionMode): Pinned => {
   const version = row.currentVersion;
   const name = agentItemNameSchema.safeParse(row.name);
   if (version === null || !name.success) {
@@ -118,12 +143,35 @@ const pinnedOf = (row: ItemRow): Pinned => {
       return files.success && files.data.some((file) => file.path === "SKILL.md") ? { kind: "skill", delivery: { itemId, versionId, name: name.data, files: files.data } } : { kind: "unreadable" };
     }
     case "mcp_server": {
-      if (version.needsOAuth) {
+      if (version.needsOAuth && row.oauthGrant === null) {
         return { kind: "needs-oauth" };
       }
       const entry = storedServerEntrySchema.safeParse(version.serverEntry);
       const inputs = storedServerInputsSchema.safeParse(version.serverInputs);
-      return entry.success && inputs.success ? { kind: "server", delivery: { itemId, versionId, name: name.data, readOnly: row.readOnly, entry: entry.data, inputs: inputs.data } } : { kind: "unreadable" };
+      if (!entry.success || !inputs.success) {
+        return { kind: "unreadable" };
+      }
+      const readOnly =
+        row.gallerySlug !== null || mode !== "work"
+          ? effectiveConnectorReadOnly({ gallerySlug: row.gallerySlug, readOnly: row.readOnly, writeEnabled: row.writeEnabled }, mode)
+          : row.readOnly;
+      return {
+        kind: "server",
+        delivery: {
+          itemId,
+          versionId,
+          name: name.data,
+          readOnly,
+          entry: entry.data,
+          inputs: inputs.data,
+          gallerySlug: row.gallerySlug,
+          projectScope: row.projectScope,
+          projectIds: row.projects.map((p) => projectIdSchema.parse(p.projectId)),
+          healthState: row.healthState,
+          writeEnabled: row.writeEnabled,
+          hasOAuthGrant: row.oauthGrant !== null,
+        },
+      };
     }
     default:
       return row.kind satisfies never;
@@ -134,21 +182,44 @@ const asListItem = <T,>(row: ItemRow, pinned: T): ProfileLibraryItem<T> => ({ it
 
 /**
  * What a profile's tasks get from the library now, at each item's current version. Never refuses:
- * an item that doesn't fit, asks for a sign-in or doesn't read is left out and named.
+ * an item that doesn't fit, asks for a sign-in, doesn't read, or fails ADR 0065 project scoping /
+ * connector health (`needs_reauth`, `disconnected`, `listed`-held `tools_changed`) is left out and named.
  */
-export const profileLibraryOf = async (db: Db | Tx, input: { readonly organizationId: OrganizationId; readonly profileId: AgentProfileId }): Promise<ProfileLibrary> => {
+export const profileLibraryOf = async (
+  db: Db | Tx,
+  input: {
+    readonly organizationId: OrganizationId;
+    readonly profileId: AgentProfileId;
+    /** Milestone 16 (F-175/c2, F-179/c2, ADR 0065): when provided, filters MCP connectors for this project and health state. */
+    readonly projectId?: ProjectId;
+    readonly sourceRule?: SourceRule;
+    readonly mode?: ConnectorExecutionMode;
+  },
+): Promise<ProfileLibrary> => {
   const own = await ownItemsOf(db, input.organizationId, input.profileId);
   if (own === null) {
-    return { skills: [], servers: [], leftOut: [] };
+    return { skills: [], servers: [], leftOut: [], omittedConnectors: [] };
   }
   const rows = await libraryRowsOf(db, input.organizationId, input.profileId);
+  const mode = input.mode ?? "work";
   const leftOut: { itemId: LibraryItemId; reason: LeftOutReason }[] = [];
+  const omittedConnectors: { itemId: LibraryItemId; reason: ConnectorOmitReason }[] = [];
+  const rule: SourceRule = input.sourceRule ?? (input.projectId !== undefined ? await sourceRuleOf(db, input.organizationId) : "any");
+
   const usable = (list: readonly ItemRow[]): ProfileLibraryItem<Pinned>[] =>
     list.flatMap((row) => {
-      const pinned = pinnedOf(row);
+      const pinned = pinnedOf(row, mode);
       if (pinned.kind === "unreadable" || pinned.kind === "needs-oauth") {
         leftOut.push({ itemId: libraryItemIdSchema.parse(row.id), reason: pinned.kind });
         return [];
+      }
+      if (pinned.kind === "server" && input.projectId !== undefined) {
+        const filtered = filterConnectorsForProject([pinned.delivery], input.projectId, rule);
+        const omitted = filtered.omitted[0];
+        if (omitted !== undefined) {
+          omittedConnectors.push({ itemId: pinned.delivery.itemId, reason: omitted.reason });
+          return [];
+        }
       }
       return [asListItem(row, pinned)];
     });
@@ -163,6 +234,7 @@ export const profileLibraryOf = async (db: Db | Tx, input: { readonly organizati
         skills: pinned.flatMap((item) => (item.kind === "skill" ? [item.delivery] : [])),
         servers: pinned.flatMap((item) => (item.kind === "server" ? [item.delivery] : [])),
         leftOut,
+        omittedConnectors,
       };
     }
     const refused = list.refusal.itemId;

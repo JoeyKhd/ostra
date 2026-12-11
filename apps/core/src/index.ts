@@ -5,5 +5,7 @@ export * from "./gateway/gateway.ts";
 export * from "./gateway/context.ts";
 export * from "./gateway/device-sessions.ts";
 export * from "./blobs/blob-service.ts";
+export * from "./connectors/builtin-mcp.ts";
 export * from "./connectors/builtin-tools.ts";
 export * from "./connectors/oauth-broker.ts";
+export * from "./connectors/project-scope.ts";

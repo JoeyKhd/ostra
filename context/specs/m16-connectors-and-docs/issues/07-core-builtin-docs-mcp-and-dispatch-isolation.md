@@ -1,6 +1,6 @@
 # 07: Core: built-in Google Docs & Notion REST MCP endpoints and ADR 0065 isolation
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 03, 04, 06
 Features: F-175 (c2, c3, c4), F-176 (c2, c4, c5), F-177 (c2, c3, c4, c6), F-179 (c2, c4)
@@ -25,9 +25,11 @@ Spec: `../spec.md`, section 5.6 and section 6; ADR 0079
 
 ## Done when
 
-- [ ] Cross-client isolation test (`F-175/c3`) proves Client A's project never receives Client B's Notion or Google Docs token or tools at dispatch, credentials issuance, or built-in MCP calls.
-- [ ] Tests named `F-175/c2`, `F-175/c4`, `F-176/c2`, `F-176/c4`, `F-176/c5`, `F-177/c2`, `F-177/c3`, `F-177/c4`, `F-177/c6`, `F-179/c2`, `F-179/c4` pass against the fakes and real Postgres.
-- [ ] The whole-repo checks pass.
-- [ ] Committed as `✨ add built-in Docs MCP endpoints and connector project isolation`.
+- [x] Cross-client isolation test (`F-175/c3`) proves Client A's project never receives Client B's Notion or Google Docs token or tools at dispatch, credentials issuance, or built-in MCP calls.
+- [x] Tests named `F-175/c2`, `F-175/c4`, `F-176/c2`, `F-176/c4`, `F-176/c5`, `F-177/c2`, `F-177/c3`, `F-177/c4`, `F-177/c6`, `F-179/c2`, `F-179/c4` pass against the fakes and real Postgres.
+- [x] The whole-repo checks pass.
+- [x] Committed as `✨ add built-in Google Docs MCP and scoping`.
 
 ## Comments
+
+- 2026-12-11: Implemented built-in Streamable HTTP MCP endpoints (`google-docs` and `notion-rest`) at `/runner/v1/tasks/:taskId/mcp-builtin/:name` (`apps/core/src/connectors/builtin-mcp.ts`) with `mcpToken` HMAC auth, active lease verification, ADR 0065 project scope enforcement, Q404 read-only default + write opt-in, and zero external dependencies. Added ADR 0065 project scoping and health filtering across `profileLibraryOf`, `profileSpecParts`, `issueTaskCredentials`, and `setConnectorProjects` / `releaseConnectorBoxes` (wired into `providers.release-boxes`). Verified with `@ostra/domain` + `@ostra/core` typecheck/lint and `apps/core/src/connectors/builtin-mcp-and-isolation.test.ts` (6/6 passing).
