@@ -13,6 +13,7 @@ import { waitReasonText } from "@/components/tasks/task-waiting-words";
 import { taskStateText } from "@/components/tasks/task-words";
 import type { TaskState } from "@/components/tasks/task-words";
 import { PropRow } from "@/components/shell/page-frame";
+import { hasWideTicketKey, TicketKey } from "@/components/tickets/ticket-key";
 import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
 import type { SubTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { Button } from "@/components/ui/button";
@@ -442,17 +443,20 @@ export const BulkStartPanel = ({
       <div className="mt-3.5 border-t border-line pt-3.5">
         <h3 className="mb-1 text-xs font-medium text-faint">{t("bulkStart.whatEach")}</h3>
         <ul>
-          {ticked.map((ticket) => {
-            const result = bulk.results.get(String(ticket.id));
-            return (
-              <li key={ticket.id} className="grid min-h-12 grid-cols-[90px_minmax(0,1fr)] gap-2 border-b border-line py-1.5" data-testid="bulk-row" data-key={ticket.key}>
-                <span className="pt-0.5 font-mono text-[13px] text-faint">{ticket.key}</span>
-                <span className="min-w-0" data-testid="bulk-outcome">
-                  {result === undefined ? <PlanLine plan={planOf(ticket, kind)} ticket={ticket} kind={kind} /> : <ResultLine result={result} />}
-                </span>
-              </li>
-            );
-          })}
+          {(() => {
+            const wide = hasWideTicketKey(ticked.map((ticket) => ticket.key));
+            return ticked.map((ticket) => {
+              const result = bulk.results.get(String(ticket.id));
+              return (
+                <li key={ticket.id} className={cn("grid min-h-12 gap-2 border-b border-line py-1.5", wide ? "grid-cols-[124px_minmax(0,1fr)]" : "grid-cols-[90px_minmax(0,1fr)]")} data-testid="bulk-row" data-key={ticket.key}>
+                  <TicketKey text={ticket.key} className="pt-0.5 text-xs text-faint" />
+                  <span className="min-w-0" data-testid="bulk-outcome">
+                    {result === undefined ? <PlanLine plan={planOf(ticket, kind)} ticket={ticket} kind={kind} /> : <ResultLine result={result} />}
+                  </span>
+                </li>
+              );
+            });
+          })()}
         </ul>
         <BulkOutsideLine tickets={ticked} />
       </div>

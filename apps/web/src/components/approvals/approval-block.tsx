@@ -5,6 +5,7 @@ import { ArrowUpRightIcon, HandIcon, LoaderCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { TicketKey } from "@/components/tickets/ticket-key";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
@@ -196,7 +197,7 @@ export const StartedInLinear = ({ task }: { readonly task: WaitingTask | undefin
 };
 
 export const OpenTaskLink = ({ task }: { readonly task: WaitingTask }) => (
-  <Link href={`/tasks/${task.taskId}`} className="font-mono text-[12.5px] text-faint hover:underline">
-    {task.ticket?.key ?? task.shortId}
+  <Link href={`/tasks/${task.taskId}`} className="inline-flex min-w-0 max-w-full overflow-hidden text-xs text-faint hover:underline">
+    <TicketKey text={task.ticket?.key ?? task.shortId} />
   </Link>
 );

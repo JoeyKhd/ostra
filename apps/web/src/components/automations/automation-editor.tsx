@@ -15,6 +15,7 @@ import type { AutomationId, BulkStartId, ProjectId } from "@ostra/protocol";
 import { PageFrame, PageHeading } from "@/components/shell/page-frame";
 import { trackerName } from "@/components/tasks/task-ticket";
 import { priorityWord, typeDotColor } from "@/components/tickets/ticket-conditions-editor";
+import { hasWideTicketKey, TicketKey } from "@/components/tickets/ticket-key";
 import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
 import type { SubTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { AlertDialog, AlertDialogContent, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -1586,11 +1587,13 @@ const DryRunColumn = ({
           </p>
           <p className="text-sm text-muted">{t("automations.dry.lede")}</p>
           <ul className="mt-3 border-t border-line">
-            {data.rows.map((row) => {
-              const result = results.get(String(row.ticketId));
-              return (
-                <li key={row.ticketId} className="grid min-h-[52px] grid-cols-[80px_minmax(0,1fr)] items-center gap-2 border-b border-line py-1.5" data-testid="dry-row" data-key={row.key}>
-                  <span className="font-mono text-[13px] text-muted">{row.key}</span>
+            {(() => {
+              const wide = hasWideTicketKey(data.rows.map((row) => row.key));
+              return data.rows.map((row) => {
+                const result = results.get(String(row.ticketId));
+                return (
+                  <li key={row.ticketId} className={cn("grid min-h-[52px] items-center gap-2 border-b border-line py-1.5", wide ? "grid-cols-[148px_minmax(0,1fr)]" : "grid-cols-[80px_minmax(0,1fr)]")} data-testid="dry-row" data-key={row.key}>
+                    <TicketKey text={row.key} className="text-xs text-muted" />
                   <span className="min-w-0">
                     <span className="block truncate text-[14px] text-text">{row.title}</span>
                     {result === undefined ? (
@@ -1609,7 +1612,8 @@ const DryRunColumn = ({
                   </span>
                 </li>
               );
-            })}
+            });
+            })()}
           </ul>
           {data.total > data.rows.length ? <p className="mt-2 text-sm text-faint">{t("automations.dry.more", { n: data.total - data.rows.length })}</p> : null}
           {canEdit ? (

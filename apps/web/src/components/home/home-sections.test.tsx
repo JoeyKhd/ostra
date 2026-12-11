@@ -89,5 +89,15 @@ describe("Home's Needs you rows", () => {
     const html = renderToStaticMarkup(<NeedsYouSection load={{ kind: "ready", data: { total: 3, rows: [secondApproval, question, approval] } }} now={now} />);
     // One filled amber action (the section's amber dot is not a link).
     expect([...html.matchAll(/<a [^>]*bg-amber/g)]).toHaveLength(1);
+    expect(html).toContain("md:grid-cols-[76px_minmax(0,1fr)_124px_212px_36px_100px]");
+  });
+
+  it("F-154: a GitHub issue key widens the key column and clamps the repo prefix while keeping #N visible", () => {
+    const githubRow: NeedsYouRow = { ...approval, key: "JoeyKhd/arc-unpacker#10" };
+    const html = renderToStaticMarkup(<NeedsYouSection load={{ kind: "ready", data: { total: 1, rows: [githubRow] } }} now={now} />);
+    expect(html).toContain("lg:grid-cols-[180px_minmax(0,1fr)_124px_212px_36px_100px]");
+    expect(html).toContain('title="JoeyKhd/arc-unpacker#10"');
+    expect(html).toContain(">JoeyKhd/arc-unpacker<");
+    expect(html).toContain(">#10<");
   });
 });

@@ -22,6 +22,7 @@ import type { ProjectId } from "@ostra/protocol";
 import { PageFrame, pageTitleGap } from "@/components/shell/page-frame";
 import { groupText, taskStateText } from "@/components/tasks/task-words";
 import type { TaskGroup } from "@/components/tasks/task-words";
+import { hasWideTicketKey, TicketKey } from "@/components/tickets/ticket-key";
 import { Avatar } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dot } from "@/components/ui/status";
@@ -50,8 +51,10 @@ const useNow = (everyMs: number): number => {
 };
 
 /** One grid for every row of every group, so the columns line up (project.md, "Wrong in the image"). */
-const rowGrid =
-  "grid items-center grid-cols-[28px_88px_minmax(0,1fr)_40px] md:grid-cols-[28px_84px_minmax(0,30fr)_minmax(0,26fr)_120px_22px_44px]";
+const rowGrid = (wide: boolean): string =>
+  wide
+    ? "grid items-center grid-cols-[28px_132px_minmax(0,1fr)_40px] md:grid-cols-[28px_136px_minmax(0,30fr)_minmax(0,26fr)_120px_22px_44px] lg:grid-cols-[28px_176px_minmax(0,30fr)_minmax(0,26fr)_120px_22px_44px]"
+    : "grid items-center grid-cols-[28px_88px_minmax(0,1fr)_40px] md:grid-cols-[28px_84px_minmax(0,30fr)_minmax(0,26fr)_120px_22px_44px]";
 
 const markIcon = "size-[13px] stroke-[1.75]";
 const bandIcon = "size-[15px] stroke-[1.75]";
@@ -90,17 +93,17 @@ const Doing = ({ segments }: { readonly segments: readonly Segment[] }) =>
     ),
   );
 
-const Row = ({ task, now }: { readonly task: TaskRow; readonly now: number }) => (
+const Row = ({ task, now, wide }: { readonly task: TaskRow; readonly now: number; readonly wide: boolean }) => (
   <li data-task={task.id} data-state={task.state} className="border-b border-line">
     <Link
       href={`/tasks/${task.id}`}
-      className={cn(rowGrid, "h-[37px] pl-[5px] pr-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted")}
+      className={cn(rowGrid(wide), "h-[37px] pl-[5px] pr-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted")}
     >
       <span className="grid place-items-center">
         <Mark mark={taskMark(task.state)} />
         <span className="sr-only">{taskStateText(task.state)}</span>
       </span>
-      <span className="truncate font-mono text-ui text-faint">{task.key}</span>
+      <TicketKey text={task.key} className={cn("pr-2 text-faint", wide ? "text-xs" : "text-ui")} />
       <span className="truncate pr-4 text-text">{task.title}</span>
       <span className="hidden truncate pr-4 text-muted md:block">
         <Doing segments={doingNow(task)} />
@@ -153,11 +156,11 @@ const BandLabel = ({ group, count, open }: { readonly group: TaskGroup; readonly
 );
 
 /** A group: its band, then its rows. Only "Stopped and done" folds, and it starts folded. */
-const GroupSection = ({ group, now }: { readonly group: Group; readonly now: number }) => {
+const GroupSection = ({ group, now, wide }: { readonly group: Group; readonly now: number; readonly wide: boolean }) => {
   const [open, setOpen] = useState(false);
   const rows = (
     <ul aria-label={groupText(group.group)}>
-      {group.tasks.map((task) => <Row key={task.id} task={task} now={now} />)}
+      {group.tasks.map((task) => <Row key={task.id} task={task} now={now} wide={wide} />)}
     </ul>
   );
   if (group.group !== "finished") {
@@ -213,6 +216,7 @@ export const ProjectView = ({ projectId }: { readonly projectId: ProjectId }) =>
   const me = useQuery(trpc.me.get.queryOptions());
   const now = useNow(30_000);
   const shown = groups.data?.filter((group) => group.tasks.length > 0) ?? [];
+  const wide = hasWideTicketKey(shown.flatMap((group) => group.tasks.map((task) => task.key)));
   const counts = project.data === undefined ? [] : ledeCounts(project.data.needsYouCount, project.data.runningCount);
 
   return (
@@ -250,7 +254,7 @@ export const ProjectView = ({ projectId }: { readonly projectId: ProjectId }) =>
       {groups.data !== undefined && shown.length === 0 ? <p className="mt-6 text-muted">{t("tasks.none")}</p> : null}
       {shown.length === 0 ? null : (
         <div className="mt-[22px]" data-testid="task-groups">
-          {shown.map((group) => <GroupSection key={group.group} group={group} now={now} />)}
+          {shown.map((group) => <GroupSection key={group.group} group={group} now={now} wide={wide} />)}
         </div>
       )}
     </PageFrame>

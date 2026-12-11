@@ -27,6 +27,7 @@ import { SwitcherMenu } from "@/components/shell/panels/project";
 import { BudgetNoticeRows } from "@/components/spend/budget-notices";
 import type { BudgetNotice } from "@/components/spend/budget-notices";
 import { projectColour } from "@/components/shell/project-colour";
+import { hasWideTicketKey, TicketKey } from "@/components/tickets/ticket-key";
 import { buttonVariants } from "@/components/ui/button";
 import { DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SkeletonRows } from "@/components/ui/skeleton";
@@ -85,17 +86,22 @@ const ProjectSquare = ({ id }: { readonly id: string }) => (
 
 // ---------- Needs you ----------
 
-const NeedsYouLine = ({ row, amber, now }: { readonly row: NeedsYouRow; readonly amber: boolean; readonly now: number }) => {
+const NeedsYouLine = ({ row, amber, now, wide = false }: { readonly row: NeedsYouRow; readonly amber: boolean; readonly now: number; readonly wide?: boolean }) => {
   const reason = reasonParts(row.detail);
   return (
     <li
-      className="grid min-h-[38px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 py-1.5 md:grid-cols-[76px_minmax(0,1fr)_124px_212px_36px_100px] md:py-0"
+      className={cn(
+        "grid min-h-[38px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 py-1.5 md:py-0",
+        wide
+          ? "md:grid-cols-[136px_minmax(0,1fr)_116px_176px_36px_100px] lg:grid-cols-[180px_minmax(0,1fr)_124px_212px_36px_100px]"
+          : "md:grid-cols-[76px_minmax(0,1fr)_124px_212px_36px_100px]",
+      )}
       data-testid="needs-you-row"
       data-task={row.taskId}
       data-item={needsYouRowKey(row)}
     >
       <div className="col-span-2 flex min-w-0 items-center gap-2 md:contents">
-        <span className="shrink-0 font-mono text-sm text-faint">{row.key}</span>
+        <TicketKey text={row.key} className={cn("text-faint max-md:max-w-[45%] max-md:shrink-0", wide ? "text-xs" : "text-sm")} />
         <Link href={`/tasks/${row.taskId}`} className="min-w-0 truncate text-text hover:underline" title={row.title}>
           {row.title}
         </Link>
@@ -151,13 +157,16 @@ export const NeedsYouSection = ({ load, now, budget, paused = [], claude = [] }:
           <ClaudeEndingRows rows={claude} now={now} />
           <BudgetNoticeRows notices={notices} organizationAdmin={budget?.organizationAdmin ?? false} />
           <PausedRuleRows rules={paused} />
-          {load.data.rows.length === 0 ? null : (
-            <ul className="rows" data-testid="needs-you">
-              {load.data.rows.map((row) => (
-                <NeedsYouLine key={needsYouRowKey(row)} row={row} amber={needsYouRowKey(row) === amberRow(load.data.rows)} now={now} />
-              ))}
-            </ul>
-          )}
+          {load.data.rows.length === 0 ? null : (() => {
+            const wide = hasWideTicketKey(load.data.rows.map((row) => row.key));
+            return (
+              <ul className="rows" data-testid="needs-you">
+                {load.data.rows.map((row) => (
+                  <NeedsYouLine key={needsYouRowKey(row)} row={row} amber={needsYouRowKey(row) === amberRow(load.data.rows)} now={now} wide={wide} />
+                ))}
+              </ul>
+            );
+          })()}
         </>
       )}
     </Section>

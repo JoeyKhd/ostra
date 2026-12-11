@@ -13,6 +13,7 @@ import { useFocusedItem } from "@/components/shell/actions/use-scope";
 import type { ItemScope } from "@/components/shell/actions/use-scope";
 import { PropGroup, PropRow } from "@/components/shell/page-frame";
 import { projectColour } from "@/components/shell/project-colour";
+import { hasWideTicketKey, TicketKey } from "@/components/tickets/ticket-key";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { NeedsYou } from "@/components/ui/needs-you";
@@ -437,7 +438,7 @@ const PhoneItem = ({ row, now, answers, onAnswered }: {
         </div>
         <div className="mt-1 flex items-center gap-2">
           <Link href={href} className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span className="shrink-0 font-mono text-sm text-faint">{row.key}</span>
+            <TicketKey text={row.key} className="max-w-[45%] shrink-0 text-sm text-faint" />
             <span className={cn("min-w-0 truncate text-text", ask?.kind === "approval" ? "text-[15px] font-medium" : "text-ui")}>{row.title}</span>
           </Link>
           {action}
@@ -479,6 +480,7 @@ export const NotificationRow = ({
   focusRef,
   onKeyDown,
   tabbable = false,
+  wide = false,
   onItemFocus,
   onItemBlur,
 }: {
@@ -494,6 +496,7 @@ export const NotificationRow = ({
   readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>, row: NotificationView) => void;
   /** The list's one Tab stop (ticket 16): the row the arrows last reached, else the first. */
   readonly tabbable?: boolean;
+  readonly wide?: boolean;
   /** The row's item is in the shell's scope while the focus is inside the row (F-081: `a`, `d`, `r`). */
   readonly onItemFocus?: (row: NotificationView) => void;
   readonly onItemBlur?: () => void;
@@ -532,11 +535,16 @@ export const NotificationRow = ({
         data-testid="needs-you-row"
         aria-label={`${row.key} ${row.title}`}
         onKeyDown={(event) => onKeyDown?.(event, row)}
-        className={cn("grid min-h-10 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 py-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted md:py-0", ROW_GRID)}
+        className={cn(
+          "grid min-h-10 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 py-1.5 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted md:py-0",
+          wide ? "md:grid-cols-[14px_136px_minmax(0,1fr)_220px_44px_112px] lg:grid-cols-[14px_180px_minmax(0,1fr)_260px_44px_112px]" : ROW_GRID,
+        )}
       >
         <span className="flex justify-center">{unreadDot ? <span role="img" aria-label={t("needsYouPage.unread")} className="size-1.5 rounded-full bg-text" /> : null}</span>
         <div className="flex min-w-0 items-center gap-2 md:contents">
-          <Link href={href} className="shrink-0 font-mono text-xs text-faint hover:underline">{row.key}</Link>
+          <Link href={href} className="inline-flex min-w-0 max-w-full overflow-hidden text-xs text-faint hover:underline max-md:max-w-[45%] max-md:shrink-0">
+            <TicketKey text={row.key} />
+          </Link>
           <Link href={href} className={cn("min-w-0 truncate text-ui hover:underline", unreadDot ? "font-medium text-text" : "text-muted")}>{row.title}</Link>
         </div>
         <Tooltip content={partsText(reason)}>
@@ -548,12 +556,12 @@ export const NotificationRow = ({
         <span className="col-start-3 row-span-2 row-start-1 flex items-center md:col-start-auto md:row-span-1 md:row-start-auto md:justify-end">{action}</span>
       </div>
       {expanded && row.ask !== null && row.outcome === null ? (
-        <div className="pb-3.5 pt-3 md:pl-[94px]">
+        <div className={cn("pb-3.5 pt-3", wide ? "md:pl-[158px] lg:pl-[202px]" : "md:pl-[94px]")}>
           <InlineAnswer row={row} ask={row.ask} answers={answers} onAnswered={(outcome) => { onAnswered(row, outcome); }} />
         </div>
       ) : null}
       {row.deliveryFailed === null ? null : (
-        <p className="flex items-center gap-1.5 pb-2 text-xs text-red md:pl-[94px]">
+        <p className={cn("flex items-center gap-1.5 pb-2 text-xs text-red", wide ? "md:pl-[158px] lg:pl-[202px]" : "md:pl-[94px]")}>
           <CircleAlertIcon aria-hidden className="size-[13px]" /> {deliveryWords(row.deliveryFailed)}
         </p>
       )}
@@ -668,6 +676,7 @@ export const OpenList = ({ rows, now, answers, unreadAtLoad }: OpenListProps) =>
                 }}
                 onKeyDown={onKeyDown}
                 tabbable={stop === row.id}
+                wide={hasWideTicketKey(rows.map((one) => one.key))}
                 onItemFocus={(target) => {
                   setCurrent(target.id);
                   scope.focus(itemOf(target));
@@ -683,15 +692,25 @@ export const OpenList = ({ rows, now, answers, unreadAtLoad }: OpenListProps) =>
 };
 
 /** The Done tab: one list, newest answer first, the project as a column, the outcome at the right. */
-export const DoneList = ({ rows, now, onMore, hasMore }: { readonly rows: readonly NotificationView[]; readonly now: number; readonly onMore: () => void; readonly hasMore: boolean }) =>
-  rows.length === 0 ? (
-    <p className="mt-6 text-sm text-faint">{t("needsYouPage.doneEmpty")}</p>
-  ) : (
+export const DoneList = ({ rows, now, onMore, hasMore }: { readonly rows: readonly NotificationView[]; readonly now: number; readonly onMore: () => void; readonly hasMore: boolean }) => {
+  if (rows.length === 0) return <p className="mt-6 text-sm text-faint">{t("needsYouPage.doneEmpty")}</p>;
+  const wide = hasWideTicketKey(rows.map((row) => row.key));
+  return (
     <>
       <ul data-done-list>
         {rows.map((row) => (
-          <li key={row.id} className="grid min-h-10 grid-cols-[80px_minmax(0,1fr)_auto] items-center gap-x-2 border-b border-line md:grid-cols-[80px_minmax(0,1fr)_150px_44px_220px]">
-            <Link href={`/tasks/${row.taskId}`} className="font-mono text-xs text-faint hover:underline">{row.key}</Link>
+          <li
+            key={row.id}
+            className={cn(
+              "grid min-h-10 items-center gap-x-2 border-b border-line",
+              wide
+                ? "grid-cols-[132px_minmax(0,1fr)_auto] md:grid-cols-[136px_minmax(0,1fr)_140px_44px_190px] lg:grid-cols-[180px_minmax(0,1fr)_150px_44px_220px]"
+                : "grid-cols-[80px_minmax(0,1fr)_auto] md:grid-cols-[80px_minmax(0,1fr)_150px_44px_220px]",
+            )}
+          >
+            <Link href={`/tasks/${row.taskId}`} className="inline-flex min-w-0 max-w-full overflow-hidden text-xs text-faint hover:underline">
+              <TicketKey text={row.key} />
+            </Link>
             <Link href={`/tasks/${row.taskId}`} className="min-w-0 truncate text-sm text-muted hover:underline">{row.title}</Link>
             <span className="hidden min-w-0 items-center gap-2 text-sm text-muted md:flex"><Square id={row.project.id} /><span className="truncate">{row.project.name}</span></span>
             <span className="hidden text-right font-mono text-xs text-faint md:block" suppressHydrationWarning>{formatAge(row.at, now)}</span>
@@ -704,6 +723,7 @@ export const DoneList = ({ rows, now, onMore, hasMore }: { readonly rows: readon
       ) : null}
     </>
   );
+};
 
 /** The Open tab with nothing in it: the Deep water picture and two lines. */
 export const OpenEmpty = () => (

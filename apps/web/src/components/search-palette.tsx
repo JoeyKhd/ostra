@@ -20,6 +20,7 @@ import type { Destination, DestinationIcon } from "@/components/shell/destinatio
 import { projectColour } from "@/components/shell/project-colour";
 import { Button } from "@/components/ui/button";
 import { stateTone, taskStateText } from "@/components/tasks/task-words";
+import { hasWideTicketKey, TicketKey } from "@/components/tickets/ticket-key";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dot } from "@/components/ui/status";
@@ -771,8 +772,9 @@ export const SearchPalette = ({
                     <p className="text-ui text-muted">{t("search.palette.none")}</p>
                     <p className="mt-1 text-[13px] text-faint">{t("search.palette.noneHint")}</p>
                   </div>
-                ) : (
-                  results.map((result, offset) => {
+                ) : (() => {
+                  const wideResults = hasWideTicketKey(results.map((result) => result.ticketKey));
+                  return results.map((result, offset) => {
                     const index = resultsStart + offset;
                     const titleSnippet = result.snippets.find((snippet) => snippet.kind === "title");
                     const lines = result.snippets.filter((snippet) => snippet.kind !== "title").slice(0, 2);
@@ -787,11 +789,12 @@ export const SearchPalette = ({
                         onMouseMove={() => { setActive(index); }}
                         onClick={() => { choose({ kind: "result", result }); }}
                         className={cn(
-                          "relative mx-1.5 grid cursor-default grid-cols-[minmax(0,1fr)_40px] gap-x-3 rounded-lg border-b border-line px-2.5 py-2.5 last:border-b-0 sm:grid-cols-[88px_minmax(0,1fr)_130px_104px_40px]",
+                          "relative mx-1.5 grid cursor-default grid-cols-[minmax(0,1fr)_40px] gap-x-3 rounded-lg border-b border-line px-2.5 py-2.5 last:border-b-0",
+                          wideResults ? "sm:grid-cols-[152px_minmax(0,1fr)_120px_104px_40px]" : "sm:grid-cols-[88px_minmax(0,1fr)_130px_104px_40px]",
                           selected(index) && selectedClass,
                         )}
                       >
-                        <span className="hidden truncate pt-0.5 font-mono text-[12.5px] text-faint sm:inline">{result.ticketKey ?? result.taskId.slice(0, 8)}</span>
+                        <TicketKey text={result.ticketKey ?? result.taskId.slice(0, 8)} className="hidden pt-0.5 text-xs text-faint sm:inline-flex" />
                         <span className="min-w-0">
                           <span className="block truncate text-ui text-text"><Highlight parts={titleParts(result.title, titleSnippet?.parts ?? [])} /></span>
                           {lines.map((snippet, line) => <SnippetLine key={line} snippet={snippet} className="mt-0.5" />)}
@@ -809,8 +812,8 @@ export const SearchPalette = ({
                         </span>
                       </div>
                     );
-                  })
-                )}
+                  });
+                })()}
                 <div
                   id={`${listId}-${String(resultsStart + results.length)}`}
                   role="option"

@@ -5,6 +5,7 @@ import { ChevronRightIcon, CornerDownLeftIcon, LoaderCircleIcon } from "lucide-r
 import { approvalIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { ApprovalId, QuestionId, TaskId } from "@ostra/protocol";
 
+import { isWideTicketKey, TicketKey } from "@/components/tickets/ticket-key";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/messages";
 import type { MessageKey } from "@/lib/messages";
@@ -144,9 +145,13 @@ export const StepRow = ({ option, id, selected, busy, onSelect, onRun }: { reado
     data-step-row={option.id}
     onMouseMove={onSelect}
     onClick={onRun}
-    className={cn("relative mx-1.5 grid min-h-[52px] cursor-default grid-cols-[72px_minmax(0,1fr)_20px] items-center gap-x-3 rounded-lg px-2.5 py-1.5", selected && "bg-sel before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-text")}
+    className={cn(
+      "relative mx-1.5 grid min-h-[52px] cursor-default items-center gap-x-3 rounded-lg px-2.5 py-1.5",
+      isWideTicketKey(option.key) ? "grid-cols-[136px_minmax(0,1fr)_20px]" : "grid-cols-[72px_minmax(0,1fr)_20px]",
+      selected && "bg-sel before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-text",
+    )}
   >
-    <span className="truncate font-mono text-[12.5px] text-faint">{option.key ?? ""}</span>
+    <TicketKey text={option.key ?? ""} className="text-xs text-faint" />
     <span className="min-w-0">
       <span className="block truncate text-ui text-text">{option.primary}</span>
       {option.secondary === null ? null : <span className="block truncate font-mono text-[12.5px] text-muted">{option.secondary}</span>}

@@ -8,6 +8,7 @@ import { useState } from "react";
 import type { ProjectId } from "@ostra/protocol";
 
 import { PageFrame, PageHeading, PropGroup, PropRow } from "@/components/shell/page-frame";
+import { hasWideTicketKey } from "@/components/tickets/ticket-key";
 import { AlertDialog, AlertDialogContent } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -30,7 +31,10 @@ const LIVE_MS = 10_000;
 // 1440. The build spec's `230px 170px 44px 140px` left it under 100px there.
 // The double sidebar leaves the page 70px less than the target's single one: the fixed columns give
 // some back, so a title like "Retry failed invoice exports" stays whole (needs-approval.webp).
-const grid = "grid grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-3 md:grid-cols-[72px_minmax(0,1fr)_164px_124px_36px_132px] md:gap-x-2.5";
+const rowGrid = (wide: boolean): string =>
+  wide
+    ? "grid grid-cols-[132px_minmax(0,1fr)_auto] items-center gap-x-3 md:grid-cols-[136px_minmax(0,1fr)_148px_116px_36px_132px] md:gap-x-2.5 lg:grid-cols-[176px_minmax(0,1fr)_164px_124px_36px_132px]"
+    : "grid grid-cols-[84px_minmax(0,1fr)_auto] items-center gap-x-3 md:grid-cols-[72px_minmax(0,1fr)_164px_124px_36px_132px] md:gap-x-2.5";
 
 export const NeedsApprovalView = ({ projectId, organizationAdmin }: { readonly projectId: ProjectId; readonly organizationAdmin: boolean }) => {
   const trpc = useTRPC();
@@ -56,6 +60,7 @@ export const NeedsApprovalView = ({ projectId, organizationAdmin }: { readonly p
     (a, b) => a.createdAt - b.createdAt || a.taskId.localeCompare(b.taskId),
   );
   const expanded = open ?? tasks.find((task) => !answered.has(task.taskId))?.taskId ?? null;
+  const wide = hasWideTicketKey(tasks.map((task) => task.ticket?.key ?? task.shortId));
   const approval = list.data?.outsideApproval ?? null;
   const pools = tasks[0]?.pools ?? [];
 
@@ -125,7 +130,7 @@ export const NeedsApprovalView = ({ projectId, organizationAdmin }: { readonly p
         </div>
       ) : (
         <>
-          <div className={cn(grid, "h-7 border-b border-line text-[11.5px] font-medium text-faint")}>
+          <div className={cn(rowGrid(wide), "h-7 border-b border-line text-[11.5px] font-medium text-faint")}>
             <span>{t("approvals.col.ticket")}</span>
             <span>{t("approvals.col.title")}</span>
             <span className="hidden md:block">{t("approvals.col.startedBy")}</span>
@@ -141,6 +146,7 @@ export const NeedsApprovalView = ({ projectId, organizationAdmin }: { readonly p
                 <ApprovalRow
                   key={task.taskId}
                   task={task}
+                  wide={wide}
                   expanded={expanded === task.taskId}
                   answered={answered.get(task.taskId)?.kind ?? null}
                   onToggle={() => { setOpen(expanded === task.taskId ? "" : task.taskId); }}
@@ -214,12 +220,14 @@ export const RowActions = ({
 
 const ApprovalRow = ({
   task,
+  wide,
   expanded,
   answered,
   onToggle,
   onAnswered,
 }: {
   readonly task: WaitingTask;
+  readonly wide: boolean;
   readonly expanded: boolean;
   readonly answered: "approved" | "rejected" | null;
   readonly onToggle: () => void;
@@ -240,7 +248,7 @@ const ApprovalRow = ({
   const key = task.ticket?.key ?? task.shortId;
   return (
     <li className="border-b border-line" data-testid="approval-row" data-key={key}>
-      <div className={cn(grid, "min-h-10 py-1")}>
+      <div className={cn(rowGrid(wide), "min-h-10 py-1")}>
         <OpenTaskLink task={task} />
         <span className="truncate text-[13px] font-medium text-text" title={task.title}>{task.title}</span>
         <span className="hidden truncate text-[13px] text-text md:block">

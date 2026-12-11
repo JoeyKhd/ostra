@@ -25,6 +25,7 @@ import type { RouterOutputs } from "@/lib/trpc";
 
 import { partText, progressOf } from "./parent-progress";
 import type { Child } from "./parent-progress";
+import { hasWideTicketKey, isWideTicketKey, TicketKey } from "./ticket-key";
 
 // A parent ticket's page (ticket-parent.md, F-077): how far its sub-issues are, each one's task and
 // what it needs, the children on no board of this project (never started here), and the parent's
@@ -35,7 +36,10 @@ const LIVE_MS = 5_000;
 // The picture's proportions (ticket-parent.webp): beside the panel, the title keeps about 180px at
 // 1440. The build spec's `130px 260px 90px 50px 100px` left it 40px there; in the double sidebar the
 // page is 70px narrower, so the title and `Now` share what's left, the title a little more.
-const grid = "grid grid-cols-[84px_minmax(0,1fr)_120px] items-center gap-x-3 md:grid-cols-[84px_minmax(0,1.25fr)_104px_minmax(0,1fr)_56px_44px_76px]";
+const rowGrid = (wide: boolean): string =>
+  wide
+    ? "grid grid-cols-[132px_minmax(0,1fr)_120px] items-center gap-x-3 md:grid-cols-[136px_minmax(0,1.25fr)_104px_minmax(0,1fr)_56px_44px_76px] lg:grid-cols-[176px_minmax(0,1.25fr)_104px_minmax(0,1fr)_56px_44px_76px]"
+    : "grid grid-cols-[84px_minmax(0,1fr)_120px] items-center gap-x-3 md:grid-cols-[84px_minmax(0,1.25fr)_104px_minmax(0,1fr)_56px_44px_76px]";
 
 const TaskCell = ({ child }: { readonly child: Child }) =>
   child.task === null ? (
@@ -66,9 +70,9 @@ export const refinedLine = (refine: Refined, sub: SubTicketWords): string | null
 };
 
 /** A child on no board of this project, as its row says where it is: `Board {name}` and `in {project}`. */
-export const ElsewhereRow = ({ child, openIn = t("ticketParent.openIn", { tracker: t("inbox.panel.theTracker") }) }: { readonly child: Child; readonly openIn?: string }) => (
-  <li className={cn(grid, "min-h-10 border-b border-line py-1")} data-testid="elsewhere-row" data-key={child.key}>
-    <span className="font-mono text-[12.5px] text-faint">{child.key}</span>
+export const ElsewhereRow = ({ child, wide = isWideTicketKey(child.key), openIn = t("ticketParent.openIn", { tracker: t("inbox.panel.theTracker") }) }: { readonly child: Child; readonly wide?: boolean; readonly openIn?: string }) => (
+  <li className={cn(rowGrid(wide), "min-h-10 border-b border-line py-1")} data-testid="elsewhere-row" data-key={child.key}>
+    <TicketKey text={child.key} className="text-xs text-faint" />
     <span className="truncate text-ui text-muted" title={child.title}>{child.title}</span>
     <span className="truncate text-ui text-muted">{child.elsewhere === null ? "–" : t("ticketParent.elsewhereBoard", { board: child.elsewhere.board })}</span>
     <span className="hidden truncate text-[12.5px] text-muted md:block">
@@ -262,25 +266,31 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
             </div>
             {onBoards.length === 0 ? (
               <p className="h-10 text-sm text-faint">{t("ticketParent.noneHere", { key: data.ticket.key, project: projectName, subTickets: tracker.sub.other })}</p>
-            ) : (
-              <>
-                <div className={cn(grid, "h-7 border-b border-line text-[11.5px] font-medium text-faint")}>
-                  <span>{t("ticketParent.col.ticket")}</span>
-                  <span>{t("ticketParent.col.title")}</span>
-                  <span>{t("ticketParent.col.task")}</span>
-                  <span className="hidden md:block">{t("ticketParent.col.now")}</span>
-                  <span className="hidden md:block">{t("ticketParent.col.prs")}</span>
-                  <span className="hidden md:block">{t("ticketParent.col.age")}</span>
-                  <span className="hidden md:block" />
-                </div>
-                <ul data-testid="sub-issues">
-                  {onBoards.map((child) => (
-                    <li key={child.key} className={cn(grid, "min-h-10 border-b border-line py-1")} data-testid="sub-issue" data-key={child.key}>
-                      {child.task === null ? (
-                        <a href={child.url} target="_blank" rel="noopener noreferrer" className="font-mono text-[12.5px] text-faint hover:underline">{child.key}</a>
-                      ) : (
-                        <Link href={`/tasks/${child.task.id}`} className="font-mono text-[12.5px] text-faint hover:underline">{child.key}</Link>
-                      )}
+            ) : (() => {
+              const grid = rowGrid(hasWideTicketKey(onBoards.map((child) => child.key)));
+              return (
+                <>
+                  <div className={cn(grid, "h-7 border-b border-line text-[11.5px] font-medium text-faint")}>
+                    <span>{t("ticketParent.col.ticket")}</span>
+                    <span>{t("ticketParent.col.title")}</span>
+                    <span>{t("ticketParent.col.task")}</span>
+                    <span className="hidden md:block">{t("ticketParent.col.now")}</span>
+                    <span className="hidden md:block">{t("ticketParent.col.prs")}</span>
+                    <span className="hidden md:block">{t("ticketParent.col.age")}</span>
+                    <span className="hidden md:block" />
+                  </div>
+                  <ul data-testid="sub-issues">
+                    {onBoards.map((child) => (
+                      <li key={child.key} className={cn(grid, "min-h-10 border-b border-line py-1")} data-testid="sub-issue" data-key={child.key}>
+                        {child.task === null ? (
+                          <a href={child.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 max-w-full overflow-hidden text-xs text-faint hover:underline">
+                            <TicketKey text={child.key} />
+                          </a>
+                        ) : (
+                          <Link href={`/tasks/${child.task.id}`} className="inline-flex min-w-0 max-w-full overflow-hidden text-xs text-faint hover:underline">
+                            <TicketKey text={child.key} />
+                          </Link>
+                        )}
                       <span className="truncate text-ui text-text" title={child.title}>{child.title}</span>
                       <span data-testid="sub-issue-task"><TaskCell child={child} /></span>
                       <span className="hidden truncate text-[12.5px] text-muted md:block">{nowText(child, anyStarted, tracker)}</span>
@@ -307,7 +317,8 @@ export const TicketParentView = ({ projectId, ticketId }: { readonly projectId: 
                   ))}
                 </ul>
               </>
-            )}
+              );
+            })()}
           </section>
 
           {elsewhere.length === 0 ? null : (
