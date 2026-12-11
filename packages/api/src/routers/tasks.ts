@@ -45,6 +45,9 @@ import {
   taskToColumns,
   transitionTask,
   cancelQueuedTask,
+  catalogEntry,
+  modelNameOfColumns,
+  offeredSubscriptionModel,
   appendMemberMessageInTx,
   filesToBindInTx,
   modelImageInput,
@@ -98,7 +101,7 @@ import { loadApprovalsAndPlan, previewApproval } from "./task-m3.ts";
 import { loadUsageView } from "./task-usage.ts";
 import { eventsForViewer, loadPaidByView } from "./task-paid-by.ts";
 import { taskTicketConnectionsOf } from "../services/ticket-trackers.ts";
-import { levelRefusal, loadModelEffort, toLevelViews } from "../services/agent-effort.ts";
+import { levelRefusal, levelsOfSubscriptionModel, loadModelEffort, toLevelViews } from "../services/agent-effort.ts";
 import { agentTakesQuestionFreeText } from "../services/agent-questions.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { loadTaskExtras, prStateOf } from "./task-extras.ts";
@@ -435,12 +438,14 @@ export const tasksRouter = router({
         (member) => [member.id, member.user.name] as const,
       ),
     );
-    const [driver, creator, lease, agent, profilePaidBy, rawSlackThread] = await Promise.all([
+    const [driver, creator, lease, agent, profileRow, rawSlackThread] = await Promise.all([
       task.driverMemberId === null ? null : db.member.findFirst({ where: { id: task.driverMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
       task.creatorMemberId === null ? null : db.member.findFirst({ where: { id: task.creatorMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
       db.lease.findFirst({ where: { taskId: task.id, state: "active" }, include: { runner: { select: { id: true, name: true, kind: true, executor: true } } } }),
       loadAgentProfileView(db, organizationId, profileId),
-      profileId === null ? null : db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { paidBy: true } }).then((row) => row?.paidBy ?? null),
+      profileId === null
+        ? null
+        : db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { paidBy: true, modelCatalogId: true, modelCustomName: true } }),
       db.slackTaskThread.findFirst({
         where: { organizationId, projectId: task.projectId, taskId: task.id },
         select: {
@@ -482,8 +487,9 @@ export const tasksRouter = router({
       db.member.findFirst({ where: { id: ctx.scope.memberId, organizationId }, select: { prSummaryOpen: true, taskDetailsOpen: true } }),
       loadLinkedMeetingNotesForTask(db, organizationId, projectIdSchema.parse(task.projectId), taskIdSchema.parse(task.id)),
     ]);
+    const profilePaidBy = profileRow?.paidBy ?? null;
     // F-137: the levels of the model the newest session runs, or the profile's before there's one.
-    const effortLevels = await taskEffortLevels(ctx.deps, organizationId, session?.modelId ?? agent?.model?.id ?? null, agent?.adapter ?? null);
+    const effortLevels = await taskEffortLevels(ctx.deps, organizationId, session?.modelId ?? agent?.model?.id ?? null, agent?.adapter ?? null, profileRow);
     // Milestone 9 (F-148/c5, c9, ticket 14): the same model's image input, and whether the runner takes files.
     const messageFiles = await messageFilesOfTask(ctx.deps, organizationId, {
       modelId: session?.modelId ?? agent?.model?.id ?? null,
@@ -1296,12 +1302,28 @@ const messageFilesOfTask = async (
   };
 };
 
-/** The levels a model offers for an agent; `default` alone without either. */
-const taskEffortLevels = async (deps: ApiDeps, organizationId: OrganizationId, modelId: string | null, adapter: string | null): Promise<readonly EffortLevel[]> => {
-  if (modelId === null || adapter === null) {
+/** The levels a model offers for an agent (key-paid model row or subscription model); `default` alone without either. */
+const taskEffortLevels = async (
+  deps: ApiDeps,
+  organizationId: OrganizationId,
+  modelId: string | null,
+  adapter: string | null,
+  subscriptionProfile?: { readonly paidBy: "key" | "member_subscription"; readonly modelCatalogId: string | null; readonly modelCustomName: string | null } | null,
+): Promise<readonly EffortLevel[]> => {
+  if (adapter === null) {
     return ["default"];
   }
-  return (await loadModelEffort(deps.db, deps.agentEffort, organizationId, modelId, adapter))?.levels ?? ["default"];
+  if (modelId !== null) {
+    return (await loadModelEffort(deps.db, deps.agentEffort, organizationId, modelId, adapter))?.levels ?? ["default"];
+  }
+  if (subscriptionProfile?.paidBy === "member_subscription") {
+    const entry = catalogEntry(adapter);
+    const sub = entry === null ? null : offeredSubscriptionModel(entry, modelNameOfColumns(subscriptionProfile));
+    if (sub !== null) {
+      return levelsOfSubscriptionModel(deps.agentEffort, adapter, sub, entry?.requires.apiFormats[0] ?? "anthropic-messages");
+    }
+  }
+  return ["default"];
 };
 
 /** A task's levels: its newest session's model and agent, or its project's default code profile's before it has one. */
@@ -1318,8 +1340,14 @@ const taskEffortLevelsOf = async (deps: ApiDeps, organizationId: OrganizationId,
     session?.agentProfileId ??
     (await deps.db.project.findFirst({ where: { id: task.projectId, organizationId }, select: { defaultCodeProfileId: true } }))?.defaultCodeProfileId ??
     null;
-  const profile = profileId === null ? null : await deps.db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { adapter: true, modelId: true } });
-  return taskEffortLevels(deps, organizationId, session?.modelId ?? profile?.modelId ?? null, profile?.adapter ?? null);
+  const profile =
+    profileId === null
+      ? null
+      : await deps.db.agentProfile.findFirst({
+          where: { id: profileId, organizationId },
+          select: { adapter: true, modelId: true, paidBy: true, modelCatalogId: true, modelCustomName: true },
+        });
+  return taskEffortLevels(deps, organizationId, session?.modelId ?? profile?.modelId ?? null, profile?.adapter ?? null, profile);
 };
 
 /** The agent adapter of a session's profile, or `null` when it has none. */

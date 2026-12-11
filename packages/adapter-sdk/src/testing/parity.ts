@@ -578,7 +578,7 @@ export const parityTable: Readonly<Record<string, Readonly<Record<string, Parity
     "F-062 Questions": cases(suiteCases.question),
     "F-110, F-111 Memory": cases(suiteCases.memoryBlock, suiteCases.memoryTools),
     "F-039 Three images": cases(suiteCases.checksum),
-    "F-019 The agent's launch": cases(suiteCases.noCredential, suiteCases.envAllowlist, suiteCases.authStatus, suiteCases.slash, suiteCases.checksum, suiteCases.noEffort),
+    "F-019 The agent's launch": cases(suiteCases.noCredential, suiteCases.envAllowlist, suiteCases.authStatus, suiteCases.slash, suiteCases.checksum, suiteCases.effortLevels),
   },
 };
 

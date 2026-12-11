@@ -58,7 +58,7 @@ import type { AgentProfileId, ApprovalRequestSubject, ApprovalRule, ApprovalTool
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { effortLevelViewSchema, levelRefusal, levelsOfModel, loadModelEffort, reasoningOf, reasoningSourceSchema, toLevelViews } from "../services/agent-effort.ts";
+import { effortLevelViewSchema, levelRefusal, levelsOfModel, levelsOfSubscriptionModel, loadModelEffort, reasoningOf, reasoningSourceSchema, toLevelViews } from "../services/agent-effort.ts";
 import type { AgentEffort } from "../services/agent-effort.ts";
 import { adminProcedure, loadProjectAccess, memberProcedure, router, unwrap } from "../trpc/init.ts";
 import { loadProfileLibrary, profileLibraryViewSchema, profileSaveLibraryRefusal } from "./library-views.ts";
@@ -176,6 +176,21 @@ const effortOptionsOf = (effort: AgentEffort, adapter: string, model: ModelForEf
     adjusted: clamped.adjusted,
     reasoningSource: model === null ? null : reasoningOf(model).source,
     customModel: model !== null && model.catalogId === null,
+    agentTakesEffort: effort.capabilityOf(adapter) !== "none",
+  };
+};
+
+const subscriptionEffortOptionsOf = (effort: AgentEffort, adapter: string, modelName: ModelName | null, stored: EffortLevel): z.infer<typeof effortOptionsSchema> => {
+  const entry = catalogEntry(adapter);
+  const sub = entry === null ? null : offeredSubscriptionModel(entry, modelName);
+  const levels = sub === null ? (["default"] as const) : levelsOfSubscriptionModel(effort, adapter, sub, entry?.requires.apiFormats[0] ?? "anthropic-messages");
+  const clamped = clampEffort(stored, levels);
+  return {
+    levels: toLevelViews(levels),
+    runsAt: clamped.level,
+    adjusted: clamped.adjusted,
+    reasoningSource: sub?.reasoning === undefined ? null : ("catalog" as const),
+    customModel: false,
     agentTakesEffort: effort.capabilityOf(adapter) !== "none",
   };
 };
@@ -622,7 +637,10 @@ export const agentProfilesRouter = router({
         createdBy: { name: nameOf(created?.actorId ?? null), at: (created?.createdAt ?? row.createdAt).getTime() },
         archivedBy: archived === undefined ? null : { name: nameOf(archived.actorId), at: archived.createdAt.getTime() },
         canEdit: ctx.scope.role === "admin" && row.archivedAt === null,
-        effortOptions: effortOptionsOf(ctx.deps.agentEffort, row.adapter, row.model, effortLevelFromDb[row.effort]),
+        effortOptions:
+          row.paidBy === "member_subscription"
+            ? subscriptionEffortOptionsOf(ctx.deps.agentEffort, row.adapter, modelNameOfColumns(row), effortLevelFromDb[row.effort])
+            : effortOptionsOf(ctx.deps.agentEffort, row.adapter, row.model, effortLevelFromDb[row.effort]),
         library,
         memberSubscriptions: ctx.scope.role === "admin" ? await memberSubscriptionsLine(db, organizationId, ctx.deps.ports.clock.now()) : null,
       };
@@ -721,9 +739,15 @@ export const agentProfilesRouter = router({
    * organization's model is `NOT_FOUND`.
    */
   effortLevels: memberProcedure
-    .input(z.strictObject({ adapter: z.string().max(100), modelId: modelIdSchema, stored: effortLevelSchema.optional() }))
+    .input(z.strictObject({ adapter: z.string().max(100), modelId: modelIdSchema.optional(), subscriptionModel: modelNameSchema.optional(), stored: effortLevelSchema.optional() }))
     .output(effortOptionsSchema)
     .query(async ({ ctx, input }) => {
+      if (input.subscriptionModel !== undefined) {
+        return subscriptionEffortOptionsOf(ctx.deps.agentEffort, input.adapter, input.subscriptionModel, input.stored ?? "default");
+      }
+      if (input.modelId === undefined) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Pick a model" });
+      }
       const model = await ctx.deps.db.model.findFirst({
         where: { id: input.modelId, organizationId: ctx.scope.organizationId },
         include: { provider: { select: { apiFormat: true } } },
@@ -753,15 +777,27 @@ export const agentProfilesRouter = router({
       const { db, ports } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
       const existing =
-        input.profileId === undefined ? null : await db.agentProfile.findFirst({ where: { id: input.profileId, organizationId }, select: { mcpServers: true } });
+        input.profileId === undefined
+          ? null
+          : await db.agentProfile.findFirst({
+              where: { id: input.profileId, organizationId },
+              select: { mcpServers: true, paidBy: true, modelCatalogId: true, modelCustomName: true },
+            });
       if (input.profileId !== undefined && existing === null) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such agent profile" });
       }
       // F-137: a level the model doesn't offer is refused, naming the ones it does (ADR 0066, Q289).
       if (input.effort !== undefined && input.effort !== "default") {
-        const effortRow = await effortRowOf(db, organizationId, input);
-        const offered = effortRow === null ? null : await loadModelEffort(db, ctx.deps.agentEffort, organizationId, effortRow, input.adapter);
-        const levels = offered?.levels ?? ["default"];
+        const effectivePaidBy = input.paidBy ?? (existing === null ? "key" : agentPaidByFromDb[existing.paidBy]);
+        let levels: readonly EffortLevel[];
+        if (effectivePaidBy === "member-subscription") {
+          const subName = input.modelName !== undefined ? input.modelName : existing === null ? null : modelNameOfColumns(existing);
+          levels = subscriptionEffortOptionsOf(ctx.deps.agentEffort, input.adapter, subName, input.effort).levels.map((view) => view.level);
+        } else {
+          const effortRow = await effortRowOf(db, organizationId, input);
+          const offered = effortRow === null ? null : await loadModelEffort(db, ctx.deps.agentEffort, organizationId, effortRow, input.adapter);
+          levels = offered?.levels ?? ["default"];
+        }
         if (!levels.includes(input.effort)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: levelRefusal(input.effort, levels) });
         }

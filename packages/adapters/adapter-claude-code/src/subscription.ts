@@ -1,6 +1,6 @@
 import type { ReplyHeaders, SubscriptionModel, SubscriptionReading } from "@ostra/adapter-sdk";
 import { subscriptionUsageStatusSchema, subscriptionWindowSchema } from "@ostra/protocol";
-import type { SubscriptionWindowUsage } from "@ostra/protocol";
+import type { ReasoningControls, SubscriptionWindowUsage } from "@ostra/protocol";
 
 // What a reply of Anthropic's says of a member's Claude subscription (F-018, spec section 5.4,
 // `research/claude-code-acp.md` §8.8 and §8.9, `research/spike-claude-code-subscription.md`). The
@@ -64,12 +64,18 @@ export const readClaudeSubscriptionReply = (status: number, headers: ReplyHeader
   return { usage, limit: { window, resetAt: windowReset ?? resetAt(headers.get(`${UNIFIED}reset`)) } };
 };
 
+/** Effort levels offered on Claude Code 2.1.337's 5.5 subscription models. */
+export const CLAUDE_SUBSCRIPTION_REASONING: ReasoningControls = {
+  supported: true,
+  effort: ["low", "medium", "high", "xhigh", "max"],
+};
+
 /**
  * Claude's models a subscription offers Claude Code on 2026-12-09, checked again on each pin bump
  * (spec section 5.4). Each is the ID Claude Code asks Anthropic for, and models.dev's for it.
  */
 export const CLAUDE_SUBSCRIPTION_MODELS: readonly SubscriptionModel[] = [
-  { endpointModelId: "claude-opus-5-5", catalogModelId: "anthropic/claude-opus-5-5", displayName: "Claude Opus 5.5" },
-  { endpointModelId: "claude-sonnet-5-5", catalogModelId: "anthropic/claude-sonnet-5-5", displayName: "Claude Sonnet 5.5" },
-  { endpointModelId: "claude-haiku-5-5", catalogModelId: "anthropic/claude-haiku-5-5", displayName: "Claude Haiku 5.5" },
+  { endpointModelId: "claude-opus-5-5", catalogModelId: "anthropic/claude-opus-5-5", displayName: "Claude Opus 5.5", reasoning: CLAUDE_SUBSCRIPTION_REASONING },
+  { endpointModelId: "claude-sonnet-5-5", catalogModelId: "anthropic/claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", reasoning: CLAUDE_SUBSCRIPTION_REASONING },
+  { endpointModelId: "claude-haiku-5-5", catalogModelId: "anthropic/claude-haiku-5-5", displayName: "Claude Haiku 5.5", reasoning: CLAUDE_SUBSCRIPTION_REASONING },
 ];

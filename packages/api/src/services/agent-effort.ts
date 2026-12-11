@@ -1,5 +1,4 @@
-import { openCodeEffort } from "@ostra/adapter-opencode/effort";
-import { effectiveReasoning } from "@ostra/domain";
+import { effectiveReasoning, shippedAgentCatalog } from "@ostra/domain";
 import { apiFormatFromDb } from "@ostra/db";
 import type { DbOrTx } from "@ostra/db";
 import { effortLevelSchema, reasoningControlsSchema } from "@ostra/protocol";
@@ -43,8 +42,24 @@ export const adapterAgentEffort = (agents: ReadonlyMap<string, EffortAgent>): Ag
   },
 });
 
-/** The shipped agents: OpenCode, whose levels are a port of its own `Variant.resolve` (ticket 57). */
-export const shippedAgentEffort: AgentEffort = adapterAgentEffort(new Map([["opencode", openCodeEffort]]));
+/** All shipped agents (OpenCode and Claude Code), from the shared agent catalog. */
+export const shippedAgentEffort: AgentEffort = adapterAgentEffort(
+  new Map([...shippedAgentCatalog.entries()].map(([name, entry]) => [name, { capabilities: entry.capabilities, effortLevels: entry.effortLevels }] as const)),
+);
+
+/** The levels an agent offers on a subscription model (no DB model row). */
+export const levelsOfSubscriptionModel = (
+  effort: AgentEffort,
+  adapter: string,
+  model: { readonly endpointModelId: string; readonly reasoning?: ReasoningControls },
+  apiFormat: ApiFormat = "anthropic-messages",
+): readonly EffortLevel[] =>
+  effort.levelsFor(adapter, {
+    reasoning: model.reasoning ?? { supported: false },
+    apiFormat,
+    endpointModelId: model.endpointModelId,
+    limits: { contextWindow: null, maxOutputTokens: null },
+  });
 
 // ---------- the views ----------
 

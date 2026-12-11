@@ -140,7 +140,13 @@ const specModelOf = async (
   const { session } = input;
   if (session.paidByMemberId !== null) {
     const entry = catalogEntry(input.profile.adapter);
-    const endpointModelId = session.subscriptionModel ?? (entry === null ? null : (offeredSubscriptionModel(entry, modelNameOfColumns(input.profile))?.endpointModelId ?? null));
+    const offered =
+      entry === null
+        ? null
+        : session.subscriptionModel !== null
+          ? (entry.subscriptionModels.find((model) => model.endpointModelId === session.subscriptionModel) ?? null)
+          : offeredSubscriptionModel(entry, modelNameOfColumns(input.profile));
+    const endpointModelId = session.subscriptionModel ?? offered?.endpointModelId ?? null;
     if (endpointModelId === null) {
       return { ok: false, error: "not-found", message: "the task's session has no model its subscription offers" };
     }
@@ -152,7 +158,7 @@ const specModelOf = async (
         modelId: null,
         endpointModelId,
         apiFormat: "anthropic-messages",
-        effort: { catalogReasoning: null, adminReasoning: null, endpointModelId, contextWindow: null, maxOutputTokens: null },
+        effort: { catalogReasoning: offered?.reasoning ?? null, adminReasoning: null, endpointModelId, contextWindow: null, maxOutputTokens: null },
         inputModalities: SUBSCRIPTION_INPUTS,
         prices: null,
       },

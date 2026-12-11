@@ -13,8 +13,10 @@ import {
 import type { EffortChangeId, EffortLevel, ModelId, ReasoningControls, TaskId } from "@ostra/protocol";
 
 import { canSetTaskEffort, requireOrganizationAdmin, requireProjectAccess } from "../access.ts";
+import { catalogEntry, offeredSubscriptionModel } from "../agents/catalog.ts";
 import { modelEffort } from "../effort/levels.ts";
 import type { AgentEffortLevels } from "../effort/levels.ts";
+import { modelNameOfColumns } from "../providers/model-name.ts";
 import type { MemberScope } from "../access.ts";
 import type { Ports } from "../ports.ts";
 import type { UseCaseResult } from "./common.ts";
@@ -172,18 +174,46 @@ export const setTaskEffortInTx = async (
     task.agentProfileId ??
     (await tx.project.findFirst({ where: { id: task.projectId, organizationId }, select: { defaultCodeProfileId: true } }))?.defaultCodeProfileId ??
     null;
-  const profile = profileId === null ? null : await tx.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { adapter: true, modelId: true } });
+  const profile =
+    profileId === null
+      ? null
+      : await tx.agentProfile.findFirst({
+          where: { id: profileId, organizationId },
+          select: { adapter: true, modelId: true, paidBy: true, modelCatalogId: true, modelCustomName: true },
+        });
   const modelId = latest?.modelId ?? profile?.modelId ?? null;
   const model = modelId === null ? null : await tx.model.findFirst({ where: { id: modelId, organizationId }, include: { provider: true } });
-  const levels =
-    profile === null || model === null
-      ? (["default"] as const)
-      : modelEffort(deps.effortLevels, {
-          adapter: profile.adapter,
-          apiFormat: apiFormatFromDb[model.provider.apiFormat],
-          model: mapModel(model),
-          level: input.level,
-        }).levels;
+  let levels: readonly EffortLevel[];
+  if (profile === null) {
+    levels = ["default"];
+  } else if (model !== null) {
+    levels = modelEffort(deps.effortLevels, {
+      adapter: profile.adapter,
+      apiFormat: apiFormatFromDb[model.provider.apiFormat],
+      model: mapModel(model),
+      level: input.level,
+    }).levels;
+  } else if (profile.paidBy === "member_subscription") {
+    const entry = catalogEntry(profile.adapter);
+    const sub = entry === null ? null : offeredSubscriptionModel(entry, modelNameOfColumns(profile));
+    levels =
+      sub === null
+        ? ["default"]
+        : modelEffort(deps.effortLevels, {
+            adapter: profile.adapter,
+            apiFormat: entry?.requires.apiFormats[0] ?? "anthropic-messages",
+            model: {
+              catalogReasoning: sub.reasoning ?? null,
+              adminReasoning: null,
+              endpointModelId: sub.endpointModelId,
+              contextWindow: null,
+              maxOutputTokens: null,
+            },
+            level: input.level,
+          }).levels;
+  } else {
+    levels = ["default"];
+  }
   if (!levels.includes(input.level)) {
     return { ok: false, error: "level-not-offered", message: `This model offers these levels: ${levels.join(", ")}` };
   }

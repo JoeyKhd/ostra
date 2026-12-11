@@ -28,16 +28,16 @@ export const claudeCodeCases = [
 export type ClaudeCodeCase = (typeof claudeCodeCases)[number];
 
 /**
- * The cases that have passed on the real Claude Code at the pins (ticket 05, 2026-12-10). Left out:
- * `session-archive`, since the adapter has no export or import of a session yet, and `thought-level`,
- * since its `effort` option offers the levels of Claude Code's own model table, not ostra's, and
- * its `default` sends adaptive thinking of its own: ostra hides the option and sends no level.
+ * The cases that have passed on the real Claude Code at the pins (ticket 05, 2026-12-10;
+ * `thought-level` enabled 2026-12-11). Left out: `session-archive`, since the adapter has no
+ * export or import of a session yet.
  */
 export const VERIFIED_CASES: ReadonlySet<ClaudeCodeCase> = new Set<ClaudeCodeCase>([
   "native-plan",
   "reject-and-continue",
   "native-rules",
   "skills",
+  "thought-level",
   "inline-subagents",
   "prompt-images",
   "question-free-text",

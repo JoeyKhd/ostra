@@ -6,7 +6,7 @@ import type { FakeAgentCapabilities, FakeAgentConfig } from "@ostra/adapter-sdk/
 import { z } from "zod";
 
 import { CLAUDE_CODE_CAPABILITIES } from "../capabilities.ts";
-import { KEY_ENV, OSTRA_MCP_SERVER, SKILLS_HEADING, SUBSCRIPTION_TOKEN_ENV } from "../config.ts";
+import { KEY_ENV, MODEL_CAPABILITIES_ENV, OSTRA_MCP_SERVER, SKILLS_HEADING, SUBSCRIPTION_TOKEN_ENV } from "../config.ts";
 
 // `FakeClaudeCode` as a program (spec section 8): what `node <prefix>/…/claude-agent-acp/dist/index.js
 // --hide-claude-auth` runs in a test's fake install, in place of Claude Code. It reads what
@@ -126,6 +126,13 @@ const skills = await readdir(skillsRoot, { withFileTypes: true })
   .then((entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => ({ name: entry.name, dir: path.join(skillsRoot, entry.name) })))
   .catch(() => []);
 
+const capsRaw = env[MODEL_CAPABILITIES_ENV];
+const caps = capsRaw === undefined ? [] : capsRaw.split(",").map((entry) => entry.trim()).filter(Boolean);
+const effortValues =
+  CLAUDE_CODE_CAPABILITIES.reasoningEffort === "none" || !caps.includes("effort")
+    ? []
+    : ["low", "medium", "high", ...(caps.includes("xhigh_effort") ? ["xhigh"] : []), ...(caps.includes("max_effort") ? ["max"] : [])];
+
 const reading: FakeAgentConfig = {
   mode: settings.permissions?.defaultMode === "plan" ? "plan" : "build",
   approvalRules: rulesFromAsks(asks),
@@ -133,7 +140,7 @@ const reading: FakeAgentConfig = {
   instructions: instructions === "" ? null : instructions,
   mcpServers: profileServers,
   ...(ostra?.url === undefined ? {} : { ostraMcp: { url: ostra.url, ...(bearer === undefined ? {} : { bearer }) } }),
-  effortValues: [],
+  effortValues,
   // Claude Code sends a prompt's image as it is; ostra leaves it out for a model that takes none.
   model: { apiFormat: "anthropic-messages", endpointModelId: env["ANTHROPIC_MODEL"] ?? "", inputModalities: ["text", "image"] },
 };

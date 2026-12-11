@@ -149,18 +149,26 @@ const AgentAndModel = ({ draft, readOnly, detail, options, providers, onChange, 
     () => (options === undefined ? undefined : modelsOfProvider(options, draft.providerId).find((option) => sameModel(option.name, draft.model))),
     [options, draft.providerId, draft.model],
   );
-  // F-137: the levels the agent offers on the chosen model, on its provider's row, rebuilt as either changes.
+  // F-137: the levels the agent offers on the chosen model (key-paid row or subscription model), rebuilt as either changes.
+  const subscriptionModel = subscriptionModelOf(agent, draft);
   const effortModelId = bySubscription ? null : (chosen?.providers[0]?.modelId ?? detail?.model?.id ?? null);
   const effort = useQuery(
-    trpc.agentProfiles.effortLevels.queryOptions(effortModelId === null ? skipToken : { adapter: draft.adapter, modelId: modelIdSchema.parse(effortModelId) }),
+    trpc.agentProfiles.effortLevels.queryOptions(
+      bySubscription
+        ? subscriptionModel === undefined
+          ? skipToken
+          : { adapter: draft.adapter, subscriptionModel: subscriptionModel.name }
+        : effortModelId === null
+          ? skipToken
+          : { adapter: draft.adapter, modelId: modelIdSchema.parse(effortModelId) },
+    ),
   );
-  const subscriptionModel = subscriptionModelOf(agent, draft);
   const modelWords = bySubscription ? (subscriptionModel?.displayName ?? "") : chosen === undefined ? (detail?.model === null || detail?.model === undefined ? "" : modelName(detail.model)) : chosen.displayName;
-  // A subscription's model has no row whose levels the API could give (milestone 12): its tasks
-  // run at the model's default, as the API's own effort port says of Claude Code on any model.
-  const effortChoice: EffortChoice = bySubscription
-    ? { kind: "agent-none", agentName }
-    : effortChoiceOf(effort.data, { model: modelWords, agent: agentName }, readOnly || effortModelId === null ? null : `/organization/models?model=${effortModelId}`);
+  const effortChoice: EffortChoice = effortChoiceOf(
+    effort.data,
+    { model: modelWords, agent: agentName },
+    readOnly || bySubscription || effortModelId === null ? null : `/organization/models?model=${effortModelId}`,
+  );
   return (
     <AgentModelFields
       draft={draft}

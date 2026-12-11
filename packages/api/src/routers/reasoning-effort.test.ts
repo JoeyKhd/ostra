@@ -248,11 +248,18 @@ describe("a model's controls (F-137)", () => {
     const entry = await harness.test.db.auditEntry.findFirstOrThrow({ where: { action: "model.reasoning-changed", entityId: customModelId }, orderBy: { createdAt: "desc" } });
     expect(entry).toMatchObject({ actorId: harness.fixture.a.admin.id, data: { from: "catalog", to: "effort:high/low/medium" } });
 
-    // Only on or off: a toggle offers Off and On.
+    // Only on or off: a toggle offers Off and On on OpenCode, and low/medium/high on Claude Code.
     await a.providers.updateModel({ modelId: customModelId, reasoning: { supported: true, toggle: true } });
     expect(levelsOf((await a.agentProfiles.effortLevels({ adapter: "opencode", modelId: customModelId })).levels)).toEqual(["default", "none", "on"]);
+    const claudeKey = await a.agentProfiles.effortLevels({ adapter: "claude-code", modelId: customModelId });
+    expect(claudeKey.agentTakesEffort).toBe(true);
+    expect(levelsOf(claudeKey.levels)).toEqual(["default", "low", "medium", "high"]);
+    // Claude Code subscription models offer low through max.
+    const claudeSub = await a.agentProfiles.effortLevels({ adapter: "claude-code", subscriptionModel: { kind: "catalog", catalogId: "anthropic/claude-opus-5-5" } });
+    expect(claudeSub.agentTakesEffort).toBe(true);
+    expect(levelsOf(claudeSub.levels)).toEqual(["default", "low", "medium", "high", "xhigh", "max"]);
     // An agent that takes no level offers Default alone on any model.
-    const other = await a.agentProfiles.effortLevels({ adapter: "claude-code", modelId: customModelId });
+    const other = await a.agentProfiles.effortLevels({ adapter: "unknown-agent", modelId: customModelId });
     expect(other.agentTakesEffort).toBe(false);
     expect(levelsOf(other.levels)).toEqual(["default"]);
 
@@ -410,7 +417,7 @@ describe("an agent that takes no level (F-137)", () => {
     // No shipped agent declares none, and a profile names only an installed one: the row is moved
     // to an agent no adapter declares, which the port reads as none.
     const none = await a.agentProfiles.save(profileInput());
-    await harness.test.db.agentProfile.update({ where: { id: none.profileId }, data: { adapter: "claude-code" } });
+    await harness.test.db.agentProfile.update({ where: { id: none.profileId }, data: { adapter: "unknown-agent" } });
     const task = await restrictedTask();
     await harness.test.db.session.update({ where: { id: task.sessionId }, data: { agentProfileId: none.profileId } });
     const driver = await harness.as(harness.fixture.a.insider);

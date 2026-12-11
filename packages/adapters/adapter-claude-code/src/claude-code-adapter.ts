@@ -9,9 +9,10 @@ import {
   createAcpDriver,
   currentAgentPlatform,
   describeStandardPermission,
+  effortModelOf,
   inlineSubagentId,
   ok,
-  orderedEffortLevels,
+  THOUGHT_LEVEL_CATEGORY,
   verifyAgentBinary,
 } from "@ostra/adapter-sdk";
 import type {
@@ -43,6 +44,7 @@ import { z } from "zod";
 import { claudeCodeCapabilities, VERIFIED_CASES } from "./capabilities.ts";
 import type { ClaudeCodeCase } from "./capabilities.ts";
 import { buildAgentEnv, CLAUDE_CODE_REPO_CONFIG_PATHS, launchFiles, OSTRA_MCP_SERVER, taskDirs } from "./config.ts";
+import { claudeCodeEffortLevels } from "./effort.ts";
 import { defaultGitInstallRoots, findGitBash } from "./git-bash.ts";
 import { defaultManagedPolicyProbe, hasManagedPolicy, MANAGED_POLICY_REASON, queryRegistry } from "./managed-policy.ts";
 import type { ManagedPolicyProbe, RegistryReader } from "./managed-policy.ts";
@@ -181,6 +183,8 @@ export class ClaudeCodeAdapter extends AgentAdapter {
   readonly #gitBashPath: () => Promise<string | null>;
   /** The profile's MCP server names per workspace, so a tool's permission names its server (`describePermission`). */
   readonly #mcpServersByWorkspace = new Map<string, readonly string[]>();
+  /** The model's allowed effort levels per workspace, so session config options match `effortLevels`. */
+  readonly #effortLevelsByWorkspace = new Map<string, readonly EffortLevel[]>();
 
   constructor(options: ClaudeCodeAdapterOptions = {}, context?: AdapterContext) {
     super(options.driver ?? createAcpDriver(), context);
@@ -252,6 +256,11 @@ export class ClaudeCodeAdapter extends AgentAdapter {
     }
     const dirs = taskDirs(input.agentDir);
     this.#mcpServersByWorkspace.set(path.resolve(input.workspaceDir), (input.mcpServers ?? []).map((server) => server.name));
+    if (input.model.reasoning !== undefined) {
+      this.#effortLevelsByWorkspace.set(path.resolve(input.workspaceDir), this.effortLevels(effortModelOf(input.model)));
+    } else {
+      this.#effortLevelsByWorkspace.delete(path.resolve(input.workspaceDir));
+    }
     const gitBashPath = this.#platform === "win32" ? await this.#gitBashPath() : null;
     return ok({
       // The ACP adapter, run by a Node given by path: never one found on the agent's `PATH`.
@@ -291,16 +300,27 @@ export class ClaudeCodeAdapter extends AgentAdapter {
 
   /** ostra's own MCP server is in the task's `.claude.json` already, so the session names every other one. */
   override async startSession(input: StartSessionInput): Promise<AdapterResult<AgentSession>> {
-    return super.startSession({ ...input, mcpServers: input.mcpServers.filter((server) => server.name !== OSTRA_MCP_SERVER) });
+    const started = await super.startSession({ ...input, mcpServers: input.mcpServers.filter((server) => server.name !== OSTRA_MCP_SERVER) });
+    if (!started.ok) {
+      return started;
+    }
+    const allowed = this.#effortLevelsByWorkspace.get(path.resolve(input.cwd));
+    if (allowed === undefined) {
+      return started;
+    }
+    const configOptions = started.value.configOptions.flatMap((option) => {
+      if (option.category !== THOUGHT_LEVEL_CATEGORY) {
+        return [option];
+      }
+      const values = option.values.filter((value) => allowed.some((level) => level === value));
+      return values.length <= 1 ? [] : [{ ...option, values }];
+    });
+    return ok({ ...started.value, configOptions });
   }
 
-  /** The levels Claude Code takes: `default` alone until its `thought_level` option has been seen (spec section 11). */
+  /** The levels Claude Code takes for `model`, `default` first (F-137, ADR 0062). */
   effortLevels(model: EffortModel): readonly EffortLevel[] {
-    const { reasoning } = model;
-    if (this.capabilities.reasoningEffort === "none" || !reasoning.supported) {
-      return ["default"];
-    }
-    return orderedEffortLevels([...(reasoning.effort ?? []), ...(reasoning.toggle === true ? (["none", "on"] as const) : [])]);
+    return this.capabilities.reasoningEffort === "none" ? ["default"] : claudeCodeEffortLevels(model);
   }
 
   /** What one reply of Anthropic's says of the member's subscription: its unified rate-limit headers. */

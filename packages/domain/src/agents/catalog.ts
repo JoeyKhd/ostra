@@ -1,8 +1,8 @@
 import { ClaudeCodeAdapter } from "@ostra/adapter-claude-code";
 import { OpenCodeAdapter } from "@ostra/adapter-opencode";
 import { acceptsModel } from "@ostra/adapter-sdk";
-import type { AgentAdapter, AgentCapabilities, AgentInstall, AgentRequirements, SubscriptionModel } from "@ostra/adapter-sdk";
-import type { ApiFormat } from "@ostra/protocol";
+import type { AgentAdapter, AgentCapabilities, AgentInstall, AgentRequirements, EffortModel, SubscriptionModel } from "@ostra/adapter-sdk";
+import type { ApiFormat, EffortLevel } from "@ostra/protocol";
 import type { z } from "zod";
 
 import type { ModelName } from "../providers/model-name.ts";
@@ -32,6 +32,8 @@ export type AgentCatalogEntry = {
   readonly subscriptionModels: readonly SubscriptionModel[];
   /** Bundled with the runner, or installed from npm at its pin. */
   readonly install: AgentInstall;
+  /** F-137: the reasoning effort levels this adapter offers on a model, `default` first. */
+  readonly effortLevels: (model: EffortModel) => readonly EffortLevel[];
 };
 
 /** The catalog: one entry per agent, by its registered name. */
@@ -55,6 +57,7 @@ export const agentCatalogEntryOf = (source: AgentCatalogSource): AgentCatalogEnt
   // Only an agent that can run on a member's subscription offers a subscription's models.
   subscriptionModels: source.adapter.capabilities.memberSubscription ? source.adapter.subscriptionModels : [],
   install: source.adapter.install,
+  effortLevels: (model) => source.adapter.effortLevels(model),
 });
 
 /** A subscription model's name as a profile stores it: its models.dev ID. */

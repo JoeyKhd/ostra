@@ -666,6 +666,8 @@ export type SubscriptionModel = {
   readonly endpointModelId: string;
   readonly catalogModelId: string;
   readonly displayName: string;
+  /** Optional reasoning controls offered on this subscription model (F-137, F-018). */
+  readonly reasoning?: ReasoningControls;
 };
 
 /** A reply's headers, as the key proxy hands them to the adapter: by name, any case, `null` when absent. */
@@ -1208,7 +1210,8 @@ export abstract class AgentAdapter {
           // The agent offers no level for this model: it runs at its default.
           return ok(outcome(session, "default", []));
         }
-        const offered = allEffortLevels.filter((candidate) => option.values.includes(this.effortValue(candidate, model)));
+        const allowed = this.effortLevels(model);
+        const offered = allowed.filter((candidate) => option.values.includes(this.effortValue(candidate, model)));
         const clamped = clampEffort(level, offered).level;
         const value = this.effortValue(clamped, model);
         if (option.currentValue === value || !option.values.includes(value)) {

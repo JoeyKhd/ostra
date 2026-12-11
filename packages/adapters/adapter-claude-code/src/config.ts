@@ -5,6 +5,8 @@ import type { LaunchFile, LaunchMcpServer, PrepareLaunchInput } from "@ostra/ada
 import { appToolNames, PROPOSE_ENVIRONMENT_TOOL, SUBMIT_DRAFT_TOOL, SUBMIT_REVIEW_TOOL } from "@ostra/protocol";
 import type { ApprovalRule, OstraToolSet, TaskKind } from "@ostra/protocol";
 
+import { claudeCodeModelCapabilities } from "./effort.ts";
+
 // What ostra writes and sets for Claude Code, per task (ADR 0062 as amended 2026-12-09, spec
 // section 5.4, `research/claude-code-acp.md` §2 and §7). The agent's environment is an allowlist
 // (ADR 0030): every value comes from the launch's input or a constant, and from the runner's own
@@ -54,6 +56,8 @@ export const MODEL_ENV_NAMES = ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODE
 /** Where the placeholder goes: a key's as `x-api-key`, a member's subscription's as `Authorization: Bearer`. */
 export const KEY_ENV = "ANTHROPIC_API_KEY";
 export const SUBSCRIPTION_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
+/** Per-model capability declaration for Claude Code 2.1.337 on key-paid models (F-137). */
+export const MODEL_CAPABILITIES_ENV = "ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES";
 
 /** Git never asks the agent's terminal for a credential. The rest of the git guard comes from the task run. */
 const GIT_TERMINAL_PROMPT_OFF = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" } as const;
@@ -161,6 +165,8 @@ export const buildAgentEnv = (input: PrepareLaunchInput, dirs: TaskDirs, options
     // The model's real output limit (F-137), which Claude Code keeps within the limit it knows for
     // the model; without one it asks for its own default (32,000 on Claude Code 2.1.337).
     ...(maxOutput === null ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutput) }),
+    // The model's reasoning capabilities (F-137), so Claude Code advertises the model's own effort levels on key-paid models.
+    ...(!subscription && input.model.reasoning !== undefined ? { [MODEL_CAPABILITIES_ENV]: claudeCodeModelCapabilities(input.model.reasoning).join(",") } : {}),
     CLAUDE_CONFIG_DIR: dirs.config,
     CLAUDE_CODE_AUTOMOUNT_ROOTS: foldersAbove(input.workspaceDir, options.platform).join(options.platform === "win32" ? ";" : ":"),
     CLAUDE_CODE_PROJECT_DIR_NAME: PROJECT_DIR_NAME,
@@ -194,6 +200,7 @@ export const allowedEnvNames = (platform: NodeJS.Platform): readonly string[] =>
   "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
   "CLAUDE_CODE_ENABLE_TODO_TOOLS",
   "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+  MODEL_CAPABILITIES_ENV,
   "CLAUDE_CONFIG_DIR",
   "CLAUDE_CODE_AUTOMOUNT_ROOTS",
   "CLAUDE_CODE_PROJECT_DIR_NAME",
