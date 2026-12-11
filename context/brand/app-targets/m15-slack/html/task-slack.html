@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- Task started from Slack (../task-from-slack.md):
+       (default)        task-from-slack: compact thread with Slack origin divider, message bubble,
+                        resolved needs-you block ("Answered by Sam Rivera in Slack"), steering
+                        reply from Slack, live agent step, and right Properties panel with Slack
+                        thread link and "In Slack" status summary.
+       ?theme=light     the light theme.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m15 Slack · Task started from Slack</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../task-review-simpler/html/rb.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m15.css">
+<style>
+  .chat { -webkit-mask-image: none; mask-image: none; padding-top: 2px; }
+  .key { display: inline-flex; align-items: center; gap: 6px; }
+  .divider.first { margin: 4px 0 12px; }
+  .um.slcmd { margin: 0 0 12px; }
+  .um.slcmd .bubble { max-width: 82%; }
+  .um.slsteer { margin: 12px 0 10px; }
+  .um.slsteer .bubble { max-width: 82%; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="sl-1">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b>Fix the flaky login test</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m15.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { slack } = S;
+  document.getElementById("bar-right").innerHTML = H.barRight();
+
+  const thread = `
+    <div class="divider first">
+      <span class="tx">${slack(14, true)}<span><b>Sam Rivera</b> started this from <span class="tlink2">#backend in Acme's Slack ${ic("arrow-up-right")}</span></span></span>
+    </div>
+    <div class="um slcmd">
+      <div class="by"><b>Sam Rivera</b><span class="mono">14:04</span><span class="tag">· ${slack(11, true)}#backend</span></div>
+      <div class="bubble"><p><span class="slashc">@ostra</span> fix the flaky login test in <code>auth/session.test.ts</code></p></div>
+    </div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Read 4 files, ran pnpm test auth</span><i data-lucide="chevron-right" class="chev"></i><span class="at">14:05</span></div>
+    <div class="prose">
+      <p>The failure comes from a shared clock fixture between <code>refreshSession</code> and the parallel login suite. I need to seed the isolated test database to verify the fix under concurrency.</p>
+    </div>
+    <div class="sl-answered" role="note">
+      <div class="h">${ic("check-circle-2")}<span><b>Approval</b> · Answered by <b>Sam Rivera</b> in Slack</span><span class="at">14:07</span></div>
+      <div class="b">Approved running <code>pnpm db:seed:test</code></div>
+    </div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Ran 1 command, edited auth/session.test.ts</span><i data-lucide="chevron-right" class="chev"></i><span class="at">14:08</span></div>
+    <div class="prose">
+      <p>Isolated the clock per test case and verified 20 consecutive passes in <code>auth/session.test.ts</code>.</p>
+    </div>
+    <div class="um slsteer">
+      <div class="by"><b>Sam Rivera</b><span class="mono">14:09</span><span class="tag">· ${slack(11, true)}reply in Slack thread</span></div>
+      <div class="bubble"><p>Also check that expired refresh tokens return 401 instead of 500.</p></div>
+    </div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Edited 2 files</span><i data-lucide="chevron-right" class="chev"></i></div>
+    <div class="livestep" role="button" aria-expanded="false"><span class="spin"></span><span class="now">Running <span class="mono">pnpm test auth</span></span><span class="m">· 6 steps done · <span class="mono">1:12</span></span><i data-lucide="chevron-right" class="chev"></i></div>`;
+
+  const props = `
+    <div class="prop sl-thr"><span class="k">Slack thread</span><span class="v">${slack(14)}<span class="teal">#backend in Acme's Slack${ic("arrow-up-right")}</span></span></div>
+    <div class="prop"><span class="k">Started by</span><span class="v">${H.pa("sr", "s22")}<span>Sam Rivera</span><span class="f">· @ostra</span></span></div>
+    <div class="prop"><span class="k">Driven by</span><span class="v">${H.pa("sr", "s22")}<span>Sam Rivera</span><span class="f">· you</span></span></div>
+    <div class="prop"><span class="k">Agent</span><span class="v">OpenCode<span class="tag">Sonnet 5.5</span></span></div>
+    <div class="prop"><span class="k">Time</span><span class="v mono">5 min</span></div>
+    <div class="group ongh">
+      <h5>In Slack</h5>
+      <div class="sync2"><span class="t">Status card · <b>Working</b></span><span class="s green">8s ago</span></div>
+      <div class="sync2"><span class="t">Agent session · <b>Processing</b></span><span class="s green">active</span></div>
+      <div class="sync2"><span class="t">Approval card</span><span class="s muted">edited</span></div>
+      <div class="nline">${ic("info")}<span>Replying in <span class="mono">#backend</span>'s thread sends a message here, or reopens the task once it's done.</span></div>
+    </div>
+    <div class="tp-details"><div class="tp-dt" role="button" aria-expanded="false">${ic("chevron-right")}Details</div></div>`;
+
+  document.getElementById("content").innerHTML = `
+    <div class="page">
+      <div class="key">${slack(13, true)}#backend · from Acme's Slack</div>
+      <h1>Fix the flaky login test</h1>
+      <p class="doing"><span class="st"><span class="dot teal"></span><span>Running</span></span></p>
+      <div class="tabs"><span class="tab on">Activity</span><span class="tab">Changes <span class="n">2</span></span><span class="tab">Checks</span><span class="tab">Event log <span class="n">14</span></span></div>
+      <div class="chatwrap"><div class="chat"><div class="col">${thread}</div></div></div>
+      ${H.composer("Message OpenCode…", "Replies in Slack's #backend thread also reach OpenCode.")}
+    </div>
+    <aside class="props tp">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>
+(() => {
+  H.me("SR");
+  const liveEls = document.querySelectorAll("aside.ctx .live");
+  if (liveEls[0]) {
+    liveEls[0].className = "live on";
+    liveEls[0].innerHTML = `<span class="st"><span class="dot green"></span></span><span class="t">Fix the flaky login test</span><span class="d" style="display:flex;align-items:center;gap:5px;min-width:0">${S.slack(11, true)}<span style="overflow:hidden;text-overflow:ellipsis">#backend · Running pnpm test</span></span>`;
+  }
+})();
+</script>
+</body>
+</html>

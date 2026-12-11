@@ -1,0 +1,147 @@
+<!doctype html>
+<!-- Project › Settings › Slack channels (../project-slack-channels.md):
+       (default)             project-slack-channels: bound channels list (public #backend + private
+                             #payments-core on a restricted project), Bind a channel picker, and
+                             plain-word guide to @ostra, @ostra refine and thread replies.
+       ?view=private-modal   project-slack-channels-modal: restricted-project explicit confirmation
+                             modal when binding a private Slack channel.
+       ?theme=light          the light theme of either.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m15 Slack · Project › Settings › Slack channels</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m15.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="settings">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Settings</span><i data-lucide="chevron-right" class="chev"></i><b>Slack channels</b>
+    </div>
+    <div class="content" id="content"></div>
+    <div id="overlay"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m15.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const view = q.get("view") ?? "default";
+  const { ic } = T;
+  const { slack, cbx } = S;
+
+  const page = `
+    <div class="inner">
+      <h1>Settings</h1>
+      <div class="tabs" style="margin-top:8px">
+        <span class="tab">General</span>
+        <span class="tab">Repos <span class="n">2</span></span>
+        <span class="tab">Access <span class="n">5</span></span>
+        <span class="tab on">Slack channels <span class="n">2</span></span>
+      </div>
+
+      <p class="tlede" style="margin-top:16px">Channels ostra watches for <b>calculator</b>. Mention <span class="slashc">@ostra</span> in a bound channel to start a task and follow its progress in the thread.</p>
+
+      <div class="section" style="margin-top:18px">
+        <div class="shead"><h3>Bound channels</h3><span class="n">2</span></div>
+        <div class="ch-rows">
+          <div class="ch-row">
+            ${slack(18)}
+            <span class="cn">${ic("hash")}backend</span>
+            <span class="sbadge">${ic("globe")}Public</span>
+            <span class="meta">Acme's Slack <span class="f">· bound by Alex Kim, 11 Dec</span></span>
+            <span class="btn xs ghost">Unbind</span>
+          </div>
+          <div class="ch-row">
+            ${slack(18)}
+            <span class="cn">${ic("lock")}payments-core</span>
+            <span class="sbadge priv">${ic("lock")}Private</span>
+            <span class="meta">Acme's Slack <span class="f">· restricted access confirmed</span></span>
+            <span class="btn xs ghost">Unbind</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="section" style="margin-top:20px">
+        <div class="shead"><h3>Bind a channel</h3><span class="sec-note">invite @ostra to a private channel in Slack first so it appears here</span></div>
+        <div class="ch-bind">
+          <span class="select" style="width:196px">${slack(15)}Acme's Slack${ic("chevron-down", "chev")}</span>
+          <span class="select${view === "private-modal" ? "" : " open"}" style="width:248px">${ic(view === "private-modal" ? "lock" : "hash", "i14")}${view === "private-modal" ? "sec-reviews" : "calculator-ops"}${ic("chevron-down", "chev")}</span>
+          <span class="btn primary sm">Bind channel</span>
+        </div>
+        ${view === "private-modal" ? "" : `<div class="ch-picker-menu" style="margin-top:8px;margin-left:206px">
+          <div class="mi on">${ic("hash", "i14")}<span class="mono">calculator-ops</span><span class="r">Public</span></div>
+          <div class="mi">${ic("hash", "i14")}<span class="mono">release-notes</span><span class="r">Public</span></div>
+          <div class="mi">${ic("lock", "i14")}<span class="mono">sec-reviews</span><span class="r">Private · asks confirmation</span></div>
+          <div class="mi dis">${ic("hash", "i14")}<span class="mono">backend</span><span class="r">already bound</span></div>
+        </div>`}
+      </div>
+
+      <div class="section" style="margin-top:20px">
+        <div class="shead"><h3>How people talk to ostra here</h3></div>
+        <div class="cmdways" style="margin-top:6px">
+          <div class="w"><span class="k"><span class="slashc">@ostra &lt;prompt&gt;</span></span><span class="v">starts a code task on calculator's default profile, driven by whoever asked.</span></div>
+          <div class="w"><span class="k"><span class="slashc">@ostra refine &lt;prompt&gt;</span></span><span class="v">starts a refine task to plan changes or break down tickets before coding.</span></div>
+          <div class="w"><span class="k">Reply in the thread</span><span class="v">steers a running task (prefix <span class="mono" style="font-size:12.5px">stop:</span> to interrupt), or reopens a finished one.</span></div>
+          <div class="w"><span class="k">DM <span class="slashc">@ostra</span></span><span class="v">starts a task directly; asks which project when you belong to more than one.</span></div>
+        </div>
+        <div class="okline2" style="margin-top:10px">${ic("check")}<span>Unmentioned thread replies are active on Acme's Slack — members don't need to repeat <span class="mono">@ostra</span> inside a task thread.</span></div>
+      </div>
+    </div>`;
+
+  const props = `
+    <div class="group">
+      <h5>Project access</h5>
+      <div class="prop"><span class="k">Access</span><span class="v">${ic("lock", "i14")}Restricted</span></div>
+      <div class="prop"><span class="k">Members</span><span class="v"><span class="mono">5</span> members</span></div>
+      <p class="help" style="margin-top:6px;line-height:1.5">Because calculator is restricted, a project admin may bind private Slack channels after confirming all 5 members may read tasks started there.</p>
+    </div>
+    <div class="group">
+      <h5>Connected workspaces <span class="n">2</span></h5>
+      <div class="wf2">${slack(14)}<span>Acme's Slack</span><span class="f"><span class="green">Connected</span></span></div>
+      <div class="wf2">${slack(14)}<span>Globex Client Slack</span><span class="f">Reconnecting</span></div>
+    </div>
+    <div class="group">
+      <h5>Who can act from Slack</h5>
+      <p class="help" style="line-height:1.55">Only members of <b>calculator</b> with a verified Slack link in <span class="teal">Account › Slack</span>. Bots and Slack Connect outsiders are ignored.</p>
+    </div>
+    <div class="group">
+      <h5>Privacy</h5>
+      <p class="help" style="line-height:1.55">Messages outside an ostra task thread are dropped before storing any text. Unbinding a channel keeps existing tasks intact.</p>
+    </div>`;
+
+  document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+
+  if (view === "private-modal") {
+    document.getElementById("overlay").innerHTML = `
+      <div class="scrim"></div>
+      <div class="dlg" style="left:50%;top:50%;transform:translate(-50%,-50%);width:480px" role="dialog" aria-label="Bind private channel">
+        <h4>Bind private channel #sec-reviews?</h4>
+        <p>Tasks started from <span class="mono">#sec-reviews</span> are visible to every member of <b>calculator</b> (5 members). Private channels can only bind to restricted projects so private messages aren't exposed outside the team.</p>
+        <div class="dlg-chk">
+          ${cbx("on")}
+          <span>I confirm that all 5 members of <b>calculator</b> may read tasks started from <span class="mono">#sec-reviews</span>.</span>
+        </div>
+        <div class="acts">
+          <span class="btn">Cancel</span>
+          <span class="btn primary">Bind private channel</span>
+        </div>
+      </div>`;
+  }
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

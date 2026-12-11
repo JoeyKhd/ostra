@@ -1,0 +1,228 @@
+/*
+ * Milestone 15's targets (../README.md): Talking to ostra in Slack.
+ * Loaded after ../../m8/html/m8.css (tokens, fonts, shell), ../../m10-gaps/html/gaps.css,
+ * ../../m11-trackers/html/tr.css, ../../m13-github-issues/html/gi.css, and ../../m14-github-issues-complete/html/m14.css
+ * (plus m9.css, m10.css, rb.css on task screens).
+ * Tokens only, plus Slack's 4-colour brand mark inside its SVG. All data is demo data.
+ */
+
+/* ── Slack mark & common utilities ───────────────────────────────────────────────────────────── */
+.slm { flex: none; display: inline-block; vertical-align: middle; }
+.slm.mono { color: inherit; }
+.sbadge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border: 1px solid var(--line-2); border-radius: 5px; font: 500 12px var(--sans); color: var(--muted); white-space: nowrap; flex: none; }
+.sbadge svg.lucide { width: 12px; height: 12px; color: var(--faint); }
+.sbadge.priv { border-color: var(--line-3); color: var(--text-2); }
+.sbadge.priv svg.lucide { color: var(--muted); }
+.sbadge.ok { border-color: var(--line-2); color: var(--text-2); }
+.sbadge.ok svg.lucide { color: var(--green); }
+.sbadge.warn { border-color: var(--line-2); color: var(--muted); }
+.sbadge.bad { border-color: var(--red); color: var(--red); }
+
+/* ── Organization › Slack: workspace list & details ──────────────────────────────────────────── */
+.sl-ws-table { table-layout: fixed; }
+.sl-ws-table td { height: 48px; }
+.sl-ws-table td:first-child, .sl-ws-table th:first-child { padding-left: 8px; }
+.sl-ws-table tr.on td { background: var(--sel); }
+.sl-ws-table tr.on td:first-child { border-radius: 6px 0 0 6px; }
+.sl-ws-table tr.on td:last-child { border-radius: 0 6px 6px 0; }
+.sl-ws-name { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.sl-ws-name .st2 { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.sl-ws-name .nm { font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-ws-name .sub { font: 400 12.5px var(--mono); color: var(--faint); white-space: nowrap; }
+
+.sl-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.sl-actions .res { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--green); }
+.sl-actions .res svg.lucide { width: 14px; height: 14px; }
+.sl-actions .res.err { color: var(--red); }
+
+/* Folded Details block (clean hairline toggle, matching m14/m13). */
+.sl-dtl { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); max-width: 760px; overflow: hidden; }
+.sl-dtl .dh { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; font: 500 13px var(--sans); color: var(--text-2); }
+.sl-dtl .dh svg.lucide { width: 14px; height: 14px; color: var(--faint); }
+.sl-dtl .dh .hint { font-weight: 400; color: var(--faint); font-size: 12.5px; }
+.sl-dtl .dh .r { margin-left: auto; font-size: 12.5px; color: var(--teal); display: inline-flex; align-items: center; gap: 4px; }
+.sl-dtl .db { border-top: 1px solid var(--line); padding: 10px 12px; }
+
+/* Manifest code preview drawer */
+.sl-manifest { margin-top: 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); max-width: 640px; overflow: hidden; }
+.sl-manifest .mh { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); }
+.sl-manifest .mh .lbl { font: 500 12.5px var(--sans); color: var(--muted); }
+.sl-manifest .mh .seg { margin-left: auto; }
+.sl-manifest .mh .seg > span { height: 24px; padding: 0 9px; font-size: 12px; }
+.sl-manifest pre { margin: 0; padding: 10px 12px; font: 400 12px/1.55 var(--mono); color: var(--text-2); overflow: hidden; white-space: pre; }
+.sl-manifest .mk { color: var(--muted); }
+.sl-manifest .mv { color: var(--text); }
+.sl-manifest .mc { color: var(--faint); }
+
+/* Transport radio cards */
+.sl-trans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 640px; margin-top: 8px; }
+.sl-trans .optc { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 10px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); }
+.sl-trans .optc.on { background: var(--sel); border-color: var(--text); }
+.sl-trans .optc .srad { box-sizing: border-box; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 1px solid var(--control-line); }
+.sl-trans .optc.on .srad { border: 5px solid var(--text); }
+.sl-trans .optc .t1 { font: 500 14px/20px var(--sans); color: var(--text); display: flex; align-items: center; gap: 7px; }
+.sl-trans .optc .t1 .tag { font: 400 11.5px var(--sans); color: var(--faint); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 5px; height: 18px; line-height: 16px; }
+.sl-trans .optc .t2 { margin-top: 2px; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+
+/* Connect steps tight fit for 956px viewport */
+.sl-steps { border-top: 1px solid var(--line); margin-top: 10px; max-width: 720px; }
+.sl-steps .stp { padding: 8px 0 9px; }
+.sl-steps .form { margin-top: 6px; max-width: 640px; gap: 8px; }
+.sl-steps .row2eq { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sl-oauth-alt { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); max-width: 640px; }
+.sl-oauth-alt .btn { margin-left: auto; }
+.sl-manifest pre { margin: 0; padding: 8px 12px; font: 400 11.5px/1.45 var(--mono); color: var(--text-2); overflow: hidden; white-space: pre; }
+
+/* ── Account › Slack & Notifications 4th column ──────────────────────────────────────────────── */
+.sl-acc-rows { border-top: 1px solid var(--line); max-width: 760px; }
+.sl-acc-row { display: grid; grid-template-columns: 22px 190px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 52px; padding: 8px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.sl-acc-row .ws { font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-acc-row .ws .id { display: block; font: 400 12px var(--mono); color: var(--faint); }
+.sl-acc-row .who { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.sl-acc-row .who .mono { font-size: 13px; color: var(--text); }
+.sl-acc-row .who .f { font-size: 12.5px; color: var(--faint); }
+
+.sl-handoff { margin: 10px 0 12px; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); max-width: 760px; }
+.sl-handoff .hh { display: flex; align-items: center; gap: 8px; font: 500 13.5px var(--sans); color: var(--text); }
+.sl-handoff .hh svg.lucide { width: 15px; height: 15px; color: var(--teal); }
+.sl-handoff .hh .exp { margin-left: auto; font: 400 12px var(--mono); color: var(--faint); }
+.sl-handoff p { margin-top: 4px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.sl-handoff .codebar { display: flex; align-items: center; gap: 10px; margin-top: 9px; height: 36px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); font: 400 13px var(--mono); color: var(--text); }
+.sl-handoff .codebar .teal { margin-left: auto; font: 500 13px var(--sans); display: inline-flex; align-items: center; gap: 4px; }
+.sl-handoff .codebar .teal svg.lucide { width: 13px; height: 13px; }
+
+/* Notifications 4-column table */
+.nt4-notice { display: flex; align-items: flex-start; gap: 9px; margin-top: 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-2); max-width: 760px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.nt4-notice svg.lucide { width: 15px; height: 15px; margin-top: 2px; flex: none; color: var(--green); }
+.nt4-notice.off svg.lucide { color: var(--muted); }
+.nt4-notice b { font-weight: 500; color: var(--text); }
+.nt4-notice .mono { font-size: 12.5px; color: var(--text-2); }
+
+.nt4-tbl { max-width: 760px; margin-top: 14px; }
+.nt4-head { display: grid; grid-template-columns: minmax(0, 1fr) 74px 74px 74px 74px; align-items: center; height: 30px; border-bottom: 1px solid var(--line); font: 500 12px var(--sans); color: var(--faint); }
+.nt4-head span:not(:first-child) { text-align: center; }
+.nt4-head .offt { opacity: 0.6; font-weight: 400; margin-left: 2px; }
+.nt4-row { display: grid; grid-template-columns: minmax(0, 1fr) 74px 74px 74px 74px; align-items: center; min-height: 44px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.nt4-row .mn { font: 500 13.5px/1.3 var(--sans); color: var(--text); }
+.nt4-row .md { font-size: 12.5px; line-height: 1.35; color: var(--muted); }
+.nt4-row .cc { display: grid; place-items: center; }
+.sl-cbx { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--control-line); background: var(--surface); }
+.sl-cbx.on { background: var(--teal); border-color: var(--teal); color: var(--on-primary); }
+.sl-cbx.on svg.lucide { width: 11px; height: 11px; stroke-width: 3; }
+.sl-cbx.locked { background: var(--text); border-color: var(--text); color: var(--bg); opacity: 0.38; }
+.sl-cbx.locked svg.lucide { width: 11px; height: 11px; stroke-width: 3; }
+.sl-cbx.dis { opacity: 0.4; }
+.nt4-foot { margin-top: 10px; font-size: 12.5px; line-height: 1.5; color: var(--faint); max-width: 760px; }
+
+/* Confirmation card (/account/slack/link) */
+.sl-confirm-card { max-width: 460px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--raise); padding: 20px; }
+.sl-confirm-card .ch { display: flex; align-items: center; gap: 12px; }
+.sl-confirm-card h4 { font: 600 16px/1.3 var(--sans); color: var(--text); }
+.sl-confirm-card .sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.sl-confirm-card .pair { display: grid; grid-template-columns: 1fr 24px 1fr; align-items: center; gap: 8px; margin: 14px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.sl-confirm-card .pair .side { min-width: 0; }
+.sl-confirm-card .pair .side .k { font-size: 11.5px; color: var(--faint); }
+.sl-confirm-card .pair .side .v { font: 500 13.5px var(--sans); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-confirm-card .pair .side .m { font: 400 12px var(--mono); color: var(--muted); }
+.sl-confirm-card .pair .mid { display: grid; place-items: center; color: var(--faint); }
+.sl-confirm-card .pair .mid svg.lucide { width: 15px; height: 15px; }
+.sl-confirm-card .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+/* ── Project › Settings › Slack channels ─────────────────────────────────────────────────────── */
+.ch-rows { border-top: 1px solid var(--line); max-width: 760px; }
+.ch-row { display: grid; grid-template-columns: 22px 170px 84px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; min-height: 48px; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.ch-row .cn { font: 500 14px var(--mono); color: var(--text); display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-row .cn svg.lucide { width: 13px; height: 13px; color: var(--muted); flex: none; }
+.ch-row .meta { font: 400 13px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-row .meta .f { color: var(--faint); }
+
+.ch-bind { display: flex; align-items: center; gap: 10px; margin-top: 12px; max-width: 760px; }
+.ch-picker-menu { position: relative; width: 340px; padding: 4px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--raise); box-shadow: var(--shadow-pop); }
+.ch-picker-menu .mi { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 6px; font-size: 13.5px; }
+.ch-picker-menu .mi.on { background: var(--sel); }
+.ch-picker-menu .mi.dis { color: var(--faint); }
+.ch-picker-menu .mi .mono { font-size: 13px; color: var(--text); }
+.ch-picker-menu .mi.dis .mono { color: var(--faint); }
+.ch-picker-menu .mi .r { margin-left: auto; font-size: 12px; color: var(--faint); }
+.ch-picker-menu .why { padding: 3px 8px 6px 30px; font-size: 12px; line-height: 1.45; color: var(--faint); }
+
+/* Private channel confirmation modal check row */
+.dlg-chk { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); font-size: 13.5px; line-height: 1.45; color: var(--text-2); }
+.dlg-chk .sl-cbx { margin-top: 2px; flex: none; }
+
+/* ── Task from Slack ─────────────────────────────────────────────────────────────────────────── */
+.prop.sl-thr { align-items: start; padding: 4px 0; }
+.prop.sl-thr .v { white-space: normal; line-height: 1.35; align-items: flex-start; overflow: visible; }
+.prop.sl-thr .v .slm { margin-top: 3px; }
+.prop.sl-thr .v .teal { display: inline; }
+.prop.sl-thr .v .teal svg.lucide { width: 13px; height: 13px; vertical-align: -2px; margin-left: 2px; }
+.sl-answered { margin: 8px 0 12px; padding: 4px 0 4px 14px; border-left: 2px solid var(--line-2); }
+.sl-answered .h { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: var(--muted); }
+.sl-answered .h svg.lucide { width: 14px; height: 14px; color: var(--green); flex: none; }
+.sl-answered .h b { font-weight: 500; color: var(--text); }
+.sl-answered .h .at { margin-left: auto; font: 400 12px var(--mono); color: var(--faint); }
+.sl-answered .b { margin-top: 3px; font-size: 13.5px; color: var(--text-2); }
+.sl-answered .b code { font: 400 12.5px var(--mono); padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+
+/* ── Block Kit visual spec board (`slack-thread-cards`) ──────────────────────────────────────── */
+.bk-msg { padding: 14px 16px; background: var(--bg); }
+.bk-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+.bk-appicon { width: 28px; height: 28px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line-2); display: grid; place-items: center; flex: none; }
+.bk-appicon .mk { width: 16px; height: 16px; background: var(--logo) center / contain no-repeat; }
+.bk-who { display: flex; align-items: center; gap: 6px; font-size: 13.5px; }
+.bk-who b { font-weight: 600; color: var(--text); }
+.bk-who .bk-app { font: 500 10.5px var(--sans); color: var(--faint); border: 1px solid var(--line-2); border-radius: 3px; padding: 0 4px; height: 16px; line-height: 14px; text-transform: uppercase; letter-spacing: 0.03em; }
+.bk-who .bk-ts { font: 400 12px var(--mono); color: var(--faint); }
+.bk-who .bk-ed { font-size: 11.5px; color: var(--faint); }
+
+/* Block Kit left-accent attachment / card */
+.bk-card { margin-left: 37px; padding-left: 12px; border-left: 3px solid var(--line-3); }
+.bk-card.teal { border-left-color: var(--teal); }
+.bk-card.amber { border-left-color: var(--amber); }
+.bk-card.green { border-left-color: var(--green); }
+.bk-card.green .title > svg.lucide { color: var(--green); }
+.bk-card .title { font: 600 14.5px/1.35 var(--sans); color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bk-card .title .teal { font-weight: 500; font-size: 13.5px; }
+.bk-card .ctx2 { margin-top: 4px; font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bk-card .ctx2 .mono { font-size: 12px; color: var(--text-2); }
+.bk-card .body { margin-top: 6px; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+.bk-card .body code { font: 400 12.5px var(--mono); padding: 1px 5px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--surface); color: var(--text); }
+.bk-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.bk-btn { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--surface); color: var(--text); font: 500 13px var(--sans); white-space: nowrap; }
+.bk-btn.prim { background: var(--green); border-color: var(--green); color: #0c1d21; font-weight: 600; }
+[data-theme="light"] .bk-btn.prim { color: #ffffff; }
+.bk-btn.dang { color: var(--red); border-color: var(--red); background: transparent; }
+.bk-btn.ambr { background: var(--amber); border-color: var(--amber); color: var(--on-amber); font-weight: 600; }
+.bk-btn svg.lucide { width: 13px; height: 13px; }
+.bk-meta { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bk-meta .mono { font-size: 11.5px; color: var(--muted); }
+.bk-sess { margin-left: 37px; margin-top: 9px; display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 13px; background: var(--surface); font-size: 12.5px; color: var(--muted); }
+.bk-sess .stop { color: var(--text); font-weight: 500; padding-left: 6px; border-left: 1px solid var(--line-2); display: inline-flex; align-items: center; gap: 4px; }
+.bk-sess .stop svg.lucide { width: 11px; height: 11px; color: var(--red); }
+
+.bk-dm { margin-left: 37px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font: 400 12.5px/1.55 var(--mono); color: var(--text-2); white-space: pre-wrap; }
+.bk-modal { border: 1px solid var(--line-2); border-radius: 10px; background: var(--raise); overflow: hidden; }
+.bk-modal .mh { display: flex; align-items: center; justify-content: space-between; padding: 11px 14px; border-bottom: 1px solid var(--line); font: 600 14.5px var(--sans); color: var(--text); }
+.bk-modal .mb { padding: 12px 14px; }
+.bk-modal .mb .q { font-size: 13.5px; color: var(--text-2); line-height: 1.45; margin-bottom: 8px; }
+.bk-modal .mb .ta { height: 64px; padding: 8px 10px; border: 1px solid var(--control-line); border-radius: 6px; background: var(--surface); font-size: 13.5px; color: var(--text); }
+.bk-modal .mf { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+
+/* ── Phone adjustments (390×844) ─────────────────────────────────────────────────────────────── */
+.ph-card { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ph-card:first-child { border-top: 1px solid var(--line); }
+.ph-card .top { display: flex; align-items: center; gap: 10px; }
+.ph-card .top .nm { font: 500 15px var(--sans); color: var(--text); }
+.ph-card .top .r { margin-left: auto; }
+.ph-card .sub { margin-top: 3px; font-size: 13px; color: var(--muted); }
+.ph-card .sub .mono { font-size: 12.5px; }
+.ph-card .acts { display: flex; gap: 8px; margin-top: 10px; }
+.ph-card .acts .btn { height: 38px; flex: 1; font-size: 13.5px; }
+
+.ph-nt-row { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.ph-nt-row:first-child { border-top: 1px solid var(--line); }
+.ph-nt-row .mn { font: 500 14.5px var(--sans); color: var(--text); }
+.ph-nt-row .md { font-size: 13px; color: var(--muted); margin-top: 1px; }
+.ph-nt-row .chs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 9px; }
+.ph-nt-row .ch { display: flex; align-items: center; gap: 6px; height: 32px; font-size: 13px; color: var(--text-2); }
+.ph-nt-row .ch.dim { color: var(--faint); }

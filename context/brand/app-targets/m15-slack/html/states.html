@@ -1,0 +1,197 @@
+<!doctype html>
+<!-- State boards for milestone 15's Slack targets (../README.md, "States"):
+       ?sheet=org-account     slack-org-and-account-states: Organization › Slack empty state,
+                              socket health states (Connected / Reconnecting / HTTP mode / Failed /
+                              Revoked), HTTP mode setup & plain-HTTP OAuth note, free-workspace
+                              agent-session fallback, /account/slack/link confirmation card &
+                              expired error, Notifications 4th column when Slack is off, and
+                              unlinked/email-matched/no-Slack-account status lines.
+       ?sheet=channels-task   slack-channels-and-task-states: open-project private-channel refusal,
+                              no workspace connected yet, optional history scopes off (@ostra
+                              required), task started from Slack DM, task reopened from Slack,
+                              stopped via Slack native Stop button, and Slack Connect outsider
+                              silently ignored & audited.
+     Dark theme, 1440 wide, fullPage. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m15 Slack · states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m15.css">
+<style>
+  body { width: 1440px; height: auto; overflow: visible; }
+  .colw { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .gframe.pp { padding: 14px 16px; }
+  .tframe { padding: 12px 16px; }
+  .tframe .um { margin: 8px 0; }
+  .tframe .divider { margin: 6px 0 10px; }
+  .audit-r { display: grid; grid-template-columns: 60px 180px minmax(0, 1fr); column-gap: 10px; align-items: baseline; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; }
+  .audit-r .mono { font-size: 12px; }
+  .st-list { display: flex; flex-direction: column; }
+  .st-list .sr { display: grid; grid-template-columns: 160px 140px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 40px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  .st-list .sr:last-child { border-bottom: 0; }
+</style>
+</head>
+<body>
+<div class="gsheet" id="sheet"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m15.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const sheet = q.get("sheet") ?? "org-account";
+  const { ic } = T;
+  const { slack, cbx } = S;
+  const cell = (title, note, body, cls = "") => `<div class="gcell"><h4>${title} <span class="w">${note}</span></h4><div class="gframe ${cls}">${body}</div></div>`;
+  let html = "";
+
+  if (sheet === "org-account") {
+    html = `
+      <div class="ghead">
+        <h2>Organization › Slack &amp; Account: states</h2>
+        <span>No amber on setup, disconnected, reconnecting or unlinked states — amber stays strictly for real Needs you.</span>
+      </div>
+      <div class="ggrid two">
+        <div class="colw">
+          ${cell("Organization › Slack: empty state", "fresh self-hosted install; zero WebSockets opened until an admin connects", `
+            <div style="display:flex;align-items:center;gap:14px">
+              ${slack(28)}
+              <div style="min-width:0">
+                <div style="font:600 15px var(--sans)">No Slack workspace connected</div>
+                <p class="help" style="margin-top:2px;line-height:1.5">Create an internal Slack app from ostra's manifest and connect over Socket Mode — no public URL required.</p>
+              </div>
+              <span class="btn primary sm" style="margin-left:auto">${ic("plus")}Connect a workspace</span>
+            </div>`, "pp")}
+
+          ${cell("Workspace health states", "Connected, Reconnecting, HTTP mode, Failed and Revoked", `
+            <div class="st-list">
+              <div class="sr"><span style="font-weight:500">Acme's Slack</span><span class="cst ok"><span class="dot green"></span>Connected</span><span class="muted">Socket Mode · 2 sockets · 14s ago</span></div>
+              <div class="sr"><span style="font-weight:500">Globex Client</span><span class="cst pend"><span class="spin" style="width:10px;height:10px"></span>Reconnecting</span><span class="muted">attempt 2 · catching up threads on reconnect</span></div>
+              <div class="sr"><span style="font-weight:500">Northwind</span><span class="cst ok">${ic("radio-tower", "i14")}HTTP mode</span><span class="muted">Signed webhooks · HMAC-SHA256 verified</span></div>
+              <div class="sr"><span style="font-weight:500">Legacy Lab</span><span class="cst bad"><span class="dot red"></span>Failed</span><span class="muted">Refresh token refused · reconnect required</span></div>
+              <div class="sr"><span style="color:var(--muted)">Old Client</span><span class="cst pend"><span class="dot grey"></span>Revoked</span><span class="faint">Disconnected 8 Dec · secrets deleted</span></div>
+            </div>`, "pp")}
+
+          ${cell("HTTP mode setup & plain-HTTP OAuth note", "shown when HTTP mode is chosen or OSTRA_PUBLIC_URL isn't https", `
+            <div class="cfield" style="margin-top:0"><span class="k">Events URL</span><div class="copyf"><span class="fv">https://ostra.acme.dev/webhooks/slack/sl_9k2m/events</span><span class="cb">${ic("copy")}</span></div></div>
+            <div class="cfield"><span class="k">Interactivity</span><div class="copyf"><span class="fv">https://ostra.acme.dev/webhooks/slack/sl_9k2m/interactivity</span><span class="cb">${ic("copy")}</span></div></div>
+            <div class="cfield"><span class="k">Signing secret</span><span class="inp">••••••••••••••••••••••••••••<span class="end">${ic("lock")}</span></span></div>
+            <div class="infol" style="margin-top:10px">${ic("info")}<span><b>On plain HTTP:</b> Slack OAuth v2 requires an <span class="mono">https://</span> public address. Use Socket Mode with pasted tokens instead.</span></div>`, "pp")}
+
+          ${cell("Free workspace automatic fallback", "feature_disabled / missing_scope flips agentSessionsEnabled off quietly (F-170/c6)", `
+            <div class="noteb" style="max-width:none">${ic("info")}<span><b>Status card mode only.</b> Slack reported <span class="mono">feature_disabled</span> for agent session status on Globex Client Slack. Tasks keep working normally with ostra's single milestone status card.</span></div>`, "pp")}
+        </div>
+
+        <div class="colw">
+          ${cell("/account/slack/link: signed-in confirmation card", "target of Slack standardized app auth (user_connection → requestAuth)", `
+            <div class="sl-confirm-card">
+              <div class="ch">${slack(26)}<div><h4>Link your Slack account?</h4><div class="sub">Confirm that this Slack user belongs to your ostra account.</div></div></div>
+              <div class="pair">
+                <div class="side"><div class="k">Slack workspace</div><div class="v">Acme's Slack</div><div class="m">@sam · U04SAM12</div></div>
+                <div class="mid">${ic("arrow-left-right")}</div>
+                <div class="side"><div class="k">ostra account</div><div class="v">Sam Rivera</div><div class="m">sam@acme.dev</div></div>
+              </div>
+              <p class="help" style="line-height:1.5">Once confirmed, your <span class="mono">@ostra</span> mentions, thread replies and button clicks in Acme's Slack run as Sam Rivera. You can unlink anytime in Account › Slack.</p>
+              <div class="acts"><span class="btn sm">Cancel</span><span class="btn sm primary">Confirm link</span></div>
+            </div>`, "pp")}
+
+          ${cell("/account/slack/link: expired or invalid state", "single-use SHA-256 state after 10-minute TTL or replay", `
+            <div class="alertl">${ic("circle-x")}<span><b>This link expired or was already used.</b> Link requests expire after 10 minutes. Click <b>Connect</b> in Slack again, or use <span class="teal">Account › Slack</span>.</span></div>`, "pp")}
+
+          ${cell("Account › Notifications when Slack isn't connected", "4th column off & disabled with neutral notice + admin link (F-057/c3)", `
+            <div class="nt4-notice off" style="margin-top:0">${ic("message-square-off")}<span><b>Slack isn't set up.</b> Your Slack choices stay off until an admin connects a workspace. <span class="teal" style="white-space:nowrap">Set up Slack</span></span></div>
+            <div class="nt4-tbl" style="margin-top:10px">
+              <div class="nt4-head"><span>Moment</span><span>Panel</span><span>Ticket</span><span>Email</span><span>Slack <span class="offt">off</span></span></div>
+              <div class="nt4-row"><div><div class="mn">Approvals</div><div class="md">The agent wants to do something its rules hold back</div></div><div class="cc">${cbx("locked")}</div><div class="cc">${cbx("on")}</div><div class="cc">${cbx("on")}</div><div class="cc">${cbx("dis")}</div></div>
+              <div class="nt4-row"><div><div class="mn">Questions</div><div class="md">The agent asks the driver something</div></div><div class="cc">${cbx("locked")}</div><div class="cc">${cbx("on")}</div><div class="cc">${cbx("on")}</div><div class="cc">${cbx("dis")}</div></div>
+            </div>`, "pp")}
+
+          ${cell("Account › Notifications: member match lines", "verified link vs confirmed-email fallback vs no-slack-account skip", `
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <div class="okline2">${ic("check")}<span><b>Linked:</b> DMs go to <span class="mono">@sam</span> in Acme's Slack.</span></div>
+              <div class="infol">${ic("mail-check")}<span><b>Email match only:</b> DMs go to <span class="mono">priya@acme.dev</span> in Acme's Slack. <span class="teal">Link Slack account</span> to start or answer tasks from Slack.</span></div>
+              <div class="infol">${ic("user-x")}<span><b>No Slack account found</b> for <span class="mono">jordan@contractor.dev</span>. Slack DMs will be skipped until you link one in <span class="teal">Account › Slack</span>.</span></div>
+            </div>`, "pp")}
+        </div>
+      </div>`;
+  }
+
+  if (sheet === "channels-task") {
+    html = `
+      <div class="ghead">
+        <h2>Project Slack channels &amp; Task threads: states</h2>
+        <span>Private channels require restricted projects (Q399); bots and Slack Connect outsiders are ignored without storing content.</span>
+      </div>
+      <div class="ggrid two">
+        <div class="colw">
+          ${cell("Open project: private channel refused in picker", "private Slack channels disabled with plain-word explanation (F-169/c3, Q399)", `
+            <div class="noteb" style="margin-bottom:10px;max-width:none">${ic("lock")}<span><b>web-storefront is an open project.</b> Private Slack channels can only bind to restricted projects so private messages aren't exposed to people outside the channel.</span></div>
+            <div class="ch-picker-menu" style="width:100%;box-shadow:none">
+              <div class="mi on">${ic("hash", "i14")}<span class="mono">storefront</span><span class="r">Public</span></div>
+              <div class="mi">${ic("hash", "i14")}<span class="mono">design-qa</span><span class="r">Public</span></div>
+              <div class="mi dis">${ic("lock", "i14")}<span class="mono">exec-roadmap</span><span class="r">Private · restricted projects only</span></div>
+              <div class="why">Change project access to <b>Restricted</b> in Settings › Access to bind a private channel.</div>
+            </div>`, "pp")}
+
+          ${cell("Project › Settings › Slack channels: no workspace connected", "clean empty state pointing admins to Organization › Slack", `
+            <div style="display:flex;align-items:center;gap:12px">
+              ${slack(22, true)}
+              <div style="font-size:13.5px;color:var(--muted)">No Slack workspace is connected to Acme Corp yet. Connect one first to bind project channels.</div>
+              <span class="btn sm" style="margin-left:auto">Open Organization › Slack</span>
+            </div>`, "pp")}
+
+          ${cell("Optional channel history scopes not granted", "unmentioned replies off; @ostra still works everywhere (Q397)", `
+            <div class="infol">${ic("info")}<span><b>@ostra required in threads:</b> <span class="mono">channels:history</span> and <span class="mono">groups:history</span> aren't granted on Globex Client Slack. Members mention <span class="mono">@ostra</span> in thread replies to steer or reopen tasks (DMs work without <span class="mono">@ostra</span>).</span></div>`, "pp")}
+        </div>
+
+        <div class="colw">
+          ${cell("Task started from a Slack DM", "compact thread origin divider & Properties link for DM-started tasks (F-169/c4, c6)", `
+            <div class="tframe">
+              <div class="divider"><span class="tx">${slack(14, true)}<span><b>Sam Rivera</b> started this in a <span class="tlink2">Slack DM ${ic("arrow-up-right")}</span></span></span></div>
+              <div class="um">
+                <div class="by"><b>Sam Rivera</b><span class="mono">14:22</span><span class="tag">· ${slack(11, true)}DM in Acme's Slack</span></div>
+                <div class="bubble"><p>add rate-limit telemetry to the webhook worker</p></div>
+              </div>
+              <div class="prop" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)"><span class="k">Slack thread</span><span class="v">${slack(14)}<span class="teal">Direct message in Acme's Slack ${ic("arrow-up-right")}</span></span></div>
+            </div>`)}
+
+          ${cell("Task reopened from a Slack thread reply", "replying after merge reopens the task on its branches (F-171/c2)", `
+            <div class="tframe">
+              <div class="divider"><span class="tx">${slack(14, true)}<span><b>Sam Rivera</b> reopened this task from <span class="tlink2">#backend in Acme's Slack ${ic("arrow-up-right")}</span></span></span></div>
+              <div class="um">
+                <div class="by"><b>Sam Rivera</b><span class="mono">16:10</span><span class="tag">· ${slack(11, true)}reply in Slack thread</span></div>
+                <div class="bubble"><p>One more thing — add a regression test for rotated refresh tokens too.</p></div>
+              </div>
+              <div class="livestep"><span class="spin"></span><span class="now">Preparing a fresh box</span><span class="m">· restoring saved work</span></div>
+            </div>`)}
+
+          ${cell("Stopped via Slack native Stop button", "agent_session_stopped verified via SlackLink + stop permission (F-170/c5)", `
+            <div class="tframe">
+              <div class="fold result" role="note">${ic("square")}<span class="tx"><b>Sam Rivera</b> stopped this task from Slack <span class="mono" style="margin-left:6px;color:var(--faint)">14:15</span></span></div>
+              <p class="help" style="margin-top:4px">Status card edited to <b>Stopped</b>. Replying in the Slack thread reopens it on its branch.</p>
+            </div>`)}
+
+          ${cell("Slack Connect outsider or bot ignored", "external users (is_stranger / foreign team_id) start nothing; audit IDs only (F-168/c4)", `
+            <div class="tframe">
+              <p style="font-size:13.5px;color:var(--muted);line-height:1.5;margin-bottom:8px">An external Slack Connect user mentioned <span class="slashc">@ostra</span> in <span class="mono" style="font-size:12.5px">#partner-shared</span>. ostra ignored the message and stored no text.</p>
+              <div class="audit-r"><span class="mono faint">14:31</span><span class="mono">slack.ignored-external</span><span class="muted">outsider · <span class="mono">C08PARTNER</span> · <span class="mono">T99EXT01</span></span></div>
+            </div>`)}
+        </div>
+      </div>`;
+  }
+
+  document.getElementById("sheet").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

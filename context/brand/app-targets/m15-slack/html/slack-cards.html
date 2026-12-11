@@ -1,0 +1,195 @@
+<!doctype html>
+<!-- Visual spec for Slack-side Block Kit cards (../slack-thread-cards.md):
+     Drawn in ostra's calm voice and density, showing every Block Kit surface that tickets 03 and 06
+     render: the single milestone-edited status card (Working, Needs you, PR opened, Merged),
+     needs-you approval and question cards with opaque-ID buttons, the free-text answer modal
+     (views.open), edited answered states (thread card + F-057 metadata-only DM), DM project picker,
+     and one-time Connect prompt.
+       (default)       slack-thread-cards (dark, fullPage 1440×auto)
+       ?theme=light    slack-thread-cards-light (light, fullPage 1440×auto)
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m15 Slack · Block Kit thread cards</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m15.css">
+<style>
+  body { width: 1440px; height: auto; overflow: visible; }
+  .colw { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .stack-cards { display: flex; flex-direction: column; }
+  .stack-cards > .bk-msg + .bk-msg { border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="gsheet" id="sheet"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m15.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const { ic } = T;
+  const { bkHead } = S;
+  const cell = (title, note, body) => `<div class="gcell"><h4>${title} <span class="w">${note}</span></h4><div class="gframe">${body}</div></div>`;
+
+  const html = `
+    <div class="ghead">
+      <h2>Slack Block Kit cards: visual spec</h2>
+      <span>One milestone-edited status card per task thread (≥3s coalesced, no streaming), new cards for needs-you moments, opaque button IDs, and strict metadata-only F-057 DMs.</span>
+    </div>
+    <div class="ggrid two">
+      <div class="colw">
+        ${cell("1. Milestone status card (edited in place via chat.update)", "one message per thread; moves Queued → Working → Needs you → PR opened → Merged", `
+          <div class="stack-cards">
+            <div class="bk-msg">
+              ${bkHead("14:04", true)}
+              <div class="bk-card teal">
+                <div class="title"><span>Fix the flaky login test</span><span class="sbadge ok"><span class="dot green" style="width:6px;height:6px;box-shadow:none"></span>Working</span><span class="teal" style="margin-left:auto">Open in ostra ↗</span></div>
+                <div class="ctx2"><span>Project <b>calculator</b></span><span>·</span><span>Driver <b>Sam Rivera</b></span><span>·</span><span class="mono">ostra/fix-flaky-login</span></div>
+                <div class="body">Running <code>pnpm test auth</code> — isolated the clock fixture per test case.</div>
+                <div class="bk-meta"><span>Mobile text fallback:</span><span class="mono">Working · Fix the flaky login test (calculator) — Running pnpm test auth</span></div>
+              </div>
+              <div class="bk-sess"><span class="spin" style="width:10px;height:10px"></span><span>Slack agent session: <b>Processing</b></span><span class="stop">${ic("square")}Stop</span></div>
+            </div>
+
+            <div class="bk-msg">
+              ${bkHead("14:04", true)}
+              <div class="bk-card amber">
+                <div class="title"><span>Fix the flaky login test</span><span class="sbadge" style="border-color:var(--amber);color:var(--amber-text)">Needs you</span><span class="teal" style="margin-left:auto">Open in ostra ↗</span></div>
+                <div class="ctx2"><span>Project <b>calculator</b></span><span>·</span><span>Driver <b>Sam Rivera</b></span><span>·</span><span>Waiting on an approval below</span></div>
+              </div>
+            </div>
+
+            <div class="bk-msg">
+              ${bkHead("14:04", true)}
+              <div class="bk-card teal">
+                <div class="title"><span>Fix the flaky login test</span><span class="sbadge ok">${ic("git-pull-request")}PR opened</span><span class="teal" style="margin-left:auto">Open in ostra ↗</span></div>
+                <div class="ctx2"><span>Project <b>calculator</b></span><span>·</span><span>Driver <b>Sam Rivera</b></span><span>·</span><span>Checks <b style="color:var(--green)">4/4 passed</b></span></div>
+                <div class="body">PR: <span class="teal">acme/calculator#108 ↗</span> — Isolate login test clock and return 401 on expired refresh tokens.</div>
+              </div>
+            </div>
+
+            <div class="bk-msg">
+              ${bkHead("14:04", true)}
+              <div class="bk-card green">
+                <div class="title"><span>Fix the flaky login test</span><span class="sbadge ok">${ic("git-merge")}Merged</span><span class="teal" style="margin-left:auto">Open in ostra ↗</span></div>
+                <div class="ctx2"><span>Project <b>calculator</b></span><span>·</span><span>PR <span class="teal">acme/calculator#108 ↗</span> merged</span></div>
+                <div class="body" style="color:var(--muted)">Reply in this thread to reopen this task on its branch.</div>
+              </div>
+            </div>
+          </div>`)}
+
+        ${cell("5. DM project picker", "message.im when the member can open more than one project; last-used project first (Q400)", `
+          <div class="bk-msg">
+            ${bkHead("14:21")}
+            <div class="bk-card">
+              <div class="title">Which project is this for?</div>
+              <div class="body">Pick a project to start a task for <em>"add rate-limit telemetry to the webhook worker"</em>.</div>
+              <div class="bk-btns">
+                <span class="bk-btn prim">calculator · last used</span>
+                <span class="bk-btn">web-storefront</span>
+                <span class="bk-btn">billing-platform</span>
+                <span class="bk-btn" style="color:var(--muted)">Cancel</span>
+              </div>
+              <div class="bk-meta"><span>Tip: prefix <span class="mono">[calculator]</span> or <span class="mono">in calculator:</span> next time to skip the picker.</span></div>
+            </div>
+          </div>`)}
+
+        ${cell("6. One-time Connect prompt", "ephemeral or once per thread for an unlinked workspace member (F-168/c5)", `
+          <div class="bk-msg">
+            ${bkHead("14:28")}
+            <div class="bk-card">
+              <div class="title">Link your Slack account to use ostra</div>
+              <div class="body">Your Slack user isn't linked to an ostra account yet, so nothing was started. Link once and your mentions, thread replies and buttons will run as you.</div>
+              <div class="bk-btns">
+                <span class="bk-btn prim">${ic("link-2")}Connect ostra account</span>
+              </div>
+              <div class="bk-meta"><span>Triggers Slack standardized app auth (<span class="mono">user_connection</span> → <span class="mono">requestAuth</span>). Shown at most once per thread.</span></div>
+            </div>
+          </div>`)}
+      </div>
+
+      <div class="colw">
+        ${cell("2. Needs-you approval card (new message in thread)", "new message notifies the thread; tool kind & target only, opaque button IDs, no secrets (F-172)", `
+          <div class="bk-msg">
+            ${bkHead("14:06")}
+            <div class="bk-card amber">
+              <div class="title"><span class="dot amber" style="width:7px;height:7px"></span><span>Needs you · Approval</span><span class="teal" style="margin-left:auto">Open in ostra ↗</span></div>
+              <div class="ctx2"><span>Fix the flaky login test</span><span>·</span><span>Only project members can answer</span></div>
+              <div class="body">OpenCode wants to run a shell command: <code>pnpm db:seed:test</code></div>
+              <div class="bk-btns">
+                <span class="bk-btn prim">Approve</span>
+                <span class="bk-btn dang">Deny</span>
+                <span class="bk-btn">Open full diff in ostra ↗</span>
+              </div>
+              <div class="bk-meta"><span>Button value:</span><span class="mono">{"item":"ny_8k2p","act":"approve"}</span><span>· verified via SlackLink + authorized_users</span></div>
+            </div>
+          </div>`)}
+
+        ${cell("3. Needs-you question card & Answer modal (views.open)", "option buttons or 'Answer…' opening a modal within Slack's 3s trigger_id budget (F-172/c5)", `
+          <div class="stack-cards">
+            <div class="bk-msg">
+              ${bkHead("14:11")}
+              <div class="bk-card amber">
+                <div class="title"><span class="dot amber" style="width:7px;height:7px"></span><span>Needs you · Question</span><span class="teal" style="margin-left:auto">Open in ostra ↗</span></div>
+                <div class="body">When a refresh token is expired, should <code>POST /auth/refresh</code> return <code>401</code> or <code>403</code>?</div>
+                <div class="bk-btns">
+                  <span class="bk-btn">Return 401</span>
+                  <span class="bk-btn">Return 403</span>
+                  <span class="bk-btn ambr">Answer…</span>
+                </div>
+                <div class="bk-meta"><span>Or reply directly in this thread to answer.</span></div>
+              </div>
+            </div>
+            <div class="bk-msg" style="padding:12px 16px 14px">
+              <div class="bk-modal">
+                <div class="mh"><span>Answer in ostra</span>${ic("x", "i14")}</div>
+                <div class="mb">
+                  <div class="q">When a refresh token is expired, should <code>POST /auth/refresh</code> return 401 or 403?</div>
+                  <div class="ta">Return 401 with code token_expired so the client clears its session.</div>
+                </div>
+                <div class="mf"><span class="btn sm">Cancel</span><span class="btn sm primary">Send answer</span></div>
+              </div>
+            </div>
+          </div>`)}
+
+        ${cell("4. Edited answered state: thread card + F-057 metadata-only DM", "answering in Slack OR in the panel edits both surfaces in place (F-172/c4, F-057/c6)", `
+          <div class="stack-cards">
+            <div class="bk-msg">
+              ${bkHead("14:06", true)}
+              <div class="bk-card green">
+                <div class="title">${ic("check-circle-2", "i15")}<span>Approved by Sam Rivera at 14:07</span><span class="teal" style="margin-left:auto">Open in ostra ↗</span></div>
+                <div class="body" style="color:var(--muted)">Shell command: <code>pnpm db:seed:test</code> — buttons removed after answer.</div>
+              </div>
+            </div>
+            <div class="bk-msg">
+              ${bkHead("14:06", true)}
+              <div style="margin-left:37px;margin-bottom:6px;font-size:12px;color:var(--faint)">F-057 per-member notification DM · <span class="mono">mrkdwn: false</span> · <span class="mono">unfurl_links: false</span> (ADR 0050)</div>
+              <div class="bk-dm">ostra · Needs you (Approval)
+Acme Corp / calculator · Fix the flaky login test
+Waiting on an approval from OpenCode.
+Open: https://ostra.acme.dev/tasks/tsk_4r9m
+
+[Edited in place once answered:]
+ostra · Answered by Sam Rivera at 14:07
+Acme Corp / calculator · Fix the flaky login test
+Open: https://ostra.acme.dev/tasks/tsk_4r9m</div>
+            </div>
+          </div>`)}
+      </div>
+    </div>`;
+
+  document.getElementById("sheet").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>

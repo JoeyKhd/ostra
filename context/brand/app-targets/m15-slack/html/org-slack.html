@@ -1,0 +1,243 @@
+<!doctype html>
+<!-- Organization › Slack (../organization-slack.md):
+       (default)        organization-slack: connected workspaces list (Acme's Slack + Globex Client
+                        Slack), Socket Mode health, test DM result, scopes & token renewal behind
+                        Details, Disconnect, and right properties panel.
+       ?view=connect    organization-slack-connect: Socket Mode (default) vs HTTP mode, copyable
+                        manifest (YAML/JSON), paste bot + app-level token form with read-back, and
+                        optional OAuth v2 option.
+       ?theme=light     the light theme of either.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m15 Slack · Organization › Slack</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m15.css">
+</head>
+<body data-space="org" data-panel="org" data-active="slack">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar" id="bar"></div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m15.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const view = q.get("view") ?? "list";
+  const { ic, projSq } = T;
+  const { slack, manifestSnippet } = S;
+
+  if (view === "list") {
+    document.getElementById("bar").innerHTML = `
+      <span>Organization</span><i data-lucide="chevron-right" class="chev"></i><b>Slack</b>
+      <div class="right"><span class="btn primary sm">${ic("plus")}Connect a workspace</span></div>`;
+
+    const page = `
+      <div class="inner">
+        <h1>Slack</h1>
+        <p class="lede">Talk to ostra in channels and DMs, answer needs-you cards, and receive notification DMs. Works behind NAT over Socket Mode.</p>
+
+        <div class="section" style="margin-top:20px">
+          <div class="shead"><h3>Workspaces</h3><span class="n">2</span><span class="sec-note">one Slack app per workspace</span></div>
+          <table class="t sl-ws-table">
+            <colgroup><col><col style="width:126px"><col style="width:166px"><col style="width:128px"></colgroup>
+            <thead><tr><th>Workspace</th><th>Transport</th><th>Used by</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr class="on">
+                <td><span class="sl-ws-name">${slack(20)}<span class="st2"><span class="nm">Acme's Slack</span><span class="sub">T04ACME88 · @ostra</span></span></span></td>
+                <td><span class="mode">${ic("plug-zap")}Socket Mode</span></td>
+                <td><span class="muted">2 channels · 4 linked</span></td>
+                <td><span class="cst ok"><span class="dot green"></span>Connected</span></td>
+              </tr>
+              <tr>
+                <td><span class="sl-ws-name">${slack(20)}<span class="st2"><span class="nm">Globex Client Slack</span><span class="sub">T09GLBX42 · @ostra</span></span></span></td>
+                <td><span class="mode">${ic("plug-zap")}Socket Mode</span></td>
+                <td><span class="muted">1 channel · 2 linked</span></td>
+                <td><span class="stack2"><span class="cst pend"><span class="spin" style="width:10px;height:10px"></span>Reconnecting</span><span class="why">attempt 2 · 12s</span></span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section" style="margin-top:22px">
+          <div class="shead"><h3>Acme's Slack</h3><span class="sec-note">Connected over Socket Mode · since 11 Dec</span></div>
+          <div class="kv">
+            <div class="r"><span class="k">Status</span><span class="v"><span class="dot green"></span><span class="green" style="font-weight:500">Connected</span><span class="muted">· 2 of 2 sockets open</span></span><span class="e">last event 14s ago</span></div>
+            <div class="r"><span class="k">Bot user</span><span class="v"><span class="mono">@ostra</span><span class="muted">· agent status &amp; Stop button active</span></span><span class="e"><span class="mono">B07OSTRA</span></span></div>
+            <div class="r"><span class="k">Thread replies</span><span class="v"><span class="okc green">${ic("check", "i14")}</span><span>Unmentioned replies on</span><span class="muted">· non-task messages dropped</span></span><span class="e">optional scopes</span></div>
+            <div class="r"><span class="k">Token renewal</span><span class="v">${ic("lock", "i13")}<span>Bot &amp; app tokens in secret store</span><span class="muted">· auto-refreshes in 9h 40m</span></span><span class="e">rotating</span></div>
+          </div>
+          <div class="sl-actions">
+            <span class="btn sm">${ic("send")}Send me a test message</span>
+            <span class="btn sm">${ic("refresh-cw")}Check again</span>
+            <span class="res">${ic("circle-check")}<span>Sent a test DM to <span class="mono">@alex</span> at 14:12.</span></span>
+          </div>
+          <div class="sl-dtl">
+            <div class="dh" role="button" aria-expanded="false">${ic("chevron-right")}<span>Details</span><span class="hint">App ID, granted scopes, Socket Mode limits &amp; manifest</span><span class="r">Copy manifest</span></div>
+          </div>
+        </div>
+
+        <div class="section" style="margin-top:22px">
+          <div class="shead"><h3>Disconnect</h3></div>
+          <div class="danger-row"><span>Closes sockets for Acme's Slack, removes its bot and app-level tokens from the secret store, and stops DMs. Tasks and history stay.</span><span class="btn danger">Disconnect</span></div>
+        </div>
+      </div>`;
+
+    const props = `
+      <div class="chead">${slack(26)}<div><div class="t1">Acme's Slack</div><div class="t2">Workspace · <span class="mono">T04ACME88</span></div></div></div>
+      <div class="group" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+        <h5>Connection</h5>
+        <div class="prop"><span class="k">Status</span><span class="v"><span class="dot green"></span>Connected</span></div>
+        <div class="prop"><span class="k">Transport</span><span class="v">${ic("plug-zap", "i14")}Socket Mode</span></div>
+        <div class="prop"><span class="k">Sockets</span><span class="v"><span class="mono">2</span><span class="faint">· cap 10 per app</span></span></div>
+        <div class="prop"><span class="k">Last event</span><span class="v"><span class="mono">14s ago</span><span class="faint">· app_mention</span></span></div>
+        <div class="prop"><span class="k">Agent session</span><span class="v"><span class="green">Active</span><span class="faint">· Stop button</span></span></div>
+      </div>
+      <div class="group">
+        <h5>Bound channels <span class="n">3</span></h5>
+        <div class="uline">${projSq("#6FB8AA")}<span>calculator</span><span class="f"><span class="mono">#backend</span></span></div>
+        <div class="uline">${projSq("#6FB8AA")}<span>calculator</span><span class="f">${ic("lock", "i13")} <span class="mono">#payments-core</span></span></div>
+        <div class="uline">${projSq("#D9826B")}<span>web-storefront</span><span class="f"><span class="mono">#storefront</span></span></div>
+      </div>
+      <div class="group">
+        <h5>Granted scopes <span class="n">8</span></h5>
+        <div class="scp">chat:write<span class="f">core</span></div>
+        <div class="scp">app_mentions:read<span class="f">core</span></div>
+        <div class="scp">im:history<span class="f">core</span></div>
+        <div class="scp">users:read, :email<span class="f">core</span></div>
+        <div class="scp">assistant:write<span class="f">sessions</span></div>
+        <div class="scp">channels:history<span class="f">optional</span></div>
+        <div class="scp">groups:history<span class="f">optional</span></div>
+      </div>
+      <div class="group">
+        <h5>Secrets</h5>
+        <p class="help" style="line-height:1.5">Stored only as references in your secret store. No Slack token ever enters a runner box or log line.</p>
+      </div>`;
+
+    document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+  }
+
+  if (view === "connect") {
+    document.getElementById("bar").innerHTML = `
+      <span>Organization</span><i data-lucide="chevron-right" class="chev"></i><span>Slack</span><i data-lucide="chevron-right" class="chev"></i><b>Connect a workspace</b>`;
+
+    const page = `
+      <div class="inner">
+        <h1>Connect a Slack workspace</h1>
+        <p class="lede">Each workspace runs your own internal Slack app. Socket Mode works behind NAT or on localhost with no public URL.</p>
+
+        <div class="sl-steps">
+          <div class="stp">
+            ${T.tick("done")}
+            <div>
+              <div class="st1">Choose how Slack reaches ostra</div>
+              <div class="sl-trans" role="radiogroup" aria-label="Slack transport">
+                <div class="optc on" role="radio" aria-checked="true">
+                  <span class="srad"></span>
+                  <div>
+                    <div class="t1">Socket Mode <span class="tag">Recommended</span></div>
+                    <div class="t2">Outbound WebSocket from ostra. Works behind a firewall or on localhost.</div>
+                  </div>
+                </div>
+                <div class="optc" role="radio" aria-checked="false">
+                  <span class="srad"></span>
+                  <div>
+                    <div class="t1">HTTP mode</div>
+                    <div class="t2">Signed HTTPS webhooks to your public ostra address.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stp">
+            ${T.tick("done")}
+            <div>
+              <div class="st1">Create your Slack app from this manifest <span class="r">Open api.slack.com/apps ${ic("arrow-up-right")}</span></div>
+              <div class="sb">Choose <b>Create New App › From a manifest</b>, pick your workspace, paste below, then install the app to the workspace.</div>
+              <div class="sl-manifest">
+                <div class="mh">
+                  ${ic("file-code", "i14")}
+                  <span class="lbl">ostra-slack-manifest.yaml</span>
+                  <span class="seg"><span class="on">YAML</span><span>JSON</span></span>
+                  <span class="btn xs" style="margin-left:6px">${ic("check")}Copied</span>
+                </div>
+                <pre>${manifestSnippet("socket")}</pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="stp">
+            ${T.tick("cur", 3)}
+            <div>
+              <div class="st1">Paste the two tokens from Slack</div>
+              <div class="sb">Copy the <b>Bot User OAuth Token</b> from <b>OAuth &amp; Permissions</b> and an <b>App-Level Token</b> with <span class="mono">connections:write</span> from <b>Basic Information</b>.</div>
+              <div class="form">
+                <div class="row2eq">
+                  <div class="fl"><span class="lb">Bot token <span class="f">starts with xoxb-</span></span><span class="inp focus">xoxb-4829104829-••••••••••••••<span class="end">${ic("eye-off")}</span></span></div>
+                  <div class="fl"><span class="lb">App-level token <span class="f">starts with xapp-</span></span><span class="inp">xapp-1-A07OSTRA-••••••••••••<span class="end">${ic("eye-off")}</span></span></div>
+                </div>
+              </div>
+              <div class="readback" style="margin-top:8px;padding:4px 12px">
+                <div class="rbh">What ostra read back <span class="r">verified just now</span></div>
+                <div class="rb" style="padding:4px 0"><span class="ok">${ic("check")}</span><span>Workspace <b>Acme's Slack</b> (<span class="mono">T04ACME88</span>) · bot <span class="mono">@ostra</span></span></div>
+                <div class="rb" style="padding:4px 0"><span class="ok">${ic("check")}</span><span>Socket Mode verified (<span class="mono">connections:write</span>) · optional thread-reply scopes granted</span></div>
+              </div>
+              <div class="acts-row" style="margin-top:9px">
+                <span class="btn primary">Save and connect</span>
+                <span class="btn">Check again</span>
+                <span class="help">Stored in your secret store and never shown again.</span>
+              </div>
+              <div class="sl-oauth-alt">
+                ${ic("globe", "i14")}
+                <span>Public HTTPS URL? You can also install via Slack OAuth v2 instead of pasting tokens.</span>
+                <span class="btn sm">Connect with OAuth v2</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>`;
+
+    const props = `
+      <div class="group">
+        <h5>Why your own Slack app?</h5>
+        <p class="help" style="line-height:1.55">ostra is self-hosted: no central proxy sits between your Slack workspace and your install. Every token stays in your secret store.</p>
+      </div>
+      <div class="group">
+        <h5>What the manifest asks for</h5>
+        <div class="wf2">${ic("message-square")}<span>Mentions &amp; DMs</span><span class="f">start tasks</span></div>
+        <div class="wf2">${ic("reply")}<span>Thread replies</span><span class="f">optional</span></div>
+        <div class="wf2">${ic("square-check")}<span>Needs-you buttons</span><span class="f">interactivity</span></div>
+        <div class="wf2">${ic("user-check")}<span>Connect prompt</span><span class="f">user auth</span></div>
+        <div class="wf2">${ic("activity")}<span>Agent status &amp; Stop</span><span class="f">if supported</span></div>
+      </div>
+      <div class="group">
+        <h5>Privacy</h5>
+        <p class="help" style="line-height:1.55">If you include optional channel history scopes so people don't need <span class="mono">@ostra</span> in task threads, every message outside an ostra task thread is dropped before storing any text.</p>
+      </div>
+      <div class="group">
+        <h5>Free workspaces</h5>
+        <p class="help" style="line-height:1.55">If your Slack plan doesn't support Slack's native agent session status, ostra detects that automatically and uses its status card alone.</p>
+      </div>`;
+
+    document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+  }
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>S.patchOrgNav();</script>
+</body>
+</html>

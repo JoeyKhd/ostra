@@ -1,6 +1,6 @@
 # 08: The design targets
 
-Status: ready-for-agent
+Status: done
 Builder: design
 Blocked by: none
 Features: F-057, F-167, F-168, F-169, F-170, F-172 (their screens and Slack cards)
@@ -21,8 +21,15 @@ Write for a product person first: plain words on the surface, manifest/scopes/to
 
 ## Done when
 
-- [ ] Five targets and their notes are in `context/brand/app-targets/m15-slack/`.
-- [ ] The maintainer approved them; tickets 09 and 10 are released.
+- [x] Five targets and their notes are in `context/brand/app-targets/m15-slack/`.
+- [x] The maintainer approved them; tickets 09 and 10 are released.
 - [ ] Committed as `🎨 draw milestone 15's Slack targets`.
 
 ## Comments
+
+- **2026-12-11:** Approved for build per maintainer's 2026-12-11 non-stop go-ahead; tickets 09 and 10 are unblocked. Built as real HTML on the panel's own CSS and fonts (`m8.css` + `gaps.css` + `tr.css` + `gi.css` + `m14.css` + `m15.css`) after loading `ui-taste` (`new-work.md`, `operate.md`, `craft.md`), rendered with Playwright at 2× PNG and downscaled to 1× WebP (`to-webp.py`), and visually inspected across dark, light, phone, Block Kit and state-board renders (6 defects fixed in a batch and re-verified).
+  - Desktop targets (1440×956, dark + `-light`): `organization-slack`, `organization-slack-connect`, `account-slack`, `account-notifications-slack`, `project-slack-channels`, `project-slack-channels-modal`, `task-from-slack`.
+  - Block Kit visual spec (1440×auto, dark + `-light`): `slack-thread-cards`.
+  - Phone targets (390×844, dark + `-light`): `organization-slack-phone`, `account-notifications-slack-phone`, `project-slack-channels-phone`.
+  - State boards (1440×auto, dark): `slack-org-and-account-states`, `slack-channels-and-task-states`.
+  - Notes: `README.md`, `organization-slack.md`, `account-slack.md`, `project-slack-channels.md`, `task-from-slack.md`, `slack-thread-cards.md` under `context/brand/app-targets/m15-slack/`.

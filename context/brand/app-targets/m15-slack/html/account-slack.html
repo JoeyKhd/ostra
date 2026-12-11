@@ -1,0 +1,180 @@
+<!doctype html>
+<!-- Account › Slack & Account › Notifications with the 4th Slack column (../account-slack.md):
+       (default)              account-slack: per-workspace verified link status, Unlink, private-URL
+                              one-time hand-off code for Globex Client Slack, and right panel.
+       ?view=notifications    account-notifications-slack: Account › Notifications with Panel,
+                              Ticket, Email and Slack columns (off by default, Approvals & Questions
+                              toggled on by Sam), linked/email-matched status line, and ADR 0050 note.
+       ?theme=light           the light theme of either.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m15 Slack · Account</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m15.css">
+</head>
+<body data-space="settings" data-panel="home" data-active="slack">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar" id="bar"></div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m15.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const view = q.get("view") ?? "slack";
+  const { ic } = T;
+  const { slack, MOMENTS, cbx } = S;
+
+  if (view === "slack") {
+    document.getElementById("bar").innerHTML = `
+      <span>Account</span><i data-lucide="chevron-right" class="chev"></i><b>Slack</b>`;
+
+    const page = `
+      <div class="inner">
+        <h1>Slack</h1>
+        <p class="lede">Link your Slack user so you can start tasks, steer threads, and answer needs-you cards from Slack. Only you see this page.</p>
+
+        <div class="section" style="margin-top:22px">
+          <div class="shead"><h3>Workspaces</h3><span class="n">2</span><span class="sec-note">verify each workspace you talk to ostra in</span></div>
+          <div class="sl-acc-rows">
+            <div class="sl-acc-row">
+              ${slack(18)}
+              <div class="ws">Acme's Slack<span class="id">T04ACME88</span></div>
+              <div class="who"><span class="dot green"></span><span>Linked as <span class="mono">@sam</span></span><span class="f">· U04SAM12 · 11 Dec</span></div>
+              <span class="btn xs ghost">Unlink</span>
+            </div>
+            <div class="sl-acc-row" style="border-bottom-color:transparent">
+              ${slack(18)}
+              <div class="ws">Globex Client Slack<span class="id">T09GLBX42</span></div>
+              <div class="who"><span class="dot grey"></span><span>Not linked</span><span class="f">· DMs still match sam@acme.dev</span></div>
+              <span class="btn sm">Link Slack account</span>
+            </div>
+          </div>
+
+          <div class="sl-handoff">
+            <div class="hh">${ic("key-round")}<span>Finish linking Globex Client Slack</span><span class="exp">Expires in 09:42</span></div>
+            <p>When ostra runs on a private URL, Slack can't open the link modal directly. Send this one-time code to <span class="mono">@ostra</span> in a DM on <b>Globex Client Slack</b>, or click <b>Connect</b> on any prompt from ostra there.</p>
+            <div class="codebar">
+              <span>link 7f3a-92c1-4d8e</span>
+              <span class="teal">${ic("copy")}Copy</span>
+            </div>
+          </div>
+
+          <div class="foot-note" style="margin-top:16px">
+            ${ic("shield")}
+            <span>A verified Slack link is required before Slack can start tasks, steer threads, or click approve buttons. Unlinking stops Slack actions at once.</span>
+          </div>
+        </div>
+      </div>`;
+
+    const props = `
+      <div class="group">
+        <h5>You</h5>
+        <div class="prop"><span class="k">Name</span><span class="v">Sam Rivera</span></div>
+        <div class="prop"><span class="k">Email</span><span class="v mono">sam@acme.dev</span></div>
+        <div class="prop"><span class="k">Role</span><span class="v">Member of Acme Corp</span></div>
+      </div>
+      <div class="group">
+        <h5>Your Slack access</h5>
+        <div class="prop"><span class="k">Can act in</span><span class="v">Acme's Slack</span></div>
+        <div class="prop"><span class="k">Linked user</span><span class="v mono">@sam</span></div>
+        <div class="prop"><span class="k">Linked on</span><span class="v mono">11 Dec</span></div>
+        <div class="prop"><span class="k">DM fallback</span><span class="v"><span class="okc green">${ic("check", "i14")}</span>Confirmed email</span></div>
+      </div>
+      <div class="group">
+        <h5>Notification DMs</h5>
+        <p class="help" style="line-height:1.55">One-way notification DMs use your verified link first, or your confirmed Slack email if you haven't linked yet. Choose which moments DM you in <span class="teal">Account › Notifications</span>.</p>
+      </div>`;
+
+    document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+  }
+
+  if (view === "notifications") {
+    document.getElementById("bar").innerHTML = `
+      <span>Account</span><i data-lucide="chevron-right" class="chev"></i><b>Notifications</b>
+      <div class="right"><span class="btn primary sm">Save choices</span></div>`;
+
+    const rows = MOMENTS.map((m) => `
+      <div class="nt4-row">
+        <div><div class="mn">${m.name}</div><div class="md">${m.desc}</div></div>
+        <div class="cc">${cbx("locked")}</div>
+        <div class="cc">${cbx("on")}</div>
+        <div class="cc">${cbx(m.email ? "on" : "off")}</div>
+        <div class="cc">${cbx(m.slack ? "on" : "off")}</div>
+      </div>`).join("");
+
+    const page = `
+      <div class="inner">
+        <h1>Notifications</h1>
+        <p class="lede">When a task needs you, ostra tells you here, on the ticket, by email, and in Slack DMs. Choose which moments reach you where.</p>
+
+        <div class="nt4-notice">
+          ${ic("check-circle-2")}
+          <span><b>Slack DMs are ready.</b> DMs go to <span class="mono">@sam</span> in Acme's Slack (linked) and <span class="mono">sam@acme.dev</span> in Globex Client Slack (confirmed email). <span class="teal" style="white-space:nowrap">Manage links</span></span>
+        </div>
+
+        <div class="section" style="margin-top:18px">
+          <div class="shead"><h3>Moments</h3><span class="sec-note">Slack is off by default until you turn it on</span></div>
+          <div class="nt4-tbl">
+            <div class="nt4-head">
+              <span>Moment</span><span>Panel</span><span>Ticket</span><span>Email</span><span>Slack</span>
+            </div>
+            ${rows}
+          </div>
+          <p class="nt4-foot">The panel always shows every moment. Answering a needs-you item in the panel or Slack edits every sent DM to show who answered. <span class="teal" style="margin-left:8px">Reset to defaults</span></p>
+        </div>
+      </div>`;
+
+    const props = `
+      <div class="group">
+        <h5>Your address</h5>
+        <div style="font:400 13px var(--mono);color:var(--text)">sam@acme.dev</div>
+        <p class="help" style="margin-top:4px;line-height:1.5">Your sign-in address. Linear mentions and unlinked Slack DM fallback use it too.</p>
+      </div>
+      <div class="group">
+        <h5>Channels</h5>
+        <div class="prop"><span class="k">Panel</span><span class="v">Always on</span></div>
+        <div class="prop"><span class="k">Ticket</span><span class="v">Acme Linear</span></div>
+        <div class="prop"><span class="k">Email</span><span class="v"><span class="dot green"></span>On</span></div>
+        <div class="prop"><span class="k">Slack</span><span class="v"><span class="dot green"></span>On <span class="faint">· 2 workspaces</span></span></div>
+      </div>
+      <div class="group">
+        <h5>What a Slack DM carries</h5>
+        <div class="prop"><span class="k">Format</span><span class="v">Plain text, no unfurls</span></div>
+        <div class="prop"><span class="k">On answer</span><span class="v">Edited in place</span></div>
+        <p class="help" style="margin-top:6px;line-height:1.55">A notification DM carries only the task's title, key, moment, one line and a panel link — never ticket bodies, diffs, logs or raw commands.</p>
+      </div>
+      <div class="group">
+        <h5>Last change</h5>
+        <p class="help">Unsaved changes · Slack turned on for Approvals and Questions.</p>
+      </div>`;
+
+    document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+  }
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const view = q.get("view") ?? "slack";
+  S.accountNav(view === "notifications" ? "notifications" : "slack");
+  H.me("SR");
+})();
+</script>
+</body>
+</html>

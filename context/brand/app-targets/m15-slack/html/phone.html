@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- Milestone 15's targets on a phone (390×844), dark and light:
+       ?scene=org             organization-slack-phone: Organization › Slack stacked cards & actions.
+       ?scene=notifications   account-notifications-slack-phone: Account › Notifications with 4
+                              labelled checkboxes (Panel, Ticket, Email, Slack) per moment block.
+       ?scene=channels        project-slack-channels-phone: Project › Settings › Slack channels
+                              with bound channel cards and Bind a channel stacked.
+       ?theme=light           the light theme of any scene.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m15 Slack · phone</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m15.css">
+</head>
+<body class="phone">
+<div class="ph" id="ph" style="position:relative"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m15.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const scene = q.get("scene") ?? "org";
+  const { ic } = T;
+  const { slack, MOMENTS, cbx } = S;
+  const bar = (left, title, right = "") => `<div class="pbar"><span class="ib">${ic(left)}</span><span class="tt">${title}</span><span class="r">${right}</span></div>`;
+  let html = "";
+
+  if (scene === "org") {
+    html = `${bar("menu", "Slack", '<span class="btn sm primary">Connect</span>')}
+      <div class="pbody" style="padding-top:10px">
+        <h1>Slack</h1>
+        <p class="lede">Talk to ostra in channels and DMs over Socket Mode.</p>
+        <div style="margin-top:14px">
+          <div class="ph-card">
+            <div class="top">${slack(20)}<span class="nm">Acme's Slack</span><span class="r cst ok"><span class="dot green"></span>Connected</span></div>
+            <div class="sub">Socket Mode · <span class="mono">@ostra</span> · 2 channels · 4 linked</div>
+            <div class="sub" style="color:var(--faint)">Last event 14s ago · Agent sessions active</div>
+            <div class="acts">
+              <span class="btn sm">${ic("send")}Test DM</span>
+              <span class="btn sm">${ic("refresh-cw")}Check</span>
+              <span class="btn sm danger">Disconnect</span>
+            </div>
+          </div>
+          <div class="ph-card">
+            <div class="top">${slack(20)}<span class="nm">Globex Client Slack</span><span class="r cst pend"><span class="spin" style="width:10px;height:10px"></span>Reconnecting</span></div>
+            <div class="sub">Socket Mode · <span class="mono">@ostra</span> · 1 channel · 2 linked</div>
+            <div class="sub" style="color:var(--faint)">Attempt 2 · catching up threads on reconnect</div>
+          </div>
+        </div>
+        <div class="sl-dtl" style="margin-top:14px">
+          <div class="dh">${ic("chevron-right")}<span>Details</span><span class="hint">Scopes &amp; manifest</span><span class="r">Copy</span></div>
+        </div>
+      </div>`;
+  }
+
+  if (scene === "notifications") {
+    const list = MOMENTS.slice(0, 6).map((m) => `
+      <div class="ph-nt-row">
+        <div class="mn">${m.name}</div>
+        <div class="md">${m.desc}</div>
+        <div class="chs">
+          <span class="ch dim">${cbx("locked")}Panel</span>
+          <span class="ch">${cbx("on")}Ticket</span>
+          <span class="ch">${cbx(m.email ? "on" : "off")}Email</span>
+          <span class="ch">${cbx(m.slack ? "on" : "off")}Slack</span>
+        </div>
+      </div>`).join("");
+
+    html = `${bar("arrow-left", "Notifications", '<span class="btn sm primary">Save</span>')}
+      <div class="pbody" style="padding-top:10px">
+        <h1>Notifications</h1>
+        <div class="nt4-notice" style="margin-top:8px;font-size:13px">
+          ${ic("check-circle-2")}
+          <span><b>Slack DMs ready</b> for <span class="mono">@sam</span> in Acme's Slack.</span>
+        </div>
+        <div style="margin-top:12px">${list}</div>
+      </div>`;
+  }
+
+  if (scene === "channels") {
+    html = `${bar("arrow-left", "Slack channels")}
+      <div class="pbody" style="padding-top:10px">
+        <h1>Slack channels</h1>
+        <p class="lede">Channels ostra watches for <b>calculator</b> (restricted · 5 members).</p>
+        <div style="margin-top:14px">
+          <div class="ph-card">
+            <div class="top">${slack(18)}<span class="nm mono" style="font-size:14.5px">#backend</span><span class="sbadge">${ic("globe")}Public</span><span class="r btn xs ghost">Unbind</span></div>
+            <div class="sub">Acme's Slack · bound by Alex Kim, 11 Dec</div>
+          </div>
+          <div class="ph-card">
+            <div class="top">${slack(18)}<span class="nm mono" style="font-size:14.5px">#payments-core</span><span class="sbadge priv">${ic("lock")}Private</span><span class="r btn xs ghost">Unbind</span></div>
+            <div class="sub">Acme's Slack · restricted access confirmed</div>
+          </div>
+        </div>
+        <div style="margin-top:16px">
+          <div style="font:600 14px var(--sans);margin-bottom:8px">Bind a channel</div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <span class="select" style="width:100%;height:40px">${slack(16)}Acme's Slack${ic("chevron-down", "chev")}</span>
+            <span class="select" style="width:100%;height:40px">${ic("hash", "i14")}calculator-ops${ic("chevron-down", "chev")}</span>
+            <span class="btn primary" style="width:100%;height:40px">Bind channel</span>
+          </div>
+        </div>
+        <div class="okline2" style="margin-top:12px;font-size:13px">${ic("check")}<span>Unmentioned thread replies are active on Acme's Slack.</span></div>
+      </div>`;
+  }
+
+  document.getElementById("ph").innerHTML = html;
+  window.addEventListener("load", () => { lucide.createIcons(); document.body.dataset.ready = "1"; });
+})();
+</script>
+</body>
+</html>
