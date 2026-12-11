@@ -13,8 +13,8 @@ export type Moment = Exclude<NotificationKind, "test">;
 /** The rows, the needs-you reasons a member meets most first (notification-settings.md, "Moments"). */
 export const MOMENTS = ["approval", "question", "plan", "pr_ready", "crashed", "spend_cap", "stalled", "no_changes", "setup_failed", "ticket_closed"] as const satisfies readonly Moment[];
 
-/** The two channels a member can turn off: the panel is always on (ADR 0050). */
-export const CHOOSABLE = ["tracker", "email"] as const;
+/** The three channels a member can turn off: the panel is always on (ADR 0050, ADR 0078). */
+export const CHOOSABLE = ["tracker", "email", "slack"] as const;
 export type ChoosableChannel = (typeof CHOOSABLE)[number];
 
 export type ChoiceCell = { readonly kind: NotificationKind; readonly channel: NotificationChannel; readonly enabled: boolean; readonly defaultEnabled: boolean };
@@ -24,7 +24,8 @@ export type Grid = ReadonlyMap<string, boolean>;
 
 const cellKey = (kind: NotificationKind, channel: ChoosableChannel): string => `${kind}:${channel}`;
 
-const isChoosable = (channel: NotificationChannel): channel is ChoosableChannel => channel === "tracker" || channel === "email";
+const isChoosable = (channel: NotificationChannel): channel is ChoosableChannel =>
+  channel === "tracker" || channel === "email" || channel === "slack";
 
 const gridOf = (cells: readonly ChoiceCell[], pick: (cell: ChoiceCell) => boolean): Grid => {
   const grid = new Map<string, boolean>();

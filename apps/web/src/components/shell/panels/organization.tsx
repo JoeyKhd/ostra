@@ -33,6 +33,8 @@ const useRowCounts = (admin: boolean): Partial<Readonly<Record<OrganizationRow, 
   const library = useQuery({ ...trpc.library.list.queryOptions(), ...options });
   const members = useQuery({ ...trpc.members.list.queryOptions({ includeRemoved: false }), ...options });
   const trackers = useQuery({ ...trpc.trackers.list.queryOptions(), ...options });
+  const slack = useQuery({ ...trpc.slack.installations.list.queryOptions(undefined, { enabled: admin }), ...options });
+  const activeSlack = slack.data?.installations.filter((row) => row.state === "active").length;
   return {
     ...(proposals.data === undefined || proposals.data.length === 0 ? {} : { memory: proposals.data.length }),
     ...(runners.data === undefined || !admin ? {} : { runners: runners.data.length }),
@@ -40,6 +42,7 @@ const useRowCounts = (admin: boolean): Partial<Readonly<Record<OrganizationRow, 
     ...(library.data === undefined ? {} : { skills: library.data.length }),
     ...(members.data === undefined ? {} : { members: members.data.filter((member) => member.state === "active").length }),
     ...(trackers.data === undefined ? {} : { trackers: trackers.data.connections.length }),
+    ...(activeSlack === undefined || activeSlack === 0 || !admin ? {} : { slack: activeSlack }),
   };
 };
 
@@ -51,6 +54,7 @@ const countLabel: Partial<Readonly<Record<OrganizationRow, MessageKey>>> = {
   skills: "shell.libraryCount",
   members: "shell.membersCount",
   trackers: "shell.trackersCount",
+  slack: "shell.slackCount",
 };
 
 /**

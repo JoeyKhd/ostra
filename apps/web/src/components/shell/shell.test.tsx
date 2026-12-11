@@ -114,8 +114,9 @@ describe("the rail and the context panel (F-147)", () => {
       ["shell.panel.connections", ["github", "trackers"]],
       // Organization › Previews (F-142): the organization's public links, for its admins, who may not be the instance admin.
       ["shell.panel.people", ["members", "preview-links", "audit"]],
+      ["shell.instance", ["slack"]],
     ]);
-    expect(ids(admin).at(-1)).toEqual(["shell.instance", ["accounts", "storage", "email", "previews"]]);
+    expect(ids(admin).at(-1)).toEqual(["shell.instance", ["accounts", "storage", "email", "slack", "previews"]]);
   });
 
   it("F-147/c1: a project's live tasks put what needs the member first, then running, preparing and queued", () => {

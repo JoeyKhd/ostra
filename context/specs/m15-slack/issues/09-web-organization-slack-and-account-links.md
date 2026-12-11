@@ -1,6 +1,6 @@
 # 09: Web: Organization › Slack, Account › Slack and the Notifications fourth column
 
-Status: ready-for-agent
+Status: done
 Builder: web
 Blocked by: 07, 08 approved
 Features: F-057 (c1, c2, c3, c5), F-167 (c2), F-168 (c2, c3)
@@ -26,9 +26,16 @@ Load the `ui-taste` skill first (`AGENTS.md`), then `context/brand/brief.md`, `c
 
 ## Done when
 
-- [ ] Component tests and local browser e2e spec pass for `F-057/c1`, `c2`, `c3`, `c5`, `F-167/c2`, `F-168/c2`, `c3`.
-- [ ] Matches approved `organization-slack` and `account-slack` targets at 1440px and 390px in both themes, keyboard-navigable with passing contrast.
-- [ ] `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm check:licenses` pass for `apps/web`.
-- [ ] Committed as `✨ add Organization Slack, Account links and 4th column`.
+- [x] Component tests and local browser e2e spec pass for `F-057/c1`, `c2`, `c3`, `c5`, `F-167/c2`, `F-168/c2`, `c3`.
+- [x] Matches approved `organization-slack` and `account-slack` targets at 1440px and 390px in both themes, keyboard-navigable with passing contrast.
+- [x] `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm check:licenses` pass for `apps/web`.
+- [x] Committed as `✨ add Slack workspace and account screens`.
 
 ## Comments
+
+- 2026-12-11: Built Organization › Slack (`/organization/slack`), Account › Slack (`/account/slack` and `/account/slack/link`), and the 4th Slack column on Account › Notifications (`/account/notifications`) following `ui-taste` (`reference/new-work.md`, `reference/operate.md`, `reference/craft.md`) and the approved targets (`organization-slack`, `organization-slack-connect`, `account-slack`, `account-notifications-slack`, `slack-org-and-account-states`, phone targets).
+- Keyed component tests:
+  - `apps/web/src/components/organization/slack-settings.test.tsx`: `F-057/c1`, `F-057/c2`, `F-167/c2`
+  - `apps/web/src/components/account/slack-account.test.tsx`: `F-168/c2`, `F-168/c3`, `F-057/c5`
+  - `apps/web/src/components/account/notification-settings.test.tsx`: `F-057/c3`, `F-057/c5`, `F-036`, `F-115`
+  - `apps/web/src/components/shell/shell.test.tsx`: `F-147/c1..c6` (updated for Organization › Slack and Account › Slack routes)

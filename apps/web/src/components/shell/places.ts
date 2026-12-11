@@ -40,6 +40,7 @@ export type ShellIcon =
   | "circle-user-round"
   | "hard-drive"
   | "mail"
+  | "message-square"
   | "user"
   | "monitor-smartphone"
   | "blocks"
@@ -65,8 +66,9 @@ export type OrganizationRow =
   | "accounts"
   | "storage"
   | "email"
+  | "slack"
   | "previews";
-export type SettingsRow = "account" | "notifications" | "claude" | "device";
+export type SettingsRow = "account" | "slack" | "notifications" | "claude" | "device";
 
 /** Where a page sits: its space, and the row of that space's panel that is the page (none for New task). */
 export type Place =
@@ -190,6 +192,8 @@ export const organizationGroups: readonly RowGroup<OrganizationRow>[] = [
       { id: "accounts", href: "/instance/accounts", label: "shell.accounts", icon: "circle-user-round", gate: "instance-admin" },
       { id: "storage", href: "/organization/storage", label: "shell.storage", icon: "hard-drive", gate: "instance-admin" },
       { id: "email", href: "/organization/email", label: "shell.email", icon: "mail", gate: "instance-admin" },
+      // Milestone 15 (F-057, F-167; organization-slack.md): Slack workspace setup, org-admin gated.
+      { id: "slack", href: "/organization/slack", label: "shell.slack", icon: "message-square", gate: "admin" },
       // Milestone 8 (F-144, ticket 26; instance-preview-domain.md): the preview domain and its check.
       { id: "previews", href: "/instance/previews", label: "shell.previews", icon: "app-window", gate: "instance-admin" },
     ],
@@ -199,6 +203,8 @@ export const organizationGroups: readonly RowGroup<OrganizationRow>[] = [
 /** The member's own pages: the account, its notifications, its Claude subscriptions, and the runner sign-in page. */
 export const settingsRows: readonly PanelRow<SettingsRow>[] = [
   { id: "account", href: "/account", label: "shell.account", icon: "user", gate: "member" },
+  // Milestone 15 (F-168; account-slack.md): the member's verified Slack links.
+  { id: "slack", href: "/account/slack", label: "shell.slack", icon: "message-square", gate: "member" },
   { id: "notifications", href: "/account/notifications", label: "shell.notifications", icon: "bell", gate: "member" },
   // Milestone 12 (F-018, the targets' choice 1): the member's own Claude subscriptions, third.
   { id: "claude", href: "/account/claude", label: "shell.claude", icon: "claude", gate: "member" },
@@ -292,9 +298,12 @@ export const pagePlaces: readonly { readonly pattern: string; readonly place: Pl
   { pattern: "/organization/audit", place: organization("audit") },
   { pattern: "/organization/storage", place: organization("storage") },
   { pattern: "/organization/email", place: organization("email") },
+  { pattern: "/organization/slack", place: organization("slack") },
   { pattern: "/instance/accounts", place: organization("accounts") },
   { pattern: "/instance/previews", place: organization("previews") },
   { pattern: "/account", place: settings("account") },
+  { pattern: "/account/slack", place: settings("slack") },
+  { pattern: "/account/slack/link", place: settings("slack") },
   { pattern: "/account/notifications", place: settings("notifications") },
   { pattern: "/account/claude", place: settings("claude") },
   { pattern: "/device", place: settings("device") },
