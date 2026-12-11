@@ -17,7 +17,7 @@ const hotKey = [
   {
     display: "⌘K",
     key: (event: KeyboardEvent) =>
-      ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") ||
+      ((event.metaKey || event.ctrlKey) && (event.key === "k" || event.key === "K")) ||
       (event.key === "/" && !event.metaKey && !event.ctrlKey && !isTyping(event.target) && document.querySelector("[data-settings-filter]") === null),
   },
 ];

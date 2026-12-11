@@ -41,13 +41,13 @@ export const useShortcuts = ({ context, fire }: { readonly context: PaletteConte
       setPending(null);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-      if (event.key.length !== 1 || isTypingTarget(event.target) || overlayOpen()) {
-        if (first.current !== null && event.key !== "Shift") clear(true);
+      const key: unknown = event.key;
+      if (typeof key !== "string" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (key.length !== 1 || isTypingTarget(event.target) || overlayOpen()) {
+        if (first.current !== null && key !== "Shift") clear(true);
         return;
       }
       const { context: now, fire: run } = latest.current;
-      const key = event.key;
       const waiting = first.current;
       if (waiting !== null) {
         clear(false);
