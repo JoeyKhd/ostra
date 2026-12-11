@@ -922,7 +922,7 @@ describe("Mentions & driver assignment across GitHub, Linear and Jira (F-163, F-
     });
     const adapters = { codeHost, secretStore, modelProvider: new FakeModelProvider() };
     await fanOutNotification(
-      { db: test.db, jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, audit: postgresAuditLog, clock: systemClock, adapters },
+      { db: test.db, jobs, notices: postgresChangeNotices, clock: systemClock },
       { organizationId, itemId: needsYouItemIdSchema.parse(item.id), change: "created", emailDelaySeconds: 300 },
     );
 
