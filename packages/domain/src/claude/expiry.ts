@@ -40,8 +40,8 @@ export const claudeTokenOfKey = (key: string): { readonly subscriptionId: Claude
   return prefix === "claude" && subscriptionId.success && Number.isSafeInteger(expiresAt) ? { subscriptionId: subscriptionId.data, expiresAt } : null;
 };
 
-/** Account › Claude, where a member renews a subscription. */
-export const accountClaudeUrlOf = (publicUrl: string): string => `${publicUrl.replace(/\/+$/, "")}/account/claude`;
+/** Organization › Models, where an admin renews a Claude subscription. */
+export const accountClaudeUrlOf = (publicUrl: string): string => `${publicUrl.replace(/\/+$/, "")}/organization/models`;
 
 // ---------- the words ----------
 
@@ -63,7 +63,7 @@ export const claudeTokenEndDay = (ms: number): string => {
 /** The panel's title and line of the notice: the needs-you row's words (ticket 20). */
 export const claudeTokenNoticePanelWords = (view: ClaudeTokenNoticeView): { readonly title: string; readonly line: string } => ({
   title: "Renew your Claude token",
-  line: `${view.subscriptionName} · Account › Claude · ends ${claudeTokenEndDay(view.expiresAt)}`,
+  line: `${view.subscriptionName} · Organization › Models · ends ${claudeTokenEndDay(view.expiresAt)}`,
 });
 
 /** The notice's mail. */
@@ -83,7 +83,7 @@ export const loadClaudeTokenNoticeView = async (
     return null;
   }
   const row = await db.claudeSubscription.findFirst({
-    where: { id: named.subscriptionId, organizationId: input.organizationId, memberId: input.memberId, endedAt: null, expiresAt: new Date(named.expiresAt) },
+    where: { id: named.subscriptionId, organizationId: input.organizationId, endedAt: null, expiresAt: new Date(named.expiresAt) },
     select: { name: true, expiresAt: true, organization: { select: { name: true } } },
   });
   return row === null ? null : { organizationName: row.organization.name, subscriptionName: row.name, expiresAt: row.expiresAt.getTime() };

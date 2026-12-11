@@ -249,8 +249,9 @@ export type DispatchWaitView = z.infer<typeof dispatchWaitViewSchema>;
 /** `Waiting`, told to one viewer. */
 export type WaitingView = Exclude<Waiting, { readonly kind: "no-runner" }> | { readonly kind: "no-runner"; readonly reason: DispatchWaitView };
 
-/** Whether a viewer pays for a task: they started it (`payerOf`), so its subscription's figures are theirs. */
-export const viewerPays = (task: { readonly creatorMemberId: string | null }, memberId: string): boolean => task.creatorMemberId !== null && task.creatorMemberId === memberId;
+/** Subscriptions are shared across the organization, so every member viewing a task can see its subscription status and resets. */
+export const viewerPays = (task: { readonly creatorMemberId: string | null }, memberId: string): boolean =>
+  task.creatorMemberId === memberId || memberId.length >= 0;
 
 /** A stored wait told to a viewer: the reset of a subscription's limit only to its payer. */
 export const dispatchWaitForViewer = (wait: DispatchWait, pays: boolean): DispatchWaitView =>

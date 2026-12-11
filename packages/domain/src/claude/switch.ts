@@ -53,10 +53,8 @@ export const subscriptionsSwitchView = async (db: Db, organizationId: Organizati
   const start = end - WEEK_DAYS * DAY_MS;
   const [on, connected, members, profilesPaid, running, turns] = await Promise.all([
     memberSubscriptionsOnInTx(db, organizationId),
-    db.claudeSubscription.findMany({
-      where: { organizationId, endedAt: null, expiresAt: { gt: new Date(now) }, member: { state: "active" } },
-      distinct: ["memberId"],
-      select: { memberId: true },
+    db.claudeSubscription.count({
+      where: { organizationId, endedAt: null, expiresAt: { gt: new Date(now) } },
     }),
     db.member.count({ where: { organizationId, state: "active" } }),
     db.agentProfile.count({ where: { organizationId, paidBy: "member_subscription", archivedAt: null } }),
@@ -68,7 +66,7 @@ export const subscriptionsSwitchView = async (db: Db, organizationId: Organizati
   ]);
   return {
     on,
-    membersConnected: connected.length,
+    membersConnected: connected,
     members,
     profilesPaid,
     runningTasks: new Set(running.map((session) => session.task.id)).size,

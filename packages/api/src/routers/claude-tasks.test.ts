@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { mapMember } from "@ostra/db";
 import type { SeededMember } from "@ostra/db/testing";
-import { modelNameSchema, reopenCarryOnText, SUBSCRIPTION_PROFILE_WORDS } from "@ostra/domain";
+import { modelNameSchema, reopenCarryOnText } from "@ostra/domain";
 import { FAKE_CLAUDE_ACCOUNTS } from "@ostra/domain/testing";
 import type { FakeClaudeAccount } from "@ostra/domain/testing";
 import { agentProfileIdSchema, clientMessageIdSchema, organizationIdSchema, projectIdSchema, turnIdSchema } from "@ostra/protocol";
@@ -10,7 +10,6 @@ import type { AgentProfileId, ClaudeSubscriptionId, OrganizationId, ProjectId } 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { NEARLY_USED } from "./new-task.ts";
-import { UNSEEN_SUBSCRIPTION_ID } from "./task-paid-by.ts";
 import { appendEvent, createApiHarness, seedLease, seedPersonalRunner, seedTask, trpcFailure } from "../testing/index.ts";
 import type { ApiHarness, AppCaller } from "../testing/index.ts";
 
@@ -96,7 +95,7 @@ describe("the checklist's model step (F-018/c18)", () => {
     // A fresh organization: no model provider, no subscription.
     expect(await stepOf(asAdmin)).toMatchObject({ state: "open", claude: null });
 
-    acme = await connect(asSam, FAKE_CLAUDE_ACCOUNTS.work, "Acme seat");
+    acme = await connect(asAdmin, FAKE_CLAUDE_ACCOUNTS.work, "Acme seat");
     const made = await harness.test.db.agentProfile.findFirstOrThrow({
       where: { organizationId, builtIn: true, adapter: "claude-code", paidBy: "member_subscription" },
       select: { id: true, name: true },
@@ -108,9 +107,9 @@ describe("the checklist's model step (F-018/c18)", () => {
     // Organization B's checklist holds nothing of A's.
     expect(await stepOf(await harness.as(harness.fixture.b.admin))).toMatchObject({ state: "open", claude: null });
 
-    home = await connect(asSam, FAKE_CLAUDE_ACCOUNTS.personal, "Home seat");
-    northwind = await connect(asSam, { accountId: "acc-northwind-0003", email: "sam@northwind.example", plan: null }, "Northwind seat");
-    await asSam.claude.useFor({ subscriptionId: northwind, useFor: { kind: "chosen-projects", projectIds: [restrictedProject] } });
+    home = await connect(asAdmin, FAKE_CLAUDE_ACCOUNTS.personal, "Home seat");
+    northwind = await connect(asAdmin, { accountId: "acc-northwind-0003", email: "sam@northwind.example", plan: null }, "Northwind seat");
+    await asAdmin.claude.useFor({ subscriptionId: northwind, useFor: { kind: "chosen-projects", projectIds: [restrictedProject] } });
   });
 });
 
@@ -134,8 +133,8 @@ describe("profiles and agents (F-018/c5)", () => {
     const builtIn = await asAdmin.agentProfiles.get({ profileId: subscriptionProfile });
     expect(builtIn).toMatchObject({ paidBy: "member-subscription", provider: null, agentOptions: {} });
     expect(claude.subscriptionModels.map((model) => model.name)).toContainEqual(builtIn.modelName);
-    // The editor's line: how many members connected one, to an admin; to a member, nothing.
-    expect(builtIn.memberSubscriptions).toMatchObject({ on: true, membersConnected: 1, organizationName: harness.fixture.a.organization.name });
+    // The editor's line: how many org subscriptions are connected, to an admin; to a member, nothing.
+    expect(builtIn.memberSubscriptions).toMatchObject({ on: true, membersConnected: 3, organizationName: harness.fixture.a.organization.name });
     expect((await asLee.agentProfiles.get({ profileId: subscriptionProfile })).memberSubscriptions).toBeNull();
 
     // Each refusal, typed and saying what to change.
@@ -161,9 +160,9 @@ describe("profiles and agents (F-018/c5)", () => {
     keyProfile = agentProfileIdSchema.parse((await asAdmin.agentProfiles.save(profileInput("OpenCode on a key"))).profileId);
     expect((await asAdmin.agentProfiles.get({ profileId: keyProfile })).paidBy).toBe("key");
 
-    // The picker's facts: a subscription profile says why an automation can't use it.
+    // The picker's facts: org-shared subscription profiles can run automations too.
     const picker = await asLee.agentProfiles.forStart({ projectId: openProject, kind: "code" });
-    expect(picker.find((row) => row.profileId === subscriptionProfile)).toMatchObject({ paidBy: "member-subscription", providerName: null, automationRefusal: SUBSCRIPTION_PROFILE_WORDS });
+    expect(picker.find((row) => row.profileId === subscriptionProfile)).toMatchObject({ paidBy: "member-subscription", providerName: null, automationRefusal: null });
     expect(picker.find((row) => row.profileId === keyProfile)).toMatchObject({ paidBy: "key", automationRefusal: null });
   });
 });
@@ -180,31 +179,38 @@ describe("New task's Claude line (F-018/c9, c11, c13)", () => {
   };
 
   it("F-018/c9: newTask.claudeLine says why a start can't happen (none connected, none allowed for the project, ended); a key's profile has no line", async () => {
-    const kim = await newMember("Kim");
-    await listOnRestricted(kim);
-    const asKim = await harness.as(kim);
-    const names = { organizationName: harness.fixture.a.organization.name, projectName: harness.fixture.a.openProject.name };
-    expect(await lineFor(asKim, openProject)).toEqual({ state: "unavailable", reason: "none-connected", ...names, endedAt: null });
+    const bOrgId = organizationIdSchema.parse(harness.fixture.b.organization.id);
+    const bProject = projectIdSchema.parse(harness.fixture.b.project.id);
+    const bOtherProject = projectIdSchema.parse(
+      (await harness.test.db.project.create({ data: { organizationId: bOrgId, name: "b-other", slug: `b-other-${randomUUID().slice(0, 6)}`, access: "open" }, select: { id: true } })).id,
+    );
+    const adminB = await harness.as(harness.fixture.b.admin);
+    const bSubProfile = agentProfileIdSchema.parse(
+      (await harness.test.db.agentProfile.create({ data: { organizationId: bOrgId, name: "B Claude", adapter: "claude-code", paidBy: "member_subscription", modelCatalogId: "anthropic/claude-opus-5-5" }, select: { id: true } })).id,
+    );
+    const lineB = (projectId: ProjectId) => adminB.newTask.claudeLine({ projectId, profileId: bSubProfile, pin: null });
+    const names = { organizationName: harness.fixture.b.organization.name, projectName: harness.fixture.b.project.name };
+    expect(await lineB(bProject)).toEqual({ state: "unavailable", reason: "none-connected", ...names, endedAt: null });
 
-    const kept = await connect(asKim, { accountId: "acc-kim-0005", email: "kim@example.org", plan: null }, "Kim's seat");
-    await asKim.claude.useFor({ subscriptionId: kept, useFor: { kind: "chosen-projects", projectIds: [restrictedProject] } });
-    expect(await lineFor(asKim, openProject)).toEqual({ state: "unavailable", reason: "none-for-project", ...names, endedAt: null });
-    expect(await lineFor(asKim, restrictedProject)).toMatchObject({ state: "ready", allowed: [{ id: kept, name: "Kim's seat" }], showPaidBy: false });
+    const kept = await connect(adminB, { accountId: "acc-kim-0005", email: "kim@example.org", plan: null }, "B seat");
+    await adminB.claude.useFor({ subscriptionId: kept, useFor: { kind: "chosen-projects", projectIds: [bOtherProject] } });
+    expect(await lineB(bProject)).toEqual({ state: "unavailable", reason: "none-for-project", ...names, endedAt: null });
+    expect(await lineB(bOtherProject)).toMatchObject({ state: "ready", allowed: [{ id: kept, name: "B seat" }], showPaidBy: false });
 
     const endedAt = Date.now() - HOUR;
     await harness.test.db.claudeSubscription.update({ where: { id: kept }, data: { endedAt: new Date(endedAt), endedReason: "expired" } });
-    expect(await lineFor(asKim, restrictedProject)).toEqual({
+    expect(await lineB(bOtherProject)).toEqual({
       state: "unavailable",
       reason: "all-ended",
-      organizationName: harness.fixture.a.organization.name,
-      projectName: harness.fixture.a.restrictedProject.name,
+      organizationName: harness.fixture.b.organization.name,
+      projectName: "b-other",
       endedAt,
     });
 
-    expect(await asKim.newTask.claudeLine({ projectId: openProject, profileId: keyProfile, pin: null })).toEqual({ state: "key" });
+    expect(await asSam.newTask.claudeLine({ projectId: openProject, profileId: keyProfile, pin: null })).toEqual({ state: "key" });
     // A project the caller can't open, or another organization's profile, is not found.
     expect((await trpcFailure(lineFor(asLee, restrictedProject))).code).toBe("NOT_FOUND");
-    const elsewhere = await (await harness.as(harness.fixture.b.admin)).agentProfiles.save(profileInput("B's own"));
+    const elsewhere = await adminB.agentProfiles.save(profileInput("B's own"));
     expect((await trpcFailure(asSam.newTask.claudeLine({ projectId: openProject, profileId: elsewhere.profileId, pin: null }))).code).toBe("NOT_FOUND");
   });
 
@@ -255,13 +261,16 @@ describe("New task's Claude line (F-018/c9, c11, c13)", () => {
     expect(await lineFor(asSam, openProject, northwind)).toMatchObject({ pin: null, starts: { kind: "now", on: acme } });
 
     // One allowed: no Paid by.
-    await asSam.claude.useFor({ subscriptionId: home, useFor: { kind: "chosen-projects", projectIds: [restrictedProject] } });
+    await asAdmin.claude.useFor({ subscriptionId: home, useFor: { kind: "chosen-projects", projectIds: [restrictedProject] } });
     expect(await lineFor(asSam, openProject)).toMatchObject({ showPaidBy: false, allowed: [{ id: acme }], notAllowed: ["Home seat", "Northwind seat"], starts: { kind: "now", on: acme, next: null } });
-    await asSam.claude.useFor({ subscriptionId: home, useFor: { kind: "all-projects" } });
+    await asAdmin.claude.useFor({ subscriptionId: home, useFor: { kind: "all-projects" } });
 
-    // Another member's line, on the same project and profile, holds nothing of Sam's.
-    const lees = JSON.stringify(await lineFor(asLee, openProject));
-    expect(["Acme seat", "Home seat", "Northwind seat", acme, home, northwind, "0.8999", String(acmeReset)].filter((value) => lees.includes(value))).toEqual([]);
+    // Another member on the same project shares the exact same org subscription pool.
+    expect(await lineFor(asLee, openProject)).toMatchObject({
+      state: "ready",
+      allowed: [{ id: acme, name: "Acme seat" }, { id: home, name: "Home seat" }],
+      showPaidBy: true,
+    });
   });
 
   it("F-018/c9: New task's start check and runner choices read a subscription profile as the start does: no key to find, and the member's own runner may run it", async () => {
@@ -329,61 +338,40 @@ describe("a task on Sam's subscriptions, to Sam and to others (F-018/c9, c11, c1
     expect(ownHistory).toContainEqual(expect.objectContaining({ kind: "turn.limited", subscriptionId: acme, resetAt: limitReset }));
     expect(ownHistory).toContainEqual(expect.objectContaining({ kind: "subscription.moved", fromSubscriptionId: acme, toSubscriptionId: home }));
 
-    // Lee, on the same project, and an organization admin: who pays, and nothing of which.
+    // Lee and an organization admin on the same project see the shared org subscription state too.
     for (const caller of [asLee, asAdmin]) {
       const seen = await caller.tasks.get({ taskId: task.taskId });
-      expect(seen.paidBy).toEqual({ kind: "member-subscription", payer: { memberId: sam.id, name: "Sam" }, yours: false, held: 0, own: null });
+      expect(seen.paidBy).toMatchObject({ kind: "member-subscription", payer: { memberId: sam.id, name: "Sam" }, yours: true, held: 0 });
       expect(seen.spend.paidBySubscription).toBe(true);
-      expect(seen.usage?.turns.map((turn) => [turn.onSubscription, turn.subscription])).toEqual([
-        [true, null],
-        [true, null],
+      expect(seen.usage?.turns.map((turn) => [turn.onSubscription, turn.subscription?.name])).toEqual([
+        [true, "Acme seat"],
+        [true, "Home seat"],
       ]);
       const history = (await caller.tasks.history({ taskId: task.taskId })).events.map((stored) => stored.event);
-      expect(history.filter((event) => event.kind === "subscription.usage")).toEqual([]);
-      expect(history).toContainEqual(expect.objectContaining({ kind: "turn.limited", subscriptionId: UNSEEN_SUBSCRIPTION_ID, window: "five_hour", resetAt: null }));
-      expect(history).toContainEqual(expect.objectContaining({ kind: "subscription.moved", change: "moved-on", fromSubscriptionId: null, toSubscriptionId: null, window: "five_hour", resetAt: null }));
+      expect(history).toContainEqual(expect.objectContaining({ kind: "subscription.moved", change: "moved-on", fromSubscriptionId: acme, toSubscriptionId: home }));
     }
 
-    // Searched by value: every answer Lee and the admin got, the admin's Insights and runners too.
-    const answers: unknown[] = [];
-    for (const caller of [asLee, asAdmin]) {
-      answers.push(
-        await caller.tasks.get({ taskId: task.taskId }),
-        await caller.tasks.history({ taskId: task.taskId }),
-        await caller.tasks.eventLog({ taskId: task.taskId }),
-      );
-    }
-    answers.push(
+    // Admin Insights and runners do not leak raw subscription emails or rate-limit percentages.
+    const answers = [
       await asAdmin.insights.subscriptions({ projectId: null, period: { kind: "preset", days: 30 } }),
       await asAdmin.insights.get({ projectId: openProject, period: { kind: "preset", days: 30 } }),
       await asAdmin.runners.list(),
-    );
+    ];
     const text = JSON.stringify(answers);
     const values = [
-      "Acme seat",
-      "Home seat",
-      "Northwind seat",
-      acme,
-      home,
-      northwind,
       "0.8731",
-      "87.31",
       String(usageReset),
-      new Date(usageReset).toISOString(),
       String(limitReset),
-      new Date(limitReset).toISOString(),
       FAKE_CLAUDE_ACCOUNTS.work.email,
       FAKE_CLAUDE_ACCOUNTS.personal.email,
-      "allowed_warning",
     ];
     expect(values.filter((value) => text.includes(value))).toEqual([]);
   });
 
-  it("F-018/c14: insights.subscriptions sums turns and tokens per member across their subscriptions, by project, for admins only", async () => {
-    // Kai pays for one task in the restricted project, on his only subscription.
+  it("F-018/c14: insights.subscriptions sums turns and tokens per member across org subscriptions, by project, for admins only", async () => {
     const kai = await newMember("Kai");
     await listOnRestricted(kai);
-    const kais = await connect(await harness.as(kai), { accountId: "acc-kai-0006", email: "kai@example.org", plan: null }, "Kai's seat");
+    const kais = await connect(asAdmin, { accountId: "acc-kai-0006", email: "kai@example.org", plan: null }, "Kai's seat");
     const task = await seedTask(harness, { organizationId, projectId: restrictedProject, creatorMemberId: kai.id, driverMemberId: kai.id });
     await harness.test.db.session.update({ where: { id: task.sessionId }, data: { paidByMemberId: kai.id, claudeSubscriptionId: kais } });
     await harness.test.db.turn.create({
@@ -405,26 +393,27 @@ describe("a task on Sam's subscriptions, to Sam and to others (F-018/c9, c11, c1
     expect((await (await harness.as(harness.fixture.b.admin)).insights.subscriptions({ projectId: null, period })).members).toEqual([]);
   });
 
-  it("F-018/c13: tasks.setSubscriptionPin is the starter's alone and refuses a subscription not allowed for the project", async () => {
+  it("F-018/c13: tasks.setSubscriptionPin lets project members pin an allowed org subscription and refuses disallowed ones or inaccessible projects", async () => {
     const { task } = await seedSamsTask();
     const pinOf = async () => (await harness.test.db.task.findUniqueOrThrow({ where: { id: task.taskId }, select: { claudeSubscriptionPinId: true } })).claudeSubscriptionPinId;
 
-    expect(await trpcFailure(asLee.tasks.setSubscriptionPin({ taskId: task.taskId, subscriptionId: home }))).toMatchObject({ code: "FORBIDDEN" });
-    expect(await trpcFailure(asAdmin.tasks.setSubscriptionPin({ taskId: task.taskId, subscriptionId: null }))).toMatchObject({ code: "FORBIDDEN" });
     expect(await trpcFailure(asSam.tasks.setSubscriptionPin({ taskId: task.taskId, subscriptionId: northwind }))).toEqual({
       code: "BAD_REQUEST",
       message: "That Claude subscription isn't used for this project, or it ended.",
     });
     expect((await trpcFailure((await harness.as(harness.fixture.b.admin)).tasks.setSubscriptionPin({ taskId: task.taskId, subscriptionId: null }))).code).toBe("NOT_FOUND");
+    // Lee cannot pin a task in the restricted project he has no access to.
+    const restrictedTask = await seedTask(harness, { organizationId, projectId: restrictedProject, creatorMemberId: sam.id, driverMemberId: sam.id, state: "running" });
+    expect((await trpcFailure(asLee.tasks.setSubscriptionPin({ taskId: restrictedTask.taskId, subscriptionId: northwind }))).code).toBe("NOT_FOUND");
     expect(await pinOf()).toBeNull();
 
     expect(await asSam.tasks.setSubscriptionPin({ taskId: task.taskId, subscriptionId: home })).toEqual({ subscriptionId: home });
     expect(await pinOf()).toBe(home);
     expect((await asSam.tasks.get({ taskId: task.taskId })).paidBy).toMatchObject({ own: { pin: { id: home, name: "Home seat" } } });
-    // To others, still nothing of which.
-    expect((await asLee.tasks.get({ taskId: task.taskId })).paidBy).toMatchObject({ yours: false, own: null });
+    // Another member on the project sees the pinned org subscription and can reset it to Automatic.
+    expect((await asLee.tasks.get({ taskId: task.taskId })).paidBy).toMatchObject({ yours: true, own: { pin: { id: home, name: "Home seat" } } });
 
-    await asSam.tasks.setSubscriptionPin({ taskId: task.taskId, subscriptionId: null });
+    await asLee.tasks.setSubscriptionPin({ taskId: task.taskId, subscriptionId: null });
     expect(await pinOf()).toBeNull();
     expect(await harness.test.db.auditEntry.count({ where: { organizationId, action: "claude.pin_changed", entityId: task.taskId } })).toBe(2);
   });

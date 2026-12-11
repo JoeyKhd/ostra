@@ -31,7 +31,7 @@ import { createJobs } from "@ostra/jobs";
 import type { Jobs } from "@ostra/jobs";
 import { agentProfileIdSchema, clientMessageIdSchema, leaseEpochSchema, memberIdSchema, organizationIdSchema, projectIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
 import type { AgentProfileId, ClaudeSubscriptionId, EventsFrame, MessageIntent, OrganizationId, ProjectId, SessionId, TaskEvent, TaskEventOf, TaskId, TurnId } from "@ostra/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import type { RunnerRef } from "../gateway/context.ts";
@@ -89,6 +89,10 @@ beforeAll(async () => {
     throw new Error("this build's catalog has no Claude Code");
   }
   claudeProfileId = made;
+});
+
+beforeEach(async () => {
+  await test.db.claudeSubscription.deleteMany({ where: { organizationId } });
 });
 
 afterAll(async () => {
@@ -414,8 +418,9 @@ describe("moving on at a limit, the wait and the continuation (F-018/c12, c13, c
     const priya = await newMember("priya-steers");
     const work = await connect(sam, FAKE_CLAUDE_ACCOUNTS.work);
     const personal = await connect(sam, FAKE_CLAUDE_ACCOUNTS.personal);
-    // Priya's own subscription, which Sam's task must never use.
-    const priyas = await connect(priya, FAKE_CLAUDE_ACCOUNTS.work);
+    // Another organization's subscription, which org A's task must never reach.
+    const orgBScope: MemberScope = { organizationId: organizationIdSchema.parse(fixture.b.organization.id), memberId: memberIdSchema.parse(fixture.b.admin.id), role: "admin", projectRoles: new Map() };
+    const priyas = await connect(orgBScope, FAKE_CLAUDE_ACCOUNTS.work);
     const task = await subscriptionTask(sam, work);
     await test.db.task.update({ where: { id: task.taskId }, data: { driverMemberId: priya.memberId } });
     const events = driver(task);

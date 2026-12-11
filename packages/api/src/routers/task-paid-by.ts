@@ -129,10 +129,10 @@ export const loadPaidByView = async (
 const ownViewOf = async (db: Db, scope: MemberScope, task: PaidByTask, session: PaidBySession | undefined, now: number) => {
   const organizationId = scope.organizationId;
   const [rows, turns, moves, allowed] = await Promise.all([
-    db.claudeSubscription.findMany({ where: { organizationId, memberId: scope.memberId }, select: { id: true, name: true } }),
+    db.claudeSubscription.findMany({ where: { organizationId }, select: { id: true, name: true } }),
     db.turn.findMany({ where: { organizationId, taskId: task.id, claudeSubscriptionId: { not: null } }, select: { claudeSubscriptionId: true, claudeSubscriptionName: true } }),
     db.event.findMany({ where: { organizationId, taskId: task.id, kind: "subscription.moved" }, orderBy: { seq: "asc" }, select: { payload: true, occurredAt: true } }),
-    allowedSubscriptionsInTx(db, organizationId, scope.memberId, projectIdSchema.parse(task.projectId), now),
+    allowedSubscriptionsInTx(db, organizationId, projectIdSchema.parse(task.projectId), now),
   ]);
   // A turn keeps the name it ran under; a subscription still connected has its name now.
   const names: Record<string, string> = {};

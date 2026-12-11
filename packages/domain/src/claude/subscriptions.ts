@@ -72,13 +72,15 @@ export const claudeConnectWords = {
 export const duplicateAccountWords = (existingName: string): string =>
   `This Claude account is already connected as ${existingName}. To add another, sign out at claude.ai, then sign in with Claude again.`;
 
-// ---------- the member's own rows ----------
+// ---------- the organization's shared rows ----------
 
-const ownWhere = (scope: MemberScope, subscriptionId: ClaudeSubscriptionId) => ({ id: subscriptionId, organizationId: scope.organizationId, memberId: scope.memberId });
+const ownWhere = (scope: MemberScope, subscriptionId: ClaudeSubscriptionId) => ({ id: subscriptionId, organizationId: scope.organizationId });
 
-/** The member's notice: Account › Claude reads the member's own record again. */
-const noticeInTx = (deps: Pick<ClaudeSubscriptionDeps, "notices" | "scope">, tx: Tx): Promise<void> =>
-  deps.notices.emitInTx(tx, { organizationId: deps.scope.organizationId, projectId: null, entity: "member", entityId: deps.scope.memberId });
+/** Organization notice: Organization › Models reads the shared pool again. */
+const noticeInTx = async (deps: Pick<ClaudeSubscriptionDeps, "notices" | "scope">, tx: Tx): Promise<void> => {
+  await deps.notices.emitInTx(tx, { organizationId: deps.scope.organizationId, projectId: null, entity: "organization", entityId: deps.scope.organizationId });
+  await deps.notices.emitInTx(tx, { organizationId: deps.scope.organizationId, projectId: null, entity: "member", entityId: deps.scope.memberId });
+};
 
 const auditInTx = (
   deps: Pick<ClaudeSubscriptionDeps, "audit" | "scope">,
@@ -111,12 +113,12 @@ type NewToken = {
 
 type ConnectResult = UseCaseResult<{ readonly subscriptionId: ClaudeSubscriptionId; readonly renewed: boolean }, "duplicate-account" | "other-account" | "not-found">;
 
-/** A known account the member already connected, other than `except`. */
+/** A known account the organization already connected, other than `except`. */
 const sameAccountInTx = (tx: Pick<Tx, "claudeSubscription">, scope: MemberScope, accountId: string | null, except: ClaudeSubscriptionId | null) =>
   accountId === null
     ? Promise.resolve(null)
     : tx.claudeSubscription.findFirst({
-        where: { organizationId: scope.organizationId, memberId: scope.memberId, accountId, ...(except === null ? {} : { id: { not: except } }) },
+        where: { organizationId: scope.organizationId, accountId, ...(except === null ? {} : { id: { not: except } }) },
         select: { id: true, name: true },
       });
 
@@ -161,10 +163,10 @@ const connectSubscriptionInTx = async (
     });
     await auditInTx(deps, tx, "claude.renewed", renews, { method: token.method });
     await noticeInTx(deps, tx);
-    await subscriptionConnectedInTx(deps, tx, scope.organizationId, scope.memberId);
+    await subscriptionConnectedInTx(deps, tx, scope.organizationId);
     return { ok: true, subscriptionId: renews, renewed: true, oldSecretRef: row.tokenSecretRef };
   }
-  const last = await tx.claudeSubscription.aggregate({ where: { organizationId: scope.organizationId, memberId: scope.memberId }, _max: { position: true } });
+  const last = await tx.claudeSubscription.aggregate({ where: { organizationId: scope.organizationId }, _max: { position: true } });
   const created = await tx.claudeSubscription.create({
     data: {
       organizationId: scope.organizationId,
@@ -187,7 +189,7 @@ const connectSubscriptionInTx = async (
   // F-018/c18: the built-in "Claude Code" profile paid by members' subscriptions, once.
   await ensureClaudeCodeSubscriptionProfile(tx, scope.organizationId);
   await noticeInTx(deps, tx);
-  await subscriptionConnectedInTx(deps, tx, scope.organizationId, scope.memberId);
+  await subscriptionConnectedInTx(deps, tx, scope.organizationId);
   return { ok: true, subscriptionId, renewed: false };
 };
 
@@ -394,14 +396,14 @@ export const renameSubscription = async (deps: Omit<ClaudeSubscriptionDeps, "kit
   });
 };
 
-/** Reorders the member's subscriptions: the whole list, every one of theirs once. */
+/** Reorders the organization's subscriptions: the whole list, every one once. */
 export const reorderSubscriptions = async (deps: Omit<ClaudeSubscriptionDeps, "kit">, input: { readonly subscriptionIds: readonly ClaudeSubscriptionId[] }): Promise<ChangeSubscriptionResult> =>
   deps.db.$transaction(async (tx): Promise<ChangeSubscriptionResult> => {
-    const rows = await tx.claudeSubscription.findMany({ where: { organizationId: deps.scope.organizationId, memberId: deps.scope.memberId }, select: { id: true } });
+    const rows = await tx.claudeSubscription.findMany({ where: { organizationId: deps.scope.organizationId }, select: { id: true } });
     const own = new Set(rows.map((row) => row.id));
     const given = new Set(input.subscriptionIds);
     if (given.size !== input.subscriptionIds.length || given.size !== own.size || input.subscriptionIds.some((id) => !own.has(id))) {
-      return { ok: false, error: "invalid-input", message: "A reorder lists every one of your Claude subscriptions once." };
+      return { ok: false, error: "invalid-input", message: "A reorder lists every one of the organization's Claude subscriptions once." };
     }
     for (const [position, id] of input.subscriptionIds.entries()) {
       await tx.claudeSubscription.update({ where: { id }, data: { position } });
@@ -450,7 +452,7 @@ export const setSubscriptionUseFor = async (deps: Omit<ClaudeSubscriptionDeps, "
       await subscriptionGoneInTx(deps, tx, { organizationId: deps.scope.organizationId, subscriptionId: input.subscriptionId, reason: "descoped", keptProjects: chosen });
     }
     // Connecting or widening one may let a waiting task continue.
-    await subscriptionConnectedInTx(deps, tx, deps.scope.organizationId, deps.scope.memberId);
+    await subscriptionConnectedInTx(deps, tx, deps.scope.organizationId);
     return { ok: true };
   });
 
@@ -494,8 +496,9 @@ export const disconnectSubscription = async (deps: Omit<ClaudeSubscriptionDeps, 
 };
 
 /**
- * A member's removal deletes all their subscriptions and secrets (spec section 4): each one's tasks
- * have none left (the payer left) and wait with the needs-you for the project's members (Q375).
+ * When a member leaves the organization, reassign any shared org subscriptions they connected to
+ * another active org admin so the organization's pool stays intact; only delete them if no active
+ * admin remains.
  */
 export const removeMemberSubscriptionsInTx = async (
   deps: Pick<ClaudeSubscriptionDeps, "outbox" | "jobs" | "audit" | "notices" | "clock">,
@@ -503,6 +506,19 @@ export const removeMemberSubscriptionsInTx = async (
   organizationId: OrganizationId,
   memberId: MemberId,
 ): Promise<readonly string[]> => {
+  await tx.claudeSignIn.deleteMany({ where: { organizationId, memberId } });
+  const remainingAdmin = await tx.member.findFirst({
+    where: { organizationId, role: "admin", state: "active", id: { not: memberId } },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  if (remainingAdmin !== null) {
+    await tx.claudeSubscription.updateMany({
+      where: { organizationId, memberId },
+      data: { memberId: remainingAdmin.id },
+    });
+    return [];
+  }
   const rows = await tx.claudeSubscription.findMany({ where: { organizationId, memberId }, select: { id: true, tokenSecretRef: true } });
   for (const row of rows) {
     await subscriptionGoneInTx(deps, tx, { organizationId, subscriptionId: claudeSubscriptionIdSchema.parse(row.id), reason: "member-removed" });

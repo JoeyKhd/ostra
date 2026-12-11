@@ -20,6 +20,8 @@ import type { RouterOutputs } from "@/lib/trpc";
 
 import { formatLabel } from "./add-provider-form";
 import { followedBy, formatSpend, keyLogoPath } from "./keys-words";
+import { providerSlugForHost } from "./provider-catalog";
+import { ProviderGlyph } from "./provider-icons";
 
 type Provider = RouterOutputs["providers"]["list"][number];
 type ToConfirm = RouterOutputs["providers"]["choicesToConfirm"][number];
@@ -43,8 +45,12 @@ export const defaultListOf = (providers: readonly Provider[] | undefined): Defau
   };
 };
 
-/** A key's logo: its vendor's, by the base URL's host, else Lucide `server`. */
+/** A key's logo: bundled local SVG for known providers, else `/model-logos/` or Lucide `server`. */
 export const KeyLogo = ({ host }: { readonly host: string }) => {
+  const slug = providerSlugForHost(host);
+  if (slug !== null) {
+    return <ProviderGlyph slug={slug} />;
+  }
   const path = keyLogoPath(host);
   return path === null ? (
     <ServerIcon aria-hidden className="size-[15px] shrink-0 stroke-[1.75] text-muted" />

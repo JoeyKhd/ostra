@@ -70,15 +70,14 @@ export type WindowShare = {
 };
 
 /**
- * ostra's turns, tokens and tasks on one subscription since its weekly window began, the member's
- * own: `null` for a subscription that isn't `memberId`'s (or another organization's).
+ * ostra's turns, tokens and tasks on one organization subscription since its weekly window began.
  */
 export const ostraShareOfWindow = async (
   db: DbOrTx,
-  input: { readonly organizationId: OrganizationId; readonly memberId: MemberId; readonly subscriptionId: ClaudeSubscriptionId; readonly now: number },
+  input: { readonly organizationId: OrganizationId; readonly memberId?: MemberId; readonly subscriptionId: ClaudeSubscriptionId; readonly now: number },
 ): Promise<WindowShare | null> => {
   const subscription = await db.claudeSubscription.findFirst({
-    where: { id: input.subscriptionId, organizationId: input.organizationId, memberId: input.memberId },
+    where: { id: input.subscriptionId, organizationId: input.organizationId },
     select: { sevenDayResetAt: true },
   });
   if (subscription === null) {

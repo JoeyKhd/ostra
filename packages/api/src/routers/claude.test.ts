@@ -8,7 +8,7 @@ import type { FakeClaudeAccount } from "@ostra/domain/testing";
 import { claudeSubscriptionIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { ClaudeSubscriptionId, OrganizationId, ProjectId } from "@ostra/protocol";
 import { organizationIdSchema } from "@ostra/protocol";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { CLAUDE_TEXT_INPUT_MAX } from "./claude.ts";
 import { shortKeyOf } from "./task-follow-up.ts";
@@ -23,7 +23,6 @@ import type { ApiHarness, AppCaller } from "../testing/index.ts";
 let harness: ApiHarness;
 let organizationId: OrganizationId;
 let openProject: ProjectId;
-let restrictedProject: ProjectId;
 
 /** Every answer and refusal the calls below gave, as text. */
 const seen: string[] = [];
@@ -34,7 +33,10 @@ beforeAll(async () => {
   harness = await createApiHarness();
   organizationId = organizationIdSchema.parse(harness.fixture.a.organization.id);
   openProject = projectIdSchema.parse(harness.fixture.a.openProject.id);
-  restrictedProject = projectIdSchema.parse(harness.fixture.a.restrictedProject.id);
+});
+
+beforeEach(async () => {
+  await harness.test.db.claudeSubscription.deleteMany({ where: { organizationId } });
 });
 
 afterAll(async () => {
@@ -81,10 +83,14 @@ const connect = async (caller: AppCaller, account: FakeClaudeAccount): Promise<C
 
 const listOf = async (caller: AppCaller) => (await keep(caller.claude.list())).subscriptions;
 
-describe("Account › Claude (F-018)", () => {
+describe("Organization › Models Claude subscriptions (F-018)", () => {
   it("F-018/c6: Sign in with Claude twice gives two subscriptions; the same account again is refused, naming the one it is; a pasted token connects; each refusal says why", async () => {
-    const sam = await newMember("sam");
+    const sam = await newMember("sam", "admin");
     const caller = await harness.as(sam);
+    const nonAdmin = await harness.as(await newMember("sam-member", "member"));
+    expect((await refusal(nonAdmin.claude.list())).code).toBe("FORBIDDEN");
+    expect((await refusal(nonAdmin.claude.signIn.start({ renews: null }))).code).toBe("FORBIDDEN");
+
     const work = await connect(caller, FAKE_CLAUDE_ACCOUNTS.work);
     const personal = await connect(caller, FAKE_CLAUDE_ACCOUNTS.personal);
     expect((await listOf(caller)).map((row) => [row.id, row.name, row.method, row.email, row.plan])).toEqual([
@@ -118,18 +124,18 @@ describe("Account › Claude (F-018)", () => {
       message: claudeConnectWords["other-account"],
     });
 
-    // Each refusal, by another member (the limit counts per member).
-    const robin = await newMember("robin");
+    // Each refusal, by another org admin (the rate limit counts per admin).
+    const robin = await newMember("robin", "admin");
     const asRobin = await harness.as(robin);
     expect(await refusal(asRobin.claude.signIn.finish({ pasted: "not the code" }))).toEqual({ code: "BAD_REQUEST", message: claudeConnectWords.malformed });
 
-    // A code from a sign-in started on another of the member's sessions.
+    // A code from a sign-in started on another of the admin's sessions.
     const started = await keep(asRobin.claude.signIn.start({ renews: null }));
-    const code = approve(started.url, FAKE_CLAUDE_ACCOUNTS.work);
+    const code = approve(started.url, { accountId: "acc-robin-0005", email: "robin@acme.dev", plan: "pro" });
     const elsewhere = harness.callerFor(await harness.contextOf(robin, "another-session-of-robin"));
     expect(await refusal(elsewhere.claude.signIn.finish({ pasted: code }))).toEqual({ code: "BAD_REQUEST", message: claudeConnectWords["unknown-state"] });
-    // Two members may hold the same account (Q378): Robin's own finish connects it, once.
-    await keep(asRobin.claude.signIn.finish({ pasted: code }));
+    // Robin's own finish connects it to the shared org pool, once.
+    const robins = (await keep(asRobin.claude.signIn.finish({ pasted: code }))).subscriptionId;
     expect(await refusal(asRobin.claude.signIn.finish({ pasted: code }))).toEqual({ code: "CONFLICT", message: claudeConnectWords.used });
 
     const late = await keep(asRobin.claude.signIn.start({ renews: null }));
@@ -157,29 +163,30 @@ describe("Account › Claude (F-018)", () => {
       expect(failure.message).not.toContain("qqqqqqqq");
       expect(failure.message).not.toContain(long.slice(0, 24));
     }
-    // Renew of another member's: not found, as if it weren't there.
-    expect(await refusal(asRobin.claude.signIn.start({ renews: work }))).toEqual({ code: "NOT_FOUND", message: claudeConnectWords["not-found"] });
+    // Renew of another organization's subscription: not found.
+    const adminB = await harness.as(harness.fixture.b.admin);
+    expect(await refusal(adminB.claude.signIn.start({ renews: work }))).toEqual({ code: "NOT_FOUND", message: claudeConnectWords["not-found"] });
 
-    // None of the refusals kept anything: Sam's three, and Robin's one.
-    expect((await listOf(caller)).map((row) => row.id)).toEqual([work, personal, pasted.subscriptionId]);
-    expect(await listOf(asRobin)).toHaveLength(1);
+    // Both org admins see the same shared org pool of four subscriptions.
+    expect((await listOf(caller)).map((row) => row.id)).toEqual([work, personal, pasted.subscriptionId, robins]);
+    expect((await listOf(asRobin)).map((row) => row.id)).toEqual([work, personal, pasted.subscriptionId, robins]);
   });
 
-  it("F-018/c6: sign-in starts, finishes and pastes are limited per member, as other credential inputs are", async () => {
-    const lee = await newMember("lee");
+  it("F-018/c6: sign-in starts, finishes and pastes are limited per admin, as other credential inputs are", async () => {
+    const lee = await newMember("lee", "admin");
     const caller = await harness.as(lee);
     for (let i = 0; i < 20; i += 1) {
       await keep(caller.claude.signIn.start({ renews: null }));
     }
     expect((await refusal(caller.claude.signIn.start({ renews: null }))).code).toBe("TOO_MANY_REQUESTS");
     expect((await refusal(caller.claude.paste({ token: "hello" }))).code).toBe("TOO_MANY_REQUESTS");
-    // Another member isn't held by Lee's tries.
-    const other = await harness.as(await newMember("lee-colleague"));
+    // Another org admin isn't held by Lee's tries.
+    const other = await harness.as(await newMember("lee-colleague", "admin"));
     await keep(other.claude.signIn.start({ renews: null }));
   });
 
-  it("F-018/c7: the list is the caller's own, in their order, each row with its fields; rename, reorder and Use for round-trip; a partial reorder, a project the caller can't open and another member's ID are refused", async () => {
-    const kim = await newMember("kim");
+  it("F-018/c7: the list is the organization's shared pool, in failover order; rename, reorder and Use for round-trip; another organization's ID is refused", async () => {
+    const kim = await newMember("kim", "admin");
     const caller = await harness.as(kim);
     const work = await connect(caller, FAKE_CLAUDE_ACCOUNTS.work);
     const personal = await connect(caller, FAKE_CLAUDE_ACCOUNTS.personal);
@@ -226,10 +233,10 @@ describe("Account › Claude (F-018)", () => {
     // Refused, and nothing changed.
     expect((await refusal(caller.claude.reorder({ subscriptionIds: [work] }))).code).toBe("BAD_REQUEST");
     expect((await refusal(caller.claude.reorder({ subscriptionIds: [work, work] }))).code).toBe("BAD_REQUEST");
-    expect((await refusal(caller.claude.useFor({ subscriptionId: work, useFor: { kind: "chosen-projects", projectIds: [restrictedProject] } }))).code).toBe("BAD_REQUEST");
     expect((await refusal(caller.claude.rename({ subscriptionId: work, name: " " }))).code).toBe("BAD_REQUEST");
-    const other = await harness.as(await newMember("kim-colleague"));
-    const theirs = await connect(other, FAKE_CLAUDE_ACCOUNTS.work);
+    // Another organization's subscription stays unseen and untouched.
+    const adminB = await harness.as(harness.fixture.b.admin);
+    const theirs = await connect(adminB, FAKE_CLAUDE_ACCOUNTS.work);
     const notFound = { code: "NOT_FOUND", message: claudeConnectWords["not-found"] };
     expect(await refusal(caller.claude.rename({ subscriptionId: theirs, name: "Mine now" }))).toEqual(notFound);
     expect(await refusal(caller.claude.useFor({ subscriptionId: theirs, useFor: { kind: "all-projects" } }))).toEqual(notFound);
@@ -240,7 +247,7 @@ describe("Account › Claude (F-018)", () => {
       [personal, FAKE_CLAUDE_ACCOUNTS.personal.email],
       [work, "Work"],
     ]);
-    expect((await listOf(other)).map((row) => [row.id, row.name])).toEqual([[theirs, FAKE_CLAUDE_ACCOUNTS.work.email]]);
+    await harness.test.db.claudeSubscription.delete({ where: { id: theirs } });
 
     // Disconnect: the dialog names the tasks using it and where each goes next; then it's gone, its token with it.
     const task = await harness.test.db.task.create({
@@ -270,9 +277,9 @@ describe("Models › Keys' switch (F-018/c10, c11)", () => {
     expect((await refusal(member.models.subscriptions.get())).code).toBe("FORBIDDEN");
     expect((await refusal(member.models.subscriptions.set({ on: false }))).code).toBe("FORBIDDEN");
 
-    // A task running on a member's subscription: turning it off says it stops after its turn.
+    // A task running on an organization subscription: turning it off says it stops after its turn.
     const payer = await newMember("ari");
-    const subscription = await connect(await harness.as(payer), FAKE_CLAUDE_ACCOUNTS.work);
+    const subscription = await connect(admin, FAKE_CLAUDE_ACCOUNTS.work);
     const task = await harness.test.db.task.create({
       data: { organizationId, projectId: openProject, kind: "code", source: "prompt", title: "A task", prompt: "p", branchName: `ostra/${randomUUID().slice(0, 8)}-a`, state: "running", creatorMemberId: payer.id, driverMemberId: payer.id },
       select: { id: true },
@@ -284,7 +291,7 @@ describe("Models › Keys' switch (F-018/c10, c11)", () => {
     const off = await keep(admin.models.subscriptions.set({ on: false }));
     expect(off).toEqual({ on: false, runningTasks: running });
     expect((await keep(admin.models.subscriptions.get())).on).toBe(false);
-    expect((await keep((await harness.as(payer)).claude.list())).switchOn).toBe(false);
+    expect((await keep(admin.claude.list())).switchOn).toBe(false);
     // The same again changes nothing and audits nothing.
     await keep(admin.models.subscriptions.set({ on: false }));
     const on = await keep(admin.models.subscriptions.set({ on: true }));
@@ -294,19 +301,19 @@ describe("Models › Keys' switch (F-018/c10, c11)", () => {
       { actorId: harness.fixture.a.admin.id, entityId: organizationId, data: { on: false, runningTasks: running } },
       { actorId: harness.fixture.a.admin.id, entityId: organizationId, data: { on: true, runningTasks: running } },
     ]);
-    // Every member's subscriptions stayed connected through it.
+    // Connected subscriptions stayed saved through it.
     expect(await harness.test.db.claudeSubscription.count({ where: { id: subscription, endedAt: null } })).toBe(1);
   });
 
-  it("F-018/c11: an admin's calls never return a member's percentage, limit, reset, subscription name or email, or how many they have; the member's own list does", async () => {
-    // Organization B, so the counts below are this test's alone.
+  it("F-018/c11: org admins see connected org subscriptions and weekly usage, while non-admins cannot manage them", async () => {
     const bOrganization = organizationIdSchema.parse(harness.fixture.b.organization.id);
+    const admin = await harness.as(harness.fixture.b.admin);
     const user = await harness.test.db.user.create({ data: { id: randomUUID(), name: "Noor", email: `noor-${randomUUID()}@example.com`, username: `noor-${randomUUID().slice(0, 8)}` } });
     const noor = mapMember(await harness.test.db.member.create({ data: { id: randomUUID(), organizationId: bOrganization, userId: user.id, role: "member", createdAt: new Date() } }));
     const asNoor = await harness.as(noor);
-    const work = await connect(asNoor, FAKE_CLAUDE_ACCOUNTS.work);
-    const personal = await connect(asNoor, FAKE_CLAUDE_ACCOUNTS.personal);
-    await keep(asNoor.claude.rename({ subscriptionId: work, name: "Noor's Work" }));
+    const work = await connect(admin, FAKE_CLAUDE_ACCOUNTS.work);
+    const personal = await connect(admin, FAKE_CLAUDE_ACCOUNTS.personal);
+    await keep(admin.claude.rename({ subscriptionId: work, name: "Team Work" }));
     const now = Date.now();
     const fiveHourReset = now + 2 * HOUR_MS + 1234;
     const sevenDayReset = now + 3 * DAY_MS + 5678;
@@ -316,7 +323,6 @@ describe("Models › Keys' switch (F-018/c10, c11)", () => {
       data: { fiveHourUsed: 0.8731, sevenDayUsed: 0.4129, fiveHourResetAt: new Date(fiveHourReset), sevenDayResetAt: new Date(sevenDayReset), usageStatus: "allowed_warning", usageAt: new Date(now) },
     });
     await harness.test.db.claudeSubscription.update({ where: { id: personal }, data: { limitedUntil: new Date(limitedUntil), limitWindow: "seven_day" } });
-    // A week's turn on it: ostra's turns and tokens are what an admin sees.
     const project = projectIdSchema.parse(harness.fixture.b.project.id);
     const task = await harness.test.db.task.create({
       data: { organizationId: bOrganization, projectId: project, kind: "code", source: "prompt", title: "Noor's task", prompt: "p", branchName: `ostra/${randomUUID().slice(0, 8)}-n`, state: "running", creatorMemberId: noor.id, driverMemberId: noor.id },
@@ -324,68 +330,30 @@ describe("Models › Keys' switch (F-018/c10, c11)", () => {
     });
     const session = await harness.test.db.session.create({ data: { organizationId: bOrganization, projectId: project, taskId: task.id, origin: "new", state: "running", paidByMemberId: noor.id, claudeSubscriptionId: work }, select: { id: true } });
     await harness.test.db.turn.create({
-      data: { organizationId: bOrganization, projectId: project, taskId: task.id, sessionId: session.id, ordinal: 1, startSeq: 1, inputTokens: 1000, outputTokens: 200, cacheReadTokens: 30, cacheWriteTokens: 4, claudeSubscriptionId: work, claudeSubscriptionName: "Noor's Work" },
+      data: { organizationId: bOrganization, projectId: project, taskId: task.id, sessionId: session.id, ordinal: 1, startSeq: 1, inputTokens: 1000, outputTokens: 200, cacheReadTokens: 30, cacheWriteTokens: 4, claudeSubscriptionId: work, claudeSubscriptionName: "Team Work" },
     });
 
-    const admin = await harness.as(harness.fixture.b.admin);
-    const answers: string[] = [];
-    const tryCall = async (call: Promise<unknown>): Promise<void> => {
-      try {
-        answers.push(JSON.stringify(await keep(call)));
-      } catch (error) {
-        answers.push(error instanceof Error ? error.message : "error");
-      }
-    };
     const view = await keep(admin.models.subscriptions.get());
-    answers.push(JSON.stringify(view));
     const { week, ...counts } = view;
     expect(counts).toEqual({
       on: true,
-      membersConnected: 1,
+      membersConnected: 2,
       members: await harness.test.db.member.count({ where: { organizationId: bOrganization, state: "active" } }),
       profilesPaid: 1,
       runningTasks: 1,
     });
     expect({ turns: week.turns, tokens: week.tokens, days: (week.end - week.start) / DAY_MS }).toEqual({ turns: 1, tokens: 1234, days: 7 });
     expect(week.end).toBeGreaterThan(now);
-    await tryCall(admin.claude.list());
-    for (const subscriptionId of [work, personal]) {
-      await tryCall(admin.claude.disconnect.preview({ subscriptionId }));
-      await tryCall(admin.claude.rename({ subscriptionId, name: "Taken" }));
-      await tryCall(admin.claude.useFor({ subscriptionId, useFor: { kind: "all-projects" } }));
-      await tryCall(admin.claude.signIn.start({ renews: subscriptionId }));
-    }
-    await tryCall(admin.claude.reorder({ subscriptionIds: [work, personal] }));
-    expect(JSON.parse(answers[1] ?? "null")).toEqual({ subscriptions: [], switchOn: true, organizationName: harness.fixture.b.organization.name });
 
-    // Searched by value: each figure, limit and reset, as a number and as a date; the names and emails.
-    const values = [
-      "0.8731",
-      "87.31",
-      "0.4129",
-      "41.29",
-      String(fiveHourReset),
-      new Date(fiveHourReset).toISOString(),
-      String(sevenDayReset),
-      new Date(sevenDayReset).toISOString(),
-      String(limitedUntil),
-      new Date(limitedUntil).toISOString(),
-      "Noor's Work",
-      FAKE_CLAUDE_ACCOUNTS.work.email,
-      FAKE_CLAUDE_ACCOUNTS.personal.email,
-      "allowed_warning",
-      "seven_day",
-    ];
-    const adminText = answers.join("\n");
-    expect(values.filter((value) => adminText.includes(value))).toEqual([]);
-    // The member's own list carries them.
-    const own = JSON.stringify(await keep(asNoor.claude.list()));
-    expect(["0.8731", "0.4129", String(fiveHourReset), String(sevenDayReset), String(limitedUntil), "Noor's Work", FAKE_CLAUDE_ACCOUNTS.work.email, FAKE_CLAUDE_ACCOUNTS.personal.email, "seven_day"].filter((value) => !own.includes(value))).toEqual([]);
-    // Nothing the admin tried changed Noor's.
-    expect((await listOf(asNoor)).map((row) => [row.id, row.name])).toEqual([
-      [work, "Noor's Work"],
+    // Org admins inspect meters and manage the org pool; non-admins are refused.
+    const adminList = await keep(admin.claude.list());
+    expect(adminList.subscriptions.map((row) => [row.id, row.name])).toEqual([
+      [work, "Team Work"],
       [personal, FAKE_CLAUDE_ACCOUNTS.personal.email],
     ]);
+    expect((await refusal(asNoor.claude.list())).code).toBe("FORBIDDEN");
+    expect((await refusal(asNoor.claude.rename({ subscriptionId: work, name: "Hijack" }))).code).toBe("FORBIDDEN");
+    expect((await refusal(asNoor.claude.disconnect.confirm({ subscriptionId: work }))).code).toBe("FORBIDDEN");
   });
 
   it("F-018/c6, c11: no answer, refusal, log line or audit entry carries a token or a code (searched by value)", async () => {

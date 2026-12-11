@@ -99,13 +99,13 @@ describe("the profile editor's Paid by", () => {
     expect(claude).toContain('data-testid="profile-paid-by"');
     expect(claude).toContain("Paid by");
     expect(claude).toContain("Claude Code only: OpenCode profiles are paid by a key.");
-    expect(claude).toContain("Each member's own Claude subscriptions");
+    expect(claude).toContain("Organization's Claude subscriptions");
     expect(claude).toContain("A provider's key");
     expect(claude).toContain('data-mark="claude"');
-    expect(claude).toContain("5 of 24 members have connected one");
+    expect(claude).toContain("5 subscriptions connected (shared with 24 members)");
     const open = render(named(newDraft("opencode", flash, openRouter.providerId)));
     expect(open).not.toContain('data-testid="profile-paid-by"');
-    expect(open).not.toContain("Each member's own Claude subscriptions");
+    expect(open).not.toContain("Organization's Claude subscriptions");
     expect(open).toContain('data-testid="profile-provider"');
     // Moving to OpenCode, a subscription's profile is paid by a key again, with its provider picked anew.
     expect(withAgent(onSubscription, "opencode", agents, providers)).toMatchObject({ adapter: "opencode", paidBy: "key", providerId: null, model: null, agentOptions: {} });
@@ -126,9 +126,9 @@ describe("the profile editor's Paid by", () => {
     expect(saveInputOf(onSubscription, null, () => "01900000-0000-7000-8000-000000000001")).toMatchObject({ paidBy: "member-subscription", providerId: null, modelId: null, modelName: opus });
     // With the organization's switch off, the row can't be chosen, and says where it's turned on.
     const off = render(onKey, { line: { ...line, on: false } });
-    expect(off).toContain("Off for Acme Corp: an admin turns members' subscriptions on in");
+    expect(off).toContain("Off for Acme Corp: an admin turns Claude subscriptions on in");
     expect(off).toContain('href="/organization/models"');
-    expect(off).not.toContain("members have connected one");
+    expect(off).not.toContain("subscriptions connected");
     expect(off).toMatch(/data-paid-by="member-subscription"[^>]*data-disabled="true"/);
   });
 

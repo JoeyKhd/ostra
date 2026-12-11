@@ -42,12 +42,32 @@ export const profilePaidBySubscriptionInTx = async (tx: Pick<Tx, "agentProfile">
 /** A session's payer columns on a profile paid by members' subscriptions. */
 export type SubscriptionSessionColumns = { readonly paidByMemberId: MemberId; readonly claudeSubscriptionId: ClaudeSubscriptionId | null; readonly subscriptionModel: string | null };
 
+/** Resolves the member ID stored on `Session.paidByMemberId`: the starter when known, else the subscription's connector or an active org admin. */
+const subscriptionPayerMemberInTx = async (
+  tx: Tx,
+  organizationId: OrganizationId,
+  preferred: MemberId | null,
+  subscriptionId: ClaudeSubscriptionId | null,
+): Promise<MemberId | null> => {
+  if (preferred !== null) {
+    return preferred;
+  }
+  if (subscriptionId !== null) {
+    const sub = await tx.claudeSubscription.findFirst({ where: { id: subscriptionId, organizationId }, select: { memberId: true } });
+    if (sub !== null) {
+      return memberIdSchema.parse(sub.memberId);
+    }
+  }
+  const admin = await tx.member.findFirst({
+    where: { organizationId, role: "admin", state: "active" },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  return admin === null ? null : memberIdSchema.parse(admin.id);
+};
+
 /**
- * The new session's payer at a reopen (ticket 11, F-018/c9): on a profile paid by members'
- * subscriptions the task's starter pays, whoever reopens it, on the subscription the choice gives
- * or waits for. None that can pay leaves the subscription unset: the gate holds the turn, and the
- * dispatch takes the choice's once one can. `null` on a key's profile, and for a task no member
- * started (an automation's, which never runs on a subscription: Q366).
+ * The new session's payer columns at a reopen on an org-shared subscription profile.
  */
 export const reopenSubscriptionColumnsInTx = async (
   tx: Tx,
@@ -64,17 +84,22 @@ export const reopenSubscriptionColumnsInTx = async (
     where: { id: input.taskId, organizationId: input.organizationId },
     select: { projectId: true, creatorMemberId: true, origin: true, claudeSubscriptionPinId: true },
   });
-  if (profile?.paidBy !== "member_subscription" || task === null || task.origin === "automation" || task.creatorMemberId === null) {
+  if (profile?.paidBy !== "member_subscription" || task === null) {
     return null;
   }
-  const payer = memberIdSchema.parse(task.creatorMemberId);
+  const preferred = task.creatorMemberId === null ? null : memberIdSchema.parse(task.creatorMemberId);
   const choice = await chooseForTaskInTx(
     tx,
     input.organizationId,
-    { payer, pinId: task.claudeSubscriptionPinId === null ? null : claudeSubscriptionIdSchema.parse(task.claudeSubscriptionPinId), projectId: projectIdSchema.parse(task.projectId) },
+    { payer: preferred, pinId: task.claudeSubscriptionPinId === null ? null : claudeSubscriptionIdSchema.parse(task.claudeSubscriptionPinId), projectId: projectIdSchema.parse(task.projectId) },
     input.now,
   );
-  return { paidByMemberId: payer, claudeSubscriptionId: choice.kind === "unavailable" ? null : choice.subscriptionId, subscriptionModel: subscriptionModelIdOf(profile) };
+  const subscriptionId = choice.kind === "unavailable" ? null : choice.subscriptionId;
+  const payer = await subscriptionPayerMemberInTx(tx, input.organizationId, preferred, subscriptionId);
+  if (payer === null) {
+    return null;
+  }
+  return { paidByMemberId: payer, claudeSubscriptionId: subscriptionId, subscriptionModel: subscriptionModelIdOf(profile) };
 };
 
 export const subscriptionStartInTx = async (
@@ -95,11 +120,8 @@ export const subscriptionStartInTx = async (
   if (profile?.paidBy !== "member_subscription") {
     return { ok: true, paid: null };
   }
-  if (input.payer === null) {
-    return { ok: false, error: "subscription-profile", message: SUBSCRIPTION_PROFILE_WORDS };
-  }
   if (input.pinId !== null) {
-    const allowed = await allowedSubscriptionsInTx(tx, input.organizationId, input.payer, input.projectId, input.now);
+    const allowed = await allowedSubscriptionsInTx(tx, input.organizationId, input.projectId, input.now);
     if (!allowed.some((subscription) => subscription.id === input.pinId)) {
       return { ok: false, error: "subscription-not-allowed", message: "That Claude subscription isn't used for this project, or it ended." };
     }
@@ -109,11 +131,16 @@ export const subscriptionStartInTx = async (
     case "unavailable":
       return { ok: false, error: "subscription-unavailable", message: subscriptionUnavailableWords(choice.reason) };
     case "use":
-    case "wait":
+    case "wait": {
+      const payer = await subscriptionPayerMemberInTx(tx, input.organizationId, input.payer, choice.subscriptionId);
+      if (payer === null) {
+        return { ok: false, error: "subscription-unavailable", message: subscriptionUnavailableWords("none-connected") };
+      }
       return {
         ok: true,
-        paid: { payer: input.payer, subscriptionId: choice.subscriptionId, pinId: input.pinId, model: subscriptionModelIdOf(profile) },
+        paid: { payer, subscriptionId: choice.subscriptionId, pinId: input.pinId, model: subscriptionModelIdOf(profile) },
       };
+    }
     default:
       return choice satisfies never;
   }

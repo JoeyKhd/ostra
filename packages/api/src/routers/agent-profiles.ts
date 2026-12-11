@@ -11,7 +11,6 @@ import {
   modelNameOfColumns,
   offeredSubscriptionModel,
   subscriptionsSwitchView,
-  SUBSCRIPTION_PROFILE_WORDS,
   loadListedModelsInTx,
   loadProviderList,
   modelNameColumns,
@@ -726,7 +725,7 @@ export const agentProfilesRouter = router({
           modelName: row === undefined ? null : startModelName(row),
           paidBy: row === undefined ? ("key" as const) : agentPaidByFromDb[row.paidBy],
           providerName: row?.provider?.name ?? null,
-          automationRefusal: row?.paidBy === "member_subscription" ? SUBSCRIPTION_PROFILE_WORDS : null,
+          automationRefusal: null,
         };
       });
       // The default first; the rest keep the built-in-then-name order.

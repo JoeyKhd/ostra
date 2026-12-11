@@ -40,7 +40,7 @@ import { dateOf, percentOf } from "./claude-words";
 // the box, about the subscription that would pay: amber only from 90% where the task may really
 // pause, a muted pause icon at a limit, and why it can't start with the way to fix it.
 
-const ACCOUNT = "/account/claude";
+const ACCOUNT = "/organization/models";
 const AUTOMATIC = "automatic";
 
 const Mono = ({ children }: { readonly children: ReactNode }) => <span className="font-mono text-[12.5px] text-text-2">{children}</span>;

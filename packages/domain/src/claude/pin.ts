@@ -2,6 +2,7 @@ import type { Db } from "@ostra/db";
 import { claudeSubscriptionIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { ClaudeSubscriptionId, TaskId } from "@ostra/protocol";
 
+import { requireProjectAccess } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import type { UseCaseResult } from "../use-cases/common.ts";
 import { allowedSubscriptionsInTx } from "./choice.ts";
@@ -23,17 +24,28 @@ export const setTaskSubscriptionPin = async (
   deps.db.$transaction(async (tx): Promise<SetPinResult> => {
     const task = await tx.task.findFirst({
       where: { id: input.taskId, organizationId: scope.organizationId },
-      select: { id: true, projectId: true, creatorMemberId: true, origin: true, claudeSubscriptionPinId: true, sessions: { where: { state: { in: ["starting", "running", "waiting", "idle"] } }, select: { state: true }, take: 1 } },
+      select: {
+        id: true,
+        projectId: true,
+        project: { select: { access: true } },
+        creatorMemberId: true,
+        origin: true,
+        claudeSubscriptionPinId: true,
+        sessions: { where: { state: { in: ["starting", "running", "waiting", "idle"] } }, select: { state: true }, take: 1 },
+      },
     });
     if (task === null) {
       return { ok: false, error: "not-found", message: "No such task" };
     }
-    if (task.creatorMemberId !== scope.memberId || task.origin === "automation") {
-      return { ok: false, error: "forbidden", message: "Only the member who started the task chooses which of their Claude subscriptions pays." };
-    }
     const projectId = projectIdSchema.parse(task.projectId);
+    const access = requireProjectAccess(scope, { id: projectId, organizationId: scope.organizationId, access: task.project.access }, "read");
+    if (!access.ok) {
+      return access.code === "not-found"
+        ? { ok: false, error: "not-found", message: "No such task" }
+        : { ok: false, error: "forbidden", message: "You can't change which Claude subscription pays for this task." };
+    }
     if (input.subscriptionId !== null) {
-      const allowed = await allowedSubscriptionsInTx(tx, scope.organizationId, scope.memberId, projectId, deps.clock.now());
+      const allowed = await allowedSubscriptionsInTx(tx, scope.organizationId, projectId, deps.clock.now());
       if (!allowed.some((subscription) => subscription.id === input.subscriptionId)) {
         return { ok: false, error: "not-allowed", message: "That Claude subscription isn't used for this project, or it ended." };
       }

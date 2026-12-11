@@ -1,8 +1,7 @@
-import { ClaudeAccountView } from "@/components/claude/claude-account-view";
-import { t } from "@/lib/messages";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: t("shell.claude") };
-
-const ClaudePage = () => <ClaudeAccountView />;
+const ClaudePage = () => {
+  redirect("/organization/models");
+};
 
 export default ClaudePage;

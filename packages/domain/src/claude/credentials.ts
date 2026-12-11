@@ -24,33 +24,30 @@ export type SubscriptionCredentialsModel =
 
 const unavailable = (message: string) => ({ ok: false, error: "subscription-unavailable", message }) as const;
 
-/** The model endpoint of a subscription session: the token of its subscription in use, or why there's none. */
+/** The model endpoint of a subscription session: the token of its organization subscription in use, or why there's none. */
 export const subscriptionModelInTx = async (
   tx: Tx,
   secretStore: SecretStoreAdapter,
   input: {
     readonly organizationId: OrganizationId;
     readonly projectId: ProjectId;
-    /** The task's starting member: the only payer a session of it may have. */
+    /** The task's starting member, if any. */
     readonly creatorMemberId: string | null;
     readonly session: { readonly paidByMemberId: string; readonly claudeSubscriptionId: string | null };
     readonly now: number;
   },
 ): Promise<SubscriptionCredentialsModel> => {
   const { session } = input;
-  if (input.creatorMemberId !== session.paidByMemberId) {
-    return unavailable("a subscription only pays for a task its member started");
-  }
   if (session.claudeSubscriptionId === null) {
     return unavailable("the session has no Claude subscription in use");
   }
   const payer = memberIdSchema.parse(session.paidByMemberId);
   const subscriptionId = claudeSubscriptionIdSchema.parse(session.claudeSubscriptionId);
-  const allowed = await allowedSubscriptionsInTx(tx, input.organizationId, payer, input.projectId, input.now);
+  const allowed = await allowedSubscriptionsInTx(tx, input.organizationId, input.projectId, input.now);
   if (!allowed.some((subscription) => subscription.id === subscriptionId)) {
     return unavailable("the session's Claude subscription can't pay for it now");
   }
-  const row = await tx.claudeSubscription.findFirst({ where: { id: subscriptionId, organizationId: input.organizationId, memberId: payer }, select: { tokenSecretRef: true } });
+  const row = await tx.claudeSubscription.findFirst({ where: { id: subscriptionId, organizationId: input.organizationId }, select: { tokenSecretRef: true } });
   const ref = row === null ? null : secretRefSchema.safeParse(row.tokenSecretRef);
   if (ref?.success !== true) {
     return unavailable("the session's Claude subscription can't pay for it now");

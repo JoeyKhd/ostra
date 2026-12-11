@@ -16,6 +16,10 @@ import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterInputs, RouterOutputs } from "@/lib/trpc";
 
+import { suggestProviderName } from "./provider-catalog";
+import type { ProviderCatalogEntry } from "./provider-catalog";
+import { ProviderIconTile } from "./provider-icons";
+
 type Tested = RouterOutputs["providers"]["testConnection"];
 type ApiFormat = RouterInputs["providers"]["create"]["apiFormat"];
 type AuthScheme = RouterInputs["providers"]["create"]["authScheme"];
@@ -31,14 +35,24 @@ export const formatLabel = (format: ApiFormat): string =>
  * the sessions cap, and "Allow on personal runners", off by default. The token is never shown
  * again once it's saved.
  */
-export const AddProviderForm = ({ onCreated, first }: { readonly onCreated: (providerId: string) => void; readonly first: boolean }) => {
+export const AddProviderForm = ({
+  onCreated,
+  first,
+  preset = null,
+  existingNames = [],
+}: {
+  readonly onCreated: (providerId: string) => void;
+  readonly first: boolean;
+  readonly preset?: ProviderCatalogEntry | null;
+  readonly existingNames?: readonly string[];
+}) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
+  const [name, setName] = useState(() => (preset === null ? "" : suggestProviderName(preset.defaultName, existingNames)));
+  const [baseUrl, setBaseUrl] = useState(() => preset?.baseUrl ?? "");
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
-  const [apiFormat, setApiFormat] = useState<ApiFormat | null>(null);
+  const [apiFormat, setApiFormat] = useState<ApiFormat | null>(() => preset?.apiFormat ?? null);
   const [authScheme, setAuthScheme] = useState<AuthScheme>("bearer");
   const [cap, setCap] = useState("");
   const [allowPersonal, setAllowPersonal] = useState(false);
@@ -91,11 +105,23 @@ export const AddProviderForm = ({ onCreated, first }: { readonly onCreated: (pro
 
   return (
     <form onSubmit={submit} noValidate aria-label={t("models.addTitle")}>
-      <p className="mb-1 text-xs font-medium text-faint">{t("models.addEyebrow")}</p>
-      <h2 className="mb-1 text-[16.5px] font-semibold text-text">{t("models.addTitle")}</h2>
-      <p className="mb-4 text-ui text-muted">{t("models.addLede")}</p>
+      {preset !== null && preset.slug !== "custom" ? (
+        <div className="mb-3 flex items-center gap-2.5" data-testid="add-provider-preset">
+          <ProviderIconTile slug={preset.slug} size="md" />
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-faint">{t("models.addEyebrow")}</p>
+            <h2 className="truncate text-[16.5px] font-semibold text-text">{t(preset.titleKey)}</h2>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="mb-1 text-xs font-medium text-faint">{t("models.addEyebrow")}</p>
+          <h2 className="mb-1 text-[16.5px] font-semibold text-text">{t("models.addTitle")}</h2>
+        </>
+      )}
+      <p className="mb-4 text-ui text-muted">{preset !== null && preset.slug !== "custom" ? t(preset.summaryKey) : t("models.addLede")}</p>
       <Field id="provider-name" label={t("models.name")}>
-        <Input id="provider-name" value={name} onChange={(e) => { setName(e.target.value); }} placeholder="anthropic" />
+        <Input id="provider-name" value={name} onChange={(e) => { setName(e.target.value); }} placeholder={preset !== null && preset.defaultName !== "" ? preset.defaultName : "anthropic"} />
       </Field>
       <Field id="provider-url" label={t("models.baseUrl")}>
         <Input
@@ -105,7 +131,7 @@ export const AddProviderForm = ({ onCreated, first }: { readonly onCreated: (pro
           spellCheck={false}
           value={baseUrl}
           onChange={(e) => { setBaseUrl(e.target.value); setTested(null); }}
-          placeholder="https://api.example.com/v1"
+          placeholder={preset !== null && preset.urlPlaceholder !== "" ? preset.urlPlaceholder : "https://api.example.com/v1"}
         />
       </Field>
       <Field id="provider-token" label={t("models.token")} help={t("models.tokenHelp")}>
@@ -118,6 +144,7 @@ export const AddProviderForm = ({ onCreated, first }: { readonly onCreated: (pro
             className="pr-9 font-mono"
             value={token}
             onChange={(e) => { setToken(e.target.value); setTested(null); }}
+            placeholder={preset?.tokenPlaceholder}
           />
           <button
             type="button"

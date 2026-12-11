@@ -208,7 +208,7 @@ describe("a Claude token's end (F-018/c16)", () => {
     expect(mails.map((mail) => mail.to)).toEqual([[address]]);
     const [mail] = mails;
     expect(mail?.subject).toBe(`Your Claude token ${FAKE_CLAUDE_ACCOUNTS.work.email} ends on ${mailDate(workEnd)}`);
-    expect(mail?.text).toContain(`Renew it: ${PUBLIC_URL}/account/claude`);
+    expect(mail?.text).toContain(`Renew it: ${PUBLIC_URL}/organization/models`);
     const delivered = (await noticesOf(sam)).flatMap((row) => row.deliveries);
     expect(delivered.every((row) => row.state === "sent")).toBe(true);
     // Once: the next day's pass sends nothing more.

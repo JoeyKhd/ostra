@@ -83,11 +83,11 @@ const menuHtml = (line: ReadyLine): string =>
 describe("why a start can't happen (F-018/c9, c16)", () => {
   it("F-018/c9: none connected, none allowed and ended say why and dim Start task; a key-paid profile shows no line", () => {
     const none = lineHtml(unavailable("none-connected"));
-    expect(words(none)).toBe("Connect your Claude subscription to use this profile. Connect it →");
-    expect(none).toContain('href="/account/claude"');
-    expect(lineText(unavailable("none-for-project"))).toBe("None of your Claude subscriptions is used for mobile-app. Choose one in Account › Claude →");
-    expect(lineText(unavailable("switch-off"))).toBe("Acme Corp turned members' Claude subscriptions off. Pick a profile paid by a key.");
-    expect(lineText(unavailable("all-ended", at(9, 8)))).toBe("Your Claude sign-in ended on 9 Dec. Sign in again to use this profile. Renew it →");
+    expect(words(none)).toBe("Connect a Claude subscription in Organization › Models to use this profile. Connect it →");
+    expect(none).toContain('href="/organization/models"');
+    expect(lineText(unavailable("none-for-project"))).toBe("None of this organization's Claude subscriptions is used for mobile-app. Choose one in Organization › Models →");
+    expect(lineText(unavailable("switch-off"))).toBe("Acme Corp turned Claude subscriptions off. Pick a profile paid by a key.");
+    expect(lineText(unavailable("all-ended", at(9, 8)))).toBe("The organization's Claude sign-in ended on 9 Dec. Sign in again in Organization › Models. Renew it →");
     // Each of them dims Start task, as a missing key does; a line that can pay never does.
     for (const reason of ["none-connected", "none-for-project", "switch-off", "all-ended"] as const) {
       expect(lineBlocks(unavailable(reason))).toBe(true);
@@ -103,11 +103,11 @@ describe("why a start can't happen (F-018/c9, c16)", () => {
     expect(words(renderToStaticMarkup(<KeyRow providerName={null} projectName="calculator" />))).toBe("Paid by None in calculator");
   });
 
-  it("F-018/c16: an ended sign-in's line says when, and links to Account › Claude to renew, when no other allowed subscription can pay", () => {
+  it("F-018/c16: an ended sign-in's line says when, and links to Organization › Models to renew, when no other allowed subscription can pay", () => {
     const html = lineHtml(unavailable("all-ended", at(9, 8)));
     expect(html).toContain('data-testid="claude-line-link"');
-    expect(html).toMatch(/href="\/account\/claude"[^>]*>Renew it →</);
-    expect(lineText(unavailable("all-ended"))).toBe("Your Claude sign-in ended. Sign in again to use this profile. Renew it →");
+    expect(html).toMatch(/href="\/organization\/models"[^>]*>Renew it →</);
+    expect(lineText(unavailable("all-ended"))).toBe("The organization's Claude sign-in ended. Sign in again in Organization › Models. Renew it →");
     // Another one that can pay: the line is ready, and nothing says ended.
     expect(lineText(ready())).not.toContain("ended");
   });
@@ -181,7 +181,7 @@ describe("Paid by (F-018/c13)", () => {
         "Automatic Work, then Personal At a limit, the next turn moves to the next one.",
         "Work 62% of this session Only Work: the task waits at its limit.",
         "Personal 18% of this session Only Personal: the task waits at its limit.",
-        "Northwind isn't used for calculator. Change the order in Account › Claude",
+        "Northwind isn't used for calculator. Change the order in Organization › Models",
       ].join(" "),
     );
     expect(menu).toMatch(/data-testid="paid-by-automatic"[^>]*data-state="checked"|data-state="checked"[^>]*data-testid="paid-by-automatic"/);
@@ -195,17 +195,17 @@ describe("Paid by (F-018/c13)", () => {
     expect(pinToSend(ready({ allowed: [work], showPaidBy: false, pin: work.id }))).toBeNull();
     expect(pinToSend({ state: "key" })).toBeNull();
     // The panel's Paid by: two lines with several, one with one subscription, `not connected` with none.
-    expect(words(renderToStaticMarkup(<SubscriptionPaidByRow line={ready()} />))).toBe("Paid by Your subscriptions Automatic · Work, then Personal");
-    expect(words(renderToStaticMarkup(<SubscriptionPaidByRow line={pinned} />))).toBe("Paid by Your subscriptions Personal · pinned");
+    expect(words(renderToStaticMarkup(<SubscriptionPaidByRow line={ready()} />))).toBe("Paid by Organization subscriptions Automatic · Work, then Personal");
+    expect(words(renderToStaticMarkup(<SubscriptionPaidByRow line={pinned} />))).toBe("Paid by Organization subscriptions Personal · pinned");
     expect(words(renderToStaticMarkup(<SubscriptionPaidByRow line={one(work, { kind: "now", on: work.id, nearlyUsed: false, amber: false, next: null, passed: [] })} />))).toBe(
-      "Paid by Your Claude subscription",
+      "Paid by Organization Claude subscription",
     );
-    expect(words(renderToStaticMarkup(<SubscriptionPaidByRow line={unavailable("none-connected")} />))).toBe("Paid by Your Claude subscription · not connected");
+    expect(words(renderToStaticMarkup(<SubscriptionPaidByRow line={unavailable("none-connected")} />))).toBe("Paid by Organization Claude subscription · not connected");
     // What happens next names what pays.
     expect(nextPaidText(ready(), "Claude Code")).toBe("Claude Code works on its own branch, paid by Work, or by Personal when Work is at a limit.");
     expect(nextPaidText(pinned, "Claude Code")).toBe("Claude Code works on its own branch, paid by Personal.");
     expect(nextPaidText(one(work, { kind: "now", on: work.id, nearlyUsed: false, amber: false, next: null, passed: [] }), "Claude Code")).toBe(
-      "Claude Code works on its own branch, paid by your Claude subscription.",
+      "Claude Code works on its own branch, paid by your organization's Claude subscription.",
     );
   });
 

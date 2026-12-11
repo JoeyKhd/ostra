@@ -38,7 +38,7 @@ export const ClaudeEndingRows = ({ rows, now, timeZone }: { readonly rows: reado
           <span className="grid place-items-center">
             <Dot tone="amber" />
           </span>
-          <Link href="/account/claude" className="min-w-0 truncate text-text hover:underline">
+          <Link href="/organization/models" className="min-w-0 truncate text-text hover:underline">
             {t("claudeEnding.title", { name: row.name })}
           </Link>
           <span />
@@ -53,9 +53,11 @@ export const ClaudeEndingRows = ({ rows, now, timeZone }: { readonly rows: reado
     </ul>
   );
 
-/** The member's ending subscriptions, from `claude.list`. */
+/** The organization's ending subscriptions (admins only, from `claude.list`). */
 export const useClaudeEndingRows = (now: number): readonly ClaudeEndingRow[] => {
   const trpc = useTRPC();
-  const list = useQuery({ ...trpc.claude.list.queryOptions(), staleTime: 60_000 });
+  const me = useQuery(trpc.me.get.queryOptions());
+  const admin = me.data?.organization?.role === "admin";
+  const list = useQuery({ ...trpc.claude.list.queryOptions(), enabled: admin, staleTime: 60_000 });
   return claudeEndingRows(list.data, now);
 };

@@ -104,16 +104,18 @@ describe("the lifecycles (F-018)", () => {
 });
 
 describe("the payer and the choice (F-018/c9, c12, c13)", () => {
-  it("F-018/c9: the starter pays on a subscription profile; an automation's task has no payer; a key profile has none at all", () => {
+  it("F-018/c9: org-shared subscriptions work for member tasks and automations; key profiles have no payer", () => {
     expect(payerOf({ creatorMemberId: sam, origin: "member" }, { paidBy: "member_subscription" })).toBe(sam);
-    expect(payerOf({ creatorMemberId: sam, origin: "automation" }, { paidBy: "member_subscription" })).toEqual({ kind: "no-payer" });
-    expect(payerOf({ creatorMemberId: null, origin: "member" }, { paidBy: "member_subscription" })).toEqual({ kind: "no-payer" });
+    expect(payerOf({ creatorMemberId: sam, origin: "automation" }, { paidBy: "member_subscription" })).toBe(sam);
+    expect(payerOf({ creatorMemberId: null, origin: "member" }, { paidBy: "member_subscription" })).toBeNull();
     expect(payerOf({ creatorMemberId: sam, origin: "member" }, { paidBy: "key" })).toBeNull();
   });
 
   it("F-018/c12: Automatic takes the first allowed not at a limit, waits for the earliest reset when all are, and is unavailable with its reason when none is allowed", () => {
     const base = { switchOn: true, payer: sam, pinId: null, now } as const;
     expect(chooseSubscription({ ...base, subscriptions: [sub(1), sub(2)] })).toEqual({ kind: "use", subscriptionId: id(1) });
+    // An automation or system task (payer: null) uses the org-shared subscription pool too.
+    expect(chooseSubscription({ ...base, payer: null, subscriptions: [sub(1)] })).toEqual({ kind: "use", subscriptionId: id(1) });
     expect(chooseSubscription({ ...base, subscriptions: [sub(1, { limitedUntil: now + 1000, limitWindow: "five_hour" }), sub(2)] })).toEqual({ kind: "use", subscriptionId: id(2) });
     // A limit that passed is no limit.
     expect(chooseSubscription({ ...base, subscriptions: [sub(1, { limitedUntil: now - 1, limitWindow: "five_hour" }), sub(2)] })).toEqual({ kind: "use", subscriptionId: id(1) });
@@ -125,7 +127,6 @@ describe("the payer and the choice (F-018/c9, c12, c13)", () => {
     expect(chooseSubscription({ ...base, subscriptions: [sub(1, { forProject: false }), sub(2, { state: { state: "ended", reason: "refused", endedAt: now } }), sub(3)] })).toEqual({ kind: "use", subscriptionId: id(3) });
     const reasons: readonly [SubscriptionUnavailableReason, Parameters<typeof chooseSubscription>[0]][] = [
       ["switch-off", { ...base, switchOn: false, subscriptions: [sub(1)] }],
-      ["no-payer", { ...base, payer: null, subscriptions: [sub(1)] }],
       ["none-connected", { ...base, subscriptions: [] }],
       ["all-ended", { ...base, subscriptions: [sub(1, { state: { state: "ended", reason: "expired", endedAt: now } })] }],
       ["none-for-project", { ...base, subscriptions: [sub(1, { forProject: false }), sub(2, { state: { state: "ended", reason: "expired", endedAt: now } })] }],

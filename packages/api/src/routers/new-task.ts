@@ -122,7 +122,7 @@ export const newTaskRouter = router({
       const [switchOn, rows, project, organization] = await Promise.all([
         memberSubscriptionsOnInTx(db, scope.organizationId),
         db.claudeSubscription.findMany({
-          where: { organizationId: scope.organizationId, memberId: scope.memberId },
+          where: { organizationId: scope.organizationId },
           select: { ...choiceSubscriptionSelect, fiveHourUsed: true, fiveHourResetAt: true, sevenDayUsed: true, sevenDayResetAt: true, usageAt: true },
           orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
         }),

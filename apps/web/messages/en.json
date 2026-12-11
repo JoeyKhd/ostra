@@ -881,10 +881,10 @@
     },
     "model": {
       "title": "Add a model provider",
-      "body": "Add a key from Anthropic, OpenRouter or another provider, and ostra checks it. Or connect your own Claude subscription to run Claude Code now, and add a provider later.",
+      "body": "Pick a known AI provider from the directory or connect a shared Claude Code subscription for your organization.",
       "action": "Add a provider",
-      "claudeAction": "Connect your Claude subscription",
-      "doneByClaude": "Your Claude subscription is connected. New projects start on the profile {profile}, paid by each member's own plan. A provider can come later, for OpenCode and other models."
+      "claudeAction": "Connect Claude subscription",
+      "doneByClaude": "A shared Claude subscription is connected. New projects start on the profile {profile}. You can add API keys later for OpenCode and other models."
     },
     "github": {
       "title": "Connect GitHub",
@@ -1089,11 +1089,11 @@
     },
     "subscriptions": {
       "title": "Claude subscriptions",
-      "note": "instead of a key, for Claude Code",
-      "label": "Members can use their own Claude subscriptions",
-      "body": "Claude Code profiles can be paid by the Claude plan of whoever starts each task. Members connect theirs in {where}. Insights shows their use, outside spend and budgets.",
-      "where": "Account › Claude",
-      "connected": "{n} of {total} members connected",
+      "note": "shared with the organization, for Claude Code",
+      "label": "Use organization Claude subscriptions",
+      "body": "Claude Code profiles share the Claude plans connected below, with automatic failover and per-project scoping in {where}. Insights tracks usage outside API spend and budgets.",
+      "where": "Organization › Models",
+      "connected": "{n} connected (for {total} members)",
       "profilesOne": "{n} profile paid by them",
       "profilesMany": "{n} profiles paid by them",
       "panelTitle": "Claude subscriptions",
@@ -1102,30 +1102,121 @@
       "theDefault": "· the default",
       "off": "Off",
       "connectedLabel": "Connected",
-      "connectedValue": "{n} of {total} members",
+      "connectedValue": "{n} subscriptions ({total} members)",
       "profiles": "Profiles",
       "andMore": "· and {n} more",
       "noProfiles": "none yet",
       "week": "This week",
       "weekValue": "{turns} turns · {tokens} tokens",
       "insights": "Who used them, in Insights →",
-      "seeTitle": "What admins see",
-      "seeUse": "How much each member's tasks used, in Insights.",
-      "seeLimits": "Never how close a member is to their plan's limits: that counts their use of Claude outside ostra too.",
-      "seeSignIn": "Never a member's sign-in. It's stored encrypted, as keys are.",
+      "seeTitle": "How the pool works",
+      "seeUse": "Every member and automation can run Claude Code on the subscriptions allowed for their project.",
+      "seeLimits": "At a 5-hour or weekly limit, ostra moves the next turn to the next subscription in order.",
+      "seeSignIn": "Tokens stay encrypted in ostra's secret store and are never shown again.",
       "offTitle": "When it's off",
-      "offBody": "Profiles paid by subscriptions can't start tasks. Running tasks finish their current step, then wait. Members stay connected until it's back on or they disconnect.",
-      "confirmTitle": "Turn off members' Claude subscriptions?",
+      "offBody": "Profiles paid by subscriptions can't start tasks. Running tasks finish their current step, then wait. Connected subscriptions stay saved until you turn this back on.",
+      "confirmTitle": "Turn off Claude subscriptions?",
       "confirmProfilesNone": "No profile is paid by them.",
       "confirmProfilesOne": "1 profile is paid by them.",
       "confirmProfilesMany": "{n} profiles are paid by them.",
       "confirmRunningNone": "New tasks on them can't start.",
       "confirmRunningOne": "New tasks on them can't start, and the 1 running now finishes its current step, then waits.",
       "confirmRunningMany": "New tasks on them can't start, and the {n} running now finish their current step, then wait.",
-      "confirmStay": "Members stay connected until you turn this back on.",
+      "confirmStay": "Connected subscriptions stay saved until you turn this back on.",
       "cancel": "Cancel",
       "confirm": "Turn off",
       "turningOff": "Turning off…"
+    },
+    "directory": {
+      "title": "Provider directory",
+      "note": "pick a known provider or connect a shared Claude subscription",
+      "searchLabel": "Search providers",
+      "searchPlaceholder": "Search {n} providers…",
+      "categoriesLabel": "Provider categories",
+      "categories": {
+        "all": "All",
+        "subscriptions": "Subscriptions",
+        "frontier": "Frontier",
+        "openWeight": "Open-weight",
+        "cloudLocal": "Cloud & local"
+      },
+      "auth": {
+        "oauthSetupToken": "OAuth · Setup token",
+        "anthropicKey": "Anthropic API key",
+        "apiKey": "API key",
+        "endpointKey": "Endpoint + key",
+        "local": "Local endpoint",
+        "custom": "OpenAI / Anthropic"
+      },
+      "connectedCount": "{n} connected",
+      "connect": "Connect",
+      "addKey": "Add key",
+      "addAnother": "Add another",
+      "claudePanelEyebrow": "Shared organization pool",
+      "noMatch": "No provider matches \"{query}\".",
+      "clearFilter": "Show all",
+      "showingOf": "Showing {shown} of {total} providers",
+      "nextList": "More: {names}",
+      "viewAll": "View all {total}",
+      "showFewer": "Show {n}",
+      "items": {
+        "claudeSubscription": {
+          "title": "Claude Code Subscription",
+          "summary": "Share Claude Pro, Max or Team plans across your organization with automatic failover and per-project scoping."
+        },
+        "anthropic": {
+          "title": "Anthropic",
+          "summary": "Claude Opus, Sonnet and Haiku via Anthropic's Messages API for Claude Code and OpenCode."
+        },
+        "openai": {
+          "title": "OpenAI",
+          "summary": "GPT-5, Codex and o-series reasoning models via OpenAI's official API."
+        },
+        "googleGemini": {
+          "title": "Google Gemini",
+          "summary": "Gemini 2.5 and 3 Pro & Flash via Google AI Studio's OpenAI-compatible endpoint."
+        },
+        "openrouter": {
+          "title": "OpenRouter",
+          "summary": "One API key and unified billing across hundreds of frontier and open-weight models."
+        },
+        "xai": {
+          "title": "xAI",
+          "summary": "Grok coding and reasoning models via xAI's official API."
+        },
+        "deepseek": {
+          "title": "DeepSeek",
+          "summary": "DeepSeek-V3 and DeepSeek-R1 reasoning models directly from DeepSeek."
+        },
+        "mistral": {
+          "title": "Mistral AI",
+          "summary": "Codestral, Mistral Large and Devstral coding models."
+        },
+        "groq": {
+          "title": "Groq",
+          "summary": "Low-latency inference for Llama, Qwen and Kimi open-weight models."
+        },
+        "together": {
+          "title": "Together AI",
+          "summary": "Hosted open-weight coding models including Qwen-Coder, DeepSeek and Llama."
+        },
+        "fireworks": {
+          "title": "Fireworks AI",
+          "summary": "Fast serverless and on-demand deployments for open-weight models."
+        },
+        "azureOpenai": {
+          "title": "Azure AI / Gateway",
+          "summary": "Azure AI Foundry, LiteLLM, AWS Bedrock gateways or Cloudflare AI Gateway."
+        },
+        "ollama": {
+          "title": "Ollama / Local",
+          "summary": "Self-hosted local models over Ollama, vLLM or LM Studio."
+        },
+        "custom": {
+          "title": "Custom Endpoint",
+          "summary": "Any custom OpenAI-compatible or Anthropic Messages endpoint URL."
+        }
+      }
     }
   },
   "github": {
@@ -3727,14 +3818,14 @@
       "pinnedLimit": "{name} is at its limit:",
       "pinnedLimitBody": "the task starts {when}.",
       "automaticNow": "Automatic would start it now, on {name}.",
-      "noneConnected": "Connect your Claude subscription to use this profile.",
+      "noneConnected": "Connect a Claude subscription in Organization › Models to use this profile.",
       "connect": "Connect it →",
-      "ended": "Your Claude sign-in ended on {date}. Sign in again to use this profile.",
-      "endedNoDate": "Your Claude sign-in ended. Sign in again to use this profile.",
+      "ended": "The organization's Claude sign-in ended on {date}. Sign in again in Organization › Models.",
+      "endedNoDate": "The organization's Claude sign-in ended. Sign in again in Organization › Models.",
       "renew": "Renew it →",
-      "off": "{organization} turned members' Claude subscriptions off. Pick a profile paid by a key.",
-      "noneHere": "None of your Claude subscriptions is used for {project}.",
-      "choose": "Choose one in Account › Claude →",
+      "off": "{organization} turned Claude subscriptions off. Pick a profile paid by a key.",
+      "noneHere": "None of this organization's Claude subscriptions is used for {project}.",
+      "choose": "Choose one in Organization › Models →",
       "order": "{rest}, then {last}",
       "paidBy": "Paid by",
       "automatic": "Automatic",
@@ -3746,11 +3837,11 @@
       "figureLimit": "at its limit until {when}",
       "notUsedOne": "{name} isn't used for {project}.",
       "notUsedMany": "{names} aren't used for {project}.",
-      "changeOrder": "Change the order in Account › Claude",
-      "yourOne": "Your Claude subscription",
-      "yourMany": "Your subscriptions",
+      "changeOrder": "Change the order in Organization › Models",
+      "yourOne": "Organization Claude subscription",
+      "yourMany": "Organization subscriptions",
       "notConnected": "· not connected",
-      "nextYours": "{agent} works on its own branch, paid by your Claude subscription.",
+      "nextYours": "{agent} works on its own branch, paid by your organization's Claude subscription.",
       "nextOne": "{agent} works on its own branch, paid by {name}.",
       "nextAutomatic": "{agent} works on its own branch, paid by {name}, or by {next} when {name} is at a limit."
     }
@@ -6881,11 +6972,11 @@
         "onlyAlone": "{agent} only: other agents' profiles are paid by a key.",
         "and": " and ",
         "or": " or ",
-        "subscription": "Each member's own Claude subscriptions",
-        "subscriptionBody": "Whoever starts a task pays with their own Claude plan. Members connect theirs in {where}.",
-        "subscriptionWhere": "Account › Claude",
-        "connected": "{n} of {total} members have connected one",
-        "off": "Off for {organization}: an admin turns members' subscriptions on in {where}.",
+        "subscription": "Organization's Claude subscriptions",
+        "subscriptionBody": "Tasks share the organization's Claude plans with automatic failover. Admins connect and scope them in {where}.",
+        "subscriptionWhere": "Organization › Models",
+        "connected": "{n} subscriptions connected (shared with {total} members)",
+        "off": "Off for {organization}: an admin turns Claude subscriptions on in {where}.",
         "offWhere": "Models",
         "key": "A provider's key",
         "keyBody": "One of your providers pays, as for any profile: {providers}. It counts toward spend and budgets.",
@@ -8368,7 +8459,7 @@
   },
   "claudeEnding": {
     "title": "Sign in to Claude again for {name}",
-    "where": "Account › Claude",
+    "where": "Organization › Models",
     "ends": "ends {date}",
     "ended": "ended {date}"
   },

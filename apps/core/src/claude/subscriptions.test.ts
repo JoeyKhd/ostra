@@ -53,7 +53,7 @@ import {
 import type { AutomationSettings, ClaudeSubscriptionDeps, MemberScope, SaveAgentProfileInput } from "@ostra/domain";
 import { createFakeClaudeAccountKit, FAKE_CLAUDE_ACCOUNTS } from "@ostra/domain/testing";
 import type { FakeClaudeAccount } from "@ostra/domain/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { FakeCodeHost, FakeSecretStore } from "../testing/fake-adapters.ts";
 import { seedOnlineRunner, seedWorld } from "../testing/world.ts";
@@ -93,6 +93,10 @@ beforeAll(async () => {
   claudeProfileId = made;
   const project = await api.test.db.project.create({ data: { organizationId, name: "Billing", slug: `billing-${randomUUID().slice(0, 8)}`, access: "open" } });
   otherProject = projectIdSchema.parse(project.id);
+});
+
+beforeEach(async () => {
+  await api.test.db.claudeSubscription.deleteMany({ where: { organizationId } });
 });
 
 afterAll(async () => {
@@ -257,10 +261,17 @@ describe("a member's Claude subscriptions (F-018/c6, c7)", () => {
       [first, "Pasted token", null],
       [second, "Pasted token", null],
     ]);
-    // Another member may connect Work too, and is told nothing of Sam's.
+    // Another member in the same org can't add the same Claude account twice; another org can.
     const priya = await newMember("priya");
-    const priyaWork = await connected(priya, FAKE_CLAUDE_ACCOUNTS.work);
-    expect((await subscriptionRows(priya)).map((row) => row.id)).toEqual([priyaWork]);
+    expect(await signIn(priya, FAKE_CLAUDE_ACCOUNTS.work)).toEqual({
+      ok: false,
+      error: "duplicate-account",
+      message: duplicateAccountWords(FAKE_CLAUDE_ACCOUNTS.work.email),
+    });
+    const orgBMember = await newMember("priya-b", organizationIdSchema.parse(api.fixture.b.organization.id));
+    const orgBWork = await connected(orgBMember, FAKE_CLAUDE_ACCOUNTS.work);
+    expect((await subscriptionRows(orgBMember)).map((row) => row.id)).toEqual([orgBWork]);
+    await api.test.db.claudeSubscription.delete({ where: { id: orgBWork } });
     // No token reached a row: only references.
     const rows = await api.test.db.claudeSubscription.findMany({ where: { organizationId } });
     for (const token of fake.issued) {
@@ -321,15 +332,12 @@ describe("a member's Claude subscriptions (F-018/c6, c7)", () => {
     // A project the member can't open is refused.
     const restricted = projectIdSchema.parse(api.fixture.a.restrictedProject.id);
     expect(await setSubscriptionUseFor(deps(sam), { subscriptionId: personal, useFor: { kind: "chosen-projects", projectIds: [restricted] } })).toMatchObject({ ok: false, error: "invalid-input" });
-    // Another member, and an organization admin, can't touch Sam's: to them it doesn't exist.
-    const other = await newMember("other");
-    const admin: MemberScope = { organizationId, memberId: memberIdSchema.parse(api.fixture.a.admin.id), role: "admin", projectRoles: new Map() };
-    for (const scope of [other, admin]) {
-      expect(await renameSubscription(deps(scope), { subscriptionId: work, name: "Mine" })).toMatchObject({ ok: false, error: "not-found" });
-      expect(await reorderSubscriptions(deps(scope), { subscriptionIds: [work, personal] })).toMatchObject({ ok: false, error: "invalid-input" });
-      expect(await setSubscriptionUseFor(deps(scope), { subscriptionId: work, useFor: { kind: "all-projects" } })).toMatchObject({ ok: false, error: "not-found" });
-      expect(await disconnectSubscription(deps(scope), { subscriptionId: work })).toMatchObject({ ok: false, error: "not-found" });
-    }
+    // Another organization can't touch organization A's subscriptions; within organization A, admins share the pool.
+    const otherOrg = await newMember("other-org", organizationIdSchema.parse(api.fixture.b.organization.id));
+    expect(await renameSubscription(deps(otherOrg), { subscriptionId: work, name: "Mine" })).toMatchObject({ ok: false, error: "not-found" });
+    expect(await reorderSubscriptions(deps(otherOrg), { subscriptionIds: [work, personal] })).toMatchObject({ ok: false, error: "invalid-input" });
+    expect(await setSubscriptionUseFor(deps(otherOrg), { subscriptionId: work, useFor: { kind: "all-projects" } })).toMatchObject({ ok: false, error: "not-found" });
+    expect(await disconnectSubscription(deps(otherOrg), { subscriptionId: work })).toMatchObject({ ok: false, error: "not-found" });
     expect((await subscriptionRows(sam)).map((row) => row.name)).toEqual([FAKE_CLAUDE_ACCOUNTS.personal.email, "Work"]);
   });
 });
@@ -376,7 +384,7 @@ describe("Paid by and the start (F-018/c5, c9, c10)", () => {
     const prompt = (scope: MemberScope) =>
       api.test.db.$transaction((tx) => createPromptTask({ tx, scope, ...api.deps.ports }, { projectId: openProject, prompt: "Tidy the README", agentProfileId: claudeProfileId }));
     // None connected: it can't start, and says why.
-    expectRefused(await prompt(sam), "subscription-unavailable", "Account › Claude");
+    expectRefused(await prompt(sam), "subscription-unavailable", "Organization › Models");
     const work = await connected(sam, FAKE_CLAUDE_ACCOUNTS.work);
     const personal = await connected(sam, FAKE_CLAUDE_ACCOUNTS.personal);
     const started = await prompt(sam);
@@ -397,7 +405,7 @@ describe("Paid by and the start (F-018/c5, c9, c10)", () => {
     // Both ended: none usable, all-ended.
     await api.test.db.claudeSubscription.updateMany({ where: { id: { in: [work, personal] } }, data: { endedAt: new Date(current), endedReason: "expired" } });
     expectRefused(await prompt(sam), "subscription-unavailable", "sign in with Claude again");
-    // Each automation kind refuses a subscription profile, with the picker's words.
+    // Each automation kind can use a shared organization Claude subscription profile.
     const filter = intakeFilterSchema.parse({ labels: { mode: "any", names: ["agent"] } });
     const base = { taskKind: "code", agentProfileId: claudeProfileId, poolLabels: [], requireApproval: false } as const;
     const kinds: readonly AutomationSettings[] = [
@@ -407,7 +415,7 @@ describe("Paid by and the start (F-018/c5, c9, c10)", () => {
     ];
     for (const settings of kinds) {
       const saved = await saveAutomation({ db: api.test.db, ...api.deps.ports, secretStore: api.fakes.secretStore }, adminScope(), { projectId: openProject, automationId: null, settings });
-      expect(saved, settings.kind).toMatchObject({ ok: false, error: "subscription-profile", message: "A task no member started can't use a profile paid by members' Claude subscriptions." });
+      expect(saved, settings.kind).toMatchObject({ ok: true });
     }
   });
 
@@ -535,10 +543,12 @@ describe("moving on at a limit, and the wait (F-018/c12, c13)", () => {
     expect(kindsFor(running)).toEqual(["credentials.changed"]);
     expect(await api.test.db.auditEntry.count({ where: { entityId: running.taskId, action: "claude.pin_changed" } })).toBe(1);
 
-    // Spare isn't used for this project; another member can't pin Sam's task.
+    // Spare isn't used for this project; a member who can open the project can change the pin, another org can't.
     expect(await setTaskSubscriptionPin(pinDeps, sam, { taskId: running.taskId, subscriptionId: spare })).toMatchObject({ ok: false, error: "not-allowed" });
     const other = await newMember("other-pins");
-    expect(await setTaskSubscriptionPin(pinDeps, other, { taskId: running.taskId, subscriptionId: null })).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await setTaskSubscriptionPin(pinDeps, other, { taskId: running.taskId, subscriptionId: null })).toEqual({ ok: true });
+    const outsider = await newMember("outsider-pins", organizationIdSchema.parse(api.fixture.b.organization.id));
+    expect(await setTaskSubscriptionPin(pinDeps, outsider, { taskId: running.taskId, subscriptionId: null })).toMatchObject({ ok: false, error: "not-found" });
     // A start may pin one of two allowed, and refuses one not allowed.
     const start = (pin: ClaudeSubscriptionId) =>
       api.test.db.$transaction((tx) => createPromptTask({ tx, scope: sam, ...api.deps.ports }, { projectId: openProject, prompt: "Tidy", agentProfileId: claudeProfileId, claudeSubscriptionPinId: pin }));
@@ -560,9 +570,9 @@ describe("a subscription gone (F-018/c15)", () => {
     const second = await connected(priya, FAKE_CLAUDE_ACCOUNTS.personal);
     const third = await pastedUnknown(priya);
     const fourth = await pastedUnknown(priya);
-    // Another member's subscription, which Priya's task must never reach.
-    const sam = await newMember("sam-bystander");
-    const sams = await connected(sam, FAKE_CLAUDE_ACCOUNTS.work);
+    // Another organization's subscription, which Priya's task must never reach.
+    const samOtherOrg = await newMember("sam-bystander", organizationIdSchema.parse(api.fixture.b.organization.id));
+    const sams = await connected(samOtherOrg, FAKE_CLAUDE_ACCOUNTS.work);
     const task = await subscriptionTask(priya, { subscriptionId: first });
     const pinnedOnThird = await subscriptionTask(priya, { subscriptionId: third, pinId: third, sessionState: "idle" });
 
@@ -608,13 +618,14 @@ describe("a subscription gone (F-018/c15)", () => {
     expect(await sessionSubscription(task)).toBe(back);
     expect(await api.test.db.needsYouItem.count({ where: { taskId: task.taskId, reason: "subscription_unavailable", state: "open" } })).toBe(0);
 
-    // The payer leaves: their subscriptions go, and the task's needs-you is for the project's members.
+    // When the member who connected a shared subscription leaves while an active org admin remains,
+    // the organization's shared subscriptions are reassigned to an active admin so tasks keep working.
     await api.test.db.member.update({ where: { id: priya.memberId }, data: { state: "removed", removedAt: new Date(current) } });
-    await api.test.db.$transaction((tx) => removeMemberSubscriptionsInTx(movesDeps(), tx, organizationId, priya.memberId));
-    expect(await api.test.db.claudeSubscription.count({ where: { memberId: priya.memberId } })).toBe(0);
-    const left = await api.test.db.needsYouItem.findMany({ where: { taskId: task.taskId, reason: "subscription_unavailable", state: "open" }, select: { audience: true } });
-    expect(left).toEqual([{ audience: "project_members" }]);
-    expect((await api.test.db.session.findUniqueOrThrow({ where: { id: task.sessionId }, select: { claudeSubscriptionId: true } })).claudeSubscriptionId).not.toBe(sams);
+    const removedRefs = await api.test.db.$transaction((tx) => removeMemberSubscriptionsInTx(movesDeps(), tx, organizationId, priya.memberId));
+    expect(removedRefs).toEqual([]);
+    expect(await api.test.db.claudeSubscription.count({ where: { id: back, organizationId } })).toBe(1);
+    expect(await api.test.db.claudeSubscription.count({ where: { organizationId, memberId: priya.memberId } })).toBe(0);
+    await api.test.db.claudeSubscription.delete({ where: { id: sams } });
   });
 });
 
@@ -638,6 +649,8 @@ describe("a reopen on another agent, the setup step, and what stays unseen (F-01
 
   it("F-018/c18: connecting a subscription with no provider ticks the model step and makes the \"Claude Code\" profile the new projects' default", async () => {
     const organizationB = organizationIdSchema.parse(api.fixture.b.organization.id);
+    await api.test.db.claudeSubscription.deleteMany({ where: { organizationId: organizationB } });
+    await api.test.db.agentProfile.deleteMany({ where: { organizationId: organizationB, adapter: "claude-code" } });
     expect(await modelStepDoneInTx(api.test.db, organizationB)).toBe(false);
     const fallback = agentProfileIdSchema.parse((await api.test.db.agentProfile.create({ data: { organizationId: organizationB, name: "OpenCode", adapter: "opencode", builtIn: true } })).id);
     expect(await newProjectCodeProfileInTx(api.test.db, organizationB, fallback)).toBe(fallback);
@@ -654,17 +667,18 @@ describe("a reopen on another agent, the setup step, and what stays unseen (F-01
     expect(await modelStepDoneInTx(api.test.db, organizationB)).toBe(false);
   });
 
-  it("F-018: another organization's rows, and another member's subscriptions, stay unseen in every new read", async () => {
+  it("F-018: another organization's rows stay unseen in every new read, while org members share the org pool", async () => {
     const organizationB = organizationIdSchema.parse(api.fixture.b.organization.id);
+    await api.test.db.claudeSubscription.deleteMany({ where: { organizationId: organizationB } });
     const bMember = await newMember("b-member", organizationB);
     const theirs = await connected(bMember, FAKE_CLAUDE_ACCOUNTS.work);
     const sam = await newMember("sam-isolation");
     const mine = await connected(sam, FAKE_CLAUDE_ACCOUNTS.work);
-    // The choice, the allowed list and the disconnect preview read only the payer's own, in their organization.
-    const allowed = await api.test.db.$transaction((tx) => allowedSubscriptionsInTx(tx, organizationId, sam.memberId, openProject, current));
+    // The choice and allowed list read only the caller's organization's shared pool.
+    const allowed = await api.test.db.$transaction((tx) => allowedSubscriptionsInTx(tx, organizationId, openProject, current));
     expect(allowed.map((row) => row.id)).toEqual([mine]);
-    const crossed = await api.test.db.$transaction((tx) => allowedSubscriptionsInTx(tx, organizationId, bMember.memberId, openProject, current));
-    expect(crossed).toEqual([]);
+    const crossed = await api.test.db.$transaction((tx) => allowedSubscriptionsInTx(tx, organizationB, openProject, current));
+    expect(crossed.map((row) => row.id)).not.toContain(mine);
     for (const call of [
       renameSubscription(deps(sam), { subscriptionId: theirs, name: "Mine" }),
       setSubscriptionUseFor(deps(sam), { subscriptionId: theirs, useFor: { kind: "all-projects" } }),
@@ -672,7 +686,7 @@ describe("a reopen on another agent, the setup step, and what stays unseen (F-01
     ]) {
       expect(await call).toMatchObject({ ok: false, error: "not-found" });
     }
-    // A runner's report naming another member's subscription changes nothing.
+    // A runner's report naming another organization's subscription changes nothing.
     expect(await api.test.db.$transaction((tx) => recordSubscriptionRefusedInTx(movesDeps(), tx, { organizationId, payer: sam.memberId, subscriptionId: theirs, status: 401 }))).toBe(false);
     expect((await api.test.db.claudeSubscription.findUniqueOrThrow({ where: { id: theirs }, select: { endedAt: true } })).endedAt).toBeNull();
     expect(claudeSubscriptionIdSchema.safeParse(theirs).success).toBe(true);

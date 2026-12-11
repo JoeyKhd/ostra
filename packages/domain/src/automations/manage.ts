@@ -13,7 +13,6 @@ import { pauseAutomationInTx } from "./intake.ts";
 import { newWebhookId, newWebhookSecret, WEBHOOK_SECRET_PURPOSE } from "./webhook.ts";
 import { isPayloadPath, templateProblems, WEBHOOK_PROMPT_MAX } from "./webhook-template.ts";
 import type { StartPorts } from "../starts/start-task-body.ts";
-import { profilePaidBySubscriptionInTx, SUBSCRIPTION_PROFILE_WORDS } from "../claude/start.ts";
 
 // Saving, pausing and deleting an automation (F-011, F-106, ADR 0056; milestone 6's tickets 10 and
 // 11, called by ticket 24's router). A project admin writes them. Saving a schedule recomputes its
@@ -220,11 +219,6 @@ export const saveAutomation = async (deps: StartPorts & ManageOptions, scope: Pa
       return admin;
     }
     const organizationId = scope.organizationId;
-    // Milestone 12 (F-018/c9): an automation has no starter, so nobody's Claude subscription pays
-    // for its tasks. Every kind refuses a profile paid by members' subscriptions.
-    if (columns.agentProfileId !== null && (await profilePaidBySubscriptionInTx(tx, organizationId, columns.agentProfileId))) {
-      return { ok: false, error: "subscription-profile", message: SUBSCRIPTION_PROFILE_WORDS };
-    }
     const taken = await tx.automation.findFirst({
       where: { organizationId, projectId: admin.projectId, deletedAt: null, name: { equals: columns.name, mode: "insensitive" }, ...(input.automationId === null ? {} : { id: { not: input.automationId } }) },
       select: { id: true },

@@ -95,9 +95,6 @@ export const chooseSubscription = (input: ChoiceInput): SubscriptionChoice => {
   if (!input.switchOn) {
     return { kind: "unavailable", reason: "switch-off" };
   }
-  if (input.payer === null) {
-    return { kind: "unavailable", reason: "no-payer" };
-  }
   const allowed = allowedOf(input.subscriptions);
   if (allowed.length === 0) {
     return { kind: "unavailable", reason: unavailableReason(input.subscriptions) };
@@ -154,13 +151,16 @@ export const choiceSubscriptionOf = (row: ChoiceRow, projectId: ProjectId | null
   limitWindow: row.limitWindow === null ? null : claudeLimitWindowFromDb[row.limitWindow],
 });
 
-/** A member's subscriptions in their order: `position`, then `createdAt`, then the ID. */
-export const memberSubscriptionRowsInTx = (tx: Pick<Tx, "claudeSubscription">, organizationId: OrganizationId, memberId: MemberId) =>
+/** The organization's shared subscriptions in their failover order: `position`, then `createdAt`, then the ID. */
+export const organizationSubscriptionRowsInTx = (tx: Pick<Tx, "claudeSubscription">, organizationId: OrganizationId) =>
   tx.claudeSubscription.findMany({
-    where: { organizationId, memberId },
+    where: { organizationId },
     select: choiceSubscriptionSelect,
     orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
   });
+
+/** The organization's shared subscriptions in failover order. */
+export const memberSubscriptionRowsInTx = organizationSubscriptionRowsInTx;
 
 /** What the choice needs for a task, read in the caller's transaction. */
 export type TaskChoiceFacts = {
@@ -169,7 +169,7 @@ export type TaskChoiceFacts = {
   readonly projectId: ProjectId;
 };
 
-/** The choice for a task now, from its rows. */
+/** The choice for a task now, from the organization's shared subscription pool. */
 export const chooseForTaskInTx = async (
   tx: Pick<Tx, "claudeSubscription" | "organizationSetting">,
   organizationId: OrganizationId,
@@ -177,7 +177,7 @@ export const chooseForTaskInTx = async (
   now: number,
 ): Promise<SubscriptionChoice> => {
   const switchOn = await memberSubscriptionsOnInTx(tx, organizationId);
-  const rows = task.payer === null ? [] : await memberSubscriptionRowsInTx(tx, organizationId, task.payer);
+  const rows = await organizationSubscriptionRowsInTx(tx, organizationId);
   return chooseSubscription({
     switchOn,
     payer: task.payer,
@@ -187,18 +187,17 @@ export const chooseForTaskInTx = async (
   });
 };
 
-/** The subscriptions a payer may use for a project now, in their order (`allowedSubscriptions`, spec section 5.6). Empty with the switch off. */
+/** The organization subscriptions a project may use now, in failover order (`allowedSubscriptions`). Empty with the switch off. */
 export const allowedSubscriptionsInTx = async (
   tx: Pick<Tx, "claudeSubscription" | "organizationSetting">,
   organizationId: OrganizationId,
-  payer: MemberId,
   projectId: ProjectId,
   now: number,
 ): Promise<readonly ChoiceSubscription[]> => {
   if (!(await memberSubscriptionsOnInTx(tx, organizationId))) {
     return [];
   }
-  const rows = await memberSubscriptionRowsInTx(tx, organizationId, payer);
+  const rows = await organizationSubscriptionRowsInTx(tx, organizationId);
   return allowedOf(rows.map((row) => choiceSubscriptionOf(row, projectId, now)));
 };
 
@@ -208,10 +207,8 @@ export const allowedSubscriptionsInTx = async (
 export type NoPayer = { readonly kind: "no-payer" };
 
 /**
- * The payer of a task on a profile (`payerOf`, spec section 5.6): on a profile paid by members'
- * subscriptions, the task's starting member, for its whole life (a follow-up review task inherits
- * its code task's, as its `creatorMemberId` already does); a task an automation started, or none
- * did, has none. `null` on a profile paid by a key: no member pays.
+ * The member who started a task on a subscription profile, or `null` on a key profile or when an
+ * automation/system started it. Org-shared subscriptions run regardless of whether a member started it.
  */
 export const payerOf = (
   task: { readonly creatorMemberId: string | null; readonly origin: DbEnum.TaskOrigin },
@@ -220,25 +217,22 @@ export const payerOf = (
   if (profile.paidBy === "key") {
     return null;
   }
-  if (task.origin === "automation" || task.creatorMemberId === null) {
-    return { kind: "no-payer" };
-  }
-  return memberIdSchema.parse(task.creatorMemberId);
+  return task.creatorMemberId === null ? null : memberIdSchema.parse(task.creatorMemberId);
 };
 
 /** The words a choice's unavailability is told in (the needs-you's and New task's lines are the panel's; these are the API's and logs' codes' meaning). */
 export const subscriptionUnavailableWords = (reason: SubscriptionUnavailableReason): string => {
   switch (reason) {
     case "switch-off":
-      return "Members' Claude subscriptions are turned off for this organization: pick a profile paid by a key.";
+      return "Claude subscriptions are turned off for this organization: pick a profile paid by a key.";
     case "no-payer":
-      return "A task no member started can't use a profile paid by members' Claude subscriptions.";
+      return "Connect a Claude subscription in Organization › Models to use this profile.";
     case "none-connected":
-      return "Connect your Claude subscription in Account › Claude to use this profile.";
+      return "Connect a Claude subscription in Organization › Models to use this profile.";
     case "all-ended":
-      return "Your Claude token ended: sign in with Claude again to use this profile.";
+      return "Your organization's Claude tokens ended: sign in with Claude again in Organization › Models.";
     case "none-for-project":
-      return "None of your Claude subscriptions is used for this project: choose one in Account › Claude.";
+      return "None of this organization's Claude subscriptions is used for this project: choose one in Organization › Models.";
     default:
       return reason satisfies never;
   }

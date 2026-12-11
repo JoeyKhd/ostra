@@ -175,7 +175,7 @@ export const SetupSteps = ({ steps, next, admin, skip }: SetupStepsProps) => (
       const failed = step.id === "tracker" && step.state === "failed";
       const action = actionOf(step);
       // Milestone 12 (F-018/c18): the model step's second way, the member's own Claude subscription, under its body.
-      const claudeWay = step.id === "model-provider" && step.state === "open";
+      const claudeWay = step.id === "model-provider" && step.state === "open" && admin;
       return (
         <li
           key={step.id}
@@ -209,7 +209,7 @@ export const SetupSteps = ({ steps, next, admin, skip }: SetupStepsProps) => (
               </span>
             </div>
             {claudeWay ? (
-              <Link href="/account/claude" className={cn(buttonVariants({ size: "sm" }), "mt-2.5 h-7 px-[11px] text-ui")} data-testid="setup-claude-way">
+              <Link href="/organization/models" className={cn(buttonVariants({ size: "sm" }), "mt-2.5 h-7 px-[11px] text-ui")} data-testid="setup-claude-way">
                 <ClaudeMark size={13} mono />
                 {t("checklist.model.claudeAction")}
               </Link>

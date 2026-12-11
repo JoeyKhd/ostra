@@ -65,17 +65,14 @@ describe("Home's model step and the Claude needs-you", () => {
   it("F-018/c18: the step's two ways, and its done state by a subscription", () => {
     const open = modelRow(renderToStaticMarkup(<SetupSteps steps={modelStep({})} next="model-provider" admin skip={skip} />));
     expect(textOf(open)).toContain(
-      "Add a key from Anthropic, OpenRouter or another provider, and ostra checks it. Or connect your own Claude subscription to run Claude Code now, and add a provider later.",
+      "Pick a known AI provider from the directory or connect a shared Claude Code subscription for your organization.",
     );
-    // `Add a provider →` stays the one primary; the subscription's way beside it opens Account › Claude.
-    expect(anchor(open, "/organization/models")).toContain("bg-primary");
-    expect(anchor(open, "/account/claude")).toContain('data-testid="setup-claude-way"');
-    expect(anchor(open, "/account/claude")).not.toContain("bg-primary");
-    expect(textOf(open)).toContain("Connect your Claude subscription");
+    expect(open).toContain('data-testid="setup-claude-way"');
+    expect(anchor(open, "/organization/models")).toContain('href="/organization/models"');
+    expect(textOf(open)).toContain("Connect Claude subscription");
     expect(open).toContain('data-mark="claude"');
-    // A member who isn't an admin connects their own subscription too, though only an admin adds a provider.
+    // Only an org admin configures org model providers or org-shared Claude subscriptions.
     const member = modelRow(renderToStaticMarkup(<SetupSteps steps={modelStep({})} next="model-provider" admin={false} skip={skip} />));
-    expect(member).toContain("/account/claude");
     expect(member).not.toContain('href="/organization/models"');
 
     const done = modelRow(
@@ -84,13 +81,13 @@ describe("Home's model step and the Claude needs-you", () => {
       ),
     );
     expect(textOf(done)).toContain(
-      "Your Claude subscription is connected. New projects start on the profile Claude Code, paid by each member's own plan. A provider can come later, for OpenCode and other models.",
+      "A shared Claude subscription is connected. New projects start on the profile Claude Code. You can add API keys later for OpenCode and other models.",
     );
     expect(done).toContain('data-tick="done"');
     expect(done).not.toContain("setup-claude-way");
     // Done by a provider, it reads as before, with no subscription's words.
     const byKey = modelRow(renderToStaticMarkup(<SetupSteps steps={modelStep({ state: "done" })} next="github" admin skip={skip} />));
-    expect(byKey).not.toContain("Your Claude subscription is connected");
+    expect(byKey).not.toContain("A shared Claude subscription is connected");
   });
 
   it("F-018/c16: a row per ending subscription, naming it, from two weeks before its end, gone after its renewal", () => {
@@ -99,8 +96,8 @@ describe("Home's model step and the Claude needs-you", () => {
     expect(rows.map((row) => row.name)).toEqual(["Client B", "Work"]);
     const html = renderToStaticMarkup(<ClaudeEndingRows rows={rows} now={now} timeZone={zone} />);
     const lines = html.split("<li ").slice(1).map((line) => textOf(`<li ${line}`));
-    expect(lines).toEqual(["Sign in to Claude again for Client BAccount › Claude · ends 12 Dec", "Sign in to Claude again for WorkAccount › Claude · ends 23 Dec"]);
-    expect(html).toContain('href="/account/claude"');
+    expect(lines).toEqual(["Sign in to Claude again for Client BOrganization › Models · ends 12 Dec", "Sign in to Claude again for WorkOrganization › Models · ends 23 Dec"]);
+    expect(html).toContain('href="/organization/models"');
     expect(html).toContain("text-amber-text");
     // On Home, in Needs you with the member's other rows, counted: nothing else waits, and the section isn't empty.
     const home = textOf(renderToStaticMarkup(<NeedsYouSection load={{ kind: "ready", data: { total: 0, rows: [] } }} now={now} claude={rows} />));
@@ -112,10 +109,10 @@ describe("Home's model step and the Claude needs-you", () => {
     const renewed = subscription(work.id, "Work", { expiresAt: now + 365 * DAY });
     expect(claudeEndingRows(listOf([personal, renewed, client]), now).map((row) => row.name)).toEqual(["Client B"]);
     expect(claudeEndingRows(listOf([personal]), now)).toEqual([]);
-    // Ended, it stays until the member signs in again.
+    // Ended, it stays until an admin signs in again.
     const ended = subscription(work.id, "Work", { expiresAt: now - DAY, state: { kind: "ended", reason: "expired", endedAt: now - DAY } });
     expect(textOf(renderToStaticMarkup(<ClaudeEndingRows rows={claudeEndingRows(listOf([ended]), now)} now={now} timeZone={zone} />))).toBe(
-      "Sign in to Claude again for WorkAccount › Claude · ended 8 Dec",
+      "Sign in to Claude again for WorkOrganization › Models · ended 8 Dec",
     );
     expect(renderToStaticMarkup(<ClaudeEndingRows rows={[]} now={now} />)).toBe("");
   });

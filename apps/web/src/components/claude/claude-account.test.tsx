@@ -400,9 +400,9 @@ describe("Account › Claude: a sign-in's end (F-018/c16)", () => {
 });
 
 describe("Account › Claude: the page's place and panel", () => {
-  it("F-018/c7: Claude is the Settings panel's third row, at /account/claude", () => {
-    expect(settingsRows.map((entry) => entry.id)).toEqual(["account", "notifications", "claude", "slack", "device"]);
-    expect(placeOf("/account/claude")).toEqual({ space: "settings", row: "claude" });
+  it("F-018/c7: Claude subscriptions live under Organization › Models and /account/claude maps there", () => {
+    expect(settingsRows.map((entry) => entry.id)).toEqual(["account", "notifications", "slack", "device"]);
+    expect(placeOf("/account/claude")).toEqual({ space: "organization", row: "models" });
   });
 
   it("F-018/c11: the panel says who sees what, and keeps how a sign-in is kept under a folded Details", () => {

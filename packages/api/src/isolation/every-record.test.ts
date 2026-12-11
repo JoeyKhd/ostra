@@ -836,9 +836,9 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "automations.previewSchedule": ["ok", "ok", "ok", "ok", "ok"],
   "automations.pausedByLimit": ["ok", "ok", "ok", "ok", "ok"],
   "boxSizes.list": ["ok", "ok", "ok", "ok", "ok"],
-  // The fixture's subscription is the organization admin's: anyone else's call finds no such subscription.
-  "claude.list": ["ok", "ok", "ok", "ok", "ok"],
-  "claude.disconnect.preview": ["ok", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND"],
+  // Organization › Models' shared Claude subscriptions pool: org admins only.
+  "claude.list": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
+  "claude.disconnect.preview": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   // Ticket 13: the catalog is everyone's; New task's line anyone's who can open the project; the use
   // per member an organization admin's (turns and tokens, never a member's figures).
   "agents.list": ["ok", "ok", "ok", "ok", "ok"],

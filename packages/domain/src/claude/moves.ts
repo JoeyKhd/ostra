@@ -22,7 +22,7 @@ import { loadMemberScopeInTx } from "../starts/bulk.ts";
 import { createNeedsYouItemInTx, resolveNeedsYouItemsInTx } from "../use-cases/needs-you-items.ts";
 import { reopenTask } from "../use-cases/reopen.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
-import { chooseForTaskInTx, chooseSubscription, choiceSubscriptionOf, memberSubscriptionRowsInTx, memberSubscriptionsOnInTx } from "./choice.ts";
+import { chooseForTaskInTx, chooseSubscription, choiceSubscriptionOf, memberSubscriptionsOnInTx, organizationSubscriptionRowsInTx } from "./choice.ts";
 import type { SubscriptionChoice, SubscriptionUnavailableReason } from "./choice.ts";
 
 // Moving a task between its payer's subscriptions (milestone 12, F-018, spec section 5.6; tickets
@@ -66,7 +66,7 @@ const taskFactsOf = (row: {
   id: taskIdSchema.parse(row.id),
   organizationId: organizationIdSchema.parse(row.organizationId),
   projectId: projectIdSchema.parse(row.projectId),
-  payer: row.origin === "automation" || row.creatorMemberId === null ? null : memberIdSchema.parse(row.creatorMemberId),
+  payer: row.creatorMemberId === null ? null : memberIdSchema.parse(row.creatorMemberId),
   pinId: row.claudeSubscriptionPinId === null ? null : claudeSubscriptionIdSchema.parse(row.claudeSubscriptionPinId),
 });
 
@@ -75,7 +75,7 @@ const liveSubscriptionSessionInTx = (tx: Tx, taskId: TaskId) =>
   tx.session.findFirst({
     where: { taskId, state: { in: [...LIVE_SESSION_STATES] }, paidByMemberId: { not: null } },
     orderBy: { startedAt: "desc" },
-    select: { id: true, state: true, claudeSubscriptionId: true },
+    select: { id: true, state: true, claudeSubscriptionId: true, paidByMemberId: true },
   });
 
 /** The thread's line (`subscription.moved`), on the task's latest session. */
@@ -139,10 +139,11 @@ const useSubscriptionInTx = async (deps: MovesDeps, tx: Tx, task: TaskFacts, ses
   return true;
 };
 
-/** ostra's own message, as the payer's, starting the next turn in the live session. */
-const startNextTurnInTx = async (deps: MovesDeps, tx: Tx, task: TaskFacts, sessionId: SessionId, text: string): Promise<boolean> => {
+/** ostra's own message starting the next turn in the live session. */
+const startNextTurnInTx = async (deps: MovesDeps, tx: Tx, task: TaskFacts, sessionId: SessionId, text: string, fallbackMemberId?: string | null): Promise<boolean> => {
   const lease = await tx.lease.findFirst({ where: { taskId: task.id, state: "active" }, select: { runnerId: true } });
-  if (lease === null || task.payer === null) {
+  const actorId = task.payer ?? (fallbackMemberId === undefined || fallbackMemberId === null ? null : memberIdSchema.parse(fallbackMemberId));
+  if (lease === null || actorId === null) {
     return false;
   }
   const now = deps.clock.now();
@@ -153,7 +154,7 @@ const startNextTurnInTx = async (deps: MovesDeps, tx: Tx, task: TaskFacts, sessi
     taskId: task.id,
     sessionId,
     at: now,
-    event: { kind: "user.message", memberId: task.payer, clientMessageId, text, delivery: "queued", intent: "message" },
+    event: { kind: "user.message", memberId: actorId, clientMessageId, text, delivery: "queued", intent: "message" },
   });
   await deps.outbox.enqueueInTx(tx, task.organizationId, runnerIdSchema.parse(lease.runnerId), {
     kind: "steer",
@@ -219,7 +220,7 @@ export type SubscriptionUser = {
 /** The choice for a task with one subscription taken away. */
 const choiceWithoutInTx = async (tx: Tx, task: TaskFacts, without: ClaudeSubscriptionId, now: number): Promise<SubscriptionChoice> => {
   const switchOn = await memberSubscriptionsOnInTx(tx, task.organizationId);
-  const rows = task.payer === null ? [] : await memberSubscriptionRowsInTx(tx, task.organizationId, task.payer);
+  const rows = await organizationSubscriptionRowsInTx(tx, task.organizationId);
   return chooseSubscription({
     switchOn,
     payer: task.payer,
@@ -343,15 +344,14 @@ export const subscriptionGoneInTx = async (
 };
 
 /**
- * A payer's subscription became usable (connected, renewed, its Use for widened): every task of
- * theirs that has none left, or waits at a limit, is looked at again by the continuation now.
+ * An organization subscription became usable (connected, renewed, its Use for widened): every task
+ * in the organization that has none left, or waits at a limit, is looked at again by the continuation now.
  */
-export const subscriptionConnectedInTx = async (deps: Pick<MovesDeps, "jobs" | "clock">, tx: Tx, organizationId: OrganizationId, payer: MemberId): Promise<void> => {
+export const subscriptionConnectedInTx = async (deps: Pick<MovesDeps, "jobs" | "clock">, tx: Tx, organizationId: OrganizationId): Promise<void> => {
   const now = deps.clock.now();
   const waiting = await tx.task.findMany({
     where: {
       organizationId,
-      creatorMemberId: payer,
       OR: [{ limitResetAt: { not: null } }, { needsYouItems: { some: { reason: "subscription_unavailable", state: "open" } } }, { state: "queued", dispatchWait: { path: ["code"], equals: "subscription-unavailable" } }],
     },
     select: { id: true },
@@ -475,7 +475,7 @@ export const recordTurnLimitedInTx = async (
       });
       // Held messages first, else ostra's own line.
       if (!(await releaseUsageHeldTurnsInTx(deps, tx, task, sessionIdSchema.parse(session.id)))) {
-        await startNextTurnInTx(deps, tx, task, sessionIdSchema.parse(session.id), CONTINUE_LINE);
+        await startNextTurnInTx(deps, tx, task, sessionIdSchema.parse(session.id), CONTINUE_LINE, session.paidByMemberId);
       }
       await noticeInTx(deps, tx, task);
       return "moved-on";
@@ -567,7 +567,12 @@ const reopenFromSavedWorkInTx = async (deps: MovesDeps, tx: Tx, task: TaskFacts,
   const now = deps.clock.now();
   const held = await tx.usageLimitHeldTurn.count({ where: { taskId: task.id, releasedAt: null } });
   await tx.usageLimitHeldTurn.updateMany({ where: { taskId: task.id, releasedAt: null }, data: { releasedAt: new Date(now) } });
-  const scope = task.payer === null ? null : await loadMemberScopeInTx(tx, task.organizationId, task.payer);
+  const latestPaid =
+    task.payer ??
+    (await tx.session
+      .findFirst({ where: { taskId: task.id, paidByMemberId: { not: null } }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], select: { paidByMemberId: true } })
+      .then((s) => (s?.paidByMemberId === undefined || s.paidByMemberId === null ? null : memberIdSchema.parse(s.paidByMemberId))));
+  const scope = latestPaid === null ? null : await loadMemberScopeInTx(tx, task.organizationId, latestPaid);
   if ((!waited && held === 0) || scope === null) {
     await noticeInTx(deps, tx, task);
     return "continued";
@@ -653,7 +658,7 @@ export const continueAfterLimitInTx = async (deps: MovesDeps, tx: Tx, input: { r
   await lineInTx(tx, task, now, { change: "continued", from, to: choice.subscriptionId, window: null, resetAt: null, unavailable: null });
   // The held turns go first, whichever wait held them; after a limit cut a turn short, ostra's line.
   if (!(await releaseUsageHeldTurnsInTx(deps, tx, task, sessionIdSchema.parse(session.id))) && waited) {
-    await startNextTurnInTx(deps, tx, task, sessionIdSchema.parse(session.id), CONTINUE_AFTER_RESET_LINE);
+    await startNextTurnInTx(deps, tx, task, sessionIdSchema.parse(session.id), CONTINUE_AFTER_RESET_LINE, session.paidByMemberId);
   }
   await noticeInTx(deps, tx, task);
   return "continued";
@@ -701,19 +706,19 @@ export const afterSubscriptionTurnInTx = async (deps: MovesDeps, tx: Tx, input: 
   }
 };
 
-/** The payer's own subscription named by a runner's report, or `null`: a runner never reaches another member's. */
-const reportedSubscriptionInTx = (tx: Tx, organizationId: OrganizationId, payer: string | null, subscriptionId: ClaudeSubscriptionId) =>
-  payer === null ? Promise.resolve(null) : tx.claudeSubscription.findFirst({ where: { id: subscriptionId, organizationId, memberId: payer }, select: { id: true, usageAt: true, endedAt: true } });
+/** The organization's subscription named by a runner's report, or `null`. */
+const reportedSubscriptionInTx = (tx: Tx, organizationId: OrganizationId, subscriptionId: ClaudeSubscriptionId) =>
+  tx.claudeSubscription.findFirst({ where: { id: subscriptionId, organizationId }, select: { id: true, usageAt: true, endedAt: true } });
 
 /**
  * `subscription.usage` (ticket 11, F-018/c11): the subscription's figures, the latest by the reply's
- * time; an older report never overwrites a newer one. Its member's alone: never in a log line.
+ * time; an older report never overwrites a newer one. Never in a log line.
  */
 export const recordSubscriptionUsageInTx = async (
   tx: Tx,
   input: { readonly organizationId: OrganizationId; readonly payer: string | null; readonly event: TaskEventOf<"subscription.usage">; readonly at: number },
 ): Promise<boolean> => {
-  const row = await reportedSubscriptionInTx(tx, input.organizationId, input.payer, input.event.subscriptionId);
+  const row = await reportedSubscriptionInTx(tx, input.organizationId, input.event.subscriptionId);
   if (row === null || (row.usageAt !== null && row.usageAt.getTime() > input.at)) {
     return false;
   }
@@ -743,7 +748,7 @@ export const recordSubscriptionRefusedInTx = async (
   tx: Tx,
   input: { readonly organizationId: OrganizationId; readonly payer: string | null; readonly subscriptionId: ClaudeSubscriptionId; readonly status: number },
 ): Promise<boolean> => {
-  const row = await reportedSubscriptionInTx(tx, input.organizationId, input.payer, input.subscriptionId);
+  const row = await reportedSubscriptionInTx(tx, input.organizationId, input.subscriptionId);
   if (row?.endedAt !== null) {
     return false;
   }
@@ -759,6 +764,7 @@ export const recordSubscriptionRefusedInTx = async (
     data: { reason: "refused", status: input.status },
   });
   await subscriptionGoneInTx(deps, tx, { organizationId: input.organizationId, subscriptionId: input.subscriptionId, reason: "refused" });
+  await deps.notices.emitInTx(tx, { organizationId: input.organizationId, projectId: null, entity: "organization", entityId: input.organizationId });
   if (input.payer !== null) {
     await deps.notices.emitInTx(tx, { organizationId: input.organizationId, projectId: null, entity: "member", entityId: memberIdSchema.parse(input.payer) });
   }

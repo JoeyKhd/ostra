@@ -20,7 +20,7 @@ import { z } from "zod";
 
 import { fixedWindowLimiter } from "../services/rate-limit.ts";
 import type { ApiDeps } from "../trpc/context.ts";
-import { memberProcedure, router, unwrap } from "../trpc/init.ts";
+import { adminProcedure, router, unwrap } from "../trpc/init.ts";
 import { shortKeyOf } from "./task-follow-up.ts";
 
 // Account › Claude (milestone 12, F-018/c6, c7, c11; spec section 5.8; ticket 12): the signed-in
@@ -97,7 +97,7 @@ const windowOf = (used: number | null, resetAt: Date | null) => (used === null ?
 
 const disconnectRouter = router({
   /** Who uses it, and where each task goes without it (the next subscription, or a wait), for the dialog. */
-  preview: memberProcedure.input(subscriptionInput).query(async ({ ctx, input }) => {
+  preview: adminProcedure.input(subscriptionInput).query(async ({ ctx, input }) => {
     const { db } = ctx.deps;
     const scope = ctx.scope;
     const preview = unwrap(await previewDisconnect(subscriptionDeps(ctx.deps, scope), input), { "not-found": "NOT_FOUND" });
@@ -107,9 +107,8 @@ const disconnectRouter = router({
         { title: task.title, key: task.ticketKey ?? shortKeyOf(task.id) },
       ]),
     );
-    // The next one is the caller's own too, so its name is theirs to see.
     const names = new Map(
-      (await db.claudeSubscription.findMany({ where: { organizationId: scope.organizationId, memberId: scope.memberId }, select: { id: true, name: true } })).map((row) => [row.id, row.name]),
+      (await db.claudeSubscription.findMany({ where: { organizationId: scope.organizationId }, select: { id: true, name: true } })).map((row) => [row.id, row.name]),
     );
     return {
       tasks: preview.tasks.map((task) => ({
@@ -123,15 +122,15 @@ const disconnectRouter = router({
     };
   }),
   /** Disconnects it: the token leaves the store, its tasks move on (or wait), and a pin on it is cleared. */
-  confirm: memberProcedure.input(subscriptionInput).mutation(async ({ ctx, input }) => {
+  confirm: adminProcedure.input(subscriptionInput).mutation(async ({ ctx, input }) => {
     unwrap(await disconnectSubscription(subscriptionDeps(ctx.deps, ctx.scope), input), { "not-found": "NOT_FOUND", "invalid-input": "BAD_REQUEST" });
     return { disconnected: true as const };
   }),
 });
 
 const signInRouter = router({
-  /** Starts Sign in with Claude (or Renew of one of the caller's): the authorize page's address, for ten minutes. */
-  start: memberProcedure.input(z.strictObject({ renews: claudeSubscriptionIdSchema.nullable() })).mutation(async ({ ctx, input }) => {
+  /** Starts Sign in with Claude (or Renew of an org subscription): the authorize page's address, for ten minutes. */
+  start: adminProcedure.input(z.strictObject({ renews: claudeSubscriptionIdSchema.nullable() })).mutation(async ({ ctx, input }) => {
     throttle(ctx.deps, ctx.scope);
     const started = unwrap(await startClaudeSignIn(subscriptionDeps(ctx.deps, ctx.scope), { authSessionId: ctx.user.sessionId, renews: input.renews }), {
       "not-found": "NOT_FOUND",
@@ -139,8 +138,8 @@ const signInRouter = router({
     });
     return { signInId: started.signInId, url: started.url, expiresAt: started.expiresAt };
   }),
-  /** Finishes it with the pasted `code#state`: a new subscription, or the renewed one. */
-  finish: memberProcedure.input(z.strictObject({ pasted: z.string().max(CLAUDE_TEXT_INPUT_MAX) })).mutation(async ({ ctx, input }) => {
+  /** Finishes it with the pasted `code#state`: a new org subscription, or the renewed one. */
+  finish: adminProcedure.input(z.strictObject({ pasted: z.string().max(CLAUDE_TEXT_INPUT_MAX) })).mutation(async ({ ctx, input }) => {
     throttle(ctx.deps, ctx.scope);
     const finished = unwrap(await finishClaudeSignIn(subscriptionDeps(ctx.deps, ctx.scope), { authSessionId: ctx.user.sessionId, pasted: input.pasted }), {
       malformed: "BAD_REQUEST",
@@ -160,15 +159,16 @@ const signInRouter = router({
 
 export const claudeRouter = router({
   /**
-   * The caller's own subscriptions in their order, each with its state, Use for, figures, limit and
-   * ostra's share of its weekly window; the organization's switch and its name. Never a token.
+   * The organization's shared subscriptions in failover order, each with its state, Use for,
+   * figures, limit and ostra's share of its weekly window; the organization's switch and its name.
+   * Never a token.
    */
-  list: memberProcedure.query(async ({ ctx }) => {
+  list: adminProcedure.query(async ({ ctx }) => {
     const { db, ports } = ctx.deps;
     const scope = ctx.scope;
     const now = ports.clock.now();
     const rows = await db.claudeSubscription.findMany({
-      where: { organizationId: scope.organizationId, memberId: scope.memberId },
+      where: { organizationId: scope.organizationId },
       orderBy: [{ position: "asc" }, { createdAt: "asc" }],
       include: { projects: { select: { project: { select: { id: true, organizationId: true, name: true, access: true } } } } },
     });
@@ -236,7 +236,7 @@ export const claudeRouter = router({
   }),
   signIn: signInRouter,
   /** Connects a pasted `claude setup-token` token: checked by Claude's profile read, kept a year. */
-  paste: memberProcedure.input(z.strictObject({ token: z.string().max(CLAUDE_TEXT_INPUT_MAX) })).mutation(async ({ ctx, input }) => {
+  paste: adminProcedure.input(z.strictObject({ token: z.string().max(CLAUDE_TEXT_INPUT_MAX) })).mutation(async ({ ctx, input }) => {
     throttle(ctx.deps, ctx.scope);
     const pasted = unwrap(await pasteClaudeToken(subscriptionDeps(ctx.deps, ctx.scope), { token: input.token }), {
       "not-a-token": "BAD_REQUEST",
@@ -249,17 +249,17 @@ export const claudeRouter = router({
     });
     return { subscriptionId: pasted.subscriptionId, expiresAt: pasted.expiresAt, planKnown: pasted.planKnown };
   }),
-  rename: memberProcedure.input(z.strictObject({ subscriptionId: claudeSubscriptionIdSchema, name: z.string().max(200) })).mutation(async ({ ctx, input }) => {
+  rename: adminProcedure.input(z.strictObject({ subscriptionId: claudeSubscriptionIdSchema, name: z.string().max(200) })).mutation(async ({ ctx, input }) => {
     unwrap(await renameSubscription(subscriptionDeps(ctx.deps, ctx.scope), input), { "not-found": "NOT_FOUND", "invalid-input": "BAD_REQUEST" });
     return { renamed: true as const };
   }),
-  /** The whole list in its new order: every one of the caller's subscriptions once. */
-  reorder: memberProcedure.input(z.strictObject({ subscriptionIds: z.array(claudeSubscriptionIdSchema).max(100) })).mutation(async ({ ctx, input }) => {
+  /** The whole list in its new order: every one of the organization's subscriptions once. */
+  reorder: adminProcedure.input(z.strictObject({ subscriptionIds: z.array(claudeSubscriptionIdSchema).max(100) })).mutation(async ({ ctx, input }) => {
     unwrap(await reorderSubscriptions(subscriptionDeps(ctx.deps, ctx.scope), input), { "not-found": "NOT_FOUND", "invalid-input": "BAD_REQUEST" });
     return { reordered: true as const };
   }),
-  /** All projects, or projects the caller can open. */
-  useFor: memberProcedure.input(z.strictObject({ subscriptionId: claudeSubscriptionIdSchema, useFor: useForSchema })).mutation(async ({ ctx, input }) => {
+  /** All projects, or chosen projects. */
+  useFor: adminProcedure.input(z.strictObject({ subscriptionId: claudeSubscriptionIdSchema, useFor: useForSchema })).mutation(async ({ ctx, input }) => {
     unwrap(await setSubscriptionUseFor(subscriptionDeps(ctx.deps, ctx.scope), input), { "not-found": "NOT_FOUND", "invalid-input": "BAD_REQUEST" });
     return { saved: true as const };
   }),

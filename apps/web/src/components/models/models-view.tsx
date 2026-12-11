@@ -13,12 +13,18 @@ import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import type { ClaudeSubscriptionId } from "@/components/claude/claude-words";
 import { AddProviderForm, formatLabel } from "./add-provider-form";
-import { ClaudeSubscriptionsPanel, ClaudeSubscriptionsSection } from "./claude-subscriptions";
+import { ClaudeSubscriptionsPanel } from "./claude-subscriptions";
 import { DefaultListSection, KeysSection, ToConfirmSection, defaultListOf, useDefaultListEdit } from "./keys-sections";
 import { ModelEditor, modelReasoningOf } from "./model-editor";
 import { ModelsTable } from "./models-table";
 import type { ModelTableRow } from "./models-table";
+import { ConnectClaudePanel, OrgClaudeSubscriptionsSection } from "./org-claude-subscriptions";
+import type { ConnectClaudeRequest } from "./org-claude-subscriptions";
+import { providerCatalogEntry } from "./provider-catalog";
+import type { ProviderCatalogSlug } from "./provider-catalog";
+import { ProviderDirectory } from "./provider-directory";
 import { ProviderSettings } from "./provider-settings";
 import { ProvidersPreview } from "./providers-preview";
 
@@ -26,7 +32,8 @@ type Provider = RouterOutputs["providers"]["list"][number];
 type Model = RouterOutputs["providers"]["models"][number];
 
 type Selection =
-  | { readonly kind: "add" }
+  | { readonly kind: "add"; readonly preset: ProviderCatalogSlug | null }
+  | { readonly kind: "connect-claude"; readonly request: ConnectClaudeRequest }
   | { readonly kind: "subscriptions" }
   | { readonly kind: "provider"; readonly providerId: string }
   | { readonly kind: "model"; readonly providerId: string; readonly modelId: string };
@@ -52,9 +59,12 @@ export const ModelsView = () => {
   const defaultList = defaultListOf(providers.data);
   const toConfirm = useQuery(trpc.providers.choicesToConfirm.queryOptions(undefined, { enabled: me.data?.organization?.role === "admin" }));
   const edit = useDefaultListEdit(defaultList);
-  // Milestone 12 (F-018/c10, c11): members' Claude subscriptions, for an admin; the panel's default on Keys.
+  // Shared org Claude subscriptions pool, managed right inside Organization › Models.
   const subscriptions = useQuery(trpc.models.subscriptions.get.queryOptions(undefined, { enabled: admin }));
+  const claudeList = useQuery(trpc.claude.list.queryOptions(undefined, { enabled: admin }));
+  const [justConnectedClaude, setJustConnectedClaude] = useState<{ readonly id: ClaudeSubscriptionId; readonly renewed: boolean } | null>(null);
   const subscriptionProfiles = (profiles.data ?? []).filter((profile) => profile.paidBy === "member-subscription").map((profile) => profile.name);
+  const activeClaudeCount = (claudeList.data?.subscriptions ?? []).filter((subscription) => subscription.state.kind !== "ended").length;
 
   const builtIn = profiles.data?.find((profile) => profile.builtIn && profile.adapter === "opencode");
   const defaultModelId = builtIn?.model?.id ?? null;
@@ -129,8 +139,8 @@ export const ModelsView = () => {
   const linkedProvider = providers.data?.find((provider) => provider.id === params.get("provider"));
   const effective: Selection | null =
     selection ??
-    (noProviders
-      ? { kind: "add" }
+    (noProviders && activeClaudeCount === 0
+      ? { kind: "add", preset: "anthropic" }
       : linkedRow !== undefined
         ? { kind: "model", providerId: linkedRow.provider.id, modelId: linkedRow.model.id }
         : linkedProvider === undefined
@@ -140,12 +150,37 @@ export const ModelsView = () => {
     effective?.kind === "provider" ? providers.data?.find((p) => p.id === effective.providerId) : undefined;
   const selectedRow =
     effective?.kind === "model" ? rows.find((row) => row.model.id === effective.modelId) : undefined;
+  const selectedPreset =
+    effective?.kind === "add" && effective.preset !== null ? (providerCatalogEntry(effective.preset) ?? null) : null;
+  const directorySelectedSlug: ProviderCatalogSlug | null =
+    effective?.kind === "connect-claude"
+      ? "claude-subscription"
+      : effective?.kind === "add"
+        ? effective.preset
+        : null;
 
   const properties = edit.changed ? (
     <ProvidersPreview preview={edit.preview.data} error={edit.preview.error === null ? null : errorText(edit.preview.error)} conflict={edit.conflict} used={used} />
+  ) : effective?.kind === "connect-claude" ? (
+    <ConnectClaudePanel
+      key={effective.request.renews ?? "new"}
+      request={effective.request}
+      hasExisting={(claudeList.data?.subscriptions.length ?? 0) > 0}
+      onConnected={(id, renewed) => {
+        setJustConnectedClaude({ id, renewed });
+        setSelection({ kind: "subscriptions" });
+      }}
+      onCancel={() => { setSelection({ kind: "subscriptions" }); }}
+    />
   ) : effective?.kind === "add" ? (
-      <AddProviderForm first={noProviders} onCreated={(providerId) => { setSelection({ kind: "provider", providerId }); }} />
-    ) : selectedProvider !== undefined ? (
+    <AddProviderForm
+      key={selectedPreset?.slug ?? "custom"}
+      first={noProviders}
+      preset={selectedPreset}
+      existingNames={(providers.data ?? []).map((provider) => provider.name)}
+      onCreated={(providerId) => { setSelection({ kind: "provider", providerId }); }}
+    />
+  ) : selectedProvider !== undefined ? (
       <ProviderSettings key={selectedProvider.id} provider={selectedProvider} />
     ) : selectedRow !== undefined ? (
       <ModelEditor
@@ -191,7 +226,7 @@ export const ModelsView = () => {
               </Button>
             </>
           ) : effective?.kind === "add" ? undefined : (
-            <Button onClick={() => { setSelection({ kind: "add" }); }}>
+            <Button onClick={() => { setSelection({ kind: "add", preset: "custom" }); }}>
               <PlusIcon /> {t("models.add")}
             </Button>
           )
@@ -218,6 +253,28 @@ export const ModelsView = () => {
       />
       {tab === "keys" ? (
       <>
+      <ProviderDirectory
+        connectedHosts={(providers.data ?? []).map((provider) => provider.host)}
+        claudeSubscriptionsCount={activeClaudeCount}
+        selectedSlug={directorySelectedSlug}
+        onPickProvider={(entry) => { setSelection({ kind: "add", preset: entry.slug }); }}
+        onConnectClaude={() => { setJustConnectedClaude(null); setSelection({ kind: "connect-claude", request: { renews: null } }); }}
+      />
+      {admin ? (
+        <>
+          <OrgClaudeSubscriptionsSection
+            view={subscriptions.data}
+            list={claudeList.data}
+            listLoading={claudeList.isPending}
+            listError={claudeList.error === null ? null : errorText(claudeList.error)}
+            justConnected={justConnectedClaude}
+            onClearConnected={() => { setJustConnectedClaude(null); }}
+            onSelectOverview={() => { setSelection({ kind: "subscriptions" }); }}
+            onConnect={(request) => { setSelection({ kind: "connect-claude", request }); }}
+          />
+          {subscriptions.error === null ? null : <p role="alert" className="mt-2 text-sm text-red">{errorText(subscriptions.error)}</p>}
+        </>
+      ) : null}
       <DefaultListSection
         list={defaultList}
         editing={edit.editing}
@@ -234,12 +291,6 @@ export const ModelsView = () => {
       />
       {providers.error === null ? null : <p role="alert" className="mt-2 text-sm text-red">{errorText(providers.error)}</p>}
       <ToConfirmSection rows={toConfirm.data ?? []} />
-      {admin ? (
-        <>
-          <ClaudeSubscriptionsSection view={subscriptions.data} onSelect={() => { setSelection({ kind: "subscriptions" }); }} />
-          {subscriptions.error === null ? null : <p role="alert" className="mt-2 text-sm text-red">{errorText(subscriptions.error)}</p>}
-        </>
-      ) : null}
       </>
       ) : (
         <div className="mt-6" role="tabpanel" id="models-tab-models" aria-labelledby="models-tab-models-tab">
