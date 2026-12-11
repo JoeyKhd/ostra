@@ -893,7 +893,7 @@
     },
     "tracker": {
       "title": "Connect a tracker",
-      "body": "{linear} or {jira}: tickets become tasks, and ostra keeps their status in step. Skip it to run on prompts alone.",
+      "body": "{linear}, {jira} or {githubIssues}: tickets become tasks, and ostra keeps their status in step. Skip it to run on prompts alone.",
       "action": "Connect a tracker",
       "skip": "Skip for now",
       "skipping": "Skipping…",
@@ -901,14 +901,17 @@
       "continue": "Continue",
       "replace": "Replace the token",
       "authorizeAgain": "Authorize again",
+      "fixAccess": "Fix access",
       "done": "Connected {name}.",
       "pending": {
         "linear": "Started {name}: paste the app's values and authorize to finish.",
-        "jira": "Started {name}: add the webhook in Jira to finish."
+        "jira": "Started {name}: add the webhook in Jira to finish.",
+        "github_issues": "Started {name}: allow Issues access on GitHub to finish."
       },
       "failed": {
         "linear": "Linear refused the token. Authorize the app again.",
-        "jira": "Jira refused {name}'s token. Replace it to finish."
+        "jira": "Jira refused {name}'s token. Replace it to finish.",
+        "github_issues": "{name} can't reach GitHub's issues. Check the connection to fix it."
       }
     },
     "skippedStep": "Skipped"

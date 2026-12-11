@@ -15,6 +15,7 @@ const docs = (page: string): string => `https://docs.example.com/ostra/docs/${pa
 
 const linear = { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c1"), kind: "linear", name: "Acme Linear" } as const;
 const jira = { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c2"), kind: "jira", name: "Globex Jira" } as const;
+const githubIssues = { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c3"), kind: "github_issues", name: "Acme GitHub Issues" } as const;
 
 const steps = (tracker: SetupStepState, connection?: SetupStep["connection"]): readonly SetupStep[] => [
   { id: "admin", state: "done", docs: docs("install/first-sign-in/") },
@@ -40,7 +41,7 @@ const render = (state: SetupStepState, next: SetupStep["id"] | null, connection?
   renderToStaticMarkup(<SetupSteps steps={steps(state, connection)} next={next} admin={admin} skip={{ ...skip, pending }} />);
 
 describe("the checklist's tracker step (F-152/c7)", () => {
-  it("F-152/c7: open, as the next step, offers both marks, Skip for now and one primary Connect a tracker to Trackers", () => {
+  it("F-152/c7: open, as the next step, offers all three marks, Skip for now and one primary Connect a tracker to Trackers", () => {
     const row = trackerRow(render("open", "tracker"));
     expect(row).toContain('data-next="true"');
     expect(row).toContain('data-tick="current"');
@@ -49,12 +50,14 @@ describe("the checklist's tracker step (F-152/c7)", () => {
     expect(row).toContain(t("checklist.tracker.action"));
     expect(row).toContain('href="/organization/trackers"');
     expect(row).toContain("bg-primary");
-    // Both marks, in their brand colour, beside their names.
+    // All three marks, in their brand colour, beside their names.
     expect(row).toContain('data-tracker-mark="linear"');
     expect(row).toContain('data-tracker-mark="jira"');
+    expect(row).toContain('data-tracker-mark="github_issues"');
     expect(row).toContain('data-treatment="brand"');
     expect(row).toContain(">Linear<");
     expect(row).toContain(">Jira<");
+    expect(row).toContain(">GitHub Issues<");
     expect(row).toContain("tickets become tasks");
   });
 
@@ -85,6 +88,13 @@ describe("the checklist's tracker step (F-152/c7)", () => {
     expect(row).toContain('href="/organization/trackers/01900000-0000-7000-8000-0000000000c1"');
   });
 
+  it("F-152/c7: pending names the GitHub Issues connection in GitHub's words", () => {
+    const row = trackerRow(render("pending", "tracker", githubIssues));
+    expect(row).toContain("Started <span class=\"text-text-2\">Acme GitHub Issues</span>: allow Issues access on GitHub to finish.");
+    expect(row).toContain(t("checklist.tracker.continue"));
+    expect(row).toContain('href="/organization/trackers/01900000-0000-7000-8000-0000000000c3"');
+  });
+
   it("F-152/c7: failed says Jira refused the token, with a red mark and Replace the token in outline", () => {
     const row = trackerRow(render("failed", "tracker", jira));
     expect(row).toContain("Jira refused <span class=\"text-text-2\">Globex Jira</span>&#x27;s token. Replace it to finish.");
@@ -101,8 +111,17 @@ describe("the checklist's tracker step (F-152/c7)", () => {
     expect(row).not.toContain(t("checklist.tracker.replace"));
   });
 
+  it("F-152/c7: failed on GitHub Issues says it can't reach issues and offers Fix access", () => {
+    const row = trackerRow(render("failed", "tracker", githubIssues));
+    expect(row).toContain("<span class=\"text-text-2\">Acme GitHub Issues</span> can&#x27;t reach GitHub&#x27;s issues. Check the connection to fix it.");
+    expect(row).toContain(t("checklist.tracker.fixAccess"));
+    expect(row).toContain("text-red");
+    expect(row).not.toContain("bg-primary");
+    expect(row).toContain('href="/organization/trackers/01900000-0000-7000-8000-0000000000c3"');
+  });
+
   it("F-152/c7: done reads Connected with the connection's mark and name, and offers nothing", () => {
-    for (const connection of [linear, jira]) {
+    for (const connection of [linear, jira, githubIssues]) {
       const row = trackerRow(render("done", "project", connection));
       expect(row).toContain('data-tick="done"');
       expect(row).toContain("Connected");

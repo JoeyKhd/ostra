@@ -17,11 +17,11 @@ import { tNodes } from "@/lib/message-nodes";
 import type { RouterOutputs } from "@/lib/trpc";
 
 // The first-run checklist's rows (home-first-run.md, F-076), with the tracker step live: step 4,
-// "Connect a tracker", for Linear or Jira (setup-checklist.md, F-152/c7). The shape is
-// `setup.status`'s: each step `done`, `skipped` or `open`, and the tracker step also `pending` or
-// `failed` from its connection, which it names. Milestone 7 (ticket 24): each row links to its page
-// in the docs (`OSTRA_DOCS_URL`), in a new tab. Milestone 11 (ticket 16): the step's five states
-// read the connection's kind (`Jira` or `Linear`) and name.
+// "Connect a tracker", for Linear, Jira or GitHub Issues (setup-checklist.md, F-152/c7). The shape
+// is `setup.status`'s: each step `done`, `skipped` or `open`, and the tracker step also `pending`
+// or `failed` from its connection, which it names. Milestone 7 (ticket 24): each row links to its
+// page in the docs (`OSTRA_DOCS_URL`), in a new tab. Milestone 11 (ticket 16) and milestone 13: the
+// step's five states read the connection's kind (`linear`, `jira`, `github_issues`) and name.
 
 export type SetupStep = RouterOutputs["setup"]["status"]["steps"][number];
 export type SetupStepId = SetupStep["id"];
@@ -62,6 +62,45 @@ const KindName = ({ kind }: { readonly kind: StepConnection["kind"] }) => (
   </span>
 );
 
+const pendingBodyKey = (kind: StepConnection["kind"]): MessageKey => {
+  switch (kind) {
+    case "linear":
+      return "checklist.tracker.pending.linear";
+    case "jira":
+      return "checklist.tracker.pending.jira";
+    case "github_issues":
+      return "checklist.tracker.pending.github_issues";
+    default:
+      return kind satisfies never;
+  }
+};
+
+const failedBodyKey = (kind: StepConnection["kind"]): MessageKey => {
+  switch (kind) {
+    case "linear":
+      return "checklist.tracker.failed.linear";
+    case "jira":
+      return "checklist.tracker.failed.jira";
+    case "github_issues":
+      return "checklist.tracker.failed.github_issues";
+    default:
+      return kind satisfies never;
+  }
+};
+
+const failedActionKey = (kind: StepConnection["kind"]): MessageKey => {
+  switch (kind) {
+    case "linear":
+      return "checklist.tracker.authorizeAgain";
+    case "jira":
+      return "checklist.tracker.replace";
+    case "github_issues":
+      return "checklist.tracker.fixAccess";
+    default:
+      return kind satisfies never;
+  }
+};
+
 /** The body of the tracker step's pending, failed and done states: each names the connection. */
 const namedBody = (state: "pending" | "failed" | "done", connection: StepConnection): ReactNode => {
   if (state === "done") {
@@ -74,14 +113,7 @@ const namedBody = (state: "pending" | "failed" | "done", connection: StepConnect
       ),
     });
   }
-  const key: MessageKey =
-    state === "pending"
-      ? connection.kind === "jira"
-        ? "checklist.tracker.pending.jira"
-        : "checklist.tracker.pending.linear"
-      : connection.kind === "jira"
-        ? "checklist.tracker.failed.jira"
-        : "checklist.tracker.failed.linear";
+  const key = state === "pending" ? pendingBodyKey(connection.kind) : failedBodyKey(connection.kind);
   return tNodes(key, { name: <span className="text-text-2">{connection.name}</span> });
 };
 
@@ -94,8 +126,14 @@ const bodyOf = (step: SetupStep): ReactNode => {
   if (step.id !== "tracker") return t(copy[step.id].body);
   const connection = step.connection ?? null;
   if (connection !== null && step.state !== "open" && step.state !== "skipped") return namedBody(step.state, connection);
-  // `open`, `skipped`, or a pending/failed state the server sends no connection with (never, in practice): both kinds, offered.
-  return step.state === "skipped" ? t("checklist.tracker.skipped") : tNodes("checklist.tracker.body", { linear: <KindName kind="linear" />, jira: <KindName kind="jira" /> });
+  // `open`, `skipped`, or a pending/failed state the server sends no connection with (never, in practice): all three kinds, offered.
+  return step.state === "skipped"
+    ? t("checklist.tracker.skipped")
+    : tNodes("checklist.tracker.body", {
+        linear: <KindName kind="linear" />,
+        jira: <KindName kind="jira" />,
+        githubIssues: <KindName kind="github_issues" />,
+      });
 };
 
 /** What a row's action says and where it goes: `Continue` on a connection's page, else the step's page. */
@@ -105,7 +143,10 @@ const actionOf = (step: SetupStep): { readonly key: MessageKey; readonly href: s
     case "pending":
       return { key: "checklist.tracker.continue", href: stepHref(step) };
     case "failed":
-      return { key: step.connection?.kind === "jira" ? "checklist.tracker.replace" : "checklist.tracker.authorizeAgain", href: stepHref(step) };
+      return {
+        key: step.connection === null || step.connection === undefined ? copy.tracker.action : failedActionKey(step.connection.kind),
+        href: stepHref(step),
+      };
     case "open":
     case "done":
     case "skipped":
