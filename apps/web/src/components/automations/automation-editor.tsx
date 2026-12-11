@@ -7,11 +7,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+import type { FieldConditionOp } from "@ostra/domain";
 import { isPayloadPath, templateProblems, WEBHOOK_SIGNATURE_HEADER } from "@ostra/domain/webhook-template";
 import type { PayloadConditionOp, WebhookAuth } from "@ostra/domain/webhook-template";
 import type { AutomationId, BulkStartId, ProjectId } from "@ostra/protocol";
 
 import { PageFrame, PageHeading } from "@/components/shell/page-frame";
+import { trackerName } from "@/components/tasks/task-ticket";
+import { priorityWord, typeDotColor } from "@/components/tickets/ticket-conditions-editor";
 import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
 import type { SubTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { AlertDialog, AlertDialogContent, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -38,8 +41,8 @@ import type { RouterOutputs } from "@/lib/trpc";
 
 import { useFilterNames } from "./automation-data";
 import { AutomationProfileItem } from "./automation-profile-item";
-import { applyPreset, draftOf, emptyCondition, emptyPayloadRow, filterOf, newDraft, payloadRowProblem, poolLabelOk, presetOf, sameDraft, settingsOf } from "./automation-draft";
-import type { Authors, Condition, ConditionField, Draft, PayloadRow, Preset, Starts } from "./automation-draft";
+import { applyPreset, automationFieldCapabilities, draftOf, emptyCondition, emptyPayloadRow, filterOf, newDraft, payloadRowProblem, poolLabelOk, presetOf, sameDraft, settingsOf } from "./automation-draft";
+import type { Authors, AutomationCapabilities, Condition, ConditionField, Draft, PayloadRow, Preset, Starts } from "./automation-draft";
 import { bulkReasonText, categoryWord, clockText, dryCountText, dryOutcomeText, labelsNoRunnerCarries, occurrenceText } from "./automation-words";
 import type { Automation } from "./automation-words";
 import { cronSentenceText } from "./cron-words";
@@ -73,12 +76,30 @@ const useDebounced = <T,>(value: T, ms: number): T => {
   return debounced;
 };
 
-const fields: readonly ConditionField[] = ["labels", "status", "assignee", "board", "project"];
+const ticketFields: readonly ConditionField[] = ["labels", "types", "priority", "status", "assignee", "board", "project"];
+
+/** Which base ticket condition fields the editor's picker offers for the attached boards (F-159/c1, F-160/c1, F-165/c1). */
+export const availableAutomationFields = (
+  capabilities: AutomationCapabilities,
+  used: ReadonlySet<ConditionField>,
+  boardCount: number,
+): readonly ConditionField[] =>
+  ticketFields.filter((field) => {
+    if (field === "types" && !capabilities.types) return false;
+    if (field === "priority" && !capabilities.priority) return false;
+    if (field === "board" && boardCount <= 1) return false;
+    if (field === "labels" || field === "types") return true;
+    return !used.has(field);
+  });
 
 const fieldWord = (field: ConditionField): string => {
   switch (field) {
     case "labels":
       return t("automations.editor.field.labels");
+    case "types":
+      return t("automations.editor.field.types");
+    case "priority":
+      return t("automations.editor.field.priority");
     case "status":
       return t("automations.editor.field.status");
     case "assignee":
@@ -87,6 +108,10 @@ const fieldWord = (field: ConditionField): string => {
       return t("automations.editor.field.board");
     case "project":
       return t("automations.editor.field.project");
+    case "field":
+      return t("automations.editor.field.field");
+    case "projectField":
+      return t("automations.editor.field.projectField");
     default:
       return field satisfies never;
   }
@@ -96,6 +121,10 @@ const addWord = (field: ConditionField): string => {
   switch (field) {
     case "labels":
       return t("automations.editor.addLabel");
+    case "types":
+      return t("automations.editor.addType");
+    case "priority":
+      return t("automations.editor.addPriority");
     case "status":
       return t("automations.editor.addStatus");
     case "assignee":
@@ -104,6 +133,9 @@ const addWord = (field: ConditionField): string => {
       return t("automations.editor.addBoard");
     case "project":
       return t("automations.editor.addProject");
+    case "field":
+    case "projectField":
+      return t("automations.editor.addValue");
     default:
       return field satisfies never;
   }
@@ -226,6 +258,31 @@ const EditorForm = ({
   // The labels the project's pool runners carry (the page's own list query): a draft's label none carries is named.
   const runnerLabels = useQuery(trpc.automations.list.queryOptions({ projectId })).data?.runnerLabels;
   const { names, filters, boards } = useFilterNames(projectId);
+  const capabilities = useMemo(() => automationFieldCapabilities(boards ?? []), [boards]);
+  const typedBoard = useMemo(() => (boards ?? []).find((b) => b.connection.kind === "github_issues" || b.connection.kind === "jira") ?? null, [boards]);
+  const githubBoard = useMemo(() => (boards ?? []).find((b) => b.connection.kind === "github_issues") ?? null, [boards]);
+  const boardTypes = useQuery({ ...trpc.boards.types.queryOptions(typedBoard === null ? skipToken : { boardId: typedBoard.id }), enabled: typedBoard !== null && !webhook && !promptSchedule });
+  const boardFields = useQuery({ ...trpc.boards.fields.queryOptions(githubBoard === null ? skipToken : { boardId: githubBoard.id }), enabled: githubBoard !== null && !webhook && !promptSchedule });
+  const boardProjectFields = useQuery({ ...trpc.boards.projectFields.queryOptions(githubBoard === null ? skipToken : { boardId: githubBoard.id }), enabled: githubBoard !== null && !webhook && !promptSchedule });
+  const singleTrackerKind = useMemo(() => {
+    const kinds = new Set((boards ?? []).map((b) => b.connection.kind));
+    return kinds.size === 1 ? [...kinds][0] ?? null : null;
+  }, [boards]);
+  const issueFieldCatalog = useMemo(() => boardFields.data?.fields ?? [], [boardFields.data]);
+  const projectFieldCatalog = useMemo(() => {
+    const pfData = boardProjectFields.data;
+    if (pfData?.availability !== "available") return [];
+    const picked = githubBoard?.mapping?.projectsRead ?? [];
+    return picked.map((entry) => {
+      const proj = pfData.projects.find((p) => p.number === entry.projectNumber);
+      return {
+        projectNumber: entry.projectNumber,
+        projectTitle: proj?.title ?? t("automations.editor.group.projectFields", { n: entry.projectNumber }),
+        fieldName: "",
+      };
+    });
+  }, [boardProjectFields.data, githubBoard]);
+  const typeCatalog = useMemo(() => boardTypes.data?.types ?? [], [boardTypes.data]);
 
   const cronInput = useDebounced({ cron: draft.cron.trim(), timeZone: draft.timeZone }, 250);
   const preview = useQuery({ ...trpc.automations.previewSchedule.queryOptions(cronInput), enabled: schedule && cronInput.cron !== "" });
@@ -515,20 +572,34 @@ const EditorForm = ({
                       condition={condition}
                       disabled={disabled}
                       usedFields={usedFields}
-                      options={optionsFor(condition, filters, boards)}
+                      capabilities={capabilities}
+                      boardCount={names.boardCount}
+                      options={optionsFor(condition, filters, boards, typeCatalog, issueFieldCatalog)}
                       onChange={(next) => { update({ conditions: draft.conditions.map((one) => (one.key === condition.key ? next : one)) }); }}
                       onRemove={() => { update({ conditions: draft.conditions.filter((one) => one.key !== condition.key) }); }}
                     />
                   ))}
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-3">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
                   {canEdit ? (
-                    <AddCondition used={usedFields} boardCount={names.boardCount} onAdd={(field) => { update({ conditions: [...draft.conditions, emptyCondition(field)] }); }} />
+                    <AddCondition
+                      used={usedFields}
+                      boardCount={names.boardCount}
+                      capabilities={capabilities}
+                      issueFields={issueFieldCatalog}
+                      projectFields={projectFieldCatalog}
+                      onAdd={(next) => { update({ conditions: [...draft.conditions, next] }); }}
+                    />
                   ) : <span />}
-                  {names.boardCount === 1 ? <span className="text-sm text-muted">{t("automations.editor.boardOne", { name: [...names.boards.values()][0] ?? "" })}</span> : null}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-muted">
+                    {singleTrackerKind !== null ? (
+                      <span data-testid="editor-parity-caption">{t("automations.editor.onlyAvailable", { tracker: trackerName(singleTrackerKind) })}</span>
+                    ) : null}
+                    {names.boardCount === 1 ? <span>{t("automations.editor.boardOne", { name: [...names.boards.values()][0] ?? "" })}</span> : null}
+                  </div>
                 </div>
                 {/* Milestone 13: only a GitHub board knows who's outside, so only it offers the choice. */}
-                {(boards ?? []).some((board) => board.connection.kind === "github_issues") ? (
+                {capabilities.authors ? (
                   <AuthorsChoice value={draft.authors} disabled={disabled} onChange={(authors) => { update({ authors }); }} />
                 ) : null}
               </>
@@ -916,17 +987,64 @@ const WebhookColumn = ({ draft, automation, limits }: { readonly draft: Draft; r
   );
 };
 
-type Option = { readonly value: string; readonly label: string };
+type Option = { readonly value: string; readonly label: string; readonly dot?: string };
 type Filters = RouterOutputs["inbox"]["filters"] | undefined;
 type Boards = RouterOutputs["boards"]["get"]["boards"] | undefined;
+type TypeCatalogEntry = { readonly id: string; readonly name: string };
+type FieldCatalogEntry = { readonly name: string; readonly options: readonly string[] };
+type ProjectFieldCatalogEntry = { readonly projectNumber: number; readonly projectTitle: string; readonly fieldName: string };
 
 const categories = ["open", "started", "done", "cancelled"] as const;
+const priorityChoices = [
+  { value: "1", key: 1 },
+  { value: "2", key: 2 },
+  { value: "3", key: 3 },
+  { value: "4", key: 4 },
+  { value: "none", key: "none" },
+] as const;
+const fieldConditionOps: readonly FieldConditionOp[] = ["is", "any-of", "set", "not-set"];
 
-/** What a condition's value picker offers. Labels and the tracker's projects are typed as well. */
-const optionsFor = (condition: Condition, filters: Filters, boards: Boards): { readonly options: readonly Option[]; readonly free: boolean } => {
+const isFieldConditionOp = (value: string): value is FieldConditionOp => fieldConditionOps.some((op) => op === value);
+
+const fieldOpWord = (op: FieldConditionOp): string => {
+  switch (op) {
+    case "is":
+      return t("automations.editor.op.is");
+    case "any-of":
+      return t("automations.editor.op.anyOf");
+    case "set":
+      return t("automations.editor.op.set");
+    case "not-set":
+      return t("automations.editor.op.notSet");
+    default:
+      return op satisfies never;
+  }
+};
+
+/** What a condition's value picker offers. Labels, types, fields and tracker projects can be typed as well. */
+const optionsFor = (
+  condition: Condition,
+  filters: Filters,
+  boards: Boards,
+  types: readonly TypeCatalogEntry[],
+  issueFields: readonly FieldCatalogEntry[],
+): { readonly options: readonly Option[]; readonly free: boolean } => {
   switch (condition.field) {
     case "labels":
       return { options: (filters?.labels ?? []).map((label) => ({ value: label, label })), free: true };
+    case "types":
+      return {
+        options: types.map((one) => ({ value: one.name, label: one.name, dot: typeDotColor(one.name) })),
+        free: true,
+      };
+    case "priority":
+      return {
+        options: priorityChoices.map((choice) => ({
+          value: choice.value,
+          label: priorityWord(choice.key),
+        })),
+        free: false,
+      };
     case "status":
       return condition.op === "is"
         ? { options: (filters?.statuses ?? []).map((status) => ({ value: status.id, label: status.name })), free: false }
@@ -945,16 +1063,27 @@ const optionsFor = (condition: Condition, filters: Filters, boards: Boards): { r
     case "project":
       // The projects the cached tickets are in, by name; a name not seen yet can be typed.
       return { options: (filters?.trackerProjects ?? []).map((name) => ({ value: name, label: name })), free: true };
+    case "field": {
+      const def = issueFields.find((f) => f.name.toLowerCase() === condition.name.trim().toLowerCase());
+      return {
+        options: (def?.options ?? []).map((opt) => ({ value: opt, label: opt })),
+        free: true,
+      };
+    }
+    case "projectField":
+      return { options: [], free: true };
     default:
       return condition satisfies never;
   }
 };
 
-const ConditionRow = ({
+export const ConditionRow = ({
   n,
   condition,
   disabled,
   usedFields,
+  capabilities,
+  boardCount,
   options,
   onChange,
   onRemove,
@@ -963,41 +1092,89 @@ const ConditionRow = ({
   readonly condition: Condition;
   readonly disabled: boolean;
   readonly usedFields: ReadonlySet<ConditionField>;
+  readonly capabilities: AutomationCapabilities;
+  readonly boardCount: number;
   readonly options: { readonly options: readonly Option[]; readonly free: boolean };
   readonly onChange: (next: Condition) => void;
   readonly onRemove: () => void;
 }) => {
+  const isCustomField = condition.field === "field" || condition.field === "projectField";
   const ops: readonly { readonly value: string; readonly label: string }[] =
     condition.field === "labels"
       ? [{ value: "any", label: t("automations.editor.op.any") }, { value: "all", label: t("automations.editor.op.all") }, { value: "none", label: t("automations.editor.op.none") }]
-      : condition.field === "status"
-        ? [{ value: "is", label: t("automations.editor.op.is") }, { value: "category", label: t("automations.editor.op.category") }]
-        : [{ value: "is", label: t("automations.editor.op.is") }];
-  const op = condition.field === "labels" || condition.field === "status" ? condition.op : "is";
+      : condition.field === "types"
+        ? [{ value: "any", label: t("automations.editor.op.any") }, { value: "none", label: t("automations.editor.op.none") }]
+        : condition.field === "status"
+          ? [{ value: "is", label: t("automations.editor.op.is") }, { value: "category", label: t("automations.editor.op.category") }]
+          : isCustomField
+            ? fieldConditionOps.map((opValue) => ({ value: opValue, label: fieldOpWord(opValue) }))
+            : [{ value: "is", label: t("automations.editor.op.is") }];
+  const op =
+    condition.field === "labels" || condition.field === "types" || condition.field === "status" || condition.field === "field" || condition.field === "projectField"
+      ? condition.op
+      : "is";
   const setOp = (value: string) => {
     if (condition.field === "labels" && (value === "any" || value === "all" || value === "none")) onChange({ ...condition, op: value });
+    else if (condition.field === "types" && (value === "any" || value === "none")) onChange({ ...condition, op: value });
     else if (condition.field === "status" && (value === "is" || value === "category") && value !== condition.op) onChange({ ...condition, op: value, values: [] });
+    else if ((condition.field === "field" || condition.field === "projectField") && isFieldConditionOp(value)) {
+      const nextValues = value === "set" || value === "not-set" ? [] : value === "is" ? condition.values.slice(0, 1) : condition.values;
+      onChange({ ...condition, op: value, values: nextValues });
+    }
   };
   const labelOf = (value: string) => options.options.find((one) => one.value === value)?.label ?? value;
+  const dotOf = (value: string) => options.options.find((one) => one.value === value)?.dot;
+  const selectableTicketFields = ticketFields.filter((field) => {
+    if (field === condition.field) return true;
+    if (field === "types" && !capabilities.types) return false;
+    if (field === "priority" && !capabilities.priority) return false;
+    if (field === "board" && boardCount <= 1) return false;
+    return true;
+  });
+  const noValuesNeeded = isCustomField && (condition.op === "set" || condition.op === "not-set");
+
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_30px] gap-2 sm:grid-cols-[190px_120px_minmax(0,1fr)_30px]" data-testid="condition" data-field={condition.field}>
-      <Select
-        value={condition.field}
-        disabled={disabled}
-        onValueChange={(value) => {
-          const field = fields.find((one) => one === value);
-          if (field !== undefined && field !== condition.field) onChange(emptyCondition(field));
-        }}
-      >
-        <SelectTrigger aria-label={t("automations.editor.fieldOf", { n })} className="h-[38px] w-full bg-surface">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {fields.map((field) => (
-            <SelectItem key={field} value={field} disabled={field !== condition.field && usedFields.has(field) && field !== "labels"}>{fieldWord(field)}</SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {condition.field === "field" ? (
+        <div className="flex h-[38px] items-center rounded-md border border-control-line bg-surface px-2.5 text-ui text-text" title={condition.name}>
+          <span className="truncate">{condition.name === "" ? fieldWord("field") : condition.name}</span>
+        </div>
+      ) : condition.field === "projectField" ? (
+        condition.fieldName === "" && !disabled ? (
+          <Input
+            aria-label={t("automations.editor.fieldOf", { n })}
+            className="h-[38px] bg-surface"
+            placeholder={t("automations.editor.projectFieldTitle", { n: condition.projectNumber, field: t("automations.editor.field.field") })}
+            value={condition.fieldName}
+            onChange={(event) => { onChange({ ...condition, fieldName: event.target.value }); }}
+          />
+        ) : (
+          <div
+            className="flex h-[38px] items-center rounded-md border border-control-line bg-surface px-2.5 text-ui text-text"
+            title={t("automations.editor.projectFieldTitle", { n: condition.projectNumber, field: condition.fieldName })}
+          >
+            <span className="truncate">{t("automations.editor.projectFieldTitle", { n: condition.projectNumber, field: condition.fieldName })}</span>
+          </div>
+        )
+      ) : (
+        <Select
+          value={condition.field}
+          disabled={disabled}
+          onValueChange={(value) => {
+            const field = selectableTicketFields.find((one) => one === value);
+            if (field !== undefined && field !== condition.field) onChange(emptyCondition(field));
+          }}
+        >
+          <SelectTrigger aria-label={t("automations.editor.fieldOf", { n })} className="h-[38px] w-full bg-surface">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {selectableTicketFields.map((field) => (
+              <SelectItem key={field} value={field} disabled={field !== condition.field && usedFields.has(field) && field !== "labels" && field !== "types"}>{fieldWord(field)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
       <Select value={op} disabled={disabled || ops.length === 1} onValueChange={setOp}>
         <SelectTrigger aria-label={t("automations.editor.opOf", { n })} className="h-[38px] w-full bg-surface max-sm:order-none">
           <SelectValue />
@@ -1006,27 +1183,43 @@ const ConditionRow = ({
           {ops.map((one) => <SelectItem key={one.value} value={one.value}>{one.label}</SelectItem>)}
         </SelectContent>
       </Select>
-      <div className="col-span-2 flex min-h-[38px] min-w-0 flex-wrap items-center gap-1.5 rounded-md border border-control-line bg-surface px-1.5 py-1 max-sm:order-last sm:col-span-1">
-        {condition.values.map((value) => (
-          <Chip key={value} className="h-[26px] bg-bg text-text">
-            {labelOf(value)}
-            {disabled ? null : (
-              <button type="button" aria-label={t("automations.editor.removeValue", { value: labelOf(value) })} className="text-faint hover:text-text" onClick={() => { onChange({ ...condition, values: condition.values.filter((one) => one !== value) }); }}>
-                <XIcon aria-hidden />
-              </button>
-            )}
-          </Chip>
-        ))}
-        {disabled ? null : (
-          <AddValue
-            label={t("automations.editor.valuesOf", { n })}
-            placeholder={addWord(condition.field)}
-            options={options.options.filter((one) => !condition.values.includes(one.value))}
-            free={options.free}
-            onAdd={(value) => { if (!condition.values.includes(value)) onChange({ ...condition, values: [...condition.values, value] }); }}
-          />
-        )}
-      </div>
+      {noValuesNeeded ? (
+        <div className="col-span-2 flex min-h-[38px] items-center rounded-md border border-dashed border-line bg-surface/40 px-2.5 text-sm text-faint max-sm:order-last sm:col-span-1">
+          —
+        </div>
+      ) : (
+        <div className="col-span-2 flex min-h-[38px] min-w-0 flex-wrap items-center gap-1.5 rounded-md border border-control-line bg-surface px-1.5 py-1 max-sm:order-last sm:col-span-1">
+          {condition.values.map((value) => {
+            const dot = dotOf(value);
+            return (
+              <Chip key={value} className="h-[26px] bg-bg text-text">
+                {dot === undefined ? null : <span aria-hidden className="size-[7px] shrink-0 rounded-full" style={{ backgroundColor: dot }} />}
+                {labelOf(value)}
+                {disabled ? null : (
+                  <button type="button" aria-label={t("automations.editor.removeValue", { value: labelOf(value) })} className="text-faint hover:text-text" onClick={() => { onChange({ ...condition, values: condition.values.filter((one) => one !== value) }); }}>
+                    <XIcon aria-hidden />
+                  </button>
+                )}
+              </Chip>
+            );
+          })}
+          {disabled ? null : (
+            <AddValue
+              label={t("automations.editor.valuesOf", { n })}
+              placeholder={addWord(condition.field)}
+              options={options.options.filter((one) => !condition.values.includes(one.value))}
+              free={options.free}
+              onAdd={(value) => {
+                if (isCustomField && condition.op === "is") {
+                  onChange({ ...condition, values: [value] });
+                } else if (!condition.values.includes(value)) {
+                  onChange({ ...condition, values: [...condition.values, value] });
+                }
+              }}
+            />
+          )}
+        </div>
+      )}
       <Button variant="ghost" size="icon" className="h-[38px]" disabled={disabled} aria-label={t("automations.editor.removeCondition", { n })} onClick={onRemove}>
         <XIcon />
       </Button>
@@ -1034,7 +1227,7 @@ const ConditionRow = ({
   );
 };
 
-/** The inline `+ label` combobox: typed (labels, projects) or picked from a list. */
+/** The inline `+ label` combobox: typed (labels, types, fields, projects) or picked from a list. */
 const AddValue = ({ label, placeholder, options, free, onAdd }: { readonly label: string; readonly placeholder: string; readonly options: readonly Option[]; readonly free: boolean; readonly onAdd: (value: string) => void }) => {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
@@ -1067,7 +1260,8 @@ const AddValue = ({ label, placeholder, options, free, onAdd }: { readonly label
         />
         <div role="listbox" aria-label={label} className="max-h-[240px] overflow-y-auto">
           {listed.map((option) => (
-            <button key={option.value} type="button" role="option" aria-selected={false} onClick={() => { add(option.value); }} className="flex h-[28px] w-full items-center rounded-sm px-2 text-left text-ui hover:bg-sel">
+            <button key={option.value} type="button" role="option" aria-selected={false} onClick={() => { add(option.value); }} className="flex h-[28px] w-full items-center gap-1.5 rounded-sm px-2 text-left text-ui hover:bg-sel">
+              {option.dot === undefined ? null : <span aria-hidden className="size-[7px] shrink-0 rounded-full" style={{ backgroundColor: option.dot }} />}
               <span className="truncate">{option.label}</span>
             </button>
           ))}
@@ -1077,17 +1271,105 @@ const AddValue = ({ label, placeholder, options, free, onAdd }: { readonly label
   );
 };
 
-const AddCondition = ({ used, boardCount, onAdd }: { readonly used: ReadonlySet<ConditionField>; readonly boardCount: number; readonly onAdd: (field: ConditionField) => void }) => {
-  const free = fields.filter((field) => (!used.has(field) || field === "labels") && (field !== "board" || boardCount > 1));
+/** Grouped `+ Condition` picker: offers only fields supported by the project's boards (F-159/c1, F-160/c1, F-165/c1). */
+export const AddCondition = ({
+  used,
+  boardCount,
+  capabilities,
+  issueFields,
+  projectFields,
+  onAdd,
+}: {
+  readonly used: ReadonlySet<ConditionField>;
+  readonly boardCount: number;
+  readonly capabilities: AutomationCapabilities;
+  readonly issueFields: readonly FieldCatalogEntry[];
+  readonly projectFields: readonly ProjectFieldCatalogEntry[];
+  readonly onAdd: (condition: Condition) => void;
+}) => {
+  const [open, setOpen] = useState(false);
+  const freeTicket = availableAutomationFields(capabilities, used, boardCount);
+  const byProject = new Map<number, ProjectFieldCatalogEntry[]>();
+  if (capabilities.projectFields) {
+    for (const pf of projectFields) {
+      byProject.set(pf.projectNumber, [...(byProject.get(pf.projectNumber) ?? []), pf]);
+    }
+  }
+  const projectGroups = [...byProject.entries()];
+  const hasExtraGroups = (capabilities.fields && issueFields.length > 0) || projectGroups.length > 0;
+
   return (
-    <Select value="" onValueChange={(value) => { const field = fields.find((one) => one === value); if (field !== undefined) onAdd(field); }}>
-      <SelectTrigger className="h-[30px] w-auto text-muted hover:text-text [&>svg:last-child]:hidden" aria-label={t("automations.editor.addCondition")}>
-        <PlusIcon aria-hidden /> {t("automations.editor.addCondition")}
-      </SelectTrigger>
-      <SelectContent>
-        {free.map((field) => <SelectItem key={field} value={field}>{fieldWord(field)}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        aria-label={t("automations.editor.addCondition")}
+        className="inline-flex h-[30px] items-center gap-1.5 rounded-md border border-control-line bg-surface px-2.5 text-ui text-muted hover:text-text"
+        data-testid="add-condition-trigger"
+      >
+        <PlusIcon aria-hidden className="size-[14px] stroke-[1.75]" /> {t("automations.editor.addCondition")}
+      </PopoverTrigger>
+      <PopoverContent className="w-[240px] p-1" align="start">
+        <div role="listbox" aria-label={t("automations.editor.addCondition")} className="max-h-[300px] overflow-y-auto">
+          {hasExtraGroups ? <p className="px-2 pb-1 pt-1.5 text-xs font-medium text-faint">{t("automations.editor.group.ticket")}</p> : null}
+          {freeTicket.map((field) => (
+            <button
+              key={field}
+              type="button"
+              role="option"
+              aria-selected={false}
+              onClick={() => {
+                onAdd(emptyCondition(field));
+                setOpen(false);
+              }}
+              className="flex h-[28px] w-full items-center rounded-sm px-2 text-left text-ui text-text hover:bg-sel"
+            >
+              {fieldWord(field)}
+            </button>
+          ))}
+          {capabilities.fields && issueFields.length > 0 ? (
+            <>
+              <p className="mt-1 border-t border-line px-2 pb-1 pt-2 text-xs font-medium text-faint">{t("automations.editor.group.fields")}</p>
+              {issueFields.map((f) => (
+                <button
+                  key={f.name}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  onClick={() => {
+                    onAdd(emptyCondition("field", { name: f.name }));
+                    setOpen(false);
+                  }}
+                  className="flex h-[28px] w-full items-center rounded-sm px-2 text-left text-ui text-text hover:bg-sel"
+                >
+                  <span className="truncate">{f.name}</span>
+                </button>
+              ))}
+            </>
+          ) : null}
+          {projectGroups.map(([projectNumber, items]) => (
+            <div key={projectNumber}>
+              <p className="mt-1 border-t border-line px-2 pb-1 pt-2 text-xs font-medium text-faint">
+                {t("automations.editor.group.projectFields", { n: projectNumber })}
+              </p>
+              {items.map((pf) => (
+                <button
+                  key={`${String(pf.projectNumber)}-${pf.fieldName}`}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  onClick={() => {
+                    onAdd(emptyCondition("projectField", { projectNumber: pf.projectNumber, fieldName: pf.fieldName }));
+                    setOpen(false);
+                  }}
+                  className="flex h-[28px] w-full items-center rounded-sm px-2 text-left text-ui text-text hover:bg-sel"
+                >
+                  <span className="truncate">{pf.fieldName === "" ? pf.projectTitle : pf.fieldName}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 };
 

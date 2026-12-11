@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, ImageOffIcon, LoaderCircleIcon, MessageSquareOffIcon, PaperclipIcon, RotateCcwIcon, TicketIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, ImageOffIcon, LoaderCircleIcon, LockIcon, MessageSquareOffIcon, PaperclipIcon, RotateCcwIcon, TicketIcon } from "lucide-react";
 import { Fragment, useState } from "react";
 import type { ImgHTMLAttributes, ReactNode } from "react";
 
@@ -9,7 +9,11 @@ import { FILES_ROOT_DIR, TICKET_FILES_FOLDER } from "@ostra/protocol";
 import type { MessageFileId } from "@ostra/protocol";
 import type { MessageFileView } from "@ostra/task-view";
 
+import { formatFieldValue, priorityText } from "@/components/inbox/inbox-words";
+import type { InboxTicket } from "@/components/inbox/inbox-words";
+import { PriorityIcon, TicketStatusIcon } from "@/components/inbox/ticket-icons";
 import { PropRow } from "@/components/shell/page-frame";
+import { typeDotColor } from "@/components/tickets/ticket-conditions-editor";
 import { TrackerMark, trackerMarkAt } from "@/components/trackers/tracker-mark";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -192,8 +196,188 @@ const Failed = ({ attachments, round, tracker, retry }: {
   );
 };
 
+/** A linked issue carried into the agent's context (F-165/c1, ticket-context-github.md). */
+export type TicketContextLinkedIssue = {
+  readonly relation: "parent" | "blocked_by" | "blocking" | "relates_to";
+  readonly key: string;
+  readonly title: string;
+  readonly url?: string | null;
+};
+
+/**
+ * Milestone 14 (F-159/c1, F-160/c1, F-165/c1; ticket-context-github.md): structured ticket metadata
+ * carried alongside the description and comments in "What the agent got". Optional so existing
+ * callers without structured fields render unchanged.
+ */
+export type TicketContextMeta = {
+  readonly url?: string | null;
+  readonly type?: { readonly name: string } | null;
+  readonly priority?: number | null;
+  readonly status?: { readonly name: string | null; readonly category: "open" | "started" | "done" | "cancelled" | null } | null;
+  readonly assignees?: readonly { readonly id: string; readonly name: string }[];
+  readonly fields?: readonly InboxTicket["fields"][number][];
+  readonly projectFields?: readonly InboxTicket["projectFields"][number][];
+  readonly linkedIssues?: readonly TicketContextLinkedIssue[];
+};
+
+const relationWord = (relation: TicketContextLinkedIssue["relation"]): string => {
+  switch (relation) {
+    case "parent":
+      return t("task.ticketContext.relation.parent");
+    case "blocked_by":
+      return t("task.ticketContext.relation.blocked_by");
+    case "blocking":
+      return t("task.ticketContext.relation.blocking");
+    case "relates_to":
+      return t("task.ticketContext.relation.relates_to");
+    default:
+      return relation satisfies never;
+  }
+};
+
+/** Compact facts strip under the title: type dot + name, priority, status, assignees (ticket-context-github.md). */
+const TicketFactsStrip = ({ meta }: { readonly meta: TicketContextMeta }) => {
+  const type = meta.type ?? null;
+  const priority = meta.priority ?? null;
+  const status = meta.status ?? null;
+  const statusName = status?.name ?? null;
+  const assignees = meta.assignees ?? [];
+  if (type === null && priority === null && statusName === null && assignees.length === 0) return null;
+  const shownAssignees = assignees.slice(0, 3);
+  const moreAssignees = assignees.length - shownAssignees.length;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-2" data-part="ticket-facts">
+      {type !== null ? (
+        <span className="inline-flex items-center gap-1.5 font-medium text-text" data-testid="context-ticket-type">
+          <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: typeDotColor(type.name) }} />
+          {type.name}
+        </span>
+      ) : null}
+      {priority !== null ? (
+        <span className="inline-flex items-center gap-1" data-testid="context-ticket-priority">
+          <PriorityIcon priority={priority} />
+          <span>{priorityText(priority)}</span>
+        </span>
+      ) : null}
+      {status !== null && statusName !== null ? (
+        <span className="inline-flex items-center gap-1" data-testid="context-ticket-status">
+          <TicketStatusIcon category={status.category} />
+          <span>{statusName}</span>
+        </span>
+      ) : null}
+      {assignees.length > 0 ? (
+        <span className="inline-flex items-center gap-1.5" data-testid="context-ticket-assignees">
+          <span className="flex items-center -space-x-1">
+            {shownAssignees.map((person) => (
+              <Avatar key={person.id} name={person.name} className="size-[18px] text-[8.5px] ring-1 ring-sel" />
+            ))}
+          </span>
+          <span className="text-muted">
+            {shownAssignees.map((person) => person.name).join(", ")}
+            {moreAssignees > 0 ? ` +${String(moreAssignees)}` : ""}
+          </span>
+        </span>
+      ) : null}
+    </div>
+  );
+};
+
+/** Expanded two-column structured data: issue fields on the left, GitHub Project fields on the right (F-159/c1, F-165/c1). */
+const StructuredFields = ({ fields, projectFields }: {
+  readonly fields: readonly InboxTicket["fields"][number][];
+  readonly projectFields: readonly InboxTicket["projectFields"][number][];
+}) => {
+  if (fields.length === 0 && projectFields.length === 0) return null;
+  const byProject = new Map<number, InboxTicket["projectFields"][number][]>();
+  for (const pf of projectFields) {
+    byProject.set(pf.projectNumber, [...(byProject.get(pf.projectNumber) ?? []), pf]);
+  }
+  const projectGroups = [...byProject.entries()];
+  const twoCols = fields.length > 0 && projectGroups.length > 0;
+  return (
+    <div className={cn("mt-3 grid gap-3", twoCols && "sm:grid-cols-2")}>
+      {fields.length > 0 ? (
+        <section aria-label={t("task.ticketContext.fieldsLabel")} data-testid="context-fields">
+          <p className="flex items-center gap-1.5 text-xs font-medium text-faint">
+            {t("task.ticketContext.fieldsLabel")}
+            <span className="font-mono">{fields.length}</span>
+          </p>
+          <dl className="mt-1 space-y-1 text-sm">
+            {fields.map((field) => {
+              const formatted = formatFieldValue(field);
+              return (
+                <div key={field.name} className="grid grid-cols-[minmax(88px,auto)_minmax(0,1fr)] items-baseline gap-2">
+                  <dt className="truncate text-muted">{field.name}</dt>
+                  <dd className={cn("min-w-0 break-words", formatted.hidden ? "inline-flex items-center gap-1 text-faint" : "text-text")} data-testid={formatted.hidden ? "context-field-hidden" : undefined}>
+                    {formatted.hidden ? <LockIcon aria-hidden className="size-3 shrink-0 stroke-[1.75]" /> : null}
+                    <span>{formatted.text}</span>
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </section>
+      ) : null}
+      {projectGroups.length > 0 ? (
+        <div className="space-y-2.5" data-testid="context-project-fields">
+          {projectGroups.map(([projectNumber, items]) => (
+            <section key={projectNumber} aria-label={t("task.ticketContext.projectLabel", { n: projectNumber })}>
+              <p className="flex items-center gap-1.5 text-xs font-medium text-faint">
+                {t("task.ticketContext.projectLabel", { n: projectNumber })}
+                <span className="font-mono">{items.length}</span>
+              </p>
+              <dl className="mt-1 space-y-1 text-sm">
+                {items.map((item) => (
+                  <div key={`${String(item.projectNumber)}-${item.field}`} className="grid grid-cols-[minmax(88px,auto)_minmax(0,1fr)] items-baseline gap-2">
+                    <dt className="truncate text-muted">{item.field}</dt>
+                    <dd className="min-w-0 break-words text-text">{item.value ?? "–"}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+/** Linked issues (parent, blocked by, blocking, relates to), including cross-repo references (F-165/c1). */
+const LinkedIssuesSection = ({ links }: { readonly links: readonly TicketContextLinkedIssue[] }) => {
+  if (links.length === 0) return null;
+  return (
+    <section className="mt-3" aria-label={t("task.ticketContext.linkedIssuesLabel")} data-testid="context-linked-issues">
+      <p className="flex flex-wrap items-center gap-x-1.5 text-xs font-medium text-faint">
+        <span>{t("task.ticketContext.linkedIssuesLabel")}</span>
+        <span className="font-mono">{links.length}</span>
+        <span className="font-normal">· {t("task.ticketContext.linkedIssuesNote")}</span>
+      </p>
+      <ul className="mt-1 space-y-1 text-sm">
+        {links.map((item, index) => (
+          <li key={`${item.relation}-${item.key}-${String(index)}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="shrink-0 text-xs font-medium text-muted">{relationWord(item.relation)}</span>
+            {item.url !== undefined && item.url !== null ? (
+              <a href={item.url} target="_blank" rel="noopener noreferrer" className="shrink-0 font-mono text-xs text-teal hover:underline">
+                {item.key}
+              </a>
+            ) : (
+              <span className="shrink-0 font-mono text-xs text-text-2">{item.key}</span>
+            )}
+            <span className="min-w-0 truncate text-text">{item.title}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+};
+
 /** The last line: where it all is in the box, and the rendered prompt one click away. */
-const LastLine = ({ prompt, imagesAsFilesFor }: { readonly prompt: string | null; readonly imagesAsFilesFor: string | null }) => {
+const LastLine = ({ prompt, imagesAsFilesFor, agent, hasStructured }: {
+  readonly prompt: string | null;
+  readonly imagesAsFilesFor: string | null;
+  readonly agent: string;
+  readonly hasStructured: boolean;
+}) => {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -201,7 +385,7 @@ const LastLine = ({ prompt, imagesAsFilesFor }: { readonly prompt: string | null
         <PaperclipIcon aria-hidden className="size-[14px] shrink-0 stroke-[1.75] text-faint" />
         <span className="min-w-0">
           {t("task.ticketContext.inTheBox")} <span className="font-mono text-ui text-text">{TICKET_FOLDER}</span>
-          {t("task.ticketContext.inTheBoxWith")}
+          {hasStructured ? ` · ${t("task.ticketContext.savedWithFields", { agent })}` : t("task.ticketContext.inTheBoxWith")}
           {imagesAsFilesFor === null ? null : t("task.ticketContext.imagesAsFiles", { model: imagesAsFilesFor })}
         </span>
         {prompt === null ? null : (
@@ -223,7 +407,7 @@ const LastLine = ({ prompt, imagesAsFilesFor }: { readonly prompt: string | null
   );
 };
 
-export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf, onOpenImage, by = null, at = null, title = null, defaultOpen = false }: {
+export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf, onOpenImage, by = null, at = null, title = null, defaultOpen = false, meta }: {
   readonly view: TicketContextView;
   /** The tracker's name, as the key line has it: `Linear`. */
   readonly tracker: string;
@@ -241,6 +425,8 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
   readonly title?: string | null;
   /** Opened at first: everything the agent got, not only its summary. */
   readonly defaultOpen?: boolean;
+  /** Milestone 14: structured type, priority, fields, GitHub Project fields and linked issues. */
+  readonly meta?: TicketContextMeta;
 }) => {
   const [open, setOpen] = useState(defaultOpen);
   const round = view.rounds[0] ?? null;
@@ -255,6 +441,14 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
   );
   const time = at ?? round?.at ?? null;
   const summary = counts === null ? null : contextRowText(counts);
+  const metaFields = meta?.fields ?? [];
+  const metaProjectFields = meta?.projectFields ?? [];
+  const metaLinked = meta?.linkedIssues ?? [];
+  const hasStructured = metaFields.length > 0 || metaProjectFields.length > 0 || metaLinked.length > 0;
+  const extraCounts = [
+    metaFields.length > 0 ? plural(metaFields.length, "task.ticketContext.fieldsCount.one", "task.ticketContext.fieldsCount.other") : null,
+    metaProjectFields.length > 0 ? plural(metaProjectFields.length, "task.ticketContext.projectFieldsCount.one", "task.ticketContext.projectFieldsCount.other") : null,
+  ].filter((part): part is string => part !== null);
   return (
     // Milestone 10 (F-151, parts.md part 2): "What the agent got" is the thread's first bubble (`.bubble.got`), 82% wide, filled.
     <div id="ticket-context" className="mb-[18px] mt-6 flex scroll-mt-24 flex-col items-end" data-part="ticket-context" data-state={round === null ? "fetching" : "read"} role="group" aria-label={t("task.ticketContext.title")}>
@@ -273,8 +467,15 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
           )}
           <span className="font-mono text-xs text-text-2">{view.ticketKey}</span>
           <span>{t("task.ticketContext.from", { tracker })}</span>
+          {meta?.url !== undefined && meta.url !== null ? (
+            <a href={meta.url} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs text-teal hover:underline" data-testid="context-open-github">
+              {t("task.ticketContext.openOnGitHub")}
+              <ExternalLinkIcon aria-hidden className="size-3 stroke-[1.75]" />
+            </a>
+          ) : null}
         </p>
         {title === null || title === "" ? null : <p className="font-semibold [overflow-wrap:anywhere]">{title}</p>}
+        {meta === undefined ? null : <TicketFactsStrip meta={meta} />}
         {round === null || counts === null || summary === null ? (
           <p className="mt-1 flex items-center gap-2 text-sm text-faint" data-testid="ticket-context-fetching">
             <LoaderCircleIcon aria-hidden className="size-[11px] animate-spin motion-reduce:animate-none" />
@@ -285,7 +486,10 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
             {round.description === null || round.description.trim() === "" ? null : <Description text={round.description} pictures={pictures} onOpen={onOpenImage} clamp={!open} />}
             <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1 text-sm text-faint" data-part="ticket-more">
               <PaperclipIcon aria-hidden className="size-[13px] shrink-0 stroke-[1.75]" />
-              <span className={cn(summary.failed && "text-red")}>{summary.text}</span>
+              <span className={cn(summary.failed && "text-red")}>
+                {summary.text}
+                {extraCounts.length > 0 ? ` · ${extraCounts.join(" · ")}` : ""}
+              </span>
               <span aria-hidden>·</span>
               <button
                 type="button"
@@ -300,6 +504,8 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
             </p>
             {open ? (
               <>
+                <StructuredFields fields={metaFields} projectFields={metaProjectFields} />
+                <LinkedIssuesSection links={metaLinked} />
                 {counts.total === 0 ? null : (
                   <Section label={t("task.ticketContext.attachmentsLabel")} count={attachmentsCountText(counts)}>
                     <Files attachments={attachments} links={round.links} ticketKey={view.ticketKey} agent={agent} onOpenImage={onOpenImage} />
@@ -317,7 +523,7 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
                     <Comments comments={round.comments} now={now} />
                   </Section>
                 )}
-                <LastLine prompt={view.prompt} imagesAsFilesFor={round.imagesAsFilesFor} />
+                <LastLine prompt={view.prompt} imagesAsFilesFor={round.imagesAsFilesFor} agent={agent} hasStructured={hasStructured} />
               </>
             ) : null}
             {/* F-154/c8: comments by people outside a public repo, left out of the agent's context and counted, open or not. */}

@@ -1,6 +1,7 @@
-import type { IntakeFilter } from "@ostra/domain";
+import type { FieldCondition, IntakeFilter, PriorityConditionValue, ProjectFieldCondition } from "@ostra/domain";
 import type { PayloadCondition } from "@ostra/domain/webhook-template";
 
+import { priorityWord } from "@/components/tickets/ticket-conditions-editor";
 import type { SubTicketWords } from "@/components/trackers/ticket-tracker-words";
 import { plural, t } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
@@ -80,10 +81,41 @@ const assigneeClause = (condition: IntakeFilter["assignees"][number], names: Fil
 export const statusValues = (status: NonNullable<IntakeFilter["status"]>, names: FilterNames): readonly string[] =>
   status.by === "id" ? status.ids.map((id) => names.statuses.get(id) ?? t("automations.words.unknownStatus")) : status.categories.map(categoryWord);
 
+const fieldClause = (condition: FieldCondition): string => {
+  switch (condition.op) {
+    case "is":
+    case "any-of":
+      return t("automations.words.fieldIs", { name: condition.name, values: listWords(condition.values, "or") });
+    case "set":
+      return t("automations.words.fieldSet", { name: condition.name });
+    case "not-set":
+      return t("automations.words.fieldNotSet", { name: condition.name });
+    default:
+      return condition.op satisfies never;
+  }
+};
+
+const projectFieldClause = (condition: ProjectFieldCondition): string => {
+  switch (condition.op) {
+    case "is":
+    case "any-of":
+      return t("automations.words.projectFieldIs", { n: condition.projectNumber, field: condition.field, values: listWords(condition.values, "or") });
+    case "set":
+      return t("automations.words.projectFieldSet", { n: condition.projectNumber, field: condition.field });
+    case "not-set":
+      return t("automations.words.projectFieldNotSet", { n: condition.projectNumber, field: condition.field });
+    default:
+      return condition.op satisfies never;
+  }
+};
+
+const priorityClauseValue = (value: PriorityConditionValue): string => priorityWord(value);
+
 /**
- * A filter's clauses in a fixed order, joined by ", ": labels, the labels it excludes, status,
- * assignee, board (when the project has more than one) and the tracker's project. "any status" when
- * there's no status clause; "every open ticket" when there's nothing.
+ * A filter's clauses in a fixed order, joined by ", ": labels, the labels it excludes, types,
+ * priorities, status, assignee, board (when the project has more than one), the tracker's project,
+ * issue fields and GitHub Project fields. "any status" when there's no status clause; "every open
+ * ticket" when there's nothing.
  */
 export const filterWords = (filter: IntakeFilter, names: FilterNames): string => {
   const clauses: string[] = [];
@@ -95,6 +127,11 @@ export const filterWords = (filter: IntakeFilter, names: FilterNames): string =>
     );
   }
   if (filter.excludeLabels.length > 0) clauses.push(t("automations.words.notLabel", { names: listWords(filter.excludeLabels, "or") }));
+  if ((filter.types?.length ?? 0) > 0 && filter.types !== undefined) clauses.push(t("automations.words.type", { names: listWords(filter.types, "or") }));
+  if ((filter.excludeTypes?.length ?? 0) > 0 && filter.excludeTypes !== undefined) clauses.push(t("automations.words.notType", { names: listWords(filter.excludeTypes, "or") }));
+  if ((filter.priorities?.length ?? 0) > 0 && filter.priorities !== undefined) {
+    clauses.push(t("automations.words.priority", { names: listWords(filter.priorities.map(priorityClauseValue), "or") }));
+  }
   if (filter.status !== null) {
     const values = listWords(statusValues(filter.status, names), "or");
     clauses.push(filter.status.by === "id" ? t("automations.words.status", { names: values }) : t("automations.words.statusCategory", { names: values }));
@@ -104,6 +141,8 @@ export const filterWords = (filter: IntakeFilter, names: FilterNames): string =>
     clauses.push(t("automations.words.board", { names: listWords(filter.boardIds.map((id) => names.boards.get(id) ?? id), "or") }));
   }
   if (filter.trackerProjectIds.length > 0) clauses.push(t("automations.words.trackerProject", { names: listWords(filter.trackerProjectIds, "or") }));
+  for (const field of filter.fields ?? []) clauses.push(fieldClause(field));
+  for (const pf of filter.projectFields ?? []) clauses.push(projectFieldClause(pf));
   if (clauses.length === 0) return t("automations.words.everyTicket");
   if (filter.status === null) clauses.push(t("automations.words.anyStatus"));
   return clauses.join(", ");

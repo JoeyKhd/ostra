@@ -1,7 +1,7 @@
 "use client";
 
 import { skipToken, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightIcon, ArrowUpIcon, ArrowUpRightIcon, BotIcon, ChevronDownIcon, CircleAlertIcon, GlobeIcon, InfoIcon, ListTreeIcon, LoaderCircleIcon, PauseIcon, PlusIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpIcon, ArrowUpRightIcon, BotIcon, ChevronDownIcon, CircleAlertIcon, GlobeIcon, InfoIcon, ListTreeIcon, LoaderCircleIcon, PauseIcon, PlusIcon, SearchIcon, SquareKanbanIcon, TriangleAlertIcon, UserIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -20,9 +20,12 @@ import { budgetWaitText } from "@/components/tasks/budget-reason";
 import { usePhone } from "@/components/tasks/take-it-local";
 import { stateTone, taskStateText } from "@/components/tasks/task-words";
 import { subTicketWords } from "@/components/trackers/ticket-tracker-words";
+import { optionDotColor, typeDotColor } from "@/components/tickets/ticket-conditions-editor";
 import { TrackerMark, trackerMarkAt, trackerName } from "@/components/trackers/tracker-mark";
+import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DetailsFold } from "@/components/ui/details-fold";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -33,7 +36,7 @@ import { tNodes } from "@/lib/message-nodes";
 import { plural, t } from "@/lib/messages";
 import { useTRPC, useTRPCClient } from "@/lib/trpc";
 
-import { cacheAge, contextLine, filtered, filtersFrom, filtersToSearch, isOutside, ledeSource, listInputOf, priorityText, rowAge } from "./inbox-words";
+import { cacheAge, contextLine, detailsSummaryHint, filtered, filtersFrom, filtersToSearch, formatFieldValue, isOutside, ledeSource, listInputOf, priorityText, rowAge } from "./inbox-words";
 import type { InboxDetail, InboxFilters, InboxSource, InboxTicket } from "./inbox-words";
 
 import { BulkStartPanel, SelectionBar, planOf, useBulkStart } from "./bulk-start";
@@ -68,15 +71,14 @@ const rowGrid = (several: boolean, tasks: boolean, wide: boolean) =>
     // A phone: two lines (phone-inbox.md), the priority, key and age over the title, 56px.
     // The key's column holds its 14px mark and 6px gap as well as the key (ticket-chips.md, "Inbox row").
     "grid-cols-[16px_minmax(0,1fr)_auto] max-md:min-h-14 max-md:gap-y-0.5 max-md:py-2",
-    wide ? "md:grid-cols-[16px_150px_minmax(0,1fr)_104px_104px_36px]" : "md:grid-cols-[16px_96px_minmax(0,1fr)_112px_110px_36px]",
+    wide ? "md:grid-cols-[16px_150px_minmax(0,1fr)_104px_76px_32px]" : "md:grid-cols-[16px_96px_minmax(0,1fr)_112px_110px_36px]",
     // With the Task column, the labels, status and task columns are narrower, so the title keeps room beside
     // the panel: the double sidebar leaves the page 70px less than the target's single one (inbox-bulk-start).
-    // A list with GitHub's `owner/repo#N` keys (milestone 13) has no Board column: the key names the repo, and a
-    // team's or project's key its board, so the wider key column costs the title nothing more.
+    // A list with GitHub's `owner/repo#N` keys (milestone 13/14) holds assignees (76px) and age (32px) cleanly.
     wide
       ? tasks
-        ? "xl:grid-cols-[16px_150px_minmax(0,1fr)_72px_92px_104px_32px]"
-        : "xl:grid-cols-[16px_150px_minmax(0,1fr)_100px_104px_32px]"
+        ? "xl:grid-cols-[16px_150px_minmax(0,1fr)_72px_92px_76px_104px_32px]"
+        : "xl:grid-cols-[16px_150px_minmax(0,1fr)_100px_96px_76px_32px]"
       : several && tasks
         ? "xl:grid-cols-[16px_92px_minmax(0,1fr)_72px_92px_92px_136px_32px]"
         : several
@@ -150,6 +152,38 @@ const RowLabels = ({ ticket }: { readonly ticket: InboxTicket }) => {
   );
 };
 
+/** Milestone 14 (F-160/c1): a ticket's type (GitHub issue type or Jira issue type) as an 8px dot + name. */
+export const TicketTypeChip = ({ type, className }: { readonly type: InboxTicket["type"]; readonly className?: string }) =>
+  type === null ? null : (
+    <span data-testid="ticket-type" className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted", className)}>
+      <span aria-hidden className="size-[7px] shrink-0 rounded-full" style={{ backgroundColor: typeDotColor(type.name) }} />
+      <span className="truncate">{type.name}</span>
+    </span>
+  );
+
+/** Milestone 14 (F-164/c1): up to 3 overlapping assignee avatars + `+n` overflow badge. */
+export const AssigneeAvatars = ({ assignees, className }: { readonly assignees: InboxTicket["assignees"]; readonly className?: string }) => {
+  if (assignees.length === 0) {
+    return <span className={cn("text-xs text-faint", className)}>–</span>;
+  }
+  const shown = assignees.slice(0, 3);
+  const extra = assignees.length - shown.length;
+  return (
+    <span
+      data-testid="row-assignees"
+      title={assignees.map((person) => person.name).join(", ")}
+      className={cn("inline-flex items-center gap-1", className)}
+    >
+      <span className="inline-flex items-center -space-x-1.5">
+        {shown.map((person) => (
+          <Avatar key={person.id} name={person.name} className="size-5 ring-1 ring-bg text-[9px]" />
+        ))}
+      </span>
+      {extra > 0 ? <span className="font-mono text-[11px] text-faint">+{extra}</span> : null}
+    </span>
+  );
+};
+
 /** A GitHub issue's key, `owner/repo#N`, is longer than a Linear or Jira key: a list holding one widens the key column for every row. */
 export const wideKeys = (tickets: readonly InboxTicket[]): boolean => tickets.some((ticket) => ticket.board.connection?.kind === "github_issues");
 
@@ -184,8 +218,8 @@ export const TicketRow = ({ ticket, several, tasks = true, wide = false, selecte
       }}
       className={cn(rowGrid(several, tasks, wide), "min-w-0 flex-1 cursor-default rounded-md px-2 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted", (selected || tick?.ticked === true) && "bg-sel hover:bg-sel")}
     >
-      {/* GitHub Issues has no priority: its cell stays empty, not "No priority". */}
-      {ticket.board.connection?.kind === "github_issues" ? (
+      {/* Milestone 14 (F-159/c1): prioritized GitHub issues show ostra's priority mark; unprioritized GitHub issues stay quiet without "No priority". */}
+      {ticket.board.connection?.kind === "github_issues" && ticket.priority === null ? (
         <span aria-hidden />
       ) : (
         <span title={priorityText(ticket.priority)} className="text-muted">
@@ -201,6 +235,7 @@ export const TicketRow = ({ ticket, several, tasks = true, wide = false, selecte
           </span>
         )}
         <span className="truncate">{ticket.key}</span>
+        {ticket.type === null ? null : <TicketTypeChip type={ticket.type} className="font-sans md:hidden" />}
         {/* A phone has no Task column: the task's mark and word sit after the key (phone-inbox.md). */}
         {ticket.task?.active === true ? (
           <Status tone={stateTone(ticket.task.state)} className="min-w-0 font-sans md:hidden">
@@ -210,6 +245,7 @@ export const TicketRow = ({ ticket, several, tasks = true, wide = false, selecte
       </span>
       {/* A container: a parent's chip reads the title cell's width, and gives way before the title does. */}
       <span className="@container flex min-w-0 items-center gap-2 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2">
+        <TicketTypeChip type={ticket.type} className="hidden md:inline-flex" />
         <span className="min-w-0 flex-1 truncate text-body text-text">{ticket.title}</span>
         {isOutside(ticket) ? <OutsideChip repo={ticket.board.key ?? ticket.board.name} /> : null}
         {ticket.subIssues > 0 ? (
@@ -228,6 +264,11 @@ export const TicketRow = ({ ticket, several, tasks = true, wide = false, selecte
         <TicketStatusIcon category={ticket.status.category} className="shrink-0" />
         <span className="truncate">{ticket.status.name ?? "–"}</span>
       </span>
+      {wide ? (
+        <span className="hidden items-center justify-end md:flex">
+          <AssigneeAvatars assignees={ticket.assignees} />
+        </span>
+      ) : null}
       {tasks ? (
         <span className="hidden min-w-0 xl:block">
           {ticket.task?.active === true ? <TaskMark task={ticket.task} /> : tick?.startsTasks === null || tick?.startsTasks === undefined ? null : <span className="text-ui text-muted">{t("bulkStart.startsTasks", { n: tick.startsTasks })}</span>}
@@ -391,11 +432,17 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
       {phone ? (
         // The meta line replaces the key/value rows on a phone (phone-inbox.md, "Bottom sheet").
         <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-muted [&_svg]:size-[14px]" data-testid="ticket-meta">
+          {detail.type === null ? null : (
+            <>
+              <TicketTypeChip type={detail.type} />
+              <span aria-hidden className="text-faint">·</span>
+            </>
+          )}
           <span className="inline-flex items-center gap-1.5">
             {detail.board.connection?.kind === "jira" ? <CategorySquare category={detail.status.category ?? "open"} /> : <TicketStatusIcon category={detail.status.category} />}
             {detail.status.name ?? "–"}
           </span>
-          {detail.board.connection?.kind === "github_issues" ? null : (
+          {detail.board.connection?.kind === "github_issues" && detail.priority === null ? null : (
             <>
               <span aria-hidden className="text-faint">·</span>
               <span className="inline-flex items-center gap-1.5">
@@ -408,20 +455,46 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
             <Chip key={label}>{label}</Chip>
           ))}
           <span aria-hidden className="text-faint">·</span>
-          <span>{detail.assignee === null ? t("inbox.panel.unassigned") : detail.assignee.name}</span>
+          <span>
+            {detail.assignees.length > 0
+              ? detail.assignees.map((person) => person.name).join(", ")
+              : detail.assignee === null
+                ? t("inbox.panel.unassigned")
+                : detail.assignee.name}
+          </span>
         </p>
       ) : null}
       <div className={phone ? "hidden" : undefined}>
-      <PropRow label={t("inbox.panel.status")}>
-        {detail.board.connection?.kind === "jira" ? <CategorySquare category={detail.status.category ?? "open"} /> : <TicketStatusIcon category={detail.status.category} />}
-        {detail.status.name ?? "–"}
-      </PropRow>
-      {detail.board.connection?.kind === "github_issues" ? null : (
+      {detail.type === null ? null : (
+        <PropRow label={t("inbox.panel.type")}>
+          <span data-testid="panel-ticket-type" className="inline-flex items-center gap-2">
+            <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: typeDotColor(detail.type.name) }} />
+            <span>{detail.type.name}</span>
+          </span>
+        </PropRow>
+      )}
+      {detail.board.connection?.kind === "github_issues" && detail.priority === null ? null : (
         <PropRow label={t("inbox.panel.priority")}>
           <PriorityIcon priority={detail.priority} />
           {priorityText(detail.priority)}
         </PropRow>
       )}
+      <PropRow label={t("inbox.panel.status")}>
+        {detail.board.connection?.kind === "jira" ? <CategorySquare category={detail.status.category ?? "open"} /> : <TicketStatusIcon category={detail.status.category} />}
+        {detail.status.name ?? "–"}
+      </PropRow>
+      <PropRow label={detail.assignees.length > 1 ? t("inbox.panel.assignees") : t("inbox.panel.assignee")}>
+        {detail.assignees.length > 0 ? (
+          <span data-testid="panel-assignees" className="flex min-w-0 items-center gap-2">
+            <AssigneeAvatars assignees={detail.assignees} />
+            <span className="truncate">{detail.assignees.map((person) => person.name).join(", ")}</span>
+          </span>
+        ) : detail.assignee === null ? (
+          <span className="text-muted">{t("inbox.panel.unassigned")}</span>
+        ) : (
+          detail.assignee.name
+        )}
+      </PropRow>
       {detail.author === null ? null : (
         <PropRow label={t("inbox.panel.author")}>
           <span className="truncate font-mono text-[13.5px]">{detail.author.name}</span>
@@ -437,7 +510,6 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
           </span>
         </PropRow>
       )}
-      <PropRow label={t("inbox.panel.assignee")}>{detail.assignee === null ? <span className="text-muted">{t("inbox.panel.unassigned")}</span> : detail.assignee.name}</PropRow>
       {several ? <PropRow label={t("inbox.panel.board")}>{detail.board.name}</PropRow> : null}
       <PropRow label={t("inbox.panel.updated")}>
         <span className="font-mono" title={new Date(detail.updatedAt).toISOString()}>
@@ -445,6 +517,61 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
         </span>
       </PropRow>
       </div>
+      {/* Milestone 14 (F-159/c1, c5; F-165/c1): picked issue fields & GitHub Project fields folded under Details. */}
+      {(() => {
+        const shownFields = detail.fields.length > 0 ? detail.fields : detail.allFields;
+        const hasDetails = shownFields.length > 0 || detail.projectFields.length > 0;
+        if (!hasDetails) return null;
+        const byProject = new Map<number, InboxTicket["projectFields"]>();
+        for (const entry of detail.projectFields) {
+          const list = byProject.get(entry.projectNumber) ?? [];
+          byProject.set(entry.projectNumber, [...list, entry]);
+        }
+        return (
+          <DetailsFold what={detailsSummaryHint(shownFields, detail.projectFields)} testId="inbox-ticket-details" className="mt-2">
+            <div className="space-y-2.5 pt-1">
+              {shownFields.length === 0 ? null : (
+                <div data-testid="inbox-issue-fields">
+                  {shownFields.map((field) => {
+                    const formatted = formatFieldValue(field);
+                    return (
+                      <PropRow key={field.name} label={field.name}>
+                        {formatted.hidden ? (
+                          <span className="text-faint" data-testid="field-hidden-public">{formatted.text}</span>
+                        ) : field.type === "single_select" && field.value !== null ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span aria-hidden className="size-[7px] shrink-0 rounded-full" style={{ backgroundColor: optionDotColor(field.value) }} />
+                            <span>{formatted.text}</span>
+                          </span>
+                        ) : (
+                          <span>{formatted.text}</span>
+                        )}
+                      </PropRow>
+                    );
+                  })}
+                </div>
+              )}
+              {byProject.size === 0 ? null : (
+                <div data-testid="inbox-project-fields" className="space-y-2 border-t border-line pt-2">
+                  {[...byProject.entries()].map(([projectNumber, entries]) => (
+                    <div key={projectNumber}>
+                      <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-faint">
+                        <SquareKanbanIcon aria-hidden className="size-3.5 stroke-[1.75]" />
+                        {t("inbox.panel.detailsProject", { n: projectNumber })}
+                      </p>
+                      {entries.map((entry) => (
+                        <PropRow key={`${String(projectNumber)}-${entry.field}`} label={entry.field}>
+                          <span>{entry.value === null ? "–" : String(entry.value)}</span>
+                        </PropRow>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </DetailsFold>
+        );
+      })()}
       <Sep />
       <Description detail={detail} />
       <Sep />
@@ -873,6 +1000,25 @@ export const InboxView = ({ projectId, admin }: { readonly projectId: ProjectId;
                 className="h-[30px] w-full rounded-md border border-control-line bg-surface pl-8 pr-2.5 text-ui text-text placeholder:text-faint focus-visible:border-faint"
               />
             </label>
+            <button
+              type="button"
+              data-testid="filter-assigned-to-me"
+              aria-pressed={filters.assignedToMe === true}
+              onClick={() => {
+                const next = { ...filters };
+                if (filters.assignedToMe === true) delete next.assignedToMe;
+                else next.assignedToMe = true;
+                navigate(next);
+              }}
+              className={cn(
+                buttonVariants({ size: "sm" }),
+                "h-[30px] shrink-0 gap-1.5 px-3 text-ui",
+                filters.assignedToMe === true ? "border-text bg-sel text-text" : "bg-transparent text-muted hover:text-text",
+              )}
+            >
+              <UserIcon aria-hidden className="size-3.5 stroke-[1.75]" />
+              {t("inbox.filter.assignedToMe")}
+            </button>
             <FilterMenu label={t("inbox.filter.status")} options={statusOptions} selected={filters.status} onChange={(status) => { navigate({ ...filters, status: status.length === 0 ? ["open"] : status }); }} />
             <FilterMenu label={t("inbox.filter.label")} options={(options.data?.labels ?? []).map((label) => ({ value: label, label }))} selected={filters.labels} onChange={(labels) => { navigate({ ...filters, labels }); }} />
             <FilterMenu

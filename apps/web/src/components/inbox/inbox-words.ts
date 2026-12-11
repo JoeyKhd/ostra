@@ -11,13 +11,15 @@ export type InboxSource = InboxPage["source"];
 export type InboxDetail = RouterOutputs["inbox"]["get"];
 type ListInput = RouterInputs["inbox"]["list"];
 
-/** The filters, as the URL holds them: `?status=open,started&label=bug&priority=1&assignee=…&q=…`. */
+/** The filters, as the URL holds them: `?status=open,started&label=bug&priority=1&assignee=…&me=1&q=…`. */
 export type InboxFilters = {
   readonly status: readonly string[];
   readonly labels: readonly string[];
   readonly priorities: readonly number[];
   readonly assignees: readonly string[];
   readonly text: string;
+  /** Milestone 14 (F-164/c2): `?me=1` filters to tickets assigned to the signed-in member's linked accounts. */
+  readonly assignedToMe?: boolean;
 };
 
 export const DEFAULT_STATUS = ["open"] as const;
@@ -26,6 +28,7 @@ const list = (value: string | null): readonly string[] => (value === null || val
 
 export const filtersFrom = (params: { readonly get: (name: string) => string | null }): InboxFilters => {
   const status = list(params.get("status"));
+  const me = params.get("me") === "1";
   return {
     status: status.length === 0 ? DEFAULT_STATUS : status,
     labels: list(params.get("label")),
@@ -34,6 +37,7 @@ export const filtersFrom = (params: { readonly get: (name: string) => string | n
       .filter((n) => Number.isInteger(n) && n >= 0 && n <= 4),
     assignees: list(params.get("assignee")),
     text: params.get("q") ?? "",
+    ...(me ? { assignedToMe: true } : {}),
   };
 };
 
@@ -48,6 +52,8 @@ export const filtersToSearch = (filters: InboxFilters, keep: URLSearchParams): s
   set("label", filters.labels);
   set("priority", filters.priorities);
   set("assignee", filters.assignees);
+  if (filters.assignedToMe === true) next.set("me", "1");
+  else next.delete("me");
   if (filters.text.trim() === "") next.delete("q");
   else next.set("q", filters.text);
   const text = next.toString();
@@ -55,7 +61,12 @@ export const filtersToSearch = (filters: InboxFilters, keep: URLSearchParams): s
 };
 
 export const filtered = (filters: InboxFilters): boolean =>
-  !(filters.status.length === 1 && filters.status[0] === "open") || filters.labels.length > 0 || filters.priorities.length > 0 || filters.assignees.length > 0 || filters.text.trim() !== "";
+  !(filters.status.length === 1 && filters.status[0] === "open") ||
+  filters.labels.length > 0 ||
+  filters.priorities.length > 0 ||
+  filters.assignees.length > 0 ||
+  filters.assignedToMe === true ||
+  filters.text.trim() !== "";
 
 /** `inbox.list`'s input for these filters, without the cursor. */
 export const listInputOf = (projectId: ListInput["projectId"], filters: InboxFilters): ListInput => ({
@@ -65,6 +76,7 @@ export const listInputOf = (projectId: ListInput["projectId"], filters: InboxFil
   ...(filters.labels.length > 0 ? { labels: [...filters.labels] } : {}),
   ...(filters.priorities.length > 0 ? { priorities: [...filters.priorities] } : {}),
   ...(filters.assignees.length > 0 ? { assignees: [...filters.assignees] } : {}),
+  ...(filters.assignedToMe === true ? { assignedToMe: true } : {}),
   ...(filters.text.trim() !== "" ? { text: filters.text.trim() } : {}),
 });
 
@@ -111,8 +123,44 @@ export const isOutside = (ticket: Pick<InboxTicket, "author">): boolean => ticke
 /** How many of the tickets were opened by people outside their repo: bulk start's line. */
 export const outsideCount = (tickets: readonly Pick<InboxTicket, "author">[]): number => tickets.filter(isOutside).length;
 
-export const contextLine = (detail: Pick<InboxDetail, "imageCount" | "parentKey">): string => {
+/** Formats one cached ticket field's value for Inbox Details or What the agent got (F-159/c1, c5). */
+export const formatFieldValue = (field: InboxTicket["fields"][number]): { readonly text: string; readonly hidden: boolean } => {
+  if (field.visible === false) {
+    return { text: t("inbox.panel.hiddenOnPublic"), hidden: true };
+  }
+  if (field.value === null) {
+    return { text: "–", hidden: false };
+  }
+  switch (field.type) {
+    case "text":
+    case "date":
+    case "single_select":
+      return { text: field.value.trim() === "" ? "–" : field.value, hidden: false };
+    case "number":
+      return { text: String(field.value), hidden: false };
+    case "multi_select":
+      return { text: field.value.length === 0 ? "–" : field.value.join(", "), hidden: false };
+    default:
+      return field satisfies never;
+  }
+};
+
+/** Short summary shown beside the folded Details toggle in the Inbox panel (e.g. `Effort, Target date and 2 more`). */
+export const detailsSummaryHint = (fields: readonly InboxTicket["fields"][number][], projectFields: readonly InboxTicket["projectFields"][number][]): string => {
+  const names = [...fields.map((f) => f.name), ...projectFields.map((pf) => pf.field)];
+  if (names.length <= 2) return names.join(", ");
+  return t("inbox.panel.detailsMore", { names: names.slice(0, 2).join(", "), n: names.length - 2 });
+};
+
+export const contextLine = (
+  detail: Pick<InboxDetail, "imageCount" | "parentKey"> & Partial<Pick<InboxDetail, "type" | "fields" | "allFields" | "projectFields">>,
+): string => {
   const images = detail.imageCount > 0 ? plural(detail.imageCount, "inbox.panel.contextImages.one", "inbox.panel.contextImages.other") : "";
   const parent = detail.parentKey === null ? "" : t("inbox.panel.contextParent");
-  return t("inbox.panel.context", { extra: `${images}${parent}` });
+  const hasRichGitHub =
+    (detail.type ?? null) !== null ||
+    (detail.fields?.length ?? 0) > 0 ||
+    (detail.allFields?.length ?? 0) > 0 ||
+    (detail.projectFields?.length ?? 0) > 0;
+  return t(hasRichGitHub ? "inbox.panel.contextGitHub" : "inbox.panel.context", { extra: `${images}${parent}` });
 };

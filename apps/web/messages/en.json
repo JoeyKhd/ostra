@@ -2456,7 +2456,28 @@
       "updatesReading": "Reading the ticket on {tracker}…",
       "updatesNothingNew": "Nothing new on the ticket since the agent read it.",
       "updatesSent": "The changes went to {agent}.",
-      "updatesUnreadable": "{tracker} didn't answer: try again in a while."
+      "updatesUnreadable": "{tracker} didn't answer: try again in a while.",
+      "openOnGitHub": "Open on GitHub",
+      "fieldsLabel": "Fields",
+      "projectLabel": "Project #{n}",
+      "linkedIssuesLabel": "Linked issues",
+      "linkedIssuesNote": "across the organization's repos",
+      "relation": {
+        "parent": "Parent",
+        "blocked_by": "Blocked by",
+        "blocking": "Blocking",
+        "relates_to": "Relates to"
+      },
+      "fieldsCount": {
+        "one": "{n} field",
+        "other": "{n} fields"
+      },
+      "projectFieldsCount": {
+        "one": "{n} project field",
+        "other": "{n} project fields"
+      },
+      "savedWithFields": "Saved for {agent} with the issue's fields, project fields and links",
+      "hiddenOnPublic": "Hidden on this public repo"
     },
     "app": {
       "starting": "{name} starting on :{port}",
@@ -2868,7 +2889,7 @@
     },
     "agentMessage": {
       "ostra": "ostra",
-      "prComment": "@ostra comment on the pull request",
+      "prComment": "/ostra comment on the pull request",
       "fixChecks": {
         "one": "{n} failing check to fix",
         "other": "{n} failing checks to fix"
@@ -3726,6 +3747,20 @@
       "linear": "Linear",
       "jira": "Jira",
       "github_issues": "GitHub"
+    },
+    "github": {
+      "askedOn": "{author} asked on {key}",
+      "reopenedFrom": "{author} reopened this task from {key}",
+      "commentOnGitHub": "comment on GitHub",
+      "assigned": "Assigned {key} to {name} ({login}) on GitHub",
+      "assignedStays": " · {existing} stays assigned",
+      "notAssignedUnlinked": "Not assigned on {tracker}: {name}'s {tracker} account isn't linked",
+      "linkGitHub": "Link GitHub",
+      "notMentioned": "{name} hasn't linked a GitHub account, so ostra named them without an @.",
+      "commandHint": "Commenting {cmd} again on {key} sends a message here, or reopens the task once it's done.",
+      "startedByCommand": "{name} · /ostra",
+      "ticketType": "Type",
+      "ticketPriority": "Priority"
     },
     "ticketTracker": "Tracker",
     "subTasks": "Sub-tasks",
@@ -5777,6 +5812,8 @@
     },
     "filter": {
       "text": "Filter by title or key",
+      "assignedToMe": "Assigned to me",
+      "type": "Type",
       "status": "Status",
       "label": "Label",
       "priority": "Priority",
@@ -5816,9 +5853,15 @@
       "openOnGitHub": "Open on GitHub",
       "theTracker": "the tracker",
       "status": "Status",
+      "type": "Type",
       "priority": "Priority",
       "labels": "Labels",
       "assignee": "Assignee",
+      "assignees": "Assignees",
+      "detailsMore": "{names} and {n} more",
+      "detailsProject": "Project #{n}",
+      "hiddenOnPublic": "Hidden on this public repo",
+      "contextGitHub": "The agent gets the title, the description, the type, the priority and every field{extra}.",
       "unassigned": "Unassigned",
       "board": "Board",
       "updated": "Updated",
@@ -6290,7 +6333,7 @@
     },
     "github": {
       "title": "GitHub",
-      "note": "for co-author credit, and for @ostra on a pull request",
+      "note": "for co-author credit, and for /ostra on an issue or pull request",
       "linked": "Linked",
       "notLinked": "Not linked",
       "idLine": "ID {id} · {date}",
@@ -6298,7 +6341,7 @@
       "link": "Link GitHub account",
       "helpLinked": "ostra kept your GitHub login and ID, and revoked the sign-in token at once.",
       "credits": "Commits from your tasks credit ",
-      "helpNotLinked": "Link the GitHub account you work with. ostra keeps only your login and ID, and revokes the sign-in token at once. Until then, commits from your tasks credit your ostra name and email, and @ostra from your GitHub account isn't answered.",
+      "helpNotLinked": "Link the GitHub account you work with. ostra keeps only your login and ID, and revokes the sign-in token at once. Until then, commits from your tasks credit your ostra name and email, and /ostra from your GitHub account isn't answered.",
       "notConnected": "GitHub isn't connected to this install yet.",
       "connect": "Connect GitHub",
       "askAdmin": "Ask an admin to connect GitHub.",
@@ -6313,7 +6356,7 @@
         "failed": "The link didn't finish. Nothing was stored."
       },
       "unlinkTitle": "Unlink @{login}?",
-      "unlinkBody": "@ostra from this GitHub account stops reaching the agent, and new commits credit your ostra name and email. You can link again at any time.",
+      "unlinkBody": "/ostra from this GitHub account stops reaching the agent, and new commits credit your ostra name and email. You can link again at any time.",
       "unlinking": "Unlinking…",
       "unlinked": "Unlinked."
     },
@@ -8974,6 +9017,15 @@
       "label": "label {names}",
       "labelsAll": "labels {names}",
       "notLabel": "not label {names}",
+      "type": "type {names}",
+      "notType": "not type {names}",
+      "priority": "priority {names}",
+      "fieldIs": "{name} is {values}",
+      "fieldSet": "{name} is set",
+      "fieldNotSet": "{name} isn't set",
+      "projectFieldIs": "project #{n} {field} is {values}",
+      "projectFieldSet": "project #{n} {field} is set",
+      "projectFieldNotSet": "project #{n} {field} isn't set",
       "status": "status {names}",
       "statusCategory": "status category {names}",
       "unassigned": "unassigned",
@@ -9116,26 +9168,43 @@
       "filterNoteRule": "a ticket starts once, when it starts to match",
       "field": {
         "labels": "Labels",
+        "types": "Type",
+        "priority": "Priority",
         "status": "Status",
         "assignee": "Assignee",
         "board": "Board",
-        "project": "Project"
+        "project": "Project",
+        "field": "Field",
+        "projectField": "Project field"
       },
       "op": {
         "any": "any of",
         "all": "all of",
         "none": "none of",
         "is": "is",
+        "anyOf": "is any of",
+        "set": "is set",
+        "notSet": "isn't set",
         "category": "is in category"
       },
       "fieldOf": "Condition {n}: field",
       "opOf": "Condition {n}: operator",
       "valuesOf": "Condition {n}: add a value",
       "addLabel": "label",
+      "addType": "type",
+      "addPriority": "priority",
       "addStatus": "status",
       "addAssignee": "assignee",
       "addBoard": "board",
       "addProject": "project",
+      "addValue": "value",
+      "group": {
+        "ticket": "Ticket",
+        "fields": "Issue fields",
+        "projectFields": "Project #{n}"
+      },
+      "onlyAvailable": "Only fields available on {tracker} are listed",
+      "projectFieldTitle": "Project #{n} · {field}",
       "removeValue": "Remove {value}",
       "removeCondition": "Remove condition {n}",
       "addCondition": "Condition",

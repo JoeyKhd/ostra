@@ -7,15 +7,19 @@ import type { ReactNode } from "react";
 import { CategorySquare } from "@/components/boards/jira-mapping";
 import { TicketStatusIcon } from "@/components/inbox/ticket-icons";
 import { PropGroup, PropRow } from "@/components/shell/page-frame";
+import { typeDotColor } from "@/components/tickets/ticket-conditions-editor";
 import { TrackerMark, trackerMarkAt } from "@/components/trackers/tracker-mark";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { NeedsYou } from "@/components/ui/needs-you";
 import { cn } from "@/lib/cn";
 import { formatTokens } from "@/lib/format";
+import { tNodes } from "@/lib/message-nodes";
 import { plural, t } from "@/lib/messages";
 import type { MessageKey } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 import { formatSize } from "@/task/marker-words";
+
+import { UnlinkedMentionNote } from "./github-command-thread";
 
 // The task page's milestone 2 pieces (task-ticket.md, task-reopen.md, task-limits.md; ticket 36):
 // the ticket line and what the agent got, the box and the spend, the sync steps, the limit or crash
@@ -170,16 +174,27 @@ export const syncDetail = (write: SyncWrite, kind: TicketConnection["kind"] | nu
 /** The panel's Ticket and On <tracker> groups: the ticket, then one line per write with its state. */
 export type TicketSync = Pick<TaskDetail, "ticket" | "sync"> & { readonly canRetry: boolean };
 
-export const TicketProperties = ({ task, now, retry, createTicket, context = null }: {
+/** Optional GitHub metadata shown in the task panel's Ticket and On GitHub groups (F-160/c1, F-162/c5, F-163/c2). */
+export type TicketPropertiesGitHubMeta = {
+  readonly type?: { readonly name: string } | null;
+  readonly unlinkedMentions?: readonly string[];
+};
+
+export const TicketProperties = ({ task, now, retry, createTicket, context = null, githubMeta }: {
   readonly task: TicketSync;
   readonly now: number;
   readonly retry: { readonly run: () => void; readonly pending: boolean };
   readonly createTicket: { readonly run: () => void; readonly pending: boolean; readonly error: string | null } | null;
   /** Milestone 9 (ticket 16): the `Context` row and "Send ticket updates", after `Synced`. */
   readonly context?: ReactNode;
+  /** Milestone 14: issue type and quiet unlinked-mention notices for GitHub Issues. */
+  readonly githubMeta?: TicketPropertiesGitHubMeta;
 }) => {
   // The ticket's tracker, for the group's title and the on-tracker rows (ticket-chips.md).
   const connection = task.ticket?.connection ?? null;
+  const isGitHub = connection?.kind === "github_issues" && task.ticket !== null;
+  const unlinkedMentions = githubMeta?.unlinkedMentions ?? [];
+  const showOnTracker = task.sync.length > 0 || isGitHub;
   return (
   <>
     {task.ticket === null ? (
@@ -209,6 +224,12 @@ export const TicketProperties = ({ task, now, retry, createTicket, context = nul
             </span>
           </div>
         )}
+        {githubMeta?.type !== undefined && githubMeta.type !== null ? (
+          <PropRow label={t("taskPage.github.ticketType")}>
+            <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: typeDotColor(githubMeta.type.name) }} />
+            <span className="truncate">{githubMeta.type.name}</span>
+          </PropRow>
+        ) : null}
         <PropRow label={t("taskPage.ticketStatus")}>
           {connection?.kind === "jira" ? <CategorySquare category={task.ticket.status.category ?? "open"} /> : <TicketStatusIcon category={task.ticket.status.category} />}
           <span className="truncate">{task.ticket.status.name ?? "–"}</span>
@@ -226,26 +247,37 @@ export const TicketProperties = ({ task, now, retry, createTicket, context = nul
         {context}
       </PropGroup>
     )}
-    {task.sync.length === 0 ? null : (
+    {!showOnTracker ? null : (
       <PropGroup title={connection === null ? t("taskPage.ticketGroup") : t("taskPage.onTracker", { tracker: trackerName(connection.kind) })}>
-        <ul data-testid="sync-steps">
-          {task.sync.map((write) => {
-            const detail = syncDetail(write, connection?.kind ?? null);
-            return (
-              <li key={write.id} className="flex min-h-[26px] items-center justify-between gap-3 text-ui" data-state={write.state}>
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-text" title={write.error ?? undefined}>{t(syncKey[write.kind])}</span>
-                  {detail === null ? null : <span className="truncate text-[12.5px] text-faint" title={detail}>{detail}</span>}
-                </span>
-                <span className={cn("shrink-0 text-sm", syncState[write.state].tone)}>{t(syncState[write.state].key)}</span>
-              </li>
-            );
-          })}
-        </ul>
+        {task.sync.length === 0 ? null : (
+          <ul data-testid="sync-steps">
+            {task.sync.map((write) => {
+              const detail = syncDetail(write, connection?.kind ?? null);
+              return (
+                <li key={write.id} className="flex min-h-[26px] items-center justify-between gap-3 text-ui" data-state={write.state}>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-text" title={write.error ?? undefined}>{t(syncKey[write.kind])}</span>
+                    {detail === null ? null : <span className="truncate text-[12.5px] text-faint" title={detail}>{detail}</span>}
+                  </span>
+                  <span className={cn("shrink-0 text-sm", syncState[write.state].tone)}>{t(syncState[write.state].key)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
         {task.canRetry ? (
           <Button variant="link" className="mt-1.5 h-auto px-0 text-ui" disabled={retry.pending} onClick={retry.run}>
             {retry.pending ? t("taskPage.sync.retrying") : t("taskPage.sync.retry")}
           </Button>
+        ) : null}
+        <UnlinkedMentionNote names={unlinkedMentions} />
+        {isGitHub && task.ticket !== null ? (
+          <p className="mt-2 text-xs leading-relaxed text-faint" data-testid="github-command-hint">
+            {tNodes("taskPage.github.commandHint", {
+              cmd: <code className="font-mono text-text-2">/ostra</code>,
+              key: <span className="font-mono text-text-2">{task.ticket.key}</span>,
+            })}
+          </p>
         ) : null}
       </PropGroup>
     )}
