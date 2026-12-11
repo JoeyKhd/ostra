@@ -133,6 +133,9 @@ describe("the job catalogue (ADR 0037)", () => {
         // Milestone 14.
         "tracker.project-items",
         "tracker.assign-driver",
+        // Milestone 15.
+        "slack.inbound",
+        "slack.token-check",
       ].sort(),
     );
   });

@@ -124,6 +124,9 @@ export const queueSettings: Readonly<Record<JobName, QueueSettings>> = {
   // Milestone 14 (F-165, F-164): picked GitHub Projects' items poll and best-effort driver assignment.
   "tracker.project-items": { ...base, retryLimit: 2, expireInSeconds: 180, groupConcurrency: 2 },
   "tracker.assign-driver": { ...base, retryLimit: 5, groupConcurrency: 2 },
+  // Milestone 15 (F-057, F-167..F-172): Slack inbound events/interactions and 5-minute rotating token refresh.
+  "slack.inbound": { ...base, retryLimit: 8 },
+  "slack.token-check": { ...base, retryLimit: 2, expireInSeconds: 240 },
 };
 
 /**

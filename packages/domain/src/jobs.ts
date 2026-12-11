@@ -29,6 +29,7 @@ import {
   roundKindSchema,
   runnerIdSchema,
   sessionIdSchema,
+  slackInstallationIdSchema,
   taskIdSchema,
   taskRepoIdSchema,
   taskSeqSchema,
@@ -130,6 +131,9 @@ export const jobNames = [
   // ---- milestone 14 (F-164, F-165, ticket 08) ----
   "tracker.project-items",
   "tracker.assign-driver",
+  // ---- milestone 15 (F-057, F-167..F-172, ADR 0078) ----
+  "slack.inbound",
+  "slack.token-check",
 ] as const;
 
 export type JobName = (typeof jobNames)[number];
@@ -374,6 +378,70 @@ export const jobPayloadSchemas = {
     memberId: memberIdSchema,
     event: z.enum(["start", "takeover"]),
   }),
+  // ---- milestone 15 (F-057, F-167..F-172, ADR 0078) ----
+  /**
+   * One verified inbound Slack event or interactive payload saved to `SlackInboundEvent` before
+   * ack (ADR 0011, F-167/c5). Carries only verified references and decoded/untrusted command text,
+   * never raw Slack envelopes or tokens.
+   */
+  "slack.inbound": z.strictObject({
+    organizationId: organizationIdSchema,
+    installationId: slackInstallationIdSchema,
+    deliveryKey: z.string().min(1).max(256),
+    event: z.discriminatedUnion("kind", [
+      z.strictObject({
+        kind: z.literal("message"),
+        source: z.enum(["app_mention", "message.im", "message.channels", "message.groups", "catch_up"]),
+        channelId: z.string().min(1).max(64),
+        channelKind: z.enum(["channel", "dm"]),
+        messageTs: z.string().min(1).max(64),
+        threadTs: z.string().min(1).max(64).nullable(),
+        slackUserId: z.string().min(1).max(64),
+        userTeamId: z.string().min(1).max(64).nullable(),
+        isBot: z.boolean(),
+        text: z.string().max(262_144),
+      }),
+      z.strictObject({
+        kind: z.literal("user_connection"),
+        slackUserId: z.string().min(1).max(64),
+        userTeamId: z.string().min(1).max(64).nullable(),
+        triggerId: z.string().min(1).max(256).nullable(),
+      }),
+      z.strictObject({
+        kind: z.literal("agent_session_stopped"),
+        channelId: z.string().min(1).max(64),
+        threadTs: z.string().min(1).max(64),
+        slackUserId: z.string().min(1).max(64),
+        userTeamId: z.string().min(1).max(64).nullable(),
+      }),
+      z.strictObject({
+        kind: z.literal("app_home_opened"),
+        slackUserId: z.string().min(1).max(64),
+        tab: z.string().max(64).nullable(),
+      }),
+      z.strictObject({
+        kind: z.literal("block_actions"),
+        slackUserId: z.string().min(1).max(64),
+        userTeamId: z.string().min(1).max(64).nullable(),
+        channelId: z.string().min(1).max(64).nullable(),
+        messageTs: z.string().min(1).max(64).nullable(),
+        threadTs: z.string().min(1).max(64).nullable(),
+        triggerId: z.string().min(1).max(256).nullable(),
+        actionId: z.string().min(1).max(256),
+        actionValue: z.string().max(2000).nullable(),
+      }),
+      z.strictObject({
+        kind: z.literal("view_submission"),
+        slackUserId: z.string().min(1).max(64),
+        userTeamId: z.string().min(1).max(64).nullable(),
+        callbackId: z.string().min(1).max(256),
+        privateMetadata: z.string().max(2000),
+        answerText: z.string().max(65_536),
+      }),
+    ]),
+  }),
+  /** Every 5 minutes: refreshes rotating Slack bot and app-level tokens within OSTRA_SLACK_TOKEN_REFRESH_MINUTES (F-057/c7). */
+  "slack.token-check": z.strictObject({}),
 } as const satisfies Record<JobName, z.ZodType>;
 
 export type JobPayload<N extends JobName> = z.infer<(typeof jobPayloadSchemas)[N]>;
@@ -454,6 +522,8 @@ const jobKeys: { readonly [N in JobName]: (payload: JobPayload<N>) => string } =
   "tracker.project-status": (payload) => `ticket:${payload.ticketWriteId}:project-status`,
   "tracker.project-items": (payload) => `board:${payload.boardId}:project-items`,
   "tracker.assign-driver": (payload) => `task:${payload.taskId}:assign-driver:${payload.event}:${payload.memberId}`,
+  "slack.inbound": (payload) => `slack:${payload.installationId}:inbound:${createHash("sha256").update(payload.deliveryKey).digest("hex").slice(0, 32)}`,
+  "slack.token-check": () => "slack:token-check",
 };
 
 /** How a job is sent (ADR 0037, as amended after spike 8). */
@@ -551,6 +621,8 @@ export const jobSending: Readonly<Record<JobName, JobSending>> = {
   "tracker.project-status": { kind: "event" },
   "tracker.project-items": { kind: "schedule", throttle: "connection" },
   "tracker.assign-driver": { kind: "event", throttle: "connection" },
+  "slack.inbound": { kind: "event" },
+  "slack.token-check": { kind: "schedule" },
 };
 
 /** `tracker.token-expiry`'s pg-boss schedule: once a day, early in the morning (UTC). */
@@ -588,6 +660,9 @@ export const reviewersRefreshSingletonSeconds = 10;
 
 /** `scheduler.tick`'s and `linear.heartbeat`'s pg-boss schedule: every minute. */
 export const EVERY_MINUTE_CRON = "* * * * *";
+
+/** `slack.token-check`'s pg-boss schedule: every 5 minutes (F-057/c7). */
+export const EVERY_FIVE_MINUTES_CRON = "*/5 * * * *";
 
 const typedSchemas: { readonly [N in JobName]: z.ZodType<JobPayload<N>> } = jobPayloadSchemas;
 

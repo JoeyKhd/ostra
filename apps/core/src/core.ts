@@ -132,6 +132,9 @@ import { codesSweepHandler, ensurePreviewSweepSchedules, viewsSweepHandler } fro
 import { createWebhookInbox, parseBlockedWebhooks } from "./webhooks/inbox.ts";
 import { webhookProcessHandler } from "./webhooks/process.ts";
 import type { WebhookHandlers } from "./webhooks/process.ts";
+import { createSlackWebhookHandler } from "./webhooks/slack.ts";
+import { createSlackSocketSupervisor } from "./slack/socket-supervisor.ts";
+import { ensureSlackTokenCheckSchedule, slackTokenCheckHandler } from "./slack/token-refresh.ts";
 
 import { runnerNpm } from "./gateway/runner-npm.ts";
 import { CORE_VERSION } from "./version.ts";
@@ -502,6 +505,56 @@ export const startCore = async (
     publicUrl: settings.publicUrl,
     team: settings.team,
   });
+  // Milestone 15 (F-167, ADR 0078): HTTP-mode Slack Events/Interactivity endpoints and Socket Mode supervisor.
+  const slackWebhooks = createSlackWebhookHandler({
+    db,
+    jobs,
+    secretStore: adapters.secretStore,
+    clock: systemClock,
+    logger,
+    insertDeadlineMs: settings.webhookInsertDeadlineMs,
+  });
+  const slackSockets = createSlackSocketSupervisor({
+    db,
+    jobs,
+    secretStore: adapters.secretStore,
+    audit: postgresAuditLog,
+    notices,
+    clock: systemClock,
+    logger,
+    apiUrl: settings.slackApiUrl,
+    socketMaxPerReplica: settings.slackSocketMaxPerReplica,
+    tokenRefreshMinutes: settings.slackTokenRefreshMinutes,
+    insertDeadlineMs: settings.webhookInsertDeadlineMs,
+  });
+  await jobs.work(
+    "slack.token-check",
+    slackTokenCheckHandler({
+      db,
+      secretStore: adapters.secretStore,
+      audit: postgresAuditLog,
+      notices,
+      clock: systemClock,
+      logger,
+      apiUrl: settings.slackApiUrl,
+      tokenRefreshMinutes: settings.slackTokenRefreshMinutes,
+    }),
+    { localConcurrency: 1 },
+  );
+  await jobs.work(
+    "slack.inbound",
+    async (context) => {
+      await db.slackInboundEvent.updateMany({
+        where: {
+          installationId: context.payload.installationId,
+          deliveryKey: context.payload.deliveryKey,
+          processedAt: null,
+        },
+        data: { processedAt: new Date(systemClock.now()) },
+      });
+    },
+    { localConcurrency: 4 },
+  );
   // OSTRA_LINEAR_API_URL (ticket 34: the panel's e2e stack points it at a fake Linear); the restart harness passes its own.
   const linearApiUrl = options.linearApiUrl ?? settings.linearApiUrl;
   // A connection's tracker, with its token and the organization's Postgres stores (tickets 14, 15).
@@ -891,7 +944,7 @@ export const startCore = async (
     logger,
   });
   const server = createCoreServer({
-    routes: [previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle],
+    routes: [previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle, slackWebhooks.handle],
     upgrade: (request, socket, head) => {
       if (!previews.handleUpgrade(request, socket, head)) {
         gateway.handleUpgrade(request, socket, head);
@@ -905,6 +958,8 @@ export const startCore = async (
   const port = await server.listen(settings.corePort, options.host);
   replicaUrl = replicaUrlFor(settings.previews.replicaUrl, port);
   previews.start();
+  // Milestone 15 (F-167): opens Socket Mode connections only for active `socket_mode` installations.
+  await slackSockets.start();
   // A one-machine install's `preview.localhost` (ADR 0068, 2026-11-21): checked now that core
   // answers on it, so the pane opens previews in the member's own browser with no admin's check.
   const localPreviewCheck = checkLocalPreviewDomain(
@@ -945,6 +1000,9 @@ export const startCore = async (
     });
     await ensureTokenExpirySchedule(jobs).catch((error: unknown) => {
       logger.warn("schedules.failed", { job: "tracker.token-expiry", error: error instanceof Error ? error.name : "unknown" });
+    });
+    await ensureSlackTokenCheckSchedule(jobs).catch((error: unknown) => {
+      logger.warn("schedules.failed", { job: "slack.token-check", error: error instanceof Error ? error.name : "unknown" });
     });
     await ensureRetentionSchedule(jobs).catch((error: unknown) => {
       logger.warn("schedules.failed", { job: "retention.sweep", error: error instanceof Error ? error.name : "unknown" });
@@ -1002,6 +1060,7 @@ export const startCore = async (
       clearInterval(drain);
       clearInterval(trackerTimer);
       clearInterval(scheduleTimer);
+      await slackSockets.stop();
       await previews.stop();
       await gateway.stop();
       await server.close();

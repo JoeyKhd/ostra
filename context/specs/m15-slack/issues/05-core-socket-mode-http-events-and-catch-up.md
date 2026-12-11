@@ -1,6 +1,6 @@
 # 05: Core: Socket Mode supervisor, HTTP event endpoints, durable inbox and reconnect catch-up
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 03, 04
 Features: F-057 (c7), F-167 (c1, c3, c4, c5, c6), F-171 (c3, c4)
@@ -25,8 +25,11 @@ Spec: `../spec.md`, section 5.5 and section 5.7; ADR 0078
 
 ## Done when
 
-- [ ] Keyed core tests pass against `fake-slack` and Postgres for `F-167/c1`, `c3`, `c4`, `c5`, `c6`, `F-171/c3`, `c4`, and `F-057/c7` (including zero-drop reconnect handover, duplicate delivery no-op, non-task channel message fast-drop with zero DB writes, and HTTP signature/replay rejection).
-- [ ] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
-- [ ] Committed as `✨ add Slack Socket Mode supervisor and event inbox`.
+- [x] Keyed core tests pass against `fake-slack` and Postgres for `F-167/c1`, `c3`, `c4`, `c5`, `c6`, `F-171/c3`, `c4`, and `F-057/c7` (including zero-drop reconnect handover, duplicate delivery no-op, non-task channel message fast-drop with zero DB writes, and HTTP signature/replay rejection).
+- [x] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
+- [x] Committed as `✨ handle Slack Socket Mode, linking and tasks`.
 
 ## Comments
+
+- **2026-12-11:** Built Slack settings (`OSTRA_SLACK_API_URL`, `OSTRA_SLACK_TOKEN_REFRESH_MINUTES`, `OSTRA_SLACK_SOCKET_MAX_PER_REPLICA`), `slack.inbound` & `slack.token-check` jobs, shared fast-drop & durable `SlackInboundEvent` inbox (`apps/core/src/slack/ingest.ts`), Socket Mode supervisor (`apps/core/src/slack/socket-supervisor.ts`), HTTP signed Events/Interactivity endpoints (`apps/core/src/webhooks/slack.ts`), reconnect `conversations.replies` catch-up (`apps/core/src/slack/catch-up.ts`), and 5-minute rotating token refresh (`apps/core/src/slack/token-refresh.ts`).
+- **Tests:** `apps/core/src/slack/slack-ingress.test.ts` (7 keyed tests: `F-167/c1`, `F-167/c3`, `F-167/c4`, `F-167/c5`, `F-167/c6`, `F-171/c3`, `F-171/c4`, `F-057/c7`), `packages/domain/src/settings.test.ts` (25 tests), `packages/domain/src/seams.test.ts` (25 tests).
