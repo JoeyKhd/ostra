@@ -64,7 +64,7 @@ export const CodeEditor = ({
   const lines = value.split("\n");
   const rows = lines.length < minLines ? [...lines, ...Array.from({ length: minLines - lines.length }, () => null)] : lines;
   return (
-    <div className={cn("focus-box relative rounded-lg border border-control-line bg-surface py-2.5 font-mono text-ui leading-5 focus-within:border-faint", className)} data-testid="code-editor">
+    <div className={cn("focus-box relative rounded-lg border border-control-line bg-surface py-2.5 font-mono text-ui leading-5", className)} data-testid="code-editor">
       <div aria-hidden className="select-none">
         {rows.map((line, i) => {
           const n = i + 1;
@@ -95,7 +95,7 @@ export const CodeEditor = ({
         placeholder={placeholder}
         value={value}
         onChange={(e) => { onChange(e.target.value); }}
-        className="absolute inset-y-2.5 left-12 right-0 resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent pr-3.5 text-transparent caret-text outline-none placeholder:text-faint selection:bg-line-2 selection:text-transparent"
+        className="absolute inset-y-2.5 left-12 right-0 resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent pr-3.5 text-transparent caret-text outline-none placeholder:text-faint selection:bg-teal/25 selection:text-transparent"
       />
     </div>
   );

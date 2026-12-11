@@ -225,6 +225,9 @@
   body {
     font: 400 var(--fs-body)/1.5 var(--font-sans);
   }
+  ::selection {
+    background: color-mix(in srgb, var(--teal) 24%, transparent);
+  }
   * {
     border-color: var(--line);
   }
