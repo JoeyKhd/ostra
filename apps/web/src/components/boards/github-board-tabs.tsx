@@ -19,7 +19,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
-import { boardFilterOf, defaultPriorityOptions, parseGitHubSearch } from "@ostra/domain";
+import { boardFilterOf, defaultPriorityOptions, parseGitHubSearch } from "@ostra/domain/github-board-filter";
 import type { TicketConditions } from "@ostra/domain";
 import type { ProjectId } from "@ostra/protocol";
 

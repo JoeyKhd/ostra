@@ -22,7 +22,7 @@ import { formatAge } from "@/lib/format";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
-import { CONNECTOR_GALLERY, isGalleryConnectorSlug } from "@ostra/domain";
+import { CONNECTOR_GALLERY, isGalleryConnectorSlug } from "@ostra/domain/connector-gallery";
 
 import { AddFromSourceSheet } from "./add-from-source-sheet";
 import type { InstallKind, SheetOrigin } from "./add-from-source-sheet";

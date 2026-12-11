@@ -16,7 +16,7 @@ import {
 import { useId, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 
-import { resolveGalleryConnectorUrl } from "@ostra/domain";
+import { resolveGalleryConnectorUrl } from "@ostra/domain/connector-gallery";
 import type { ProjectId } from "@ostra/protocol";
 import { projectIdSchema } from "@ostra/protocol";
 

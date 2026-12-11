@@ -1,6 +1,8 @@
 import type { ProjectFieldValue, TicketField, TicketPerson, TicketPriority, TicketStatusCategory } from "@ostra/adapter-sdk";
 import { z } from "zod";
 
+import type { BoardMapping } from "./board-mapping.ts";
+
 // Shared ticket conditions (milestone 14, F-159, F-160, F-161, F-164, F-165; ADR 0077 section 4;
 // ADR 0056): one strict schema for a GitHub board's filter and an automation intake rule's filter.
 // ostra owns this format, so unknown fields are refused. `matchesConditions` is pure over a cached
@@ -447,4 +449,43 @@ export const matchesConditions = (
     }
   }
   return true;
+};
+
+/**
+ * The effective filter of a board's mapping (F-161/c2, ADR 0077 section 4): its `filter` when set,
+ * else a milestone 13 stored `labelFilter` read as `"labels: all of [labelFilter]"` with no DB
+ * migration, else `null` (every issue of the repo).
+ */
+export const boardFilterOf = (mapping: Pick<BoardMapping, "filter" | "labelFilter"> | null): TicketConditions | null => {
+  if (mapping === null) {
+    return null;
+  }
+  if (mapping.filter !== undefined) {
+    return mapping.filter;
+  }
+  if (mapping.labelFilter !== undefined) {
+    return ticketConditionsSchema.parse({ labels: { mode: "all", names: [mapping.labelFilter] } });
+  }
+  return null;
+};
+
+const PRIORITY_SCALE: readonly TicketPriority[] = [1, 2, 3, 4];
+
+/**
+ * Default option-to-priority map in the options' order (F-159/c2, ADR 0077 section 2): the 1st
+ * option maps to 1 (urgent), 2nd to 2 (high), 3rd to 3 (medium), 4th and beyond to 4 (low).
+ */
+export const defaultPriorityOptions = (options: readonly string[]): Readonly<Record<string, TicketPriority>> => {
+  const mapped: Record<string, TicketPriority> = {};
+  let index = 0;
+  for (const option of options) {
+    const trimmed = option.trim();
+    if (trimmed === "" || Object.hasOwn(mapped, trimmed)) {
+      continue;
+    }
+    const level = PRIORITY_SCALE[Math.min(index, PRIORITY_SCALE.length - 1)] ?? 4;
+    mapped[trimmed] = level;
+    index += 1;
+  }
+  return mapped;
 };

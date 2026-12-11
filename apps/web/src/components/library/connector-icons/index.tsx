@@ -1,6 +1,6 @@
 "use client";
 
-import { GALLERY_CONNECTOR_SLUGS, isGalleryConnectorSlug } from "@ostra/domain";
+import { GALLERY_CONNECTOR_SLUGS, isGalleryConnectorSlug } from "@ostra/domain/connector-gallery";
 import type { GalleryConnectorSlug } from "@ostra/domain";
 
 import { cn } from "@/lib/cn";

@@ -19,7 +19,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
 
-import { galleryConnectorBySlug, isGalleryConnectorSlug } from "@ostra/domain";
+import { galleryConnectorBySlug, isGalleryConnectorSlug } from "@ostra/domain/connector-gallery";
 import { projectIdSchema } from "@ostra/protocol";
 import type { LibraryItemId } from "@ostra/protocol";
 
