@@ -21,6 +21,9 @@ import type {
   MoveTarget,
   NewTicket,
   ParseWebhookInput,
+  ProjectFieldValue,
+  ProjectItem,
+  ProjectItems,
   ProjectStatusResult,
   ProjectStatusWrite,
   StatusMapping,
@@ -225,8 +228,8 @@ type RepoInfo = {
   readonly ownerKind: "organization" | "user" | null;
 };
 
-/** A Project call's organization, and a client with a token holding `organization_projects` alone. */
-type OrgCall = { readonly octokit: Octokit; readonly org: string };
+/** A Project call's organization, its board's repo, and a client with a token holding `organization_projects` alone. */
+type OrgCall = { readonly octokit: Octokit; readonly org: string; readonly repo: RepoInfo };
 
 /** A call's repo, and a client with a token for it alone. */
 type RepoCall = { readonly octokit: Octokit; readonly repo: RepoInfo; readonly owner: string; readonly name: string };
@@ -418,6 +421,72 @@ const definitionsFromSeen = (seen: readonly TicketField[]): readonly TrackerFiel
     }
   }
   return [...byKey.values()];
+};
+
+const rawTextOf = (value: unknown): string | null => {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "object" && value !== null && "raw" in value && typeof value.raw === "string") {
+    return value.raw;
+  }
+  return null;
+};
+
+/**
+ * Milestone 14 (F-165, ADR 0077 section 8): loosely reads a Project item's field value:
+ * single-select option name, iteration title, number, date, text, or any unknown shape as text.
+ * Never fails the poll on an unexpected vendor shape.
+ */
+const parseProjectFieldValue = (raw: unknown): string | number | null => {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw === "string") {
+    return raw;
+  }
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw === "boolean") {
+    return String(raw);
+  }
+  if (Array.isArray(raw)) {
+    const parts = raw.map(parseProjectFieldValue).filter((part): part is string | number => part !== null);
+    return parts.length === 0 ? null : parts.map(String).join(", ");
+  }
+  if (typeof raw === "object") {
+    if ("name" in raw) {
+      const name = rawTextOf(raw.name);
+      if (name !== null) {
+        return name;
+      }
+    }
+    if ("title" in raw) {
+      const title = rawTextOf(raw.title);
+      if (title !== null) {
+        return title;
+      }
+    }
+    if ("raw" in raw && typeof raw.raw === "string") {
+      return raw.raw;
+    }
+    if ("text" in raw && typeof raw.text === "string") {
+      return raw.text;
+    }
+    if ("date" in raw && typeof raw.date === "string") {
+      return raw.date;
+    }
+    if ("number" in raw && typeof raw.number === "number" && Number.isFinite(raw.number)) {
+      return raw.number;
+    }
+    try {
+      return JSON.stringify(raw);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 };
 
 const fieldValueMatches = (written: TicketFieldWrite, read: TicketField | undefined): boolean => {
@@ -622,7 +691,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       this.#budgetKey,
       async () => {
         const octokit = await this.#client.asInstallationWith(this.#app, this.#installationId, { organization_projects: level });
-        return call({ octokit, org: owner });
+        return call({ octokit, org: owner, repo: repo.value });
       },
       {
         rateLimits: "return",
@@ -2174,7 +2243,7 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     );
   }
 
-  /** A project's single-select fields with their options (`GET …/fields`): a project has at most 50 fields, one page. */
+  /** Every field of a project with its data type and (for single-selects) its options (`GET …/fields`). */
   override async listProjectFields(board: BoardRef, projectNumber: number): Promise<AdapterResult<readonly TrackerProjectField[]>> {
     return this.#onOrg(board, "reading a project's fields", "read", async (on) => {
       const response = await on.octokit.request("GET /orgs/{org}/projectsV2/{project_number}/fields", { org: on.org, project_number: projectNumber, per_page: 100 });
@@ -2183,14 +2252,81 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
         return parsed;
       }
       return ok(
-        parsed.value
-          .filter((field) => field.data_type === "single_select")
-          .map((field) => ({
-            id: String(field.id),
-            name: field.name,
-            options: (field.options ?? []).map((option) => ({ id: String(option.id), name: typeof option.name === "string" ? option.name : option.name.raw })),
-          })),
+        parsed.value.map((field) => ({
+          id: String(field.id),
+          name: field.name,
+          dataType: field.data_type,
+          options: (field.options ?? []).map((option) => ({ id: String(option.id), name: typeof option.name === "string" ? option.name : option.name.raw })),
+        })),
       );
+    });
+  }
+
+  /**
+   * Milestone 14 (F-165, ADR 0077 section 8): reads a Project's items for the board's repo with
+   * `GET /orgs/{org}/projectsV2/{number}/items?fields=<ids>&q=repo:<owner/repo>&per_page=100`,
+   * cursor-paged, with `If-None-Match` (304 → unchanged), parsing field values loosely.
+   * Token holds `organization_projects: read` alone; personal accounts answer `unsupported` before any call.
+   */
+  override async listProjectItems(
+    board: BoardRef,
+    projectNumber: number,
+    fieldIds: readonly string[],
+    validator: string | null,
+  ): Promise<AdapterResult<ProjectItems>> {
+    return this.#onOrg(board, "reading a project's items", "read", async (on): Promise<AdapterResult<ProjectItems>> => {
+      const items: ProjectItem[] = [];
+      let after: string | null = null;
+      let firstEtag: string | null = null;
+      for (let page = 1; page <= MAX_PAGES; page += 1) {
+        const params = new URLSearchParams({ q: `repo:${on.repo.fullName}`, per_page: "100" });
+        if (fieldIds.length > 0) {
+          params.set("fields", fieldIds.join(","));
+        }
+        if (after !== null) {
+          params.set("after", after);
+        }
+        const path = `/orgs/${on.org}/projectsV2/${String(projectNumber)}/items?${params.toString()}`;
+        let response;
+        try {
+          response = await on.octokit.request(`GET ${path}`, {
+            headers: page === 1 && validator !== null ? { "if-none-match": validator } : {},
+          });
+        } catch (error) {
+          if (page === 1 && statusOf(error) === 304 && validator !== null) {
+            return ok({ changed: false });
+          }
+          throw error;
+        }
+        if (page === 1) {
+          const etag: unknown = response.headers.etag;
+          firstEtag = typeof etag === "string" ? etag : null;
+        }
+        const parsed = parseVendor(projectItemListSchema, response.data, "GitHub's project items");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        for (const item of parsed.value) {
+          if (item.content_type === "PullRequest" || item.content_type === "DraftIssue") {
+            continue;
+          }
+          const issueId = item.content?.id;
+          if (issueId === undefined || !Number.isSafeInteger(issueId) || issueId <= 0) {
+            continue;
+          }
+          const fields: ProjectFieldValue[] = (item.fields ?? []).map((field) => ({
+            projectNumber,
+            field: field.name,
+            value: parseProjectFieldValue(field.value),
+          }));
+          items.push({ ticketExternalId: externalTicketIdSchema.parse(String(issueId)), fields });
+        }
+        after = nextCursorOf(response.headers.link);
+        if (after === null) {
+          break;
+        }
+      }
+      return ok({ changed: true, items, validator: firstEtag });
     });
   }
 

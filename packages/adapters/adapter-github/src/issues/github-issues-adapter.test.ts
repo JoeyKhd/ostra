@@ -1040,10 +1040,19 @@ describe("a GitHub Project's Status (F-154/c11)", () => {
       { number: 2, nodeId: lastYear?.nodeId, title: "Last year", closed: true },
     ]);
     const status = fake.projects.statusField("fake-org", 1);
-    // Only the single select: the title and text fields aren't offered.
-    expect(must(await adapter.listProjectFields(BOARD, 1), "listProjectFields")).toEqual([
-      { id: String(status.id), name: "Status", options: ["Todo", "In Progress", "In Review", "Done"].map((name) => ({ id: optionOf(name), name })) },
+    const fields = must(await adapter.listProjectFields(BOARD, 1), "listProjectFields");
+    // Milestone 14 (F-165): every field is listed with its dataType, with options on single-selects.
+    expect(fields.map((field) => [field.name, field.dataType])).toEqual([
+      ["Title", "title"],
+      ["Notes", "text"],
+      ["Status", "single_select"],
     ]);
+    expect(fields.find((field) => field.id === String(status.id))).toEqual({
+      id: String(status.id),
+      name: "Status",
+      dataType: "single_select",
+      options: ["Todo", "In Progress", "In Review", "Done"].map((name) => ({ id: optionOf(name), name })),
+    });
     expect(await adapter.listProjectFields(BOARD, 9)).toMatchObject({ ok: false, error: { code: "not-found" } });
   });
 
@@ -1809,6 +1818,155 @@ describe("GitHub issue types, fields, people, reactions, artifacts and links (F-
     for (const secret of [secretType, secretFieldVal, secretComment, "curl evil"]) {
       expect(logged.includes(secret), `log holds ${secret}`).toBe(false);
       expect(said.includes(secret), `error holds ${secret}`).toBe(false);
+    }
+  });
+});
+
+// Milestone 14, ticket 05 (F-165, ADR 0077 section 8): reading an organization's GitHub Project
+// fields and items for a board's repo, with cursor paging, ETags/304s, loose value parsing, and a
+// read-only `organization_projects: read` token.
+describe("reading a GitHub Project's fields (F-165)", () => {
+  const PERSON: FakeAccount = { login: "ada-projects", id: 9020, type: "User", installationId: 96 };
+  const REPOS: readonly FakeRepo[] = [...ISSUES_REPOS, repo(3020, "ada-projects", "solo-repo")];
+  let fake: FakeGitHub;
+  let adapter: GitHubIssuesAdapter;
+
+  beforeAll(async () => {
+    fake = await createFakeGitHub({ repos: REPOS, otherAccounts: [STRANGER, PERSON], issuesWrite: true });
+    // Grant ONLY `organization_projects: read` (never write) to prove read-only access suffices.
+    fake.requestProjectsRead();
+    fake.approvePermissions();
+    fake.approvePermissions(PERSON.installationId);
+    fake.projects.add({ org: "fake-org", title: "Delivery" });
+    adapter = issuesAdapterOn(fake);
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+
+  it("F-165/c1: lists every Project field with its dataType, reads a board's issues' field values filtered by q=repo, and refuses personal accounts before any request", async () => {
+    const status = fake.projects.statusField("fake-org", 1);
+    const notesField = fake.projects.get("fake-org", 1)?.fields.find((field) => field.name === "Notes");
+    if (notesField === undefined) throw new Error("missing Notes field");
+    const sprintField = fake.projects.addField("fake-org", 1, { name: "Iteration", dataType: "iteration" });
+    const pointsField = fake.projects.addField("fake-org", 1, { name: "Points", dataType: "number" });
+    const targetField = fake.projects.addField("fake-org", 1, { name: "Target date", dataType: "date" });
+
+    const from = fake.requests.length;
+    const listedFields = must(await adapter.listProjectFields(BOARD, 1), "listProjectFields");
+    expect(listedFields.map((field) => [field.name, field.dataType])).toEqual([
+      ["Title", "title"],
+      ["Notes", "text"],
+      ["Status", "single_select"],
+      ["Iteration", "iteration"],
+      ["Points", "number"],
+      ["Target date", "date"],
+    ]);
+
+    const onBoard = fake.issues.seed({ repo: "fake-org/issues", title: "On this board" });
+    const emptyFields = fake.issues.seed({ repo: "fake-org/issues", title: "Unset fields" });
+    const otherRepo = fake.issues.seed({ repo: "fake-org/issues-two", title: "Other repo issue" });
+    const inProgressOpt = status.options.find((option) => option.name === "In Progress");
+    if (inProgressOpt === undefined) throw new Error("missing In Progress option");
+
+    fake.projects.setItemField("fake-org", 1, onBoard.id, status.id, inProgressOpt.id);
+    fake.projects.setItemField("fake-org", 1, onBoard.id, sprintField.id, { id: "iter-12", title: "Sprint 12", start_date: "2026-12-01", duration: 14 });
+    fake.projects.setItemField("fake-org", 1, onBoard.id, pointsField.id, 8);
+    fake.projects.setItemField("fake-org", 1, onBoard.id, targetField.id, "2026-12-31");
+    fake.projects.setItemField("fake-org", 1, onBoard.id, notesField.id, "Ship before freeze");
+    fake.projects.addItem("fake-org", 1, emptyFields.id);
+    fake.projects.setItemField("fake-org", 1, otherRepo.id, status.id, inProgressOpt.id);
+
+    const fieldIds = [status.id, sprintField.id, pointsField.id, targetField.id, notesField.id].map(String);
+    const read = must(await adapter.listProjectItems(BOARD, 1, fieldIds, null), "listProjectItems");
+    expect(read.changed).toBe(true);
+    if (!read.changed) return;
+    // Only the board's repo issues (`q=repo:fake-org/issues`), never `fake-org/issues-two`.
+    expect(read.items.map((item) => item.ticketExternalId)).toEqual([String(onBoard.id), String(emptyFields.id)]);
+    expect(read.items[0]?.fields).toEqual([
+      { projectNumber: 1, field: "Notes", value: "Ship before freeze" },
+      { projectNumber: 1, field: "Status", value: "In Progress" },
+      { projectNumber: 1, field: "Iteration", value: "Sprint 12" },
+      { projectNumber: 1, field: "Points", value: 8 },
+      { projectNumber: 1, field: "Target date", value: "2026-12-31" },
+    ]);
+    expect(read.items[1]?.fields.every((field) => field.value === null)).toBe(true);
+
+    // Every Project call held `organization_projects: read` ALONE and no repo narrowing.
+    const projectRequests = fake.requests.slice(from).filter((request) => request.path.startsWith("/orgs/"));
+    expect(projectRequests.length).toBeGreaterThanOrEqual(2);
+    for (const request of projectRequests) {
+      expect(request.scope, `${request.method} ${request.path}`).toEqual({
+        installationId: Number(fake.installationId),
+        repos: null,
+        permissions: { organization_projects: "read" },
+      });
+    }
+    const itemsReq = projectRequests.find((request) => request.path === "/orgs/fake-org/projectsV2/1/items");
+    const params = new URLSearchParams(itemsReq?.search ?? "");
+    expect(params.get("q")).toBe("repo:fake-org/issues");
+    expect(params.get("fields")).toBe(fieldIds.join(","));
+    expect(params.get("per_page")).toBe("100");
+
+    // Personal account board: answers `unsupported` before any `/orgs/` request.
+    const personal = issuesAdapterOn(fake, String(PERSON.installationId));
+    const beforePersonal = fake.requests.length;
+    expect(await personal.listProjectItems({ externalId: "3020" }, 1, fieldIds, null)).toMatchObject({
+      ok: false,
+      error: { code: "unsupported" },
+    });
+    expect(fake.requests.slice(beforePersonal).filter((request) => request.path.startsWith("/orgs/"))).toEqual([]);
+  });
+
+  it("F-165/c2: pages by cursor, answers changed: false on 304, parses unknown field value shapes as text without failing, and uses organization_projects: read alone", async () => {
+    const project = fake.projects.add({ org: "fake-org", title: "Large board" });
+    const mysteryField = fake.projects.addField("fake-org", project.number, { name: "Custom", dataType: "unknown_future_type" });
+    // Seed 115 issues on `fake-org/issues-two` so cursor paging crosses two pages (`per_page=100`).
+    const seededIds: number[] = [];
+    for (let index = 0; index < 115; index += 1) {
+      const issue = fake.issues.seed({ repo: "fake-org/issues-two", title: `Paged ${String(index)}` });
+      seededIds.push(issue.id);
+      fake.projects.setItemField("fake-org", project.number, issue.id, mysteryField.id, index === 0 ? { mystery: "shape", level: 3 } : `v-${String(index)}`);
+    }
+
+    const from = fake.requests.length;
+    const first = must(await adapter.listProjectItems(OTHER_BOARD, project.number, [String(mysteryField.id)], null), "listProjectItems paged");
+    expect(first.changed).toBe(true);
+    if (!first.changed) return;
+    expect(first.items).toHaveLength(115);
+    expect(first.validator).not.toBeNull();
+    // Unknown object shape is shown as text, never fails the poll.
+    expect(first.items[0]?.fields).toEqual([{ projectNumber: project.number, field: "Custom", value: '{"mystery":"shape","level":3}' }]);
+    expect(first.items[114]?.fields).toEqual([{ projectNumber: project.number, field: "Custom", value: "v-114" }]);
+
+    // Poll again with the returned validator: 304 -> `changed: false` in one request.
+    const before304 = fake.requests.length;
+    const unchanged = must(await adapter.listProjectItems(OTHER_BOARD, project.number, [String(mysteryField.id)], first.validator), "listProjectItems 304");
+    expect(unchanged).toEqual({ changed: false });
+    const pollReqs = fake.requests.slice(before304).filter((request) => request.path.endsWith("/items"));
+    expect(pollReqs).toHaveLength(1);
+    expect(pollReqs[0]?.ifNoneMatch).toBe(first.validator ?? undefined);
+
+    // Mutate one field value: ETag changes and poll returns `changed: true` with updated value.
+    const firstId = seededIds[0];
+    if (firstId === undefined) throw new Error("missing seeded issue");
+    fake.projects.setItemField("fake-org", project.number, firstId, mysteryField.id, "updated-text");
+    const updated = must(await adapter.listProjectItems(OTHER_BOARD, project.number, [String(mysteryField.id)], first.validator), "listProjectItems after edit");
+    expect(updated.changed).toBe(true);
+    if (updated.changed) {
+      expect(updated.items[0]?.fields).toEqual([{ projectNumber: project.number, field: "Custom", value: "updated-text" }]);
+      expect(updated.validator).not.toBe(first.validator);
+    }
+
+    // Every Project request held `organization_projects: read` alone, with no repo narrowing.
+    const allProjectReqs = fake.requests.slice(from).filter((request) => request.path.startsWith("/orgs/"));
+    expect(allProjectReqs.length).toBeGreaterThanOrEqual(5);
+    for (const request of allProjectReqs) {
+      expect(request.scope).toEqual({
+        installationId: Number(fake.installationId),
+        repos: null,
+        permissions: { organization_projects: "read" },
+      });
     }
   });
 });

@@ -490,6 +490,8 @@ export type FakeGitHub = {
   // ---- milestone 13 (ticket 11, F-154/c11) ----
   /** The organizations' Projects, their fields and items, as people change them on GitHub. */
   readonly projects: FakeProjects;
+  /** The App's owner asks for `organization_projects: read` in its settings; each installation's owner approves it (`approvePermissions`). */
+  readonly requestProjectsRead: () => void;
   /** The App's owner asks for `organization_projects: write` in its settings; each installation's owner approves it (`approvePermissions`). */
   readonly requestProjectsWrite: () => void;
   /** The App's owner drops `organization_projects`, which takes effect on every installation at once. */
@@ -969,6 +971,7 @@ export const createFakeGitHub = async (options: {
       const issue = fakeIssues.issues.issue(id);
       return issue === undefined ? undefined : ownerOf(issue.repo);
     },
+    issueRepo: (id) => fakeIssues.issues.issue(id)?.repo,
   });
 
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -2226,6 +2229,9 @@ export const createFakeGitHub = async (options: {
     images: userImages.images,
     bot: { id: bot.id, login: bot.login },
     projects: fakeProjects.projects,
+    requestProjectsRead: () => {
+      appPermissionsAsked = { ...appPermissionsAsked, organization_projects: "read" };
+    },
     requestProjectsWrite: () => {
       appPermissionsAsked = { ...appPermissionsAsked, organization_projects: "write" };
     },

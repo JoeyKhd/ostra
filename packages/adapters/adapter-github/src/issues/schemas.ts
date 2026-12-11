@@ -165,11 +165,21 @@ export const projectFieldSchema = z.looseObject({
 });
 export const projectFieldListSchema = z.array(projectFieldSchema);
 
-/** An item of a project: its ID, and what it holds (an issue's `id` in `content`). */
+/** Milestone 14 (F-165, research §8): one field's value on a Project item, parsed loosely. */
+export const projectItemFieldSchema = z.looseObject({
+  id: z.union([z.number().int(), z.string()]).optional(),
+  name: z.string(),
+  data_type: z.string().optional(),
+  value: z.unknown(),
+});
+export type GitHubProjectItemField = z.infer<typeof projectItemFieldSchema>;
+
+/** An item of a project: its ID, what it holds (an issue's `id` in `content`), and any requested fields. */
 export const projectItemSchema = z.looseObject({
   id: z.number().int().positive(),
   content_type: z.string().optional(),
   content: z.looseObject({ id: z.number().int().optional() }).nullish(),
+  fields: z.array(projectItemFieldSchema).optional(),
 });
 export const projectItemListSchema = z.array(projectItemSchema);
 

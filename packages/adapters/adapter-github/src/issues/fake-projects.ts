@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { z } from "zod";
@@ -18,15 +19,15 @@ export type FakeProjectOption = { readonly id: string; readonly name: string };
 export type FakeProjectField = {
   readonly id: number;
   readonly name: string;
-  readonly dataType: "title" | "text" | "single_select";
+  readonly dataType: string;
   readonly options: readonly FakeProjectOption[];
 };
 
 export type FakeProjectItem = {
   readonly id: number;
   readonly issueId: number;
-  /** Each field's value by the field's ID: an option's ID for a single select. */
-  readonly values: Map<number, string | number | null>;
+  /** Each field's value by the field's ID: an option's ID for a single select, or any value shape for other types. */
+  readonly values: Map<number, unknown>;
 };
 
 export type FakeProject = {
@@ -35,7 +36,7 @@ export type FakeProject = {
   readonly nodeId: string;
   readonly title: string;
   readonly closed: boolean;
-  readonly fields: readonly FakeProjectField[];
+  readonly fields: FakeProjectField[];
   readonly items: FakeProjectItem[];
 };
 
@@ -46,8 +47,12 @@ export type FakeProjects = {
    */
   readonly add: (input: { readonly org: string; readonly title: string; readonly statuses?: readonly string[]; readonly closed?: boolean }) => FakeProject;
   readonly get: (org: string, number: number) => FakeProject | undefined;
+  /** Milestone 14 (F-165): adds a field of any dataType (`iteration`, `number`, `date`, `text`, `single_select`, …) to a project. */
+  readonly addField: (org: string, number: number, input: { readonly name: string; readonly dataType: string; readonly options?: readonly string[] }) => FakeProjectField;
   /** A person adds an issue to a project, with no Status. */
   readonly addItem: (org: string, number: number, issueId: number) => FakeProjectItem;
+  /** Milestone 14 (F-165): sets any field's value on an issue's item (adding the item first if missing). */
+  readonly setItemField: (org: string, number: number, issueId: number, fieldId: number, value: unknown) => void;
   /** The name of the Status option an issue's item holds: `undefined` without an item, `null` without a Status. */
   readonly statusOf: (org: string, number: number, issueId: number) => string | null | undefined;
   /** The project's Status field. */
@@ -73,6 +78,8 @@ export type FakeProjectsDeps = {
   readonly readBody: (request: IncomingMessage) => Promise<unknown>;
   /** The org an issue's repo belongs to, or `undefined` for no such issue. */
   readonly issueOwner: (issueId: number) => string | undefined;
+  /** Milestone 14 (F-165): the `owner/repo` an issue belongs to, for `q=repo:<owner/repo>` filtering. */
+  readonly issueRepo: (issueId: number) => string | undefined;
 };
 
 const DEFAULT_STATUSES = ["Todo", "In Progress", "In Review", "Done"] as const;
@@ -125,12 +132,28 @@ export const createFakeProjects = (deps: FakeProjectsDeps): { readonly projects:
       return project;
     },
     get: projectOf,
+    addField: (org, number, input) => {
+      const project = mustProject(org, number);
+      fieldCounter += 1;
+      const options = (input.options ?? []).map((name) => {
+        optionCounter += 1;
+        return { id: `opt${optionCounter.toString(16).padStart(6, "0")}`, name };
+      });
+      const field: FakeProjectField = { id: fieldCounter, name: input.name, dataType: input.dataType, options };
+      project.fields.push(field);
+      return field;
+    },
     addItem: (org, number, issueId) => {
       const project = mustProject(org, number);
       itemCounter += 1;
       const item: FakeProjectItem = { id: itemCounter, issueId, values: new Map() };
       project.items.push(item);
       return item;
+    },
+    setItemField: (org, number, issueId, fieldId, value) => {
+      const project = mustProject(org, number);
+      const item = project.items.find((candidate) => candidate.issueId === issueId) ?? projects.addItem(org, number, issueId);
+      item.values.set(fieldId, value);
     },
     statusOf: (org, number, issueId) => {
       const project = mustProject(org, number);
@@ -152,14 +175,22 @@ export const createFakeProjects = (deps: FakeProjectsDeps): { readonly projects:
   const notFound = (input: FakeProjectsRequest): void => {
     deps.send(input.response, 404, { message: "Not Found" });
   };
-  /** One page of a list, by `per_page` and an `after` cursor (the next item's index), with `link`. */
-  const sendPage = (input: FakeProjectsRequest, list: readonly unknown[]): void => {
+  /** One page of a list, by `per_page` and an `after` cursor (the next item's index), with `link` and `etag` (304 on match). */
+  const sendPage = (input: FakeProjectsRequest, list: readonly unknown[], withEtag = false): void => {
     const perPage = Math.min(Math.max(Number(input.url.searchParams.get("per_page") ?? "30") || 30, 1), 100);
     const after = input.url.searchParams.get("after");
     const start = after === null ? 0 : Number(after.replace(/^c/, "")) || 0;
     const page = list.slice(start, start + perPage);
     const next = start + perPage < list.length ? `c${String(start + perPage)}` : null;
     const headers: Record<string, string> = {};
+    if (withEtag) {
+      const etag = `W/"${createHash("sha256").update(`${input.url.pathname}?${input.url.search}:${JSON.stringify(list)}`).digest("hex").slice(0, 32)}"`;
+      headers["etag"] = etag;
+      if (input.request.headers["if-none-match"] === etag) {
+        deps.send(input.response, 304, undefined, headers);
+        return;
+      }
+    }
     if (next !== null) {
       const url = new URL(input.url);
       url.searchParams.set("after", next);
@@ -185,14 +216,54 @@ export const createFakeProjects = (deps: FakeProjectsDeps): { readonly projects:
       ? { options: field.options.map((option) => ({ id: option.id, name: { raw: option.name, html: option.name }, description: { raw: "", html: "" }, color: "GRAY" })) }
       : {}),
   });
-  const itemJson = (item: FakeProjectItem) => ({
-    id: item.id,
-    node_id: `PVTI_${String(item.id)}`,
-    content_type: "Issue",
-    content: { id: item.issueId },
-    created_at: "2026-12-01T00:00:00Z",
-    updated_at: "2026-12-01T00:00:00Z",
-  });
+  const itemFieldValueJson = (field: FakeProjectField, raw: unknown): unknown => {
+    if (raw === undefined || raw === null) {
+      return null;
+    }
+    if (field.dataType === "single_select" && typeof raw === "string") {
+      const option = field.options.find((candidate) => candidate.id === raw || candidate.name === raw);
+      if (option !== undefined) {
+        return { id: option.id, name: { raw: option.name, html: option.name }, color: "GRAY" };
+      }
+    }
+    return raw;
+  };
+  const itemJson = (project: FakeProject, item: FakeProjectItem, requestedFieldIds?: readonly number[]) => {
+    const wantedFields =
+      requestedFieldIds === undefined
+        ? undefined
+        : project.fields
+            .filter((field) => requestedFieldIds.includes(field.id))
+            .map((field) => ({
+              id: field.id,
+              name: field.name,
+              data_type: field.dataType,
+              value: itemFieldValueJson(field, item.values.get(field.id)),
+            }));
+    return {
+      id: item.id,
+      node_id: `PVTI_${String(item.id)}`,
+      content_type: "Issue",
+      content: { id: item.issueId },
+      ...(wantedFields === undefined ? {} : { fields: wantedFields }),
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+  };
+  const parseRequestedFieldIds = (url: URL): number[] | undefined => {
+    const bracketed = url.searchParams.getAll("fields[]");
+    const flat = url.searchParams.get("fields");
+    const raw = [...bracketed, ...(flat === null ? [] : flat.split(","))].map((part) => part.trim()).filter((part) => part !== "");
+    if (raw.length === 0) return undefined;
+    return raw.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  };
+  const filterItemsByQuery = (items: readonly FakeProjectItem[], q: string | null): readonly FakeProjectItem[] => {
+    if (q === null || q.trim() === "") return items;
+    const repoMatch = /(?:^|\s)repo:([^\s]+)/i.exec(q);
+    if (repoMatch?.[1] === undefined) return items;
+    const wantedRepo = repoMatch[1].toLowerCase();
+    return items.filter((item) => deps.issueRepo(item.issueId)?.toLowerCase() === wantedRepo);
+  };
 
   const route = async (input: FakeProjectsRequest): Promise<boolean> => {
     const match = PROJECT_ROUTE.exec(input.path);
@@ -229,7 +300,13 @@ export const createFakeProjects = (deps: FakeProjectsDeps): { readonly projects:
       return false;
     }
     if (itemText === undefined && input.method === "GET") {
-      sendPage(input, project.items.map(itemJson));
+      const requestedFieldIds = parseRequestedFieldIds(input.url);
+      const filtered = filterItemsByQuery(project.items, input.url.searchParams.get("q"));
+      sendPage(
+        input,
+        filtered.map((item) => itemJson(project, item, requestedFieldIds)),
+        true,
+      );
       return true;
     }
     if (itemText === undefined && input.method === "POST") {
@@ -239,7 +316,7 @@ export const createFakeProjects = (deps: FakeProjectsDeps): { readonly projects:
         return true;
       }
       const held = project.items.find((item) => item.issueId === body.data.id) ?? projects.addItem(org, project.number, body.data.id);
-      deps.send(input.response, 201, itemJson(held));
+      deps.send(input.response, 201, itemJson(project, held));
       return true;
     }
     if (itemText !== undefined && input.method === "PATCH") {
@@ -264,7 +341,7 @@ export const createFakeProjects = (deps: FakeProjectsDeps): { readonly projects:
       for (const change of body.data.fields) {
         item.values.set(change.id, change.value);
       }
-      deps.send(input.response, 200, itemJson(item));
+      deps.send(input.response, 200, itemJson(project, item));
       return true;
     }
     return false;
