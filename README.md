@@ -48,6 +48,10 @@ flowchart LR
 
 The whole system on one page: [`context/architecture/system-overview.png`](context/architecture/system-overview.png).
 
+### Run from a clone (Docker Compose / Dokploy)
+
+The root [`docker-compose.yml`](docker-compose.yml) (with [`.env.example`](.env.example)) builds and starts the full stack in one command (`docker compose up -d --build`): Postgres, a loopback OCI snapshot registry, the box base image, the server (migrations + core on `:8787` + panel on `:3000`), and four `docker` pool runners (16 concurrent isolated boxes by default). Both `3000` and `8787` are exposed for direct Dokploy domain hookup (`server:3000` for your panel domain, `server:8787` for your core/webhooks domain and optional wildcard previews). Set `OSTRA_ADMIN_PASSWORD`, `OSTRA_PUBLIC_URL` and `OSTRA_CORE_PUBLIC_URL` in Dokploy's Environment tab (or `.env`) before your first public deploy.
+
 ## A look at the panel
 
 These are rendered HTML design targets on the panel's own CSS, not screenshots of a shipped install.

@@ -109,6 +109,24 @@ Put a TLS-terminating proxy in front of both ports for an install others reach. 
 
 Two Docker volumes hold everything: `postgres-data`, the database, and `server-data`, the server's generated keys. **Back up both.** The secrets key in `server-data` is the only way to read the provider tokens, GitHub keys and environment secrets the database holds; without it they are lost.
 
+## Full stack from a clone (Dokploy and PaaS)
+
+To build and run the entire stack from this repository in one compose file — Postgres, a loopback OCI snapshot registry (`registry`), automatic `ostra/base` image build (`base`), the `server` (migrations, core and panel), and four `docker` pool runners (`runner-1` to `runner-4`, 16 concurrent task boxes by default) — use the root `docker-compose.yml` and `.env.example`:
+
+```sh
+cp .env.example .env
+# Edit .env: set OSTRA_ADMIN_PASSWORD, OSTRA_PUBLIC_URL and OSTRA_CORE_PUBLIC_URL
+docker compose up -d --build
+```
+
+In **Dokploy**, create a Docker Compose service pointed at the repository root (`docker-compose.yml`), paste the variables from `.env.example` into the **Environment** tab (setting a strong `OSTRA_ADMIN_PASSWORD` before the first deploy, because port `3000` is exposed on `0.0.0.0`), and attach your domains:
+
+- **Panel domain** (for example `https://ostra.example.com`) → service `server`, container port `3000`.
+- **Core domain** (for example `https://core.ostra.example.com`, used for webhooks, external runners and OAuth callbacks) → service `server`, container port `8787`.
+- **Optional native previews** → point a wildcard record on a separate registrable domain (`*.ostra-previews.example.com`) to service `server`, container port `8787`, with WebSocket upgrades enabled, and set `OSTRA_PREVIEW_DOMAIN=ostra-previews.example.com`.
+
+`docker-compose.yml` sets `OSTRA_TRUSTED_PROXIES` to Docker's private ranges and `OSTRA_EGRESS_CHECK=warn` so a fresh Dokploy deploy comes up without manual host firewall setup. On a dedicated server, apply `sudo ./deploy/egress-baseline.sh` and set `OSTRA_EGRESS_CHECK=refuse`.
+
 ## Next steps
 
 Sign in and choose your own password: [First sign-in](/docs/install/first-sign-in).

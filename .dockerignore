@@ -20,3 +20,4 @@ deploy/.env
 **/playwright-report
 context
 spikes
+docker-compose.yml

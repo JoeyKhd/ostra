@@ -1,0 +1,242 @@
+# Full-stack ostra in one Docker Compose file, ready for Dokploy and direct VPS deploys.
+#
+# One command builds and starts everything from this repository:
+#   - postgres: Postgres 18.6 (primary database, pg-boss job queue, built-in blob store)
+#   - registry: local OCI snapshot registry on loopback (127.0.0.1:5050) for environment snapshots
+#   - base: builds the ostra/base:0.0.0 box image automatically before runners start
+#   - server: runs DB migrations, core (:8787) and the web panel (:3000)
+#   - runner-1..runner-4: 4 isolated docker-executor pool runners (16 concurrent task boxes by default)
+#
+# Dokploy domain hookup:
+#   1. Copy `.env.example` into Dokploy's Environment tab (or `.env` beside this file) and set
+#      OSTRA_ADMIN_PASSWORD, OSTRA_PUBLIC_URL and OSTRA_CORE_PUBLIC_URL before the first deploy.
+#      Because port 3000 is exposed on 0.0.0.0 by default, set OSTRA_ADMIN_PASSWORD before first
+#      boot so the default `demo`/`demo` bootstrap account is never reachable publicly.
+#   2. Attach your panel domain (e.g. https://ostra.example.com) to service `server`, port `3000`.
+#   3. Attach your core domain (e.g. https://core.ostra.example.com) to service `server`, port `8787`
+#      (webhooks, external runners, OAuth callbacks). For native task previews, also point a wildcard
+#      domain on a separate registrable domain (*.ostra-previews.example.com) to `server`, port `8787`,
+#      with WebSocket upgrades enabled, and set OSTRA_PREVIEW_DOMAIN=ostra-previews.example.com.
+#
+# Production hardening: runners default to OSTRA_EGRESS_CHECK=warn so a fresh Dokploy deploy comes
+# up immediately without host-level iptables setup. On a dedicated host, apply
+# `sudo ./deploy/egress-baseline.sh` and set OSTRA_EGRESS_CHECK=refuse.
+
+name: ostra
+
+services:
+  postgres:
+    image: postgres:18.6-bookworm@sha256:f1ea2a1a4fb7b68d4836be1fdcb8a6466a89b072158bf9d97663600538c294c5
+    environment:
+      POSTGRES_USER: ostra
+      POSTGRES_DB: ostra
+      # Reached only on the internal compose network: no host port is published.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ostra", "-d", "ostra"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Local OCI registry for environment snapshots (F-051, F-120), kept on loopback so only this host's
+  # Docker Engine and ostra core can reach it.
+  registry:
+    image: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+    ports:
+      - "127.0.0.1:${REGISTRY_HOST_PORT:-5050}:5000"
+    volumes:
+      - registry-data:/var/lib/registry
+    restart: unless-stopped
+
+  # Builds ostra/base:0.0.0 automatically during `docker compose up -d --build` (no profile needed)
+  # so the pool runners have the box base image ready before they start.
+  base:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.base
+    image: ostra/base:0.0.0
+    entrypoint: ["/bin/true"]
+    restart: "no"
+
+  server:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.server
+    image: ostra/server:0.0.0
+    command: ["all"]
+    env_file:
+      - { path: .env, required: false }
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://ostra@postgres:5432/ostra
+      OSTRA_PUBLIC_URL: ${OSTRA_PUBLIC_URL:-http://localhost:3000}
+      OSTRA_CORE_PUBLIC_URL: ${OSTRA_CORE_PUBLIC_URL:-http://localhost:8787}
+      OSTRA_PREVIEW_DOMAIN: ${OSTRA_PREVIEW_DOMAIN:-}
+      OSTRA_PANEL_BIND_ADDRESS: ${OSTRA_PANEL_BIND_ADDRESS:-0.0.0.0}
+      OSTRA_TRUSTED_PROXIES: ${OSTRA_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      OSTRA_REGISTRY_PRIVATE_HOSTS: ${OSTRA_REGISTRY_PRIVATE_HOSTS:-127.0.0.1:5050,localhost:5050,registry:5000}
+      OSTRA_DATA_DIR: /var/lib/ostra
+      OSTRA_ORGANIZATION_NAME: ${OSTRA_ORGANIZATION_NAME:-}
+      OSTRA_ADMIN_EMAIL: ${OSTRA_ADMIN_EMAIL:-}
+      OSTRA_ADMIN_USERNAME: ${OSTRA_ADMIN_USERNAME:-}
+      OSTRA_ADMIN_PASSWORD: ${OSTRA_ADMIN_PASSWORD:-}
+      OSTRA_SECRETS_KEY: ${OSTRA_SECRETS_KEY:-}
+      OSTRA_RUNNER_TOKEN_KEY: ${OSTRA_RUNNER_TOKEN_KEY:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+    expose:
+      - "3000"
+      - "8787"
+    ports:
+      - "${OSTRA_PANEL_BIND_ADDRESS:-0.0.0.0}:${PANEL_HOST_PORT:-3000}:3000"
+      - "${CORE_BIND_ADDRESS:-0.0.0.0}:${CORE_HOST_PORT:-8787}:8787"
+    volumes:
+      - server-data:/var/lib/ostra
+    healthcheck:
+      test: ["CMD", "ostra-server", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Pool runner 1 (also builds ostra/runner:0.0.0 once for runner-2..runner-4).
+  # Each runner owns a unique name, its own host-matched data directory, and a disjoint /18 box subnet
+  # pool (64 /24 task networks per runner = 256 box networks across the 4-runner pool).
+  runner-1:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.runner
+    image: ostra/runner:0.0.0
+    command: ["runner"]
+    user: root
+    environment:
+      OSTRA_SERVER_URL: http://server:8787
+      OSTRA_RUNNER_EXECUTOR: docker
+      OSTRA_RUNNER_NAME: pool-runner-1
+      OSTRA_RUNNER_SLOTS: ${OSTRA_RUNNER_SLOTS:-4}
+      OSTRA_JOIN_TOKEN_FILE: /var/lib/ostra-server/bootstrap-join-token
+      OSTRA_BOX_SERVER_URL: http://host.docker.internal:${CORE_HOST_PORT:-8787}
+      OSTRA_RUNNER_DATA_DIR: /var/lib/ostra-runner/runner-1
+      OSTRA_BOX_BASE_IMAGE: ostra/base:0.0.0
+      OSTRA_BOX_RUNNER_IMAGE: ostra/runner:0.0.0
+      OSTRA_BOX_SUBNET_POOL: 10.89.0.0/18
+      OSTRA_EGRESS_CHECK: ${OSTRA_EGRESS_CHECK:-warn}
+      OSTRA_EGRESS_ALLOW: ${OSTRA_EGRESS_ALLOW:-}
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/ostra-runner/runner-1:/var/lib/ostra-runner/runner-1
+      - server-data:/var/lib/ostra-server:ro
+    depends_on:
+      server:
+        condition: service_healthy
+      base:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  runner-2:
+    image: ostra/runner:0.0.0
+    pull_policy: never
+    command: ["runner"]
+    user: root
+    environment:
+      OSTRA_SERVER_URL: http://server:8787
+      OSTRA_RUNNER_EXECUTOR: docker
+      OSTRA_RUNNER_NAME: pool-runner-2
+      OSTRA_RUNNER_SLOTS: ${OSTRA_RUNNER_SLOTS:-4}
+      OSTRA_JOIN_TOKEN_FILE: /var/lib/ostra-server/bootstrap-join-token
+      OSTRA_BOX_SERVER_URL: http://host.docker.internal:${CORE_HOST_PORT:-8787}
+      OSTRA_RUNNER_DATA_DIR: /var/lib/ostra-runner/runner-2
+      OSTRA_BOX_BASE_IMAGE: ostra/base:0.0.0
+      OSTRA_BOX_RUNNER_IMAGE: ostra/runner:0.0.0
+      OSTRA_BOX_SUBNET_POOL: 10.89.64.0/18
+      OSTRA_EGRESS_CHECK: ${OSTRA_EGRESS_CHECK:-warn}
+      OSTRA_EGRESS_ALLOW: ${OSTRA_EGRESS_ALLOW:-}
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/ostra-runner/runner-2:/var/lib/ostra-runner/runner-2
+      - server-data:/var/lib/ostra-server:ro
+    depends_on:
+      server:
+        condition: service_healthy
+      base:
+        condition: service_completed_successfully
+      runner-1:
+        condition: service_started
+    restart: unless-stopped
+
+  runner-3:
+    image: ostra/runner:0.0.0
+    pull_policy: never
+    command: ["runner"]
+    user: root
+    environment:
+      OSTRA_SERVER_URL: http://server:8787
+      OSTRA_RUNNER_EXECUTOR: docker
+      OSTRA_RUNNER_NAME: pool-runner-3
+      OSTRA_RUNNER_SLOTS: ${OSTRA_RUNNER_SLOTS:-4}
+      OSTRA_JOIN_TOKEN_FILE: /var/lib/ostra-server/bootstrap-join-token
+      OSTRA_BOX_SERVER_URL: http://host.docker.internal:${CORE_HOST_PORT:-8787}
+      OSTRA_RUNNER_DATA_DIR: /var/lib/ostra-runner/runner-3
+      OSTRA_BOX_BASE_IMAGE: ostra/base:0.0.0
+      OSTRA_BOX_RUNNER_IMAGE: ostra/runner:0.0.0
+      OSTRA_BOX_SUBNET_POOL: 10.89.128.0/18
+      OSTRA_EGRESS_CHECK: ${OSTRA_EGRESS_CHECK:-warn}
+      OSTRA_EGRESS_ALLOW: ${OSTRA_EGRESS_ALLOW:-}
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/ostra-runner/runner-3:/var/lib/ostra-runner/runner-3
+      - server-data:/var/lib/ostra-server:ro
+    depends_on:
+      server:
+        condition: service_healthy
+      base:
+        condition: service_completed_successfully
+      runner-1:
+        condition: service_started
+    restart: unless-stopped
+
+  runner-4:
+    image: ostra/runner:0.0.0
+    pull_policy: never
+    command: ["runner"]
+    user: root
+    environment:
+      OSTRA_SERVER_URL: http://server:8787
+      OSTRA_RUNNER_EXECUTOR: docker
+      OSTRA_RUNNER_NAME: pool-runner-4
+      OSTRA_RUNNER_SLOTS: ${OSTRA_RUNNER_SLOTS:-4}
+      OSTRA_JOIN_TOKEN_FILE: /var/lib/ostra-server/bootstrap-join-token
+      OSTRA_BOX_SERVER_URL: http://host.docker.internal:${CORE_HOST_PORT:-8787}
+      OSTRA_RUNNER_DATA_DIR: /var/lib/ostra-runner/runner-4
+      OSTRA_BOX_BASE_IMAGE: ostra/base:0.0.0
+      OSTRA_BOX_RUNNER_IMAGE: ostra/runner:0.0.0
+      OSTRA_BOX_SUBNET_POOL: 10.89.192.0/18
+      OSTRA_EGRESS_CHECK: ${OSTRA_EGRESS_CHECK:-warn}
+      OSTRA_EGRESS_ALLOW: ${OSTRA_EGRESS_ALLOW:-}
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/ostra-runner/runner-4:/var/lib/ostra-runner/runner-4
+      - server-data:/var/lib/ostra-server:ro
+    depends_on:
+      server:
+        condition: service_healthy
+      base:
+        condition: service_completed_successfully
+      runner-1:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  server-data:
+  registry-data:
