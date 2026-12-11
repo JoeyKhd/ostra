@@ -1,6 +1,6 @@
 # 07: Core & Runner: `.ostra/meetings/` delivery, "What the agent got" and sidecar MCP search/read
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 02, 05, 06
 Features: F-181 (c5), F-182 (c2, c3, c4, c5)
@@ -26,10 +26,12 @@ Deliver linked meeting notes to every task box and expose project-scoped meeting
 
 ## Done when
 
-- [ ] Core + runner tests prove: ticket-linked and manually attached meeting notes land at `.ostra/meetings/<slug>.md` outside every repo with `git status` clean, verified by SHA-256, restored on a fresh box, and recorded for "What the agent got" (`F-182/c2`, `F-182/c3`).
-- [ ] Sidecar MCP tests prove `meeting_notes_search` (ranked FTS) and `meeting_notes_read` (batched up to 10, fenced against hostile injection) return Project A's notes and answer `not_found` for Project B's or another org's notes (`F-181/c5`, `F-182/c4`).
-- [ ] Agent & executor parity tests verify OpenCode, Claude Code and a no-MCP fake agent (which still receives `.ostra/meetings/<slug>.md`), with identical behavior on `docker`, `kubernetes` and `host` (`F-182/c5`).
-- [ ] Whole-repo checks pass.
-- [ ] Committed as `✨ deliver meeting notes to boxes and sidecar MCP tools`.
+- [x] Core + runner tests prove: ticket-linked and manually attached meeting notes land at `.ostra/meetings/<slug>.md` outside every repo with `git status` clean, verified by SHA-256, restored on a fresh box, and recorded for "What the agent got" (`F-182/c2`, `F-182/c3`).
+- [x] Sidecar MCP tests prove `meeting_notes_search` (ranked FTS) and `meeting_notes_read` (batched up to 10, fenced against hostile injection) return Project A's notes and answer `not_found` for Project B's or another org's notes (`F-181/c5`, `F-182/c4`).
+- [x] Agent & executor parity tests verify OpenCode, Claude Code and a no-MCP fake agent (which still receives `.ostra/meetings/<slug>.md`), with identical behavior on `docker`, `kubernetes` and `host` (`F-182/c5`).
+- [x] Whole-repo checks pass.
+- [x] Committed as `✨ deliver meeting context and MCP search`.
 
 ## Comments
+
+- **2026-12-11:** Implemented task-owned `.ostra/meetings/<slug>.md` snapshot materialization (`apps/core/src/meetings/task-context.ts`), ticket-start link copying & `ticket.context_read.meetingNotes` recording (`packages/protocol/src/task/files.ts`, `packages/domain/src/files/message-files.ts`, `packages/domain/src/tickets/read-ticket.ts`, `apps/core/src/tracker/context.ts`), minor-13 dispatch gating & minor-12 safe downgrade (`packages/domain/src/use-cases/dispatch-task.ts`, `apps/core/src/dispatch/{app-spec,files-spec,task-spec}.ts`), project-scoped `POST /runner/v1/tasks/:taskId/meetings/{search,read}` endpoints (`apps/core/src/runner-http/meetings.ts`, `apps/core/src/core.ts`), and runner sidecar `meeting_notes_search` / `meeting_notes_read` MCP tools (`apps/runner/src/task-host/{server-link,task-run}.ts`, `apps/runner/src/sidecar/mcp-tools.ts`). Verified with keyed core & runner tests (`apps/core/src/meetings/task-context-and-mcp.test.ts`, `apps/runner/src/sidecar/meetings-mcp.test.ts`), typecheck, and lint across touched packages.

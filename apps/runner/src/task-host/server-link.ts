@@ -3,6 +3,8 @@ import {
   agentImagePushResponseSchema,
   draftResponseSchema,
   environmentProposalResponseSchema,
+  meetingNotesReadResponseSchema,
+  meetingNotesSearchResponseSchema,
   memoryNoteResponseSchema,
   memoryProposalResponseSchema,
   memorySearchResponseSchema,
@@ -28,6 +30,10 @@ import type {
   DraftResponse,
   EnvironmentProposal,
   EnvironmentProposalResponse,
+  MeetingNotesReadInput,
+  MeetingNotesReadResponse,
+  MeetingNotesSearchInput,
+  MeetingNotesSearchResponse,
   ReviewRequestBody,
   ReviewResponse,
   LeaseEpoch,
@@ -109,6 +115,16 @@ export type TeamLink = {
 };
 
 /**
+ * Milestone 17 (F-182/c4, protocol minor 13, ADR 0080): the sidecar's project-scoped meeting notes
+ * endpoints on core (`/runner/v1/tasks/:taskId/meetings/{search,read}`), authenticated with the
+ * link's own token. No Google credentials ever leave core; queries and note text are never logged.
+ */
+export type MeetingsLink = {
+  readonly search: (taskId: TaskId, request: MeetingNotesSearchInput) => Promise<MemoryCallResult<MeetingNotesSearchResponse>>;
+  readonly read: (taskId: TaskId, request: MeetingNotesReadInput) => Promise<MemoryCallResult<MeetingNotesReadResponse>>;
+};
+
+/**
  * Minor 12 (milestone 16, F-174, ADR 0079): core's answer to `POST /runner/v1/tasks/:taskId/mcp/:name/refresh`.
  * Never logged; never carries a refresh token or client secret.
  */
@@ -130,6 +146,8 @@ export type ServerLink = {
   readonly memory: MemoryLink;
   /** Minor 5 (milestone 6): `submit_draft`, `submit_review` and `propose_environment`'s calls, on behalf of the task. */
   readonly team: TeamLink;
+  /** Minor 13 (milestone 17): `meeting_notes_search` and `meeting_notes_read`'s calls, on behalf of the task. */
+  readonly meetings?: MeetingsLink;
   /**
    * Minor 12 (milestone 16, F-174, ADR 0079): asks core for fresh access-token headers for one
    * proxied MCP server (`POST /runner/v1/tasks/:taskId/mcp/:name/refresh`), or reports an upstream
@@ -393,6 +411,7 @@ export const runnerServerLink = (input: {
     openSession: (ref) => input.connection.openSession(ref),
     memory: memoryLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
     team: teamLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
+    meetings: meetingsLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
     refreshMcp: async (taskId, name, request) => {
       const token = await bearer();
       if (!token.ok) {
@@ -507,5 +526,29 @@ export const teamLink = (input: { readonly serverUrl: string; readonly tokens: T
     draft: (taskId, body) => post(runnerPaths.taskDraft(taskId), draftResponseSchema, body),
     review: (taskId, body) => post(runnerPaths.taskReview(taskId), reviewResponseSchema, body),
     environmentProposal: (taskId, body) => post(runnerPaths.taskEnvironmentProposal(taskId), environmentProposalResponseSchema, body),
+  };
+};
+
+/** The milestone 17 meeting notes endpoints with the link's token (minor 13). Never logs queries or note text. */
+export const meetingsLink = (input: { readonly serverUrl: string; readonly tokens: TokenSource }): MeetingsLink => {
+  const post = async <Schema extends z.ZodType>(url: string, schema: Schema, body: unknown): Promise<MemoryCallResult<z.infer<Schema>>> => {
+    const token = await input.tokens.get();
+    if (!token.ok) {
+      return { ok: false, failure: { kind: "unavailable" } };
+    }
+    const result = await callJson({
+      url: joinUrl(input.serverUrl, url),
+      method: "POST",
+      schema,
+      body,
+      bearer: token.token,
+      headers: { [runnerHeaders.minor]: String(PROTOCOL_MINOR) },
+      timeoutMs: MEMORY_TIMEOUT_MS,
+    });
+    return result.ok ? { ok: true, value: result.value } : { ok: false, failure: teamFailureOf(result.failure) };
+  };
+  return {
+    search: (taskId, request) => post(runnerPaths.taskMeetingsSearch(taskId), meetingNotesSearchResponseSchema, request),
+    read: (taskId, request) => post(runnerPaths.taskMeetingsRead(taskId), meetingNotesReadResponseSchema, request),
   };
 };

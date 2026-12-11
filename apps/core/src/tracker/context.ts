@@ -20,7 +20,7 @@ import {
 } from "@ostra/domain";
 import type { ChangeNotices, Clock, FileSettings, JobQueue, TicketPromptContext } from "@ostra/domain";
 import type { JobHandler } from "@ostra/jobs";
-import { FILES_ROOT_DIR, externalTicketIdSchema, leaseEpochSchema, memberIdSchema, projectIdSchema, taskEventSchema, ticketKeySchema } from "@ostra/protocol";
+import { FILES_ROOT_DIR, externalTicketIdSchema, leaseEpochSchema, memberIdSchema, projectIdSchema, taskEventSchema, ticketIdSchema, ticketKeySchema } from "@ostra/protocol";
 import { z } from "zod";
 
 import { coreMessageFilesDeps } from "../agents/prompt-images.ts";
@@ -28,6 +28,7 @@ import type { BlobService } from "../blobs/blob-service.ts";
 import { linkedDocSourcesFromTicketContext, linkedDocsPromptSection, prefetchLinkedDocsForTask } from "../connectors/linked-docs.ts";
 import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import type { DocumentTextReader } from "../files/text/index.ts";
+import { copyTicketMeetingLinksToTask, materializeTaskMeetingFiles } from "../meetings/task-context.ts";
 import type { ConnectionTrackers } from "./connections.ts";
 import { ticketReadPorts } from "./ticket-reads.ts";
 import type { TicketReadsDeps } from "./ticket-reads.ts";
@@ -55,7 +56,7 @@ export type FetchContextDeps = {
   readonly notices: ChangeNotices;
   readonly clock: Clock;
   readonly trackers: Pick<ConnectionTrackers, "forConnection">;
-  readonly blobs: Pick<BlobService, "put" | "delete">;
+  readonly blobs: Pick<BlobService, "put" | "delete"> & Partial<Pick<BlobService, "read">>;
   /** Core's reader of documents' text (`createDocumentTextReader`). */
   readonly text: Pick<DocumentTextReader, "read">;
   /** The settings' file limits and `OSTRA_FILE_TEXT_EXTRACTION` (`settings.files`). */
@@ -277,6 +278,18 @@ export const fetchContextHandler =
 
     // Every file the ticket holds, within its limits; a retry after a partial run reuses what it stored.
     const files = read.ok ? await fetchTicketFiles({ reads, limits: ticketFileLimits(deps.files) }, owner, read.context.files, read.capability) : noTicketFiles;
+    // Milestone 17 (F-182/c2, F-182/c3, ADR 0080): copy ticket-linked meeting notes onto this task
+    // and materialize `.ostra/meetings/<slug>.md` snapshots as task-owned blobs.
+    await copyTicketMeetingLinksToTask(deps.db, {
+      organizationId: payload.organizationId,
+      projectId,
+      ticketId: ticketIdSchema.parse(ticket.id),
+      taskId: payload.taskId,
+    });
+    const meetingContext = await materializeTaskMeetingFiles(
+      { db: deps.db, blobs: deps.blobs, logger: deps.logger },
+      { organizationId: payload.organizationId, projectId, taskId: payload.taskId, sessionId: payload.sessionId },
+    );
     // A project's own template may still list the images: each at its place under the workspace's
     // root, as the start's message places it (the ticket's folder is empty before its first read).
     const places = boxPathFor("ticket", 1, files.stored.map((file) => file.name));
@@ -356,6 +369,8 @@ export const fetchContextHandler =
           ownUserId,
           files,
           ...(linkedDocs !== null && linkedDocs.urlHashes.length > 0 ? { extraFileKeys: linkedDocs.urlHashes } : {}),
+          ...(meetingContext.meetingNotes.length === 0 ? {} : { meetingNotes: meetingContext.meetingNotes }),
+          ...(meetingContext.meetingFiles.length === 0 ? {} : { meetingFiles: meetingContext.meetingFiles }),
           now: deps.clock.now(),
           ...(read.ok && read.commentsLeftOut !== undefined ? { commentsLeftOut: read.commentsLeftOut } : {}),
         },

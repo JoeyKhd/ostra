@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { blobIdSchema, messageFileIdSchema } from "../ids.ts";
+import { blobIdSchema, meetingNoteIdSchema, messageFileIdSchema } from "../ids.ts";
 import { epochMsSchema, httpUrlSchema } from "../common.ts";
 import { utf8ByteLength } from "../json.ts";
 import { contentTypeSchema, sha256HexSchema } from "../runner/blobs.ts";
@@ -432,6 +432,16 @@ export const ticketContextLinkSchema = z.strictObject({
 });
 export type TicketContextLink = z.infer<typeof ticketContextLinkSchema>;
 
+/** A meeting note attached as context on a task start (F-182, ADR 0080), for "What the agent got". Never logged. */
+const ticketContextMeetingNoteSchema = z.strictObject({
+  meetingNoteId: meetingNoteIdSchema,
+  title: z.string().min(1).max(runnerLimits.meetingNoteTitleMaxChars),
+  meetingStartedAt: epochMsSchema.nullable(),
+  attendanceTrust: z.enum(["internal_only", "outside_attendees", "unknown"]),
+  boxPath: fileBoxPathSchema,
+});
+export type TicketContextMeetingNote = z.infer<typeof ticketContextMeetingNoteSchema>;
+
 /**
  * What one read of the ticket gave the agent (F-149), for the thread's "What the agent got": the
  * round (1 at the start), why, the description (`null` when it didn't change since the last
@@ -466,6 +476,11 @@ export const ticketContextReadSchema = z.strictObject({
    * "What the agent got". Missing when none was left out.
    */
   commentsLeftOut: z.number().int().positive().max(1_000_000).optional(),
+  /**
+   * Milestone 17 (F-182/c3, ADR 0080): linked Google Meet meeting notes attached at task start,
+   * for "What the agent got" (title, date, attendance trust badge, `.ostra/meetings/` path). Never logged.
+   */
+  meetingNotes: z.array(ticketContextMeetingNoteSchema).max(runnerLimits.ticketContextFilesMax).optional(),
 });
 export type TicketContextRead = z.infer<typeof ticketContextReadSchema>;
 

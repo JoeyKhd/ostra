@@ -11,6 +11,13 @@ import {
   environmentProposalRequestFromTool,
   environmentProposalResultText,
   fencedNoteText,
+  MEETING_NOTES_READ_TOOL,
+  MEETING_NOTES_SEARCH_TOOL,
+  meetingNoteIdSchema,
+  meetingNotesReadDescription,
+  meetingNotesReadInputSchema,
+  meetingNotesSearchDescription,
+  meetingNotesSearchInputSchema,
   MEMORY_PROPOSE_TOOL,
   MEMORY_READ_TOOL,
   MEMORY_SEARCH_TOOL,
@@ -49,8 +56,11 @@ import {
   takeScreenshotDescription,
   takeScreenshotInputSchema,
   unknownRepoText,
+  untrustedMeetingDataBanner,
 } from "@ostra/protocol";
 import type {
+  MeetingNotesReadResponse,
+  MeetingNotesSearchResponse,
   MemoryNoteResponse,
   MemoryProposalResponse,
   MemorySearchResponse,
@@ -69,7 +79,7 @@ import type {
   TicketKey,
 } from "@ostra/protocol";
 import { z } from "zod";
-import type { MemoryCallFailure, MemoryLink, TeamLink } from "../task-host/server-link.ts";
+import type { MeetingsLink, MemoryCallFailure, MemoryLink, TeamLink } from "../task-host/server-link.ts";
 import { RUNNER_VERSION } from "../version.ts";
 
 // ostra's MCP tools for one task (ticket 20, F-030, F-078): an MCP server over Streamable HTTP
@@ -124,10 +134,12 @@ import { RUNNER_VERSION } from "../version.ts";
 // still an error.
 
 export const SET_PR_TEXT_TOOL = "set_pull_request_text";
-// The memory tools' names are the protocol's, which the thread reads them by (`ostraToolOf`, F-151).
-export { MEMORY_PROPOSE_TOOL, MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL };
+// The memory and meeting tools' names are the protocol's, which the thread reads them by (`ostraToolOf`, F-151).
+export { MEETING_NOTES_READ_TOOL, MEETING_NOTES_SEARCH_TOOL, MEMORY_PROPOSE_TOOL, MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL };
 /** What the agent reads when core can't be reached. */
 export const MEMORY_UNAVAILABLE = "Memory is unavailable right now. Carry on without it, and try again later if you need it.";
+/** What the agent reads when core's meeting notes endpoints can't be reached. */
+export const MEETINGS_UNAVAILABLE = "Meeting notes are unavailable right now. Carry on without them, and try again later if you need them.";
 /** A search's results when the agent names no limit. */
 const DEFAULT_SEARCH_LIMIT = 5;
 /** The path the server answers on. */
@@ -165,6 +177,8 @@ export type McpToolsOptions = {
   readonly team?: TeamLink;
   /** Minor 7 (ticket 12): the box's app, for the `app` set's `start_app` and `show_preview`. */
   readonly app?: McpAppTools;
+  /** Minor 13 (milestone 17, F-182/c4): core's project-scoped meeting notes search & read endpoints. */
+  readonly meetings?: MeetingsLink;
 };
 
 /** What the `app` set's tools reach: the box's app processes and previews, in words for the agent. */
@@ -369,6 +383,67 @@ const proposalText = (response: MemoryProposalResponse): ToolAnswer => {
     default:
       return response satisfies never;
   }
+};
+
+const meetingsSearchToolInputSchema = z.strictObject({
+  query: z
+    .string()
+    .describe(`What to look for in this project's meeting notes: words, decisions, action items, or ticket keys. At most ${String(runnerLimits.meetingQueryMaxChars)} characters.`),
+  limit: z
+    .number()
+    .int()
+    .optional()
+    .describe(`How many meeting notes at most, 1 to ${String(runnerLimits.meetingSearchResultsMax)}. Default ${String(runnerLimits.meetingSearchDefaultLimit)}.`),
+});
+
+const meetingsReadToolInputSchema = z.strictObject({
+  meetingNoteIds: z
+    .array(z.string())
+    .describe(`Meeting note IDs from meeting_notes_search, 1 to ${String(runnerLimits.meetingReadNotesMax)}, to read in full in one call.`),
+});
+
+/** Formats `meeting_notes_search` results with untrusted data banner and inline quoting. Never logged. */
+const meetingSearchText = (response: MeetingNotesSearchResponse): string => {
+  if (response.notes.length === 0) {
+    return "No meeting note of this project matches that search.";
+  }
+  const hasOutside = response.notes.some((note) => note.attendanceTrust === "outside_attendees");
+  const lines = [
+    untrustedMeetingDataBanner(hasOutside ? "outside_attendees" : "unknown"),
+    "",
+    `${String(response.notes.length)} meeting note${response.notes.length === 1 ? "" : "s"} matched. Read the ones you need in full with ${MEETING_NOTES_READ_TOOL}, in one batched call.`,
+  ];
+  for (const note of response.notes) {
+    const date = note.meetingStartedAt === null ? "date unknown" : new Date(note.meetingStartedAt).toISOString().slice(0, 10);
+    const tickets = note.linkedTicketKeys.length > 0 ? `, tickets: ${note.linkedTicketKeys.join(", ")}` : "";
+    lines.push(`- ${note.id} (${date}, ${note.attendanceTrust}, ${note.sourceKind}${tickets}): ${quotedNoteLine(note.title)}\n  ${quotedNoteLine(note.snippet)}`);
+  }
+  return lines.join("\n");
+};
+
+/** Formats `meeting_notes_read` results with untrusted banner and fence escaping. Never logged. */
+const meetingReadText = (response: MeetingNotesReadResponse): string => {
+  const found = response.notes.flatMap((note) => (note.status === "ok" ? [note] : []));
+  const missing = response.notes.flatMap((note) => (note.status === "not_found" ? [quotedId(note.id)] : []));
+  const hasOutside = found.some((note) => note.attendanceTrust === "outside_attendees");
+  const parts: string[] = [
+    untrustedMeetingDataBanner(hasOutside ? "outside_attendees" : "unknown"),
+    `Read ${String(found.length)} of the ${String(response.notes.length)} meeting note${response.notes.length === 1 ? "" : "s"} asked for.`,
+  ];
+  for (const note of found) {
+    const date = note.meetingStartedAt === null ? "date unknown" : new Date(note.meetingStartedAt).toISOString();
+    parts.push(
+      [
+        `Meeting note ${quotedNoteLine(note.title)} (${note.id}, ${date}, ${note.attendanceTrust}):`,
+        "",
+        fencedNoteText(note.markdown),
+      ].join("\n"),
+    );
+  }
+  if (missing.length > 0) {
+    parts.push(`Not found: ${missing.join(", ")}. None of these is a meeting note of this project.`);
+  }
+  return parts.join("\n\n");
 };
 
 /** What a milestone 6 tool says when core can't be reached: nothing was saved. */
@@ -588,6 +663,67 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
     return answer(environmentProposalResultText(response), true);
   };
 
+  // ---- milestone 17: project-scoped meeting notes (minor 13) ----
+  const meetingsFailed = (tool: string, failure: MemoryCallFailure): ToolAnswer => {
+    log.info("meetings call failed", { tool, failure: failure.kind, ...(failure.kind === "refused" ? { status: failure.status } : {}) });
+    return failure.kind === "unavailable" ? answer(MEETINGS_UNAVAILABLE, true) : answer(failure.message, true);
+  };
+
+  const meetingNotesSearch = async (meetings: MeetingsLink, input: z.infer<typeof meetingsSearchToolInputSchema>): Promise<ToolAnswer> => {
+    const request = meetingNotesSearchInputSchema.safeParse({
+      query: input.query,
+      limit: input.limit ?? runnerLimits.meetingSearchDefaultLimit,
+    });
+    if (!request.success) {
+      log.info("tool call refused", { tool: MEETING_NOTES_SEARCH_TOOL, reason: "invalid" });
+      return answer(
+        `A meeting notes search needs a query of 1 to ${String(runnerLimits.meetingQueryMaxChars)} characters and a limit of 1 to ${String(runnerLimits.meetingSearchResultsMax)}.`,
+        true,
+      );
+    }
+    const result = await meetings.search(options.taskId, request.data);
+    if (!result.ok) {
+      return meetingsFailed(MEETING_NOTES_SEARCH_TOOL, result.failure);
+    }
+    log.info("meetings searched", { results: result.value.notes.length });
+    return answer(meetingSearchText(result.value));
+  };
+
+  const meetingNotesRead = async (meetings: MeetingsLink, input: z.infer<typeof meetingsReadToolInputSchema>): Promise<ToolAnswer> => {
+    const asked = [...new Set(input.meetingNoteIds.map((id) => id.trim()).filter((id) => id !== ""))];
+    if (asked.length === 0 || asked.length > runnerLimits.meetingReadNotesMax) {
+      log.info("tool call refused", { tool: MEETING_NOTES_READ_TOOL, reason: asked.length === 0 ? "no-id" : "too-many", ids: asked.length });
+      return answer(`Name 1 to ${String(runnerLimits.meetingReadNotesMax)} meeting note IDs in meetingNoteIds.`, true);
+    }
+    const validIds = asked.flatMap((raw) => {
+      const parsed = meetingNoteIdSchema.safeParse(raw);
+      return parsed.success ? [parsed.data] : [];
+    });
+    const invalidIds = asked.filter((raw) => !meetingNoteIdSchema.safeParse(raw).success);
+    if (validIds.length === 0) {
+      log.info("meetings read", { asked: asked.length, found: 0, notFound: asked.length });
+      return answer(`Not found: ${invalidIds.map(quotedId).join(", ")}. None of these is a meeting note of this project.`, true);
+    }
+    const request = meetingNotesReadInputSchema.safeParse({ meetingNoteIds: validIds });
+    if (!request.success) {
+      log.info("tool call refused", { tool: MEETING_NOTES_READ_TOOL, reason: "invalid" });
+      return answer(`Name 1 to ${String(runnerLimits.meetingReadNotesMax)} meeting note IDs in meetingNoteIds.`, true);
+    }
+    const result = await meetings.read(options.taskId, request.data);
+    if (!result.ok) {
+      return meetingsFailed(MEETING_NOTES_READ_TOOL, result.failure);
+    }
+    const found = result.value.notes.filter((note) => note.status === "ok").length;
+    const missingFromCore = result.value.notes.length - found;
+    log.info("meetings read", { asked: asked.length, found, notFound: missingFromCore + invalidIds.length });
+    const baseText = meetingReadText(result.value);
+    const fullText =
+      invalidIds.length === 0
+        ? baseText
+        : `${baseText}\n\nNot found: ${invalidIds.map(quotedId).join(", ")}. None of these is a meeting note of this project.`;
+    return answer(fullText, found === 0);
+  };
+
   const toolSets: ReadonlySet<OstraToolSet> = new Set(options.tools ?? defaultOstraToolSets);
 
   const newServer = (): McpServer => {
@@ -670,6 +806,19 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
         MEMORY_PROPOSE_TOOL,
         { title: "Propose a memory note", description: PROPOSE_DESCRIPTION, inputSchema: memoryProposeInputSchema },
         (input) => memoryPropose(memory, input),
+      );
+    }
+    const meetings = toolSets.has("meetings") ? options.meetings : undefined;
+    if (meetings !== undefined) {
+      server.registerTool(
+        MEETING_NOTES_SEARCH_TOOL,
+        { title: "Search project meeting notes", description: meetingNotesSearchDescription, inputSchema: meetingsSearchToolInputSchema },
+        (input) => meetingNotesSearch(meetings, input),
+      );
+      server.registerTool(
+        MEETING_NOTES_READ_TOOL,
+        { title: "Read project meeting notes", description: meetingNotesReadDescription, inputSchema: meetingsReadToolInputSchema },
+        (input) => meetingNotesRead(meetings, input),
       );
     }
     return server;

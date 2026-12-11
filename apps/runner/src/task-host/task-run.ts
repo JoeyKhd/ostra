@@ -2040,6 +2040,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       // Minor 5 (tickets 22 and 23): exactly the tool sets the spec names, and core's endpoints for the new ones.
       tools: taskSpecToolSets(taskSpec),
       team: deps.link.team,
+      ...(deps.link.meetings === undefined ? {} : { meetings: deps.link.meetings }),
       // Minor 7 (ticket 12): the box's app, which is there once the box is ready; the agent starts after that.
       app: {
         start: (names) => (app === undefined ? Promise.resolve({ text: BOX_NOT_READY, isError: true }) : app.startForTool(names)),

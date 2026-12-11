@@ -110,6 +110,12 @@ export const REPO_SKILLS_OFF_MINOR = 6;
  */
 export const FILES_MINOR = 8;
 
+/**
+ * The runner minor that writes `.ostra/meetings/` files and supports meeting-sourced refine tasks
+ * (protocol minor 13, milestone 17, F-182, F-183, ADR 0080).
+ */
+export const MEETINGS_MINOR = 13;
+
 /** How a dispatch starts its session: fresh (the task's first), or by one of ADR 0039's steps. */
 export type DispatchPlan = { readonly step: "new" } | (ReopenStep & { readonly keptRunnerId?: RunnerId });
 
@@ -503,6 +509,16 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
   // Milestone 9 (F-148, ADR 0070, Q340): a task with files goes only to a runner at minor 8, the
   // first that writes them into the box, whatever the dispatch is for: the spec carries them all.
   const hasFiles = await taskHasFilesInTx(tx, task.id);
+  // Milestone 17 (F-182, F-183, ADR 0080): a task with attached meeting notes or a meeting-sourced
+  // refine task goes only to a runner at minor 13 (`meeting-files` / `meeting-refine`).
+  const isMeetingRefine = task.kind === "refine" && (task.meetingNoteId !== null || task.source === "meeting_note");
+  const hasMeetingFiles =
+    !isMeetingRefine &&
+    ((await tx.meetingNoteTaskLink.findFirst({ where: { taskId: task.id, organizationId: task.organizationId }, select: { id: true } })) !== null ||
+      (await tx.messageFile.findFirst({ where: { taskId: task.id, origin: "meeting", state: "sent", blobId: { not: null } }, select: { id: true } })) !== null ||
+      (task.ticketId !== null &&
+        (await tx.meetingNoteTicketLink.findFirst({ where: { ticketId: task.ticketId, organizationId: task.organizationId }, select: { id: true } })) !== null));
+  const needsMeetingsMinor = isMeetingRefine || hasMeetingFiles;
   // Milestone 8 (Q300): a dispatch with the purpose `app` goes only to a runner at minor 7.
   const minMinor = Math.max(
     runsAtLevel ? Math.max(profileMinor, EFFORT_MINOR) : profileMinor,
@@ -510,9 +526,20 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
     repoSkillsOff ? REPO_SKILLS_OFF_MINOR : 0,
     app === undefined ? 0 : APP_MINOR,
     hasFiles ? FILES_MINOR : 0,
+    needsMeetingsMinor ? MEETINGS_MINOR : 0,
   );
-  // When only older runners could take it: the minor, and why when the files are (`isTaskOfferable`'s reason).
-  const protocolWait: DispatchWait = { code: "needs-protocol", minor: minMinor, ...(hasFiles && minMinor === FILES_MINOR ? { reason: "message-files" as const } : {}) };
+  // When only older runners could take it: the minor, and why when files or meetings are (`isTaskOfferable`'s reason).
+  const protocolWait: DispatchWait = {
+    code: "needs-protocol",
+    minor: minMinor,
+    ...(isMeetingRefine && minMinor === MEETINGS_MINOR
+      ? { reason: "meeting-refine" as const }
+      : hasMeetingFiles && minMinor === MEETINGS_MINOR
+        ? { reason: "meeting-files" as const }
+        : hasFiles && minMinor === FILES_MINOR
+          ? { reason: "message-files" as const }
+          : {}),
+  };
   /**
    * Milestone 3's words when services are why (F-094): a services runner missing, when only runners
    * that can't start them are online in the same scope. Otherwise the choice's own reason.

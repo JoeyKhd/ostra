@@ -79,5 +79,20 @@ export const specAppParts = async (
  * onboarding task's), or milestone 4's when it has none, with `app` added when the sidecar serves
  * the app tools. `undefined` keeps the field out, as before milestone 8.
  */
-export const specToolSets = (base: readonly OstraToolSet[] | undefined, appTools: boolean): readonly OstraToolSet[] | undefined =>
-  appTools ? [...(base ?? defaultOstraToolSets).filter((tool) => tool !== "app"), "app"] : base;
+export const specToolSets = (
+  base: readonly OstraToolSet[] | undefined,
+  appTools: boolean,
+  meetingTools = false,
+): readonly OstraToolSet[] | undefined => {
+  if (!appTools && !meetingTools) {
+    return base;
+  }
+  let sets: readonly OstraToolSet[] = base ?? defaultOstraToolSets;
+  if (appTools) {
+    sets = [...sets.filter((tool) => tool !== "app"), "app"];
+  }
+  if (meetingTools) {
+    sets = [...sets.filter((tool) => tool !== "meetings"), "meetings"];
+  }
+  return sets;
+};

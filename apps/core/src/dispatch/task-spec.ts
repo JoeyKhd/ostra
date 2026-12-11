@@ -18,10 +18,11 @@ import {
   taskTokensInTx,
 } from "@ostra/domain";
 import type { AgentEffortLevels, EffortModel, MemoryLimits, SpendCapSettings, TaskSpecFilesCaps } from "@ostra/domain";
-import { agentOptionsSchema, gitPersonSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, taskIdSchema, taskSpecSchema } from "@ostra/protocol";
+import { agentOptionsSchema, gitPersonSchema, meetingNoteIdSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, sessionIdSchema, taskIdSchema, taskSpecSchema, ticketIdSchema } from "@ostra/protocol";
 import type { AgentOptions, ApiFormat, GitPerson, InputModality, LeaseEpoch, OrganizationId, ProjectId, RunnerId, TaskId, TaskSpec, TokenPrices } from "@ostra/protocol";
 import { agentEffortLevels } from "../agents/effort-levels.ts";
 import type { BlobService } from "../blobs/blob-service.ts";
+import { copyTicketMeetingLinksToTask, materializeTaskMeetingFiles, projectHasMeetingsContext } from "../meetings/task-context.ts";
 import { agentInstructions } from "./agent-instructions.ts";
 import { specAppParts, specToolSets } from "./app-spec.ts";
 import type { AppSpecRepo } from "./app-spec.ts";
@@ -336,6 +337,25 @@ export const buildTaskSpec = async (
   const project = await db.project.findFirst({ where: { id: task.projectId, organizationId }, select: { repoSkills: true } });
   const repoSkillsOff = project?.repoSkills === false;
 
+  // Milestone 17 (F-182/c2, F-182/c3, ADR 0080): ensure linked and manually attached meeting notes
+  // are copied onto the task and materialized as task-owned `.ostra/meetings/<slug>.md` blobs
+  // before building `spec.files` (covers manual attach, ticket-linked notes, and fresh-box reopens).
+  const projectId = projectIdSchema.parse(task.projectId);
+  const parsedTaskId = taskIdSchema.parse(task.id);
+  if (task.ticketId !== null) {
+    await copyTicketMeetingLinksToTask(db, {
+      organizationId,
+      projectId,
+      ticketId: ticketIdSchema.parse(task.ticketId),
+      taskId: parsedTaskId,
+    });
+  }
+  if (deps.blobs !== undefined) {
+    await materializeTaskMeetingFiles(
+      { db, blobs: deps.blobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
+      { organizationId, projectId, taskId: parsedTaskId, sessionId: sessionIdSchema.parse(session.id) },
+    );
+  }
   // Milestone 2 (ticket 18): the ticket, its images, and a reopen's restore section and template.
   const extras = await specMilestone2Parts(db, task, session);
   // Milestone 9 (ticket 11, F-148, ADR 0070): every file of the task, the first prompt's, and each
@@ -357,14 +377,23 @@ export const buildTaskSpec = async (
   // runner gets the section, with the tools for an MCP agent; a minor-2 one gets the block, rendered
   // without the tools, at the end of its instructions.
   const minor = input.minor ?? PROTOCOL_MINOR;
-  const tools = minor >= 3 && deps.agentMemory?.(profile.adapter) === "mcp";
-  const memory = await buildMemoryBlock(db, { organizationId, projectId: projectIdSchema.parse(task.projectId), tools }, deps.memoryLimits);
+  const agentMemoryKind = deps.agentMemory !== undefined ? deps.agentMemory(profile.adapter) : catalogEntry(profile.adapter)?.capabilities.memory;
+  const tools = minor >= 3 && agentMemoryKind === "mcp";
+  const memory = await buildMemoryBlock(db, { organizationId, projectId, tools }, deps.memoryLimits);
   const folded = minor < 3 ? (memory?.block ?? null) : null;
   // Milestone 8 (F-121, F-140, ticket 15): the app's processes, the after-turn screenshots and the
   // `app` tools, for a minor-7 runner; the tools for an agent that reaches ostra's MCP server, as
   // the memory tools are.
   const app = await specAppParts({ db, codeHost: deps.codeHost }, task, { minor, agentHasMcp: tools, repos: appRepos });
-  const specTools = specToolSets(onboarding?.tools ?? team.tools ?? (task.kind === "refine" ? ["draft", "memory"] : undefined), app.appTools);
+  // Milestone 17 (F-182/c4, F-182/c5, ADR 0080): expose project-scoped `meetings` MCP tools for
+  // minor-13+ MCP-capable agents when the project has meeting notes or enabled meeting sources.
+  // Minor-12 runners safely omit `"meetings"` and run without it.
+  const meetingTools = minor >= 13 && tools && (await projectHasMeetingsContext(db, { organizationId, projectId }));
+  const specTools = specToolSets(
+    onboarding?.tools ?? team.tools ?? (task.kind === "refine" ? ["draft", "memory"] : undefined),
+    app.appTools,
+    meetingTools,
+  );
   // Milestone 4 (F-137, ADR 0066): the task's level clamped to the model's levels, with the
   // model's controls and real limits. Every session's spec reads the task's level the same way, so
   // a reopen in a fresh box or on the template starts at it too.
@@ -455,6 +484,8 @@ export const buildTaskSpec = async (
     // `AGENTS.md` committed); milestone 8's `app` tools beside them.
     ...(specTools === undefined ? {} : { tools: [...specTools] }),
     ...(onboarding === null ? {} : { commitPaths: [...onboarding.commitPaths] }),
+    // Milestone 17 (F-183, minor 13): meeting-sourced refine tasks carry their source meeting note ID.
+    ...(minor >= 13 && task.meetingNoteId !== null ? { meetingNoteId: meetingNoteIdSchema.parse(task.meetingNoteId) } : {}),
   });
   return { ok: true, spec };
 };

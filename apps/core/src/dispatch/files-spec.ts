@@ -1,8 +1,8 @@
 import type { Db } from "@ostra/db";
 import { modelInputModalities, promptFilesOfMessage, taskSpecFilesOf } from "@ostra/domain";
 import type { TaskSpecFilesCaps } from "@ostra/domain";
-import { taskEventSchema, taskIdSchema } from "@ostra/protocol";
-import type { InputModality, PendingMessage, PromptFiles, TaskSpecMessageFile, TaskSpecRestore } from "@ostra/protocol";
+import { messageFileIdSchema, taskEventSchema, taskIdSchema } from "@ostra/protocol";
+import type { InputModality, MessageFileId, PendingMessage, PromptFiles, TaskSpecMessageFile, TaskSpecRestore } from "@ostra/protocol";
 
 // The task spec's milestone 9 parts (ticket 11, F-148, ADR 0070): the files the runner writes under
 // the workspace root's `.ostra/` before a session starts, and which prompt names which of them.
@@ -96,9 +96,33 @@ export const specFileParts = async (
   restore: TaskSpecRestore | undefined,
   caps?: TaskSpecFilesCaps,
 ): Promise<SpecFileParts> => {
-  const firstPrompt = session.origin === "new" ? await firstPromptFilesOf(db, task.id, session.id) : undefined;
+  const baseFirstPrompt = session.origin === "new" ? await firstPromptFilesOf(db, task.id, session.id) : undefined;
+  // Milestone 17 (F-182/c2, F-182/c3): ensure any meeting notes materialized onto the task are
+  // always named in the first prompt's `promptFiles` and protected from cap eviction, even when
+  // attached manually or on a meeting-sourced refine task outside `ticket.fetch-context`.
+  const meetingFileRows = await db.messageFile.findMany({
+    where: { taskId: task.id, origin: "meeting", state: "sent", blobId: { not: null }, boxPath: { not: null } },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  const meetingFileIds: readonly MessageFileId[] = meetingFileRows.map((row) => messageFileIdSchema.parse(row.id));
+  let firstPrompt: PromptFiles | undefined = baseFirstPrompt;
+  if (session.origin === "new" && meetingFileIds.length > 0) {
+    const existingIds = new Set<string>(baseFirstPrompt?.fileIds ?? []);
+    const mergedIds: MessageFileId[] = [...(baseFirstPrompt?.fileIds ?? [])];
+    for (const id of meetingFileIds) {
+      if (!existingIds.has(id)) {
+        mergedIds.push(id);
+      }
+    }
+    firstPrompt = { fileIds: mergedIds, images: [...(baseFirstPrompt?.images ?? [])] };
+  }
   // The files the session's prompts name stay in the spec whatever the task holds besides.
-  const keep = new Set<string>([...(firstPrompt?.fileIds ?? []), ...(restore?.pendingMessages ?? []).flatMap((message) => message.files?.fileIds ?? [])]);
+  const keep = new Set<string>([
+    ...meetingFileIds,
+    ...(firstPrompt?.fileIds ?? []),
+    ...(restore?.pendingMessages ?? []).flatMap((message) => message.files?.fileIds ?? []),
+  ]);
   const files = await taskSpecFilesOf(db, taskIdSchema.parse(task.id), { keep, ...(caps === undefined ? {} : { caps }) });
   const carried = new Set<string>(files.map((file) => file.fileId));
   const promptFiles = files.length > 0 ? filesInSpec(firstPrompt, carried) : undefined;

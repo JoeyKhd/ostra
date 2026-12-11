@@ -5,7 +5,6 @@ import { createGuardedFetch, systemClock as adapterClock } from "@ostra/adapter-
 import type { AdapterContext, Logger } from "@ostra/adapter-sdk";
 import { S3BlobStore } from "@ostra/adapter-blob-s3";
 import { GitHubAdapter } from "@ostra/adapter-github";
-import { OpenCodeAdapter } from "@ostra/adapter-opencode";
 import { linearAppEndpoints } from "@ostra/adapter-linear";
 import { ModelEndpointAdapter } from "@ostra/adapter-model-endpoint";
 import { createDb } from "@ostra/db";
@@ -18,6 +17,7 @@ import {
   postgresCommandOutbox,
   postgresIdempotencyStore,
   postgresRateBudgetStore,
+  shippedAgentCatalog,
   syncEmailSettingsRow,
   systemClock,
   reReadGitHubIssuesAccess,
@@ -56,6 +56,7 @@ import { roundStartHandler } from "./review-loop/rounds.ts";
 import { reviewersRefreshHandler } from "./review-loop/reviewers.ts";
 import { changesReopenHandler } from "./review-loop/changes-requested.ts";
 import { handleReviewEndpoint } from "./runner-http/review.ts";
+import { handleMeetingsEndpoint } from "./runner-http/meetings.ts";
 import { handleEnvironmentProposalEndpoint } from "./runner-http/environment-proposal.ts";
 import { ensureBootstrapJoinToken } from "./gateway/bootstrap-join-token.ts";
 import { postgresDeviceSessions } from "./gateway/device-sessions.ts";
@@ -248,8 +249,8 @@ export const startCore = async (
     logger,
     timers,
   };
-  // How each agent takes project memory (F-110, ticket 15): the tools, or the block only.
-  const memoryAgents = new Map([["opencode", new OpenCodeAdapter().capabilities.memory]]);
+  // How each agent takes project memory & MCP tools (F-110, F-182/c5): read from shippedAgentCatalog so OpenCode and Claude Code share parity.
+  const memoryAgents = new Map([...shippedAgentCatalog.entries()].map(([name, entry]) => [name, entry.capabilities.memory] as const));
   // What every dispatch reads beyond the rows, a reopen's, a queued task's and "Start the app"'s alike.
   const dispatchSettings = {
     // A reopen restores an archive only for an agent whose adapter can import one (ADR 0039, ticket 18).
@@ -502,6 +503,8 @@ export const startCore = async (
   });
   // Milestone 6 (F-099, ticket 15): a refine task's sidecar hands in its draft here.
   const draftEndpoints = handleDraftEndpoint({ db, tokens: gateway.context.tokens, taskTokens: gateway.context.taskTokens, jobs, notices, audit: postgresAuditLog, clock: systemClock, logger });
+  // Milestone 17 (F-182/c4, ticket 07): project-scoped meeting notes search & read, by the task's token.
+  const meetingsEndpoints = handleMeetingsEndpoint({ db, tokens: gateway.context.tokens, taskTokens: gateway.context.taskTokens, blobs, clock: systemClock, logger });
   // Milestone 6 (ticket 21): the sidecar's `propose_environment`, by the task's token.
   const environmentProposalEndpoints = handleEnvironmentProposalEndpoint({
     db,
@@ -1086,7 +1089,7 @@ export const startCore = async (
     logger,
   });
   const server = createCoreServer({
-    routes: [cimdEndpoint, builtinMcpEndpoint, previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle, slackWebhooks.handle],
+    routes: [cimdEndpoint, builtinMcpEndpoint, previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, meetingsEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle, slackWebhooks.handle],
     upgrade: (request, socket, head) => {
       if (!previews.handleUpgrade(request, socket, head)) {
         gateway.handleUpgrade(request, socket, head);

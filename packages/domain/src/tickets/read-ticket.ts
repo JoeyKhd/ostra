@@ -20,7 +20,18 @@ import {
   taskIdSchema,
   truncateBytes,
 } from "@ostra/protocol";
-import type { MemberId, MessageFileId, OrganizationId, ProjectId, SessionId, TaskEventOf, TaskId, TaskSeq } from "@ostra/protocol";
+import type {
+  MemberId,
+  MessageFileId,
+  OrganizationId,
+  ProjectId,
+  SessionId,
+  TaskEventOf,
+  TaskId,
+  TaskSeq,
+  TicketContextMeetingNote,
+  UserMessageFile,
+} from "@ostra/protocol";
 import { z } from "zod";
 
 import { requireProjectAccess } from "../access.ts";
@@ -314,6 +325,10 @@ export type TicketStartInput = {
   readonly files: FetchedTicketFiles;
   /** Milestone 16 (F-178/c4): additional file/document digests recorded in `TaskTicketRead.fileKeys` (e.g. linked-doc URL hashes). */
   readonly extraFileKeys?: readonly string[];
+  /** Milestone 17 (F-182): attached Google Meet notes for "What the agent got" and first prompt files. */
+  readonly meetingNotes?: readonly TicketContextMeetingNote[];
+  /** Milestone 17 (F-182): already-materialized `origin: "meeting"` `MessageFile` entries to include on the first prompt. */
+  readonly meetingFiles?: readonly UserMessageFile[];
   readonly now: number;
 };
 
@@ -339,6 +354,9 @@ export const writeTicketStartInTx = async (
   const modelId = await sessionModelIdInTx(tx, input.organizationId, { agentProfileId, modelId: session?.modelId ?? null });
   const bind = await filesToBindInTx(tx, input.organizationId, deps.files ?? defaultMessageFilesDeps, { fileIds: [], modelId, agentProfileId, ticket: input.files });
   const where = { organizationId: input.organizationId, projectId: input.projectId, taskId: input.taskId, sessionId: input.sessionId, at: input.now };
+  const meetingFiles = input.meetingFiles ?? [];
+  const meetingFileIds = meetingFiles.map((file) => file.fileId);
+  const meetingNotes = input.meetingNotes ?? [];
   const readOf = (bound: BoundMessageFiles): TaskEventOf<"ticket.context_read"> => ({
     kind: "ticket.context_read",
     round: 1,
@@ -346,10 +364,11 @@ export const writeTicketStartInTx = async (
     description: input.context.ticket.description === null ? null : truncateBytes(input.context.ticket.description, runnerLimits.ticketDescriptionMaxBytes),
     comments: [...contextReadComments(peopleComments(input.context, input.ownUserId))],
     links: [...contextReadLinks(input.context)],
-    files: bound.files.map((file) => file.fileId),
+    files: [...bound.files.map((file) => file.fileId), ...meetingFileIds].slice(0, runnerLimits.ticketContextFilesMax),
     ...roundNotes(input.files.notes),
     ...(input.files.notFetched ? { filesNotFetched: true as const } : {}),
     ...(input.commentsLeftOut !== undefined && input.commentsLeftOut > 0 ? { commentsLeftOut: input.commentsLeftOut } : {}),
+    ...(meetingNotes.length > 0 ? { meetingNotes: [...meetingNotes].slice(0, runnerLimits.ticketContextFilesMax) } : {}),
   });
   let messageSeq: TaskSeq | null = null;
   let bound: BoundMessageFiles = noBoundFiles;
@@ -358,8 +377,15 @@ export const writeTicketStartInTx = async (
     ({ seq: messageSeq, bound } = await appendMemberMessageInTx(
       tx,
       where,
-      { kind: "user.message", memberId: input.memberId, clientMessageId: clientMessageIdSchema.parse(randomUUID()), text: input.prompt, delivery: "immediate" },
+      {
+        kind: "user.message",
+        memberId: input.memberId,
+        clientMessageId: clientMessageIdSchema.parse(randomUUID()),
+        text: input.prompt,
+        delivery: "immediate",
+      },
       bind,
+      meetingFiles,
     ));
     await appendServerEvent(tx, { ...where, event: readOf(bound) });
   } else {

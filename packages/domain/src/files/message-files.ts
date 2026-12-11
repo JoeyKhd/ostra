@@ -560,9 +560,17 @@ export const appendMemberMessageInTx = async (
   where: { readonly organizationId: OrganizationId; readonly projectId: ProjectId; readonly taskId: TaskId; readonly sessionId: SessionId; readonly at: number },
   event: MemberMessageEvent,
   files: MessageFilesToBind | null,
+  extraFiles: readonly UserMessageFile[] = [],
 ): Promise<{ readonly seq: TaskSeq; readonly bound: BoundMessageFiles }> => {
+  const withExtra = (base: TaskEventOf<"user.message">): TaskEventOf<"user.message"> => {
+    if (extraFiles.length === 0) {
+      return base;
+    }
+    const merged = [...(base.files ?? []), ...extraFiles].slice(0, runnerLimits.ticketContextFilesMax);
+    return { ...base, files: merged };
+  };
   if (files === null || (files.fileIds.length === 0 && files.ticket === undefined)) {
-    return { seq: await appendServerEvent(tx, { ...where, event }), bound: noBoundFiles };
+    return { seq: await appendServerEvent(tx, { ...where, event: withExtra(event) }), bound: noBoundFiles };
   }
   let bound: BoundMessageFiles = noBoundFiles;
   const ticket = files.ticket;
@@ -574,7 +582,7 @@ export const appendMemberMessageInTx = async (
         ticket,
         { model: files.model, agentTakesImages: files.agentTakesImages },
       );
-      return { ...event, ...userMessageFileFields(bound) };
+      return withExtra({ ...event, ...userMessageFileFields(bound) });
     });
     return { seq: numbered.seq, bound };
   }
@@ -599,7 +607,7 @@ export const appendMemberMessageInTx = async (
       throw new Error(`a message's files couldn't be bound: ${result.error}`);
     }
     bound = result;
-    return { ...event, ...userMessageFileFields(result) };
+    return withExtra({ ...event, ...userMessageFileFields(result) });
   });
   return { seq, bound };
 };
