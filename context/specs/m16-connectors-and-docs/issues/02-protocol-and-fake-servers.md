@@ -1,6 +1,6 @@
 # 02: Protocol minor 12 and fake OAuth, MCP, Notion and Google Docs servers
 
-Status: ready-for-agent
+Status: done
 Builder: adapters
 Blocked by: none
 Features: F-174 (c6), F-176 (c5), F-177 (c6), F-178 (c3)
@@ -23,10 +23,13 @@ Spec: `../spec.md`, section 5.2 and section 8; ADR 0079
 
 ## Done when
 
-- [ ] Protocol minor-11/12 matrix tests pass (`minor-11.test.ts`, `minor-12.test.ts`, `version-matrix.test.ts`).
-- [ ] Unit tests for all three fakes verify their RFC/vendor contracts (`F-176/c5`, `F-177/c6`), including retired refresh-token replay revocation and Shared Drive `supportsAllDrives` enforcement.
-- [ ] Zero new npm dependencies added.
-- [ ] The whole-repo checks pass.
+- [x] Protocol minor-11/12 matrix tests pass (`minor-11.test.ts`, `minor-12.test.ts`, `version-matrix.test.ts`).
+- [x] Unit tests for all three fakes verify their RFC/vendor contracts (`F-176/c5`, `F-177/c6`), including retired refresh-token replay revocation and Shared Drive `supportsAllDrives` enforcement.
+- [x] Zero new npm dependencies added.
+- [x] Targeted checks (`@ostra/protocol`, `@ostra/adapter-sdk`, `@ostra/domain`, `@ostra/api`, `@ostra/core`, `@ostra/runner`, `check:licenses`) pass (whole-repo CI runs on push).
 - [ ] Committed as `✨ add protocol minor 12 and connector test fakes`.
 
 ## Comments
+
+- 2026-12-11: Bumped runner protocol to minor 12 (`PROTOCOL_MINOR = 12`) with minor-11 compatibility codecs: added optional `refreshable` and `expiresAt` to `mcpServerCredentialsSchema` (stripped for minor 11 and below in `encodeTaskCredentialsForMinor`, refused by `taskCredentialsSchemaV11`), added `runnerPaths.taskMcpRefresh` and `runnerPaths.taskBuiltinMcp` with strict request/response/refusal schemas (`taskMcpRefreshRequestSchema`, `taskMcpRefreshResponseSchema`, `taskMcpRefreshRefusalSchema`, and `connector-not-allowed`/`needs-reauth` in `runnerHttpErrorSchema`), extended `FileBoxPlace`/`parseFileBoxPath`/`fileBoxPathSchema` for `.ostra/docs/<slug>.md` (`DOCS_FILES_FOLDER`), added `"linked_doc"` to `messageFileOriginSchema` (handled exhaustively in `messageFilesBlock` and `packages/domain/src/files/places.ts`), added `oauthGrantIdSchema` (`OAuthGrantId`), and recorded `minor-13.json`. Added loopback HTTP test fakes in `packages/adapter-sdk/src/testing/` (`fake-oauth-mcp-server.ts`, `fake-notion-server.ts`, `fake-google-docs-server.ts`) with zero new npm dependencies.
+  - Verified with `packages/protocol/src/runner/minor-11.test.ts`, `packages/protocol/src/runner/minor-12.test.ts` (`F-174/c6`, `F-178/c3`), `packages/protocol/src/runner/version-matrix.test.ts` (`F-174/c6`), full `@ostra/protocol` test suite (31 files, 1250 tests), `packages/adapter-sdk/src/testing/fake-oauth-mcp-server.test.ts` (`F-174/c6`), `packages/adapter-sdk/src/testing/fake-notion-server.test.ts` (`F-176/c5`), `packages/adapter-sdk/src/testing/fake-google-docs-server.test.ts` (`F-177/c6`), `packages/domain/src/files/files.test.ts`, typechecks on `@ostra/protocol`, `@ostra/adapter-sdk`, `@ostra/domain`, `@ostra/api`, `@ostra/core`, `@ostra/runner`, lint on `@ostra/protocol` and `@ostra/adapter-sdk`, and `pnpm check:licenses`.

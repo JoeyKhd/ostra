@@ -155,7 +155,7 @@ const noPorts: AppToolContext = {
 describe("the version", () => {
   it("F-061: a minor-7 server took minors 6 to 8, and minor 7 stays in the codecs after minor 8", () => {
     // Milestone 9 moved the build to minor 8 (`minor-8.test.ts`); a minor-7 build's window is as it was.
-    expect(PROTOCOL_MINOR).toBe(11);
+    expect(PROTOCOL_MINOR).toBe(12);
     expect(minorWindow(7)).toEqual({ min: 6, max: 8 });
     expect(negotiate(7, PROTOCOL_MAJOR, 6)).toEqual({ ok: true, minor: 6 });
     expect(negotiate(7, PROTOCOL_MAJOR, 7)).toEqual({ ok: true, minor: 7 });
@@ -165,7 +165,7 @@ describe("the version", () => {
     // today's server refuses it.
     expect(negotiate(6, PROTOCOL_MAJOR, 7)).toEqual({ ok: true, minor: 6 });
     expect(negotiate(8, PROTOCOL_MAJOR, 7)).toEqual({ ok: true, minor: 7 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 7)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
+    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 7)).toEqual({ ok: false, reason: "minor", window: { min: 11, max: 13 } });
     expect(upFrameCodec.minors).toContain(7);
     expect(downFrameCodec.minors).toContain(7);
     expect(httpDownFrameCodec.minors).toContain(7);

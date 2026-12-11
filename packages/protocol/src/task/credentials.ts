@@ -93,31 +93,52 @@ const taskCredentialsShapeV1 = {
 
 const headerNameSchema = z.string().min(1).max(256);
 
+const mcpServerCredentialsShapeV11 = {
+  name: agentItemNameSchema,
+  url: z.url({ protocol: /^https?$/ }),
+  /** Every header the proxy adds. Each is a secret unless `plainHeaders` names it. */
+  headers: z.record(headerNameSchema, mcpHeaderValueSchema),
+  /**
+   * Minor 7 (F-145, ADR 0069): the headers among `headers` that hold no secret, by name: a
+   * library server's fixed header, or an input its registry entry doesn't mark secret and the
+   * admin gave as plain text. The proxy sends them like the others; the runner's environment
+   * check doesn't search for their values (ADR 0030), so a plain value that also sits in the
+   * agent's environment doesn't stop the session. Missing means every header is a secret: a
+   * profile's own server, and every server a runner below minor 7 is sent.
+   */
+  plainHeaders: z.array(headerNameSchema).max(100).optional(),
+};
+
+const checkPlainHeaders = (server: { readonly headers: Readonly<Record<string, string>>; readonly plainHeaders?: readonly string[] | undefined }): boolean =>
+  (server.plainHeaders ?? []).every((name, index, names) => Object.hasOwn(server.headers, name) && names.indexOf(name) === index);
+
+/** An HTTP MCP server's credentials up to minor 11: without `refreshable` or `expiresAt`. */
+export const mcpServerCredentialsSchemaV11 = z
+  .strictObject(mcpServerCredentialsShapeV11)
+  .refine(checkPlainHeaders, "each plain header is one of the server's headers, named once");
+
 /**
  * An HTTP MCP server's address and headers (minor 2, ADR 0049, Q170), for the sidecar's MCP proxy,
  * which forwards the agent's calls on the spec's `proxyPath` and adds the headers. Never logged;
- * the agent never sees them.
+ * the agent never sees them. Minor 12 (F-174, ADR 0079) adds optional `refreshable` and `expiresAt`
+ * for OAuth-backed connectors so the sidecar refreshes expired access tokens once from core without
+ * ever receiving a refresh token.
  */
 export const mcpServerCredentialsSchema = z
   .strictObject({
-    name: agentItemNameSchema,
-    url: z.url({ protocol: /^https?$/ }),
-    /** Every header the proxy adds. Each is a secret unless `plainHeaders` names it. */
-    headers: z.record(headerNameSchema, mcpHeaderValueSchema),
+    ...mcpServerCredentialsShapeV11,
     /**
-     * Minor 7 (F-145, ADR 0069): the headers among `headers` that hold no secret, by name: a
-     * library server's fixed header, or an input its registry entry doesn't mark secret and the
-     * admin gave as plain text. The proxy sends them like the others; the runner's environment
-     * check doesn't search for their values (ADR 0030), so a plain value that also sits in the
-     * agent's environment doesn't stop the session. Missing means every header is a secret: a
-     * profile's own server, and every server a runner below minor 7 is sent.
+     * Minor 12 (F-174, ADR 0079): whether the sidecar proxy may call core's MCP refresh endpoint on
+     * upstream `401` or proactively before `expiresAt`. Absent below minor 12 and on static servers.
      */
-    plainHeaders: z.array(headerNameSchema).max(100).optional(),
+    refreshable: z.boolean().optional(),
+    /**
+     * Minor 12 (F-174, ADR 0079): when the current access token expires, in ms since the epoch.
+     * Absent below minor 12 and on non-expiring servers.
+     */
+    expiresAt: epochMsSchema.optional(),
   })
-  .refine(
-    (server) => (server.plainHeaders ?? []).every((name, index, names) => Object.hasOwn(server.headers, name) && names.indexOf(name) === index),
-    "each plain header is one of the server's headers, named once",
-  );
+  .refine(checkPlainHeaders, "each plain header is one of the server's headers, named once");
 export type McpServerCredentials = z.infer<typeof mcpServerCredentialsSchema>;
 
 /** The values of the server's secret headers: every header `plainHeaders` doesn't name. */
@@ -146,7 +167,7 @@ export const taskCredentialsSchemaV1 = z
 const taskCredentialsShapeV10 = {
   ...taskCredentialsShapeV1,
   /** Minor 2: the profile's HTTP MCP servers; minor 7 adds their `plainHeaders`. Never logged. */
-  mcpServers: z.array(mcpServerCredentialsSchema).max(runnerLimits.mcpServersMax).optional(),
+  mcpServers: z.array(mcpServerCredentialsSchemaV11).max(runnerLimits.mcpServersMax).optional(),
   /** Minor 2: the environment's services' secret variables, by service. Never logged. */
   services: z.array(serviceSecretsSchema).max(runnerLimits.servicesMax).optional(),
 };
@@ -154,15 +175,45 @@ const taskCredentialsShapeV10 = {
 /** Minors 2 to 10's credentials: a provider's key only, kept for the endpoint's answer to such a runner. */
 export const taskCredentialsSchemaV10 = z.strictObject(taskCredentialsShapeV10).describe(NEVER_LOGGED).brand<"TaskCredentials">();
 
-/**
- * The credentials at the current minor (11): minor 2's, with a server's `plainHeaders` from minor 7
- * and the model's `subscriptionId` from minor 11.
- */
-export const taskCredentialsSchema = z
+/** Minor 11's credentials: with the model's `subscriptionId`, without minor 12's MCP `refreshable`/`expiresAt`. */
+export const taskCredentialsSchemaV11 = z
   .strictObject({ ...taskCredentialsShapeV10, model: modelEndpointCredentialsSchema })
   .describe(NEVER_LOGGED)
   .brand<"TaskCredentials">();
+
+/**
+ * The credentials at the current minor (12): minor 11's, with optional `refreshable` and `expiresAt`
+ * on each MCP server (F-174, ADR 0079).
+ */
+export const taskCredentialsSchema = z
+  .strictObject({
+    ...taskCredentialsShapeV1,
+    model: modelEndpointCredentialsSchema,
+    /** Minor 2: the profile's HTTP MCP servers; minor 7 adds `plainHeaders`; minor 12 adds `refreshable` and `expiresAt`. Never logged. */
+    mcpServers: z.array(mcpServerCredentialsSchema).max(runnerLimits.mcpServersMax).optional(),
+    /** Minor 2: the environment's services' secret variables, by service. Never logged. */
+    services: z.array(serviceSecretsSchema).max(runnerLimits.servicesMax).optional(),
+  })
+  .describe(NEVER_LOGGED)
+  .brand<"TaskCredentials">();
 export type TaskCredentials = z.infer<typeof taskCredentialsSchema>;
+
+/** The credentials without minor 12's MCP `refreshable` and `expiresAt`: what a minor-11 runner reads. */
+const withoutMcpRefreshFields = (credentials: TaskCredentials): TaskCredentials => {
+  if (credentials.mcpServers === undefined) {
+    return credentials;
+  }
+  if (!credentials.mcpServers.some((server) => "refreshable" in server || "expiresAt" in server)) {
+    return credentials;
+  }
+  const mcpServers = credentials.mcpServers.map((server) => {
+    const down: Record<string, unknown> = { ...server };
+    Reflect.deleteProperty(down, "refreshable");
+    Reflect.deleteProperty(down, "expiresAt");
+    return down;
+  });
+  return taskCredentialsSchema.parse({ ...credentials, mcpServers });
+};
 
 /** The credentials without the model's `subscriptionId` (minor 11): what a minor-10 runner reads. */
 const withoutSubscriptionId = (credentials: TaskCredentials): TaskCredentials => {
@@ -175,16 +226,21 @@ const withoutSubscriptionId = (credentials: TaskCredentials): TaskCredentials =>
 };
 
 /**
- * The credentials as a runner at `minor` reads them: below minor 11, the model without its
- * `subscriptionId` (such a runner is never given a session a subscription pays); below minor 7,
- * each server without its `plainHeaders` (every header still sent, and searched for as a secret, as
- * before); below minor 2, without the MCP servers and the services' secrets.
+ * The credentials as a runner at `minor` reads them: below minor 12, each MCP server without
+ * `refreshable` and `expiresAt`; below minor 11, the model without its `subscriptionId` (such a
+ * runner is never given a session a subscription pays); below minor 7, each server without its
+ * `plainHeaders` (every header still sent, and searched for as a secret, as before); below minor 2,
+ * without the MCP servers and the services' secrets.
  */
 export const encodeTaskCredentialsForMinor = (current: TaskCredentials, minor: number): TaskCredentials => {
-  if (minor >= 11) {
+  if (minor >= 12) {
     return current;
   }
-  const credentials = withoutSubscriptionId(current);
+  const v11 = withoutMcpRefreshFields(current);
+  if (minor >= 11) {
+    return v11;
+  }
+  const credentials = withoutSubscriptionId(v11);
   if (minor >= 7) {
     return credentials;
   }
@@ -205,9 +261,12 @@ export const encodeTaskCredentialsForMinor = (current: TaskCredentials, minor: n
 /** The credentials endpoint's answer schema for a runner at `minor`. */
 export const taskCredentialsResponseSchemaFor = (
   minor: number,
-): typeof taskCredentialsSchema | typeof taskCredentialsSchemaV10 | typeof taskCredentialsSchemaV1 => {
-  if (minor >= 11) {
+): typeof taskCredentialsSchema | typeof taskCredentialsSchemaV11 | typeof taskCredentialsSchemaV10 | typeof taskCredentialsSchemaV1 => {
+  if (minor >= 12) {
     return taskCredentialsSchema;
+  }
+  if (minor >= 11) {
+    return taskCredentialsSchemaV11;
   }
   return minor >= 2 ? taskCredentialsSchemaV10 : taskCredentialsSchemaV1;
 };

@@ -105,9 +105,10 @@ const hostileNames = [
 
 describe("the version", () => {
   it("F-061, F-148: a minor-8 server took minors 7 to 9, and minor 8 stays in the codecs after minor 9", () => {
-    // Milestone 10 moved the build to minor 9 (`minor-9.test.ts`) and post-v1 to minor 10
-    // (`minor-10.test.ts`), and milestone 12 to minor 11 (`minor-11.test.ts`); a minor-8 build's window is as it was.
-    expect(PROTOCOL_MINOR).toBe(11);
+    // Milestone 10 moved the build to minor 9 (`minor-9.test.ts`), post-v1 to minor 10
+    // (`minor-10.test.ts`), milestone 12 to minor 11 (`minor-11.test.ts`) and milestone 16 to minor
+    // 12 (`minor-12.test.ts`); a minor-8 build's window is as it was.
+    expect(PROTOCOL_MINOR).toBe(12);
     expect(minorWindow(8)).toEqual({ min: 7, max: 9 });
     expect(negotiate(8, PROTOCOL_MAJOR, 7)).toEqual({ ok: true, minor: 7 });
     expect(negotiate(8, PROTOCOL_MAJOR, 8)).toEqual({ ok: true, minor: 8 });
@@ -117,7 +118,7 @@ describe("the version", () => {
     // and today's server refuses it.
     expect(negotiate(7, PROTOCOL_MAJOR, 8)).toEqual({ ok: true, minor: 7 });
     expect(negotiate(9, PROTOCOL_MAJOR, 8)).toEqual({ ok: true, minor: 8 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 8)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
+    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 8)).toEqual({ ok: false, reason: "minor", window: { min: 11, max: 13 } });
     expect(upFrameCodec.minors).toContain(8);
     expect(downFrameCodec.minors).toContain(8);
     expect(httpDownFrameCodec.minors).toContain(8);

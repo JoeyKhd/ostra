@@ -453,3 +453,9 @@ export type SlackProjectChannelId = z.infer<typeof slackProjectChannelIdSchema>;
 /** The ID of a task's Slack thread (`SlackTaskThread`, F-170). */
 export const slackTaskThreadIdSchema = idBase.brand<"SlackTaskThreadId">();
 export type SlackTaskThreadId = z.infer<typeof slackTaskThreadIdSchema>;
+
+// ---- milestone 16 (F-173..F-179, ADR 0079): connectors gallery, MCP OAuth and docs ----
+
+/** The ID of an organization's OAuth grant for a remote MCP connector (`OAuthGrant`, F-174). */
+export const oauthGrantIdSchema = idBase.brand<"OAuthGrantId">();
+export type OAuthGrantId = z.infer<typeof oauthGrantIdSchema>;

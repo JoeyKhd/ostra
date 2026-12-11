@@ -99,8 +99,16 @@ export const PROTOCOL_MAJOR = 1;
  * it's offered OpenCode tasks only and never a spec with `paidBy` or options (`isTaskOfferable`), it's
  * never sent the new commands or the credentials' `subscriptionId`, and its codecs refuse the new
  * events. A minor-9 peer is outside the window.
+ * Milestone 16 ships minor 12 (F-174, F-176, F-177, F-178, ADR 0079): OAuth for remote MCP servers
+ * and pre-fetched linked docs. The MCP server credentials' optional `refreshable` and `expiresAt`,
+ * the sidecar's `POST /runner/v1/tasks/:taskId/mcp/:name/refresh` endpoint and its `connector-not-allowed`
+ * / `needs-reauth` errors, core's built-in `/runner/v1/tasks/:taskId/mcp-builtin/:name` endpoint,
+ * `.ostra/docs/<slug>.md` workspace paths and the `linked_doc` file origin, and `OAuthGrantId`. A
+ * minor-11 peer still works inside the window: `encodeTaskCredentialsForMinor` strips `refreshable`
+ * and `expiresAt` so its strict credentials schema accepts the payload, and it never calls the new
+ * refresh endpoint. A minor-10 peer is outside the window.
  */
-export const PROTOCOL_MINOR = 11;
+export const PROTOCOL_MINOR = 12;
 
 /** The URL prefix of every runner endpoint. */
 export const RUNNER_PATH_PREFIX = `/runner/v${String(PROTOCOL_MAJOR)}`;

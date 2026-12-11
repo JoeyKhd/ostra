@@ -19,6 +19,7 @@ import {
   messageFileIdSchema,
   modelIdSchema,
   noteIdSchema,
+  oauthGrantIdSchema,
   optionIdSchema,
   organizationIdSchema,
   previewLinkIdSchema,
@@ -70,6 +71,9 @@ import type {
   EnvironmentProposalResponse,
   ReviewRequestBody,
   ReviewResponse,
+  TaskMcpRefreshRefusal,
+  TaskMcpRefreshRequest,
+  TaskMcpRefreshResponse,
 } from "../runner/http.ts";
 import type {
   EnvironmentProposal,
@@ -182,6 +186,10 @@ export const fixtureIds = {
   // Minor 11 (milestone 12, F-018, ADR 0062).
   claudeSubscription: claudeSubscriptionIdSchema.parse("0196f1a0-0000-7000-8000-000000000034"),
   otherClaudeSubscription: claudeSubscriptionIdSchema.parse("0196f1a0-0000-7000-8000-000000000035"),
+  // Minor 12 (milestone 16, F-174, F-178, ADR 0079).
+  oauthGrant: oauthGrantIdSchema.parse("0196f1a0-0000-7000-8000-000000000036"),
+  linkedDocFile: messageFileIdSchema.parse("0196f1a0-0000-7000-8000-000000000037"),
+  linkedDocBlob: blobIdSchema.parse("0196f1a0-0000-7000-8000-000000000038"),
 } as const;
 
 const ids = fixtureIds;
@@ -2062,3 +2070,53 @@ export const minor11EventFixtures = {
   limitedWithoutReset: { ...eventFixtures["turn.limited"], window: "seven_day", resetAt: null },
   refusedForbidden: { ...eventFixtures["subscription.refused"], subscriptionId: ids.otherClaudeSubscription, status: 403 },
 } as const satisfies Readonly<Record<string, TaskEvent>>;
+
+// ---------- minor 12 (milestone 16, F-174, F-176, F-177, F-178, ADR 0079) ----------
+
+/** Task credentials with a refreshable OAuth MCP server (minor 12). Every value is fake. */
+export const taskCredentialsOAuthMcpFixture: TaskCredentials = taskCredentialsSchema.parse({
+  ...taskCredentialsFixture,
+  mcpServers: [
+    {
+      name: "notion-acme",
+      url: "https://mcp.notion.com/mcp",
+      headers: { Authorization: "Bearer fixture-oauth-access-token", "X-Connector-Kind": "notion" },
+      plainHeaders: ["X-Connector-Kind"],
+      refreshable: true,
+      expiresAt: 1_900_003_600_000,
+    },
+  ],
+});
+
+/** Sidecar MCP refresh request, response and refusals (minor 12). Every value is fake. */
+export const taskMcpRefreshFixtures = {
+  request: { leaseEpoch: 2 },
+  scopeChallengeRequest: { leaseEpoch: 2, requiredScopes: ["mcp:read", "mcp:write"] },
+  response: {
+    headers: { Authorization: "Bearer fixture-refreshed-access-token", "X-Connector-Kind": "notion" },
+    plainHeaders: ["X-Connector-Kind"],
+    expiresAt: 1_900_007_200_000,
+  },
+  refusals: {
+    "connector-not-allowed": { error: { code: "connector-not-allowed", message: "This connector is not allowed on this task's project." } },
+    "stale-lease": { error: { code: "stale-lease", message: "The lease epoch is stale.", currentEpoch: 3 } },
+    "needs-reauth": { error: { code: "needs-reauth", message: "The connector's OAuth grant needs re-authorization." } },
+  },
+} as const satisfies {
+  readonly request: TaskMcpRefreshRequest;
+  readonly scopeChallengeRequest: TaskMcpRefreshRequest;
+  readonly response: TaskMcpRefreshResponse;
+  readonly refusals: { readonly [K in TaskMcpRefreshRefusal["error"]["code"]]: TaskMcpRefreshRefusal & { readonly error: { readonly code: K } } };
+};
+
+/** A pre-fetched linked document staged under `.ostra/docs/` (minor 12, F-178). */
+export const linkedDocFileFixture: TaskSpecMessageFile = {
+  fileId: ids.linkedDocFile,
+  blobId: ids.linkedDocBlob,
+  size: 2048,
+  sha256: fixtureDigests.sha256,
+  kind: "text",
+  contentType: "text/markdown",
+  path: "docs/acme-architecture-spec.md",
+  text: null,
+};

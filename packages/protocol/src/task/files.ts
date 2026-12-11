@@ -24,6 +24,9 @@ export const MESSAGE_FILES_FOLDER = "attachments";
 /** The folder under `FILES_ROOT_DIR` a ticket's files go to: `ticket/`. */
 export const TICKET_FILES_FOLDER = "ticket";
 
+/** The folder under `FILES_ROOT_DIR` pre-fetched linked documents go to (milestone 16, F-178): `docs/`. */
+export const DOCS_FILES_FOLDER = "docs";
+
 /** What a document's text adds to its file's path: `spec.docx` has its text in `spec.docx.md`. */
 export const FILE_TEXT_SUFFIX = ".md";
 
@@ -117,10 +120,11 @@ export const safeFileName = (raw: string, fallbackExtension: string | null): Saf
 
 // ---------- a file's place in the box ----------
 
-/** A file's place, as `fileBoxPathSchema` reads it: a message's folder by its number, or the ticket's. */
+/** A file's place, as `fileBoxPathSchema` reads it: a message's folder by its number, the ticket's, or pre-fetched linked docs. */
 export type FileBoxPlace =
   | { readonly folder: typeof MESSAGE_FILES_FOLDER; readonly seq: number; readonly name: SafeFileName }
-  | { readonly folder: typeof TICKET_FILES_FOLDER; readonly name: SafeFileName };
+  | { readonly folder: typeof TICKET_FILES_FOLDER; readonly name: SafeFileName }
+  | { readonly folder: typeof DOCS_FILES_FOLDER; readonly name: SafeFileName };
 
 /** The number of a message's folder: its event's number in the task's log, from 1. */
 const FOLDER_SEQ = /^[1-9][0-9]{0,15}$/;
@@ -138,24 +142,39 @@ export const parseFileBoxPath = (path: string): FileBoxPlace | null => {
     const name = safeFileNameSchema.safeParse(parts[1]);
     return name.success ? { folder: TICKET_FILES_FOLDER, name: name.data } : null;
   }
+  if (parts.length === 2 && parts[0] === DOCS_FILES_FOLDER) {
+    const name = safeFileNameSchema.safeParse(parts[1]);
+    return name.success && name.data.endsWith(FILE_TEXT_SUFFIX) ? { folder: DOCS_FILES_FOLDER, name: name.data } : null;
+  }
   return null;
 };
 
-/** A file's path from its place: `attachments/<n>/<name>` or `ticket/<name>`. */
-export const fileBoxPathOf = (place: FileBoxPlace): string =>
-  place.folder === MESSAGE_FILES_FOLDER ? `${MESSAGE_FILES_FOLDER}/${String(place.seq)}/${place.name}` : `${TICKET_FILES_FOLDER}/${place.name}`;
+/** A file's path from its place: `attachments/<n>/<name>`, `ticket/<name>`, or `docs/<slug>.md`. */
+export const fileBoxPathOf = (place: FileBoxPlace): string => {
+  switch (place.folder) {
+    case MESSAGE_FILES_FOLDER:
+      return `${MESSAGE_FILES_FOLDER}/${String(place.seq)}/${place.name}`;
+    case TICKET_FILES_FOLDER:
+      return `${TICKET_FILES_FOLDER}/${place.name}`;
+    case DOCS_FILES_FOLDER:
+      return `${DOCS_FILES_FOLDER}/${place.name}`;
+    default:
+      return place satisfies never;
+  }
+};
 
 /**
- * A file's path under the workspace root's `FILES_ROOT_DIR` (ADR 0070): `attachments/<n>/<name>`
- * for a message's, where `<n>` is the message's number in the task's log, or `ticket/<name>` for a
- * ticket's. Each name a `safeFileNameSchema`, so no part is `..` and none holds a separator.
- * Never logged: it holds the file's name.
+ * A file's path under the workspace root's `FILES_ROOT_DIR` (ADR 0070, ADR 0079):
+ * `attachments/<n>/<name>` for a message's, where `<n>` is the message's number in the task's log,
+ * `ticket/<name>` for a ticket's, or `docs/<slug>.md` for a pre-fetched linked document. Each name
+ * is a `safeFileNameSchema`, so no part is `..` and none holds a separator. Never logged: it holds
+ * the file's name.
  */
 export const fileBoxPathSchema = z
   .string()
   .min(1)
   .max(MESSAGE_FILES_FOLDER.length + 18 + SAFE_FILE_NAME_MAX_CHARS)
-  .refine((path) => parseFileBoxPath(path) !== null, "attachments/<n>/<name> or ticket/<name>, each name a safe one")
+  .refine((path) => parseFileBoxPath(path) !== null, "attachments/<n>/<name>, ticket/<name> or docs/<slug>.md, each name a safe one")
   .describe("A file's place under .ostra/. Never logged: it holds the file's name.");
 export type FileBoxPath = z.infer<typeof fileBoxPathSchema>;
 
@@ -188,8 +207,8 @@ export type PromptImageContentType = (typeof promptImageContentTypes)[number];
 export const isPromptImageContentType = (contentType: string): contentType is PromptImageContentType =>
   promptImageContentTypes.some((type) => type === contentType);
 
-/** Whose file it is: a member's, attached to a message, or a ticket's, fetched by core. */
-export const messageFileOriginSchema = z.enum(["member", "ticket"]);
+/** Whose file it is: a member's, attached to a message; a ticket's, fetched from the tracker; or a linked doc pre-fetched by core (F-178). */
+export const messageFileOriginSchema = z.enum(["member", "ticket", "linked_doc"]);
 export type MessageFileOrigin = z.infer<typeof messageFileOriginSchema>;
 
 /**

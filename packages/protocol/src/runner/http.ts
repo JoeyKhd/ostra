@@ -29,7 +29,7 @@ import {
   memoryScopeSchema,
 } from "../memory/notes.ts";
 import { environmentProposalSchema, findingSchema, refineDraftSchema, reviewSummarySchema } from "../mcp/tools.ts";
-import { snapshotCredentialsSchema, taskCredentialsSchema } from "../task/credentials.ts";
+import { mcpHeaderValueSchema, snapshotCredentialsSchema, taskCredentialsSchema } from "../task/credentials.ts";
 import { taskSpecSchema } from "../task/spec.ts";
 import { errorFrameSchema, helloSchema, httpDownFrameCodec, protocolErrorCodeSchema, upFrameCodec } from "./messages.ts";
 import { previewPaths } from "./preview.ts";
@@ -103,6 +103,13 @@ export const runnerPaths = {
   // Minor 11 (milestone 12, F-018): a `kubernetes` runner's agent image, in the organization's registry.
   /** `POST`: where an agent image goes in the registry, and either its digest there or a push credential. */
   agentImagePush: `${RUNNER_PATH_PREFIX}/agent-images/push`,
+  // Minor 12 (milestone 16, F-174, F-176, F-177, ADR 0079): OAuth refresh and built-in Docs MCP.
+  /** `POST`: ask core to refresh a proxied MCP server's access token on upstream `401` or near expiry. */
+  taskMcpRefresh: (taskId: string, name: string): string =>
+    `${RUNNER_PATH_PREFIX}/tasks/${encodeURIComponent(taskId)}/mcp/${encodeURIComponent(name)}/refresh`,
+  /** `POST`/`GET`/`DELETE`: core's built-in Streamable HTTP MCP endpoint (`google-docs`, `notion-rest`), authenticated by `mcpToken`. */
+  taskBuiltinMcp: (taskId: string, name: string): string =>
+    `${RUNNER_PATH_PREFIX}/tasks/${encodeURIComponent(taskId)}/mcp-builtin/${encodeURIComponent(name)}`,
 } as const;
 
 /** Headers the HTTP carrier uses (ADR 0034). */
@@ -180,6 +187,11 @@ export const runnerHttpErrorSchema = z.strictObject({
        * runner ends the start without a crash; core opens the `subscription_unavailable` needs-you.
        */
       "subscription-unavailable",
+      // Minor 12 (milestone 16, F-174, F-175, ADR 0079):
+      /** `403`: the requested MCP connector is not allowed on this task's project (ADR 0065). */
+      "connector-not-allowed",
+      /** `503`: the connector's OAuth grant expired, was revoked (`invalid_grant`), or needs wider scopes. */
+      "needs-reauth",
     ]),
     message: z.string().max(2000),
     currentEpoch: leaseEpochSchema.optional(),
@@ -195,9 +207,13 @@ export type RunnerHttpError = z.infer<typeof runnerHttpErrorSchema>;
  * An error body as a runner at `minor` reads it. Every field is strict, so below minor 2 it goes
  * without the token refusal's `reason` and `serverTime`, and parses as it did in minor 1. Below
  * minor 11, `subscription-unavailable` reads as `conflict`: such a runner is never given a session a
- * subscription pays, so it never asks.
+ * subscription pays, so it never asks. Below minor 12, `connector-not-allowed` and `needs-reauth`
+ * read as `conflict`.
  */
 export const encodeRunnerHttpErrorForMinor = (body: RunnerHttpError, minor: number): RunnerHttpError => {
+  if (minor < 12 && (body.error.code === "connector-not-allowed" || body.error.code === "needs-reauth")) {
+    return encodeRunnerHttpErrorForMinor({ error: { ...body.error, code: "conflict" } }, minor);
+  }
   if (minor < 11 && body.error.code === "subscription-unavailable") {
     return encodeRunnerHttpErrorForMinor({ error: { ...body.error, code: "conflict" } }, minor);
   }
@@ -736,3 +752,57 @@ export type EnvironmentProposalRefusal = z.infer<typeof environmentProposalRefus
 export const environmentProposalSavedSchema = z.strictObject({ proposalId: environmentProposalIdSchema });
 export const environmentProposalResponseSchema = z.union([environmentProposalSavedSchema, environmentProposalRefusalSchema]);
 export type EnvironmentProposalResponse = z.infer<typeof environmentProposalResponseSchema>;
+
+// ---------- MCP OAuth refresh (minor 12, milestone 16, F-174, F-175, ADR 0079) ----------
+
+const mcpRefreshHeaderNameSchema = z.string().min(1).max(256);
+
+/**
+ * `POST /runner/v1/tasks/:taskId/mcp/:name/refresh`: the sidecar asks core for fresh access-token
+ * headers for one proxied MCP server after an upstream `401` (or near `expiresAt`), or reports an
+ * upstream `403 insufficient_scope` challenge so core records the needed scope union. Refresh tokens
+ * and client secrets never leave core.
+ */
+export const taskMcpRefreshRequestSchema = z
+  .strictObject({
+    leaseEpoch: leaseEpochSchema,
+    /** Scopes demanded by an upstream `403 insufficient_scope` challenge (RFC 6750), when reporting one. */
+    requiredScopes: z.array(z.string().min(1).max(256)).min(1).max(64).optional(),
+  })
+  .describe("A sidecar MCP token refresh request. Never holds a token or a header.");
+export type TaskMcpRefreshRequest = z.infer<typeof taskMcpRefreshRequestSchema>;
+
+/**
+ * Fresh headers for one proxied MCP server, returned by `POST /runner/v1/tasks/:taskId/mcp/:name/refresh`.
+ * Never logged; never carries a refresh token or client secret.
+ */
+export const taskMcpRefreshResponseSchema = z
+  .strictObject({
+    headers: z.record(mcpRefreshHeaderNameSchema, mcpHeaderValueSchema),
+    plainHeaders: z.array(mcpRefreshHeaderNameSchema).max(100).optional(),
+    expiresAt: epochMsSchema.optional(),
+  })
+  .refine(
+    (body) => (body.plainHeaders ?? []).every((name, index, names) => Object.hasOwn(body.headers, name) && names.indexOf(name) === index),
+    "each plain header is one of the returned headers, named once",
+  )
+  .describe("Refreshed MCP server headers. Never logged; refresh tokens never leave core.");
+export type TaskMcpRefreshResponse = z.infer<typeof taskMcpRefreshResponseSchema>;
+
+/**
+ * Why core refused `POST /runner/v1/tasks/:taskId/mcp/:name/refresh`:
+ * - `connector-not-allowed` (403): the connector is not allowed on this task's project (ADR 0065)
+ * - `stale-lease` (409): the lease epoch isn't the task's current one, with `currentEpoch`
+ * - `needs-reauth` (503): the OAuth grant expired or was revoked (`invalid_grant`), or needs wider scopes
+ */
+export const taskMcpRefreshRefusalCodeSchema = z.enum(["connector-not-allowed", "stale-lease", "needs-reauth"]);
+export type TaskMcpRefreshRefusalCode = z.infer<typeof taskMcpRefreshRefusalCodeSchema>;
+
+export const taskMcpRefreshRefusalSchema = z.strictObject({
+  error: z.strictObject({
+    code: taskMcpRefreshRefusalCodeSchema,
+    message: z.string().max(2000),
+    currentEpoch: leaseEpochSchema.optional(),
+  }),
+});
+export type TaskMcpRefreshRefusal = z.infer<typeof taskMcpRefreshRefusalSchema>;

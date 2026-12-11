@@ -1,4 +1,4 @@
-import { fileBoxPathOf, MESSAGE_FILES_FOLDER, SAFE_FILE_NAME_MAX_CHARS, safeFileNameSchema, TICKET_FILES_FOLDER } from "@ostra/protocol";
+import { DOCS_FILES_FOLDER, fileBoxPathOf, MESSAGE_FILES_FOLDER, SAFE_FILE_NAME_MAX_CHARS, safeFileNameSchema, TICKET_FILES_FOLDER } from "@ostra/protocol";
 import type { MessageFileOrigin, SafeFileName } from "@ostra/protocol";
 
 // Where each file goes in the box (ADR 0070, Q333, spec section 5.4): under the workspace root's
@@ -49,6 +49,15 @@ export const boxPathFor = (
   names: readonly SafeFileName[],
   taken: readonly string[] = [],
 ): readonly string[] =>
-  uniqueNames(names, taken).map((name) =>
-    origin === "member" ? fileBoxPathOf({ folder: MESSAGE_FILES_FOLDER, seq, name }) : fileBoxPathOf({ folder: TICKET_FILES_FOLDER, name }),
-  );
+  uniqueNames(names, taken).map((name) => {
+    switch (origin) {
+      case "member":
+        return fileBoxPathOf({ folder: MESSAGE_FILES_FOLDER, seq, name });
+      case "ticket":
+        return fileBoxPathOf({ folder: TICKET_FILES_FOLDER, name });
+      case "linked_doc":
+        return fileBoxPathOf({ folder: DOCS_FILES_FOLDER, name });
+      default:
+        return origin satisfies never;
+    }
+  });

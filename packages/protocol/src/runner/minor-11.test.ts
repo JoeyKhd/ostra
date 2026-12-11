@@ -18,6 +18,7 @@ import {
   taskCredentialsResponseSchemaFor,
   taskCredentialsSchema,
   taskCredentialsSchemaV10,
+  taskCredentialsSchemaV11,
 } from "../task/credentials.ts";
 import {
   encodeTaskSpecForMinor,
@@ -96,16 +97,18 @@ const subscriptionEvents: readonly TaskEvent[] = [
 ];
 
 describe("the version", () => {
-  it("F-018/c4: is minor 11; a minor-10 peer is inside the window and a minor-9 peer is outside it", () => {
-    expect(PROTOCOL_MINOR).toBe(11);
-    expect(minorWindow(PROTOCOL_MINOR)).toEqual({ min: 10, max: 12 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 10)).toEqual({ ok: true, minor: 10 });
+  it("F-018/c4: a minor-11 server took minors 10 to 12, and minor 11 stays in the codecs after minor 12", () => {
+    // Milestone 16 (F-174) moved the build to minor 12 (`minor-12.test.ts`); a minor-11 build's window is as it was.
+    expect(PROTOCOL_MINOR).toBe(12);
+    expect(minorWindow(11)).toEqual({ min: 10, max: 12 });
+    expect(negotiate(11, PROTOCOL_MAJOR, 10)).toEqual({ ok: true, minor: 10 });
+    expect(negotiate(11, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 11 });
+    expect(negotiate(11, PROTOCOL_MAJOR, 12)).toEqual({ ok: true, minor: 11 });
+    expect(negotiate(11, PROTOCOL_MAJOR, 9)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
+    expect(negotiate(11, PROTOCOL_MAJOR, 13)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
+    // A minor-11 runner against a minor-10 server speaks minor 10, and against today's minor-12 server speaks minor 11.
+    expect(negotiate(10, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 10 });
     expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 11 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 12)).toEqual({ ok: true, minor: 11 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 9)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 13)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
-    // A minor-11 runner against a minor-10 server speaks minor 10.
-    expect(negotiate(10, PROTOCOL_MAJOR, PROTOCOL_MINOR)).toEqual({ ok: true, minor: 10 });
     expect(upFrameCodec.minors).toContain(11);
     expect(downFrameCodec.minors).toContain(11);
     expect(httpDownFrameCodec.minors).toContain(11);
@@ -221,7 +224,8 @@ describe("the credentials at minor 11 (F-018/c8)", () => {
     expect(taskCredentialsSchemaV10.safeParse(roundTrip(credentials)).success).toBe(false);
     expect("subscriptionId" in encodeTaskCredentialsForMinor(credentials, 1).model).toBe(false);
     expect(taskCredentialsResponseSchemaFor(10)).toBe(taskCredentialsSchemaV10);
-    expect(taskCredentialsResponseSchemaFor(11)).toBe(taskCredentialsSchema);
+    expect(taskCredentialsResponseSchemaFor(11)).toBe(taskCredentialsSchemaV11);
+    expect(taskCredentialsSchemaV11.parse(roundTrip(credentials))).toEqual(credentials);
     // A key's credentials are unchanged at every minor from 7.
     expect(encodeTaskCredentialsForMinor(taskCredentialsFixture, 10)).toBe(taskCredentialsFixture);
   });

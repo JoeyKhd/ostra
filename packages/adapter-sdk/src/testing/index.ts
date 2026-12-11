@@ -58,3 +58,7 @@ export * from "./agent-subscription-cases.ts";
 export * from "./tamper-token.ts";
 // Milestone 9 (ticket 12): the tiny tracker, whose `ticketFiles` is `none`, for core's start from a ticket's text.
 export { TinyTracker } from "../test-adapters/tiny-adapters.ts";
+// Milestone 16 (ticket 02, ADR 0079): loopback HTTP fakes for OAuth 2.1 MCP, Notion, and Google Docs/Drive.
+export * from "./fake-oauth-mcp-server.ts";
+export * from "./fake-notion-server.ts";
+export * from "./fake-google-docs-server.ts";
