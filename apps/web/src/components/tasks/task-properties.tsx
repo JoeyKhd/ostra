@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { RunnerKind } from "@/components/runners/runners-view";
 import { TaskMemory } from "@/components/memory/task-memory";
 import { PropDensity, PropGroup, PropRow } from "@/components/shell/page-frame";
+import { SlackMark } from "@/components/slack/slack-mark";
 import { initials } from "@/components/shell/user-menu";
 import { TrackerMark, trackerMarkAt } from "@/components/trackers/tracker-mark";
 import { Button } from "@/components/ui/button";
@@ -26,6 +27,7 @@ import { boxRowWords, savedWorkWords, tokensWords } from "./task-properties-word
 import type { PanelTurns, RowWords } from "./task-properties-words";
 import { SpendValue, spendText } from "./task-ticket";
 import { boxSizeText } from "./task-waiting-words";
+import { slackThreadHint, slackThreadLabel } from "./task-slack-origin";
 import { planRowText } from "./task-words";
 
 // Owner: ticket 16 (milestone 10, F-151/c3), simplified on 2026-12-10 (F-151's dated note,
@@ -277,6 +279,27 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
     <PropDensity value="compact">
       <div data-testid="task-properties">
         <div className="pb-1" data-testid="task-rows">
+          {task.slackThread === null ? null : (
+            <PropRow label={t("taskSlack.propertiesLabel")} labelWidth={96} className="min-h-[30px] items-start py-[5px]" labelClassName="leading-5">
+              <span className="flex min-w-0 items-start gap-[7px]" data-testid="task-slack-thread-row">
+                <SlackMark size={14} className="mt-[3px]" />
+                {safeHref(task.slackThread.threadUrl) === null ? (
+                  <span className="min-w-0 break-words leading-5 text-text">{slackThreadLabel(task.slackThread)}</span>
+                ) : (
+                  <a
+                    href={safeHref(task.slackThread.threadUrl) ?? "#"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="task-slack-thread-link"
+                    className="inline min-w-0 break-words leading-5 text-teal hover:underline"
+                  >
+                    <span>{slackThreadLabel(task.slackThread)}</span>
+                    <ArrowUpRightIcon aria-hidden className="ml-[3px] inline size-3 -translate-y-px text-teal" />
+                  </a>
+                )}
+              </span>
+            </PropRow>
+          )}
           {task.ticket === null ? null : (
             <Row label={t("taskPage.panel.ticket")} testId="task-ticket-row">
               {connection === null ? null : <TrackerMark kind={connection.kind} size={trackerMarkAt.property.size} label={false} />}
@@ -358,6 +381,11 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
             <PropRow label="" labelWidth={96} className="min-h-[30px]">
               <Link href={`/tasks/${review.codeTask.id}/review`} className="truncate text-teal hover:underline" data-testid="task-open-review">{t("taskPage.panel.openReview")}</Link>
             </PropRow>
+          )}
+          {task.slackThread === null ? null : (
+            <p className="mt-2 text-xs leading-[18px] text-faint" data-testid="task-slack-thread-hint">
+              {slackThreadHint(task.slackThread)}
+            </p>
           )}
         </div>
         {draft}

@@ -266,6 +266,7 @@ export const pagePlaces: readonly { readonly pattern: string; readonly place: Pl
   { pattern: "/projects/[project-id]/settings/repos", place: project("settings") },
   { pattern: "/projects/[project-id]/settings/review", place: project("settings") },
   { pattern: "/projects/[project-id]/settings/runners", place: project("settings") },
+  { pattern: "/projects/[project-id]/settings/slack", place: project("settings") },
   { pattern: "/projects/[project-id]/settings/ticket-template", place: project("settings") },
   { pattern: "/organization/insights", place: organization("insights") },
   { pattern: "/organization/spend", place: organization("spend") },

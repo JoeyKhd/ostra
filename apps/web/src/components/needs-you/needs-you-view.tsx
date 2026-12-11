@@ -49,9 +49,9 @@ export const outcomeOf = (outcome: ApiView["outcome"], me: string | null): Outco
     case "denied":
     case "plan-approved":
     case "answered":
-      return { kind: outcome.kind, by: byOf(outcome.by, me) };
+      return { kind: outcome.kind, by: byOf(outcome.by, me), ...(outcome.via === undefined ? {} : { via: outcome.via }) };
     case "plan-revised":
-      return { kind: "answered", by: byOf(outcome.by, me) };
+      return { kind: "answered", by: byOf(outcome.by, me), ...(outcome.via === undefined ? {} : { via: outcome.via }) };
     case "approved-by-rule":
       return { kind: "by-rule" };
     case "expired":

@@ -14,6 +14,7 @@ import { servicesWaitText } from "@/components/projects/environment-services-wor
 import { useProvideTaskScope } from "@/components/shell/actions/use-scope";
 import type { ItemScope, TaskScope } from "@/components/shell/actions/use-scope";
 import { PageFrame } from "@/components/shell/page-frame";
+import { SlackMark } from "@/components/slack/slack-mark";
 import { TrackerMark, trackerMarkAt } from "@/components/trackers/tracker-mark";
 import { useOptionalShellState } from "@/components/shell/shell-state";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -55,6 +56,7 @@ import { prSizeOf } from "@/task/thread/pr-card";
 import type { TaskTab } from "./task-heading";
 import { panelTurnsOf } from "./task-properties-words";
 import { TaskStatusLine } from "./task-status-line";
+import { TaskSlackOrigin } from "./task-slack-origin";
 import { TaskTopBar } from "./task-top-bar";
 import type { SidePaneChoice } from "./task-top-bar";
 import { StartedInLinear } from "@/components/approvals/approval-block";
@@ -688,7 +690,11 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           <div className="flex items-center gap-2.5 font-mono text-sm leading-[17px] text-faint" data-testid="task-key-line">
             {/* Milestone 11 (ticket-chips.md, "A task's header"): its tracker's mark, brand colour, then `PROJ-12 · from Jira`. */}
             <span className="inline-flex items-center gap-[7px]">
-              {ticketConnection === null ? null : <TrackerMark kind={ticketConnection.kind} size={trackerMarkAt.taskHeader.size} label={false} />}
+              {ticketConnection !== null ? (
+                <TrackerMark kind={ticketConnection.kind} size={trackerMarkAt.taskHeader.size} label={false} />
+              ) : data.slackThread !== null && reviewed === null ? (
+                <SlackMark size={13} mono className="text-faint" />
+              ) : null}
               <span>{heading.key} · {heading.source}</span>
             </span>
             {waitingTask?.startedBy.kind === "outside" ? <span className="font-sans text-ui">· <StartedInLinear task={waitingTask} /></span> : null}
@@ -922,6 +928,14 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           // The column fills the page beside the preview from `lg` (its `lg:h-full`), else from `xl`.
           stackedBelow={previewing ? "lg" : "xl"}
           bar={prBar}
+          origin={
+            data.slackThread === null ? null : (
+              <TaskSlackOrigin
+                slackThread={data.slackThread}
+                starterName={data.creator?.name ?? data.driver?.name ?? t("taskPage.someone")}
+              />
+            )
+          }
         />
         )}
       </div>

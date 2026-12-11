@@ -91,11 +91,25 @@ export type Heading = {
  * The key line, title and crumb (`s3.md`): a review task's `CALC-192 · AI review` and `Review of
  * PR #483` (its crumb too); any other task its key and source, its title and its key.
  */
-export const headingOf = (task: Pick<Task, "key" | "title" | "kind" | "source" | "ticket" | "review" | "reviewOf">): Heading => {
+export const headingOf = (
+  task: Pick<Task, "key" | "title" | "kind" | "source" | "ticket" | "review" | "reviewOf"> & { readonly slackThread?: Task["slackThread"] },
+): Heading => {
   const reviewed = reviewedOf(task);
   if (reviewed !== null) {
     const title = reviewed.prNumber === null ? task.title : t("taskPage.reviewTitle", { n: reviewed.prNumber });
     return { key: reviewed.codeTask.key, source: t("taskPage.aiReview"), title, crumb: title };
+  }
+  const slackThread = task.slackThread ?? null;
+  if (slackThread !== null && task.ticket === null) {
+    const key =
+      slackThread.originKind === "channel" && slackThread.channelName !== null && slackThread.channelName.trim().length > 0
+        ? `#${slackThread.channelName}`
+        : t("taskSlack.dmKey");
+    const source =
+      slackThread.workspaceName !== null && slackThread.workspaceName.trim().length > 0
+        ? t("taskSlack.fromWorkspace", { workspace: slackThread.workspaceName })
+        : t("taskSlack.fromSlack");
+    return { key, source, title: task.title, crumb: task.title };
   }
   const connection = task.ticket?.connection ?? null;
   const source =

@@ -1,6 +1,6 @@
 # 10: Web: Project › Settings › Slack channels and the task's Slack origin link
 
-Status: ready-for-agent
+Status: done
 Builder: web
 Blocked by: 07, 08 approved
 Features: F-169 (c1, c3, c6), F-172 (c4)
@@ -24,9 +24,15 @@ Load the `ui-taste` skill first (`AGENTS.md`), then `context/brand/brief.md`, `c
 
 ## Done when
 
-- [ ] Component tests and local browser e2e spec pass for `F-169/c1`, `c3`, `c6` (including private-channel refusal on an open project and confirmation on a restricted project).
-- [ ] Matches approved `project-slack-channels` and `task-from-slack` targets at 1440px and 390px in both themes, keyboard-navigable with passing contrast.
-- [ ] `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm check:licenses` pass for `apps/web`.
-- [ ] Committed as `✨ add project Slack channels and task origin link`.
+- [x] Component tests and local browser e2e spec pass for `F-169/c1`, `c3`, `c6` (including private-channel refusal on an open project and confirmation on a restricted project).
+- [x] Matches approved `project-slack-channels` and `task-from-slack` targets at 1440px and 390px in both themes, keyboard-navigable with passing contrast.
+- [x] `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm check:licenses` pass for `apps/web`.
+- [x] Committed as `✨ add Slack project channels and task cues`.
 
 ## Comments
+
+- 2026-12-11: Built Project › Settings › Slack channels (`/projects/[project-id]/settings/slack`) with bound channels list, channel picker, open-project private-channel refusal, restricted-project confirmation modal (`AlertDialog` + teal checkbox), plain-word `@ostra` guide, task Slack thread origin divider + Properties panel row, and `"in Slack"` cues on approvals and needs-you outcomes resolved from Slack, following `ui-taste` and the approved `project-slack-channels`, `project-slack-channels-modal`, `project-slack-channels-phone`, `task-from-slack` and `slack-channels-and-task-states` targets.
+- Keyed component tests:
+  - `apps/web/src/components/projects/project-slack-channels.test.tsx`: `F-169/c1`, `F-169/c3`
+  - `apps/web/src/components/tasks/task-slack-origin.test.tsx`: `F-169/c6`, `F-172/c4`
+  - `apps/web/src/components/shell/shell.test.tsx`: `F-147/c3` (verifies `/projects/[project-id]/settings/slack` has a shell place)

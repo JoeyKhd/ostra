@@ -20,6 +20,8 @@ export const ProjectSettingsTabs = ({ projectId, admin }: { readonly projectId: 
     { href: `${base}/settings/access`, label: t("projectSettings.access") },
     // Milestone 6 (ticket 35, review-settings.md): every member who can open the project reads it; its admins change it.
     { href: `${base}/settings/review`, label: t("projectSettings.review") },
+    // Milestone 15 (F-169, project-slack-channels.md): every member reads bound Slack channels; project admins bind/unbind.
+    { href: `${base}/settings/slack`, label: t("projectSettings.slackChannels") },
     // Milestone 5 (project-runners.md): the pools and shares are an admin's settings.
     ...(admin ? [{ href: `${base}/settings/runners`, label: t("projectSettings.runners") }, { href: `${base}/settings/audit`, label: t("projectSettings.audit") }] : []),
   ];

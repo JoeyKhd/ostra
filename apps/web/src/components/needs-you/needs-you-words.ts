@@ -45,12 +45,12 @@ export type InlineAsk = ApprovalAsk | PlanAsk | QuestionAsk;
 export type AnsweredBy = { readonly kind: "you" } | { readonly kind: "member"; readonly name: string };
 
 export type Outcome =
-  | { readonly kind: "approved-once"; readonly by: AnsweredBy }
-  | { readonly kind: "approved-task"; readonly by: AnsweredBy }
-  | { readonly kind: "denied"; readonly by: AnsweredBy }
+  | { readonly kind: "approved-once"; readonly by: AnsweredBy; readonly via?: "slack" | "panel" }
+  | { readonly kind: "approved-task"; readonly by: AnsweredBy; readonly via?: "slack" | "panel" }
+  | { readonly kind: "denied"; readonly by: AnsweredBy; readonly via?: "slack" | "panel" }
   | { readonly kind: "by-rule" }
-  | { readonly kind: "plan-approved"; readonly by: AnsweredBy }
-  | { readonly kind: "answered"; readonly by: AnsweredBy }
+  | { readonly kind: "plan-approved"; readonly by: AnsweredBy; readonly via?: "slack" | "panel" }
+  | { readonly kind: "answered"; readonly by: AnsweredBy; readonly via?: "slack" | "panel" }
   | { readonly kind: "expired" }
   | { readonly kind: "cancelled" }
   | { readonly kind: "closed" };
@@ -119,21 +119,24 @@ export const pageOrder = (groups: readonly ProjectGroup[]): readonly string[] =>
 
 const by = (who: AnsweredBy): string => (who.kind === "you" ? t("needsYouPage.you") : who.name);
 
+const withVia = (receipt: string, via?: "slack" | "panel"): string =>
+  via === "slack" ? t("taskSlack.answeredInSlack", { receipt }) : receipt;
+
 /** The Done tab's outcome, and the line an answered row shows on the Open tab. */
 export const outcomeWords = (outcome: Outcome): string => {
   switch (outcome.kind) {
     case "approved-once":
-      return t("needsYouPage.outcome.approvedOnce", { who: by(outcome.by) });
+      return withVia(t("needsYouPage.outcome.approvedOnce", { who: by(outcome.by) }), outcome.via);
     case "approved-task":
-      return t("needsYouPage.outcome.approvedTask", { who: by(outcome.by) });
+      return withVia(t("needsYouPage.outcome.approvedTask", { who: by(outcome.by) }), outcome.via);
     case "denied":
-      return t("needsYouPage.outcome.denied", { who: by(outcome.by) });
+      return withVia(t("needsYouPage.outcome.denied", { who: by(outcome.by) }), outcome.via);
     case "by-rule":
       return t("needsYouPage.outcome.byRule");
     case "plan-approved":
-      return t("needsYouPage.outcome.planApproved", { who: by(outcome.by) });
+      return withVia(t("needsYouPage.outcome.planApproved", { who: by(outcome.by) }), outcome.via);
     case "answered":
-      return t("needsYouPage.outcome.answered", { who: by(outcome.by) });
+      return withVia(t("needsYouPage.outcome.answered", { who: by(outcome.by) }), outcome.via);
     case "expired":
       return t("needsYouPage.outcome.expired");
     case "cancelled":

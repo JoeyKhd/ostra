@@ -187,6 +187,8 @@ export type TaskThreadProps = {
   readonly stackedBelow?: "lg" | "xl";
   /** F-155: the pull request bar, directly above the message box (or what stands in its place). */
   readonly bar?: ReactNode;
+  /** Milestone 15 (F-169/c6): compact Slack origin divider at the top of the thread. */
+  readonly origin?: ReactNode;
 };
 
 /**
@@ -216,7 +218,7 @@ const NO_TURNS: readonly UsageTurn[] = [];
 const NO_NAMES: readonly string[] = [];
 const noCi = (): HeadCi | null => null;
 
-export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, log, memberId, memberName, canSend, canInterrupt, running, agent, approvalSummary, approvalCard, approvalReceipt, approvalLostRace, questionCard, tail, live, notDriver, canReopen = false, composerWords = null, composerNextTurn = null, composerPhoneMenu = null, instead, hasEarlier, loadEarlier, onFold, composerFiles = null, usageTurns = NO_TURNS, checkoutDirs = NO_NAMES, mcpServers = NO_NAMES, capMicroUsd = null, ciOf = noCi, runnerName = null, title, results, onLiveDoing, stackedBelow = "xl", bar = null }: TaskThreadProps) => {
+export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, log, memberId, memberName, canSend, canInterrupt, running, agent, approvalSummary, approvalCard, approvalReceipt, approvalLostRace, questionCard, tail, live, notDriver, canReopen = false, composerWords = null, composerNextTurn = null, composerPhoneMenu = null, instead, hasEarlier, loadEarlier, onFold, composerFiles = null, usageTurns = NO_TURNS, checkoutDirs = NO_NAMES, mcpServers = NO_NAMES, capMicroUsd = null, ciOf = noCi, runnerName = null, title, results, onLiveDoing, stackedBelow = "xl", bar = null, origin = null }: TaskThreadProps) => {
   const trpc = useTRPC();
   const dock = docks[stackedBelow];
   const [optimistic, setOptimistic] = useState<readonly OptimisticMessage[]>([]);
@@ -492,6 +494,7 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
                   agent's prose keeps its reading measure inside it (`.thread-prose`). A member's message 24px
                   under what came before, 8px when it opens the column. */}
               <div data-part="thread-column" className="pb-2.5 pt-1.5 [&>[data-message-id]:first-child>[data-part=bubble]]:mt-2">
+                {origin}
                 {hasEarlier ? (
                   <div className="py-2">
                     <Button size="sm" variant="ghost" data-action="load-earlier" onClick={() => void loadEarlier()}>

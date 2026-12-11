@@ -135,22 +135,34 @@ export const denyWarning = (agent: string, othersOpen: number): string =>
       ? `${t("taskAnswers.deny.warning", { agent })} ${t("taskAnswers.deny.otherOne")}`
       : `${t("taskAnswers.deny.warning", { agent })} ${t("taskAnswers.deny.otherMany", { n: othersOpen })}`;
 
-/** The receipt of an answered or closed approval (task-approval.md, "Receipts"). */
+/** The receipt of an answered or closed approval (task-approval.md, task-from-slack.md, F-172/c4). */
 export const approvalReceipt = (approval: ApprovalView): string | null => {
   const name = approval.answeredBy?.name ?? t("taskPage.someone");
   if (approval.state === "answered") {
+    let base: string;
     switch (approval.decision) {
       case "allow_once":
-        return t("taskAnswers.receipt.once", { name });
+        base = t("taskAnswers.receipt.once", { name });
+        break;
       case "allow_task":
-        return approval.forThisTask === null ? t("taskAnswers.receipt.task", { name }) : t("taskAnswers.receipt.taskPattern", { name, pattern: approval.forThisTask.pattern });
+        base =
+          approval.forThisTask === null
+            ? t("taskAnswers.receipt.task", { name })
+            : t("taskAnswers.receipt.taskPattern", { name, pattern: approval.forThisTask.pattern });
+        break;
       case "deny":
-        return approval.denyReason === null || approval.denyReason === "" ? t("taskAnswers.receipt.denied", { name }) : t("taskAnswers.receipt.deniedWhy", { name, reason: approval.denyReason });
+        base =
+          approval.denyReason === null || approval.denyReason === ""
+            ? t("taskAnswers.receipt.denied", { name })
+            : t("taskAnswers.receipt.deniedWhy", { name, reason: approval.denyReason });
+        break;
       case null:
-        return t("taskAnswers.receipt.answered", { name });
+        base = t("taskAnswers.receipt.answered", { name });
+        break;
       default:
         return approval.decision satisfies never;
     }
+    return approval.answeredVia === "slack" ? t("taskSlack.answeredInSlack", { receipt: base }) : base;
   }
   // Answered by a task rule: that rule's pattern, from the row's `ruleId` (ticket 43's decision), not the rule that asked.
   if (approval.state === "answered_by_rule") {
