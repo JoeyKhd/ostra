@@ -141,6 +141,11 @@ export const isolationModelList = [
   "ClaudeSignIn",
   "AgentImage",
   "UsageLimitHeldTurn",
+  // Milestone 16 (F-173..F-179, ADR 0079).
+  "LibraryItemProject",
+  "OAuthClientRegistration",
+  "OAuthGrant",
+  "OAuthAttempt",
 ] as const;
 
 export type IsolationModelName = (typeof isolationModelList)[number];
@@ -681,6 +686,56 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
     ).id,
   UsageLimitHeldTurn: async ({ db, organizationId, projectId }, ensure) =>
     (await db.usageLimitHeldTurn.create({ data: { organizationId, projectId, taskId: await ensure("Task"), origin: "message" } })).id,
+  // Milestone 16 (F-173..F-179, ADR 0079): connector project scope, OAuth client registration,
+  // OAuth grant and OAuth attempt. Every secret/token column holds a reference.
+  LibraryItemProject: async ({ db, organizationId, projectId, memberId }, ensure) =>
+    (await db.libraryItemProject.create({ data: { organizationId, itemId: await ensure("LibraryItem"), projectId, addedByMemberId: memberId } })).itemId,
+  OAuthClientRegistration: async ({ db, organizationId }) =>
+    (
+      await db.oAuthClientRegistration.create({
+        data: {
+          organizationId,
+          issuer: `https://auth-${tag()}.example.test`,
+          clientId: `client-${tag()}`,
+          clientSecretRef: `secret:${id()}`,
+          registrationMode: "dcr",
+          applicationType: "web",
+        },
+      })
+    ).id,
+  OAuthGrant: async ({ db, organizationId, memberId }, ensure) =>
+    (
+      await db.oAuthGrant.create({
+        data: {
+          organizationId,
+          itemId: await ensure("LibraryItem"),
+          issuer: `https://auth-${tag()}.example.test`,
+          resource: `https://mcp-${tag()}.example.test/mcp`,
+          authorizationEndpoint: `https://auth-${tag()}.example.test/authorize`,
+          tokenEndpoint: `https://auth-${tag()}.example.test/token`,
+          clientRegistrationId: await ensure("OAuthClientRegistration"),
+          accessTokenSecretRef: `secret:${id()}`,
+          refreshTokenSecretRef: `secret:${id()}`,
+          authorizedByMemberId: memberId,
+        },
+      })
+    ).id,
+  OAuthAttempt: async ({ db, organizationId, memberId }, ensure) =>
+    (
+      await db.oAuthAttempt.create({
+        data: {
+          organizationId,
+          itemId: await ensure("LibraryItem"),
+          memberId,
+          stateHash: randomBytes(32).toString("hex"),
+          codeVerifierSecretRef: `secret:${id()}`,
+          issuer: `https://auth-${tag()}.example.test`,
+          resource: `https://mcp-${tag()}.example.test/mcp`,
+          redirectUri: "https://ostra.example.test/api/oauth/mcp/callback",
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      })
+    ).id,
   EnvironmentRepoDraft: async ({ db, organizationId, projectId, memberId }, ensure) => {
     // A draft waits only beside a saved environment: saved, with a plain script the draft would
     // change, so its readers return it and a leak check would see it cross.
@@ -796,6 +851,8 @@ export const isolationProjectModels: ReadonlySet<IsolationModelName> = new Set<I
   "SlackProjectChannel",
   "SlackTaskThread",
   "SlackThreadCard",
+  // Milestone 16.
+  "LibraryItemProject",
 ]);
 
 export const isolationModelNames = (): readonly IsolationModelName[] => isolationModelList;

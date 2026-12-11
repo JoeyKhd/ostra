@@ -532,6 +532,11 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   // download is a route (`serveTaskFile`), whose own suite has its outsider cases.
   MessageFile: ["tasks.files", "tasks.ticketContext"],
   TaskTicketRead: ["tasks.ticketContext"],
+  // Milestone 16 (F-173..F-179, ADR 0079): connector scoping and OAuth readers are ticket 09's.
+  LibraryItemProject: [],
+  OAuthClientRegistration: [],
+  OAuthGrant: [],
+  OAuthAttempt: [],
 };
 
 /** Calls a procedure by its dotted path, as the panel does. */

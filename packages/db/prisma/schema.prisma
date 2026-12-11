@@ -196,6 +196,11 @@ model Organization {
   slackTaskThreads      SlackTaskThread[]
   slackThreadCards      SlackThreadCard[]
   slackInboundEvents    SlackInboundEvent[]
+  // Milestone 16 (F-173..F-179, ADR 0079): connectors project scoping and MCP OAuth broker.
+  libraryItemProjects      LibraryItemProject[]
+  oauthClientRegistrations OAuthClientRegistration[]
+  oauthGrants              OAuthGrant[]
+  oauthAttempts            OAuthAttempt[]
   // The pre-launch security review's L-2: a personal runner's one-time registration grants.
   runnerRegistrationGrants RunnerRegistrationGrant[]
   // Milestone 12 (F-018, ADR 0062): members' Claude subscriptions, their sign-ins, agent images.
@@ -238,6 +243,8 @@ model Member {
   slackIdentities         SlackIdentity[]
   slackLinks              SlackLink[]
   slackLinkStates         SlackLinkState[]
+  // ---- milestone 16 (F-174, ADR 0079) ----
+  oauthAttempts           OAuthAttempt[]
   // ---- milestone 12 (F-018, ADR 0062) ----
   claudeSubscriptions     ClaudeSubscription[]
   claudeSignIns           ClaudeSignIn[]
@@ -1092,6 +1099,8 @@ model Project {
   slackChannels              SlackProjectChannel[]
   slackTaskThreads           SlackTaskThread[]
   slackThreadCards           SlackThreadCard[]
+  // ---- milestone 16 (F-175, ADR 0079) ----
+  libraryItemProjects        LibraryItemProject[]
 
   // The target of every project record's composite foreign key (ADR 0026).
   @@unique([id, organizationId])
@@ -4996,15 +5005,40 @@ model LibraryItem {
   installedAt         DateTime              @default(now())
   removedAt           DateTime?
   removedByMemberId   String?
+  // ---- milestone 16 (F-173..F-179, ADR 0079): connectors gallery, project scoping & health ----
+  /// Curated connectors gallery entry slug (`notion`, `google-docs`, ...), or `null` for custom servers/skills.
+  gallerySlug         String?
+  /// Which projects may use this MCP connector (F-175, ADR 0065): `all` projects or `selected` via `LibraryItemProject`.
+  projectScope        ConnectorProjectScope @default(all)
+  /// Health state of a connected MCP server (F-179).
+  healthState         ConnectorHealthState  @default(active)
+  /// Explicit admin opt-in for write tools on connectors that default to read-only (Q404).
+  writeEnabled        Boolean               @default(false)
+  /// Display-safe identity summary (`workspaceName`, `accountLabel`, `serviceAccountEmail`); never tokens or secrets.
+  externalIdentity    Json?
+  /// Canonical SHA-256 hash of the accepted `tools/list` response (F-179, Q407).
+  toolListHash        String?
+  /// Tool diff awaiting admin review when a silent `tools/list` change is detected (F-179).
+  pendingToolNames    Json?
+  /// Candidate canonical SHA-256 hash while `healthState = tools_changed`.
+  pendingToolListHash String?
+  lastHealthCheckAt   DateTime?
+  /// Short error code from the last health/refresh check; never tokens or vendor bodies.
+  lastErrorCode       String?
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
 
-  versions    LibraryItemVersion[]  @relation("LibraryItemVersions")
-  profiles    AgentProfileLibraryItem[]
-  suggestions LibrarySuggestion[]
+  versions           LibraryItemVersion[]      @relation("LibraryItemVersions")
+  profiles           AgentProfileLibraryItem[]
+  suggestions        LibrarySuggestion[]
+  projects           LibraryItemProject[]
+  oauthGrant         OAuthGrant?
+  oauthAttempts      OAuthAttempt[]
+  linkedMessageFiles MessageFile[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, kind, name], where: raw("\"removedAt\" IS NULL"), map: "library_item_one_name")
+  @@index([organizationId, gallerySlug])
   @@map("library_item")
 }
 
@@ -5174,11 +5208,39 @@ enum LibraryItemKind {
   mcp_server
 }
 
-/// Where a library item comes from (F-145): a GitHub repo, a well-known URL, or a registry.
+/// Where a library item comes from (F-145, F-173): a GitHub repo, a well-known URL, a registry, or the curated connectors gallery.
 enum LibraryItemSourceKind {
   github
   well_known
   registry
+  gallery
+}
+
+/// Which projects of an organization may use a library MCP connector (F-175, ADR 0065, ADR 0079).
+enum ConnectorProjectScope {
+  all
+  selected
+}
+
+/// Health state of a connected library MCP server (F-179, ADR 0079).
+enum ConnectorHealthState {
+  active
+  needs_reauth
+  tools_changed
+  disconnected
+}
+
+/// How an OAuth client was registered with an Authorization Server (F-174, ADR 0079).
+enum OAuthClientRegistrationMode {
+  preregistered
+  cimd
+  dcr
+}
+
+/// OAuth 2.0 application type registered with an Authorization Server (F-174, RFC 7591).
+enum OAuthApplicationType {
+  native
+  web
 }
 
 /// A library source's kind (F-145, Q322): a GitHub owner or repo, a well-known host, or a registry.
@@ -5215,10 +5277,11 @@ enum LibrarySuggestionState {
 // Milestone 9 (spec section 5.3, ADR 0070): files for the agent
 // =============================================================================
 
-/// Whose file it is: a member's upload, or a file core fetched from a ticket.
+/// Whose file it is: a member's upload, a file core fetched from a ticket, or a pre-fetched linked doc (F-178).
 enum MessageFileOrigin {
   member
   ticket
+  linked_doc
 }
 
 /// A file's state: a member's `uploaded` until a message takes it (`sent`) or the sweep deletes it
@@ -5308,9 +5371,19 @@ model MessageFile {
   /// The SHA-256 of the tracker's URL of a ticket's file, to know it again; never the URL.
   ticketSourceKey String?
   /// The failed ticket file a Retry fetched again, by ID.
-  retryOfId       String?
-  createdAt       DateTime          @default(now())
-  sentAt          DateTime?
+  retryOfId         String?
+  // ---- milestone 16 (F-178, ADR 0079): pre-fetched linked docs ----
+  /// The connector (`LibraryItem`) that pre-fetched this linked doc; `null` for member/ticket files or once removed.
+  sourceConnectorId String?
+  sourceConnector   LibraryItem?      @relation(fields: [sourceConnectorId, organizationId], references: [id, organizationId], onDelete: SetNull)
+  /// SHA-256 of the canonical document URL; never the raw URL.
+  docUrlHash        String?
+  /// Display title of the pre-fetched linked doc. Never logged.
+  docTitle          String?
+  /// Whether the Markdown snapshot hit `OSTRA_LINKED_DOCS_MAX_KIB` and was truncated.
+  docTruncated      Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  sentAt            DateTime?
 
   /// Two files never share a place in the box.
   @@unique([taskId, boxPath], where: raw("\"boxPath\" IS NOT NULL"), map: "message_file_one_per_place")
@@ -5556,4 +5629,114 @@ enum AgentImageState {
   building
   ready
   failed
+}
+
+// ===========================================================================
+// Milestone 16: Connectors gallery, OAuth broker & project scoping (F-173..F-179, ADR 0079)
+// ===========================================================================
+
+/// A project allowed to use a `selected`-scope library MCP connector (F-175, ADR 0065, ADR 0079).
+model LibraryItemProject {
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  itemId          String
+  item            LibraryItem  @relation(fields: [itemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  projectId       String
+  project         Project      @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// No foreign key: kept by ID if the admin leaves.
+  addedByMemberId String
+  createdAt       DateTime     @default(now())
+
+  @@id([itemId, projectId])
+  @@index([organizationId, projectId])
+  @@map("library_item_project")
+}
+
+/// Persisted OAuth 2.0/2.1 client registration per `(organizationId, issuer, registrationMode)`
+/// so re-authorizations reuse the same client and never orphan prior grants (F-174, ADR 0079).
+model OAuthClientRegistration {
+  id               String                      @id @default(uuid(7))
+  organizationId   String
+  organization     Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  issuer           String
+  clientId         String
+  /// The OAuth client secret, in the secret store: a reference, never the value. Null for public clients.
+  clientSecretRef  String?
+  registrationMode OAuthClientRegistrationMode
+  applicationType  OAuthApplicationType
+  registeredAt     DateTime                    @default(now())
+
+  grants OAuthGrant[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, issuer, registrationMode])
+  @@map("oauth_client_registration")
+}
+
+/// Team-shared OAuth 2.1 grant backing a remote MCP connector (`LibraryItem`) (F-174, F-179, ADR 0079).
+/// Access and refresh tokens live strictly as `SecretRef`s in `SecretStoreAdapter`; refresh tokens never leave core.
+model OAuthGrant {
+  id                    String                  @id @default(uuid(7))
+  organizationId        String
+  organization          Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  itemId                String                  @unique
+  item                  LibraryItem             @relation(fields: [itemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  issuer                String
+  /// RFC 8707 canonical protected resource URI.
+  resource              String
+  authorizationEndpoint String
+  tokenEndpoint         String
+  revocationEndpoint    String?
+  clientRegistrationId  String
+  clientRegistration    OAuthClientRegistration @relation(fields: [clientRegistrationId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  /// The OAuth access token, in the secret store: a reference, never the value.
+  accessTokenSecretRef  String
+  /// The OAuth refresh token, in the secret store: a reference, never the value. Never leaves core.
+  refreshTokenSecretRef String?
+  scopesGranted         String[]                @default([])
+  scopesNeeded          String[]                @default([])
+  expiresAt             DateTime?
+  /// Distributed refresh lock lease for serialized rotating-token refreshes (e.g. Notion 1-step window).
+  refreshLockUntil      DateTime?
+  /// No foreign key: kept by ID if the authorizing admin leaves.
+  authorizedByMemberId  String
+  authorizedAt          DateTime                @default(now())
+  lastRefreshedAt       DateTime?
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+
+  @@unique([itemId, organizationId])
+  @@index([organizationId, expiresAt])
+  @@index([clientRegistrationId])
+  @@map("oauth_grant")
+}
+
+/// Single-use 10-minute OAuth 2.1 Authorization Code + PKCE (`S256`) attempt (F-174, ADR 0079).
+/// Only the SHA-256 of the state nonce and a `SecretRef` to the PKCE verifier are stored.
+model OAuthAttempt {
+  id                    String       @id @default(uuid(7))
+  organizationId        String
+  organization          Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Existing `LibraryItem` being re-authorized, or `null` when connecting a new connector.
+  itemId                String?
+  item                  LibraryItem? @relation(fields: [itemId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  memberId              String
+  member                Member       @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// SHA-256 of the single-use OAuth state nonce; the raw nonce is never stored or logged.
+  stateHash             String       @unique
+  /// PKCE `S256` code verifier, in the secret store: a reference, never the value.
+  codeVerifierSecretRef String
+  issuer                String
+  resource              String
+  redirectUri           String
+  scopesRequested       String[]     @default([])
+  /// Pending connector settings (name, gallerySlug, projectScope, projectIds, writeEnabled); never secrets.
+  pendingConfig         Json?
+  expiresAt             DateTime
+  consumedAt            DateTime?
+  createdAt             DateTime     @default(now())
+
+  @@index([organizationId, expiresAt])
+  @@index([organizationId, memberId])
+  @@map("oauth_attempt")
 }

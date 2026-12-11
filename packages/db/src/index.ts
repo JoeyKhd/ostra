@@ -104,4 +104,9 @@ export type {
   SlackTaskThread,
   SlackThreadCard,
   SlackInboundEvent,
+  // Milestone 16 (F-173..F-179, ADR 0079).
+  LibraryItemProject,
+  OAuthClientRegistration,
+  OAuthGrant,
+  OAuthAttempt,
 } from "./generated/prisma/client.ts";

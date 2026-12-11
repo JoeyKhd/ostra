@@ -91,6 +91,19 @@ type FileRow = {
 /** A stored name, as safe as the box holds it. */
 const nameOf = (name: string): string => (safeFileNameSchema.safeParse(name).success ? name : safeFileName(name, null));
 
+/** Maps DB file origins onto the current thread view origin until ticket 09 surfaces linked docs. */
+const originOf = (origin: DbEnum.MessageFileOrigin): UserMessageFile["origin"] => {
+  switch (origin) {
+    case "member":
+      return "member";
+    case "ticket":
+    case "linked_doc":
+      return "ticket";
+    default:
+      return origin satisfies never;
+  }
+};
+
 /** A file row as the thread draws it: the same view the fold makes of its message's event. */
 export const fileViewOfRow = (taskId: TaskId, row: FileRow): MessageFileView => {
   const reason = fileTextFailureReasonSchema.safeParse(row.textReason);
@@ -100,7 +113,7 @@ export const fileViewOfRow = (taskId: TaskId, row: FileRow): MessageFileView => 
     kind: row.kind,
     contentType: row.contentType,
     size: row.size,
-    origin: row.origin,
+    origin: originOf(row.origin),
     asImage: row.asImage,
     text: row.textState,
     ...(row.textState === "ready" && row.textWords !== null ? { textWords: row.textWords } : {}),
