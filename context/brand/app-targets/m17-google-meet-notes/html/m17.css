@@ -1,0 +1,639 @@
+/*
+ * Milestone 17's targets (../README.md): Google Meet meeting notes — Project › Meetings,
+ * meeting note detail (Gemini Quick notes / Full notes / Decisions / Next steps / Transcript),
+ * Import from Google Meet modal, Project › Settings › Google Meet sources & auto-draft,
+ * Task "What the agent got" + sidebar meeting picker, and Meeting refine multi-ticket draft review.
+ * Loaded after ../../m8/html/m8.css, ../../m10-gaps/html/gaps.css, ../../m11-trackers/html/tr.css,
+ * ../../m13-github-issues/html/gi.css, ../../m14-github-issues-complete/html/m14.css,
+ * and ../../m16-connectors-and-docs/html/m16.css.
+ * Tokens only, plus local inline SVGs (ADR 0021). All data is demo data.
+ */
+
+.pa.s16 { width: 16px; height: 16px; font-size: 9px; }
+.pa.s18 { width: 18px; height: 18px; font-size: 9.5px; }
+.pa.s20 { width: 20px; height: 20px; font-size: 10px; }
+.pa.gh.s20 svg.lucide { width: 11px; height: 11px; }
+.cn-swrow p b { display: inline; font-weight: 500; color: var(--text); }
+.props .tag { display: inline-flex; align-items: center; height: 19px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: 4px; font: 400 11.5px var(--mono); color: var(--muted); }
+
+/* ── Badges & inline marks ─────────────────────────────────────────────────────────────────── */
+.mt-outside {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px dashed var(--line-3);
+  border-radius: 5px;
+  font: 500 11.5px var(--sans);
+  color: var(--text-2);
+  background: var(--surface);
+  white-space: nowrap;
+  flex: none;
+}
+.mt-outside svg.lucide { width: 12px; height: 12px; color: var(--muted); }
+.mt-outside.lg { height: 22px; font-size: 12px; padding: 0 8px; }
+
+.mt-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--surface);
+  font: 500 11.5px var(--sans);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+.mt-kind svg.lucide { width: 11.5px; height: 11.5px; color: var(--faint); }
+.mt-kind.snap { color: var(--teal); border-color: rgba(111, 184, 170, 0.35); }
+[data-theme="light"] .mt-kind.snap { border-color: rgba(31, 107, 94, 0.32); }
+
+.mt-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  font: 500 11.5px var(--sans);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+.mt-status.aligned { color: var(--green); border-color: rgba(79, 178, 134, 0.35); }
+[data-theme="light"] .mt-status.aligned { border-color: rgba(37, 115, 79, 0.32); }
+.mt-status.discuss { color: var(--text-2); border-color: var(--line-2); }
+.mt-status.shelved { color: var(--faint); border-color: var(--line); }
+.mt-status.disagreed { color: var(--red); border-color: rgba(229, 103, 92, 0.35); }
+
+.mt-tchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 21px;
+  padding: 0 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--bg);
+  font: 400 12px var(--mono);
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+}
+.mt-tchip.teal { color: var(--teal); border-color: rgba(111, 184, 170, 0.35); }
+[data-theme="light"] .mt-tchip.teal { border-color: rgba(31, 107, 94, 0.32); }
+
+.mt-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px 0 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 99px;
+  background: var(--surface);
+  font: 500 12px var(--sans);
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+}
+.mt-person .em { font: 400 11.5px var(--mono); color: var(--faint); }
+
+/* ── Project › Meetings list ───────────────────────────────────────────────────────────────── */
+.mt-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.mt-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-top: 4px;
+}
+.mt-list {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.mt-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 12px;
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.mt-row.on {
+  background: var(--sel);
+  border-radius: 7px;
+  border-bottom-color: transparent;
+  margin: 0 -2px;
+  padding: 12px 12px;
+}
+.mt-row .ico { margin-top: 2px; }
+.mt-row .main { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.mt-row .l1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.mt-row .title {
+  font: 500 14.5px/1.3 var(--sans);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.mt-row .l2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.mt-row .l2 .mono { font-size: 12px; color: var(--faint); }
+.mt-row .right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  flex: none;
+  text-align: right;
+}
+.mt-row .when { font: 400 12.5px var(--mono); color: var(--muted); white-space: nowrap; }
+.mt-row .sub { font-size: 12px; color: var(--faint); white-space: nowrap; }
+.mt-row .sub.teal { color: var(--teal); font-weight: 500; }
+
+/* Calm separation banner (untrusted meeting notes vs approved Memory) */
+.mt-sep-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 8px 0 8px 12px;
+  border-left: 2px solid var(--line-3);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 720px;
+}
+.mt-sep-note svg.lucide { width: 15px; height: 15px; color: var(--faint); margin-top: 2px; flex: none; }
+.mt-sep-note b { font-weight: 500; color: var(--text); }
+
+/* ── Meeting note detail ───────────────────────────────────────────────────────────────────── */
+.mt-dmeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.mt-dmeta .mono { font-size: 12.5px; color: var(--text-2); }
+.mt-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding-top: 12px;
+}
+.mt-summary {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-2);
+  max-width: 720px;
+}
+.mt-sec {
+  margin-top: 18px;
+  max-width: 740px;
+}
+.mt-sec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.mt-sec-h h3 { font: 600 14.5px var(--sans); color: var(--text); }
+.mt-sec-h .n { font: 500 12.5px var(--mono); color: var(--faint); }
+.mt-sec-h .hint { margin-left: auto; font-size: 12px; color: var(--faint); }
+
+.mt-drows { border-top: 1px solid var(--line); }
+.mt-drow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.mt-drow .tx { color: var(--text); }
+.mt-drow .acts { display: flex; align-items: center; gap: 8px; flex: none; }
+.mt-propose {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  font: 500 12px var(--sans);
+  color: var(--teal);
+  white-space: nowrap;
+}
+.mt-propose svg.lucide { width: 12.5px; height: 12.5px; }
+.mt-propose.done { color: var(--muted); border-color: var(--line); background: transparent; }
+
+.mt-steps { border-top: 1px solid var(--line); }
+.mt-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.mt-step .bullet {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-3);
+  margin-top: 7px;
+  margin-left: 4px;
+}
+.mt-step .body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.mt-step .line1 { color: var(--text); }
+.mt-step .meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+/* Right sidebar lists on Meeting detail & Task context */
+.mt-srow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 0;
+  font-size: 13.5px;
+}
+.mt-srow .end { margin-left: auto; font-size: 12px; color: var(--faint); white-space: nowrap; }
+.mt-srow .xbtn { color: var(--faint); display: inline-flex; margin-left: 4px; }
+.mt-srow .xbtn svg.lucide { width: 13px; height: 13px; }
+.mt-att-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  font-size: 13px;
+}
+.mt-att-row .nm { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mt-att-row .role { margin-left: auto; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+.mt-att-row .role.ext { color: var(--text-2); border: 1px dashed var(--line-3); border-radius: 4px; padding: 0 5px; height: 18px; line-height: 16px; }
+
+/* ── Import modal (600px centered over dimmed list) ────────────────────────────────────────── */
+.mt-dlg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 620px;
+  background: var(--side);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  box-shadow: var(--shadow-palette);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.mt-dlg .dh {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 18px 22px 12px;
+}
+.mt-dlg .dh h2 { font: 600 17px/1.25 var(--sans); color: var(--text); }
+.mt-dlg .dh p { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.mt-dlg .dh .x { margin-left: auto; color: var(--faint); }
+.mt-dlg .db { padding: 4px 22px 16px; }
+.mt-dlg .df {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 22px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.mt-dlg .df .hint { margin-right: auto; font-size: 12.5px; color: var(--faint); }
+
+.mt-pick-list {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.mt-pick-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 11px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.mt-pick-row:last-child { border-bottom: 0; }
+.mt-pick-row.on { background: var(--sel); }
+.mt-pick-row.dim { opacity: 0.65; }
+.mt-pick-row .t1 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 13.5px var(--sans);
+  color: var(--text);
+  min-width: 0;
+}
+.mt-pick-row .t1 .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mt-pick-row .t2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--faint);
+  margin-top: 2px;
+}
+.mt-pick-row .r { font-size: 12px; color: var(--muted); white-space: nowrap; text-align: right; }
+
+/* ── Project › Settings › Google Meet sources ──────────────────────────────────────────────── */
+.mt-conn-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-top: 14px;
+}
+.mt-conn-bar .tx { min-width: 0; flex: 1; }
+.mt-conn-bar .t1 { font: 500 13.5px var(--sans); color: var(--text); display: flex; align-items: center; gap: 7px; }
+.mt-conn-bar .t2 { font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+.mt-src-rows { border-top: 1px solid var(--line); margin-top: 6px; }
+.mt-src-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.mt-src-row .t1 { font: 500 14px var(--sans); color: var(--text); display: flex; align-items: center; gap: 7px; }
+.mt-src-row .t1 .mono { font-size: 13.5px; }
+.mt-src-row .t2 { font-size: 12.5px; color: var(--faint); margin-top: 2px; }
+.mt-src-row .st { font-size: 12.5px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.mt-src-row .acts { display: flex; align-items: center; gap: 6px; }
+.mt-add-src {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.mt-add-src .field { flex: 1; min-width: 0; }
+.mt-auto-box {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.mt-auto-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+.mt-auto-grid .lb { font: 500 12px var(--sans); color: var(--muted); margin-bottom: 5px; }
+.mt-select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--bg);
+  font: 400 13.5px var(--sans);
+  color: var(--text);
+}
+.mt-select .chev { margin-left: auto; width: 14px; height: 14px; color: var(--faint); }
+.mt-src-row .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+
+/* ── Meeting refine multi-ticket draft review ──────────────────────────────────────────────── */
+.mt-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--muted);
+}
+.mt-banner b { font-weight: 500; color: var(--text); }
+.mt-banner .r { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex: none; }
+
+.mt-draft-wrap {
+  margin-top: 12px;
+  padding-left: 14px;
+  border-left: var(--rule) solid var(--amber);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.mt-draft-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mt-draft-bar .cnt { font-size: 13px; color: var(--muted); }
+.mt-draft-bar .cnt b { font-weight: 600; color: var(--text); }
+.mt-draft-bar .r { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+.mt-titem {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.mt-titem.done {
+  border-color: var(--line);
+  background: var(--bg);
+}
+.mt-titem-h {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 9px 12px;
+}
+.mt-titem-h .tinp {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--control-line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: 500 13.5px/26px var(--sans);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mt-titem-h .ttxt {
+  font: 500 13.5px var(--sans);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mt-titem.done .ttxt { color: var(--muted); }
+.mt-titem-b {
+  padding: 0 12px 10px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.mt-quote {
+  padding-left: 9px;
+  border-left: 2px solid var(--line-3);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--faint);
+}
+.mt-quote b { font-weight: 500; color: var(--muted); }
+.mt-picks {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.mt-pill-sel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--bg);
+  font: 500 12px var(--sans);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.mt-pill-sel svg.lucide { width: 12px; height: 12px; color: var(--faint); }
+.mt-pill-sel .f { font-weight: 400; color: var(--faint); font-size: 11.5px; }
+.mt-ed-box {
+  padding: 7px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.mt-ac-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+.mt-ac {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.mt-ac .n { font: 400 11.5px var(--mono); color: var(--faint); width: 14px; }
+
+/* ── Task sidebar meeting picker popover ───────────────────────────────────────────────────── */
+.mt-picker-pop {
+  margin-top: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--raise);
+  box-shadow: var(--shadow-pop);
+  padding: 6px;
+}
+.mt-picker-pop .srch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--control-line);
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--faint);
+  margin-bottom: 4px;
+}
+.mt-picker-pop .srch svg.lucide { width: 13px; height: 13px; }
+.mt-picker-pop .opt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.mt-picker-pop .opt.on { background: var(--sel); color: var(--text); }
+.mt-picker-pop .opt .dt { margin-left: auto; font: 400 11px var(--mono); color: var(--faint); white-space: nowrap; }
+
+/* ── Transcript utterances (state board & Transcript tab) ──────────────────────────────────── */
+.mt-utt {
+  display: grid;
+  grid-template-columns: 46px 104px minmax(0, 1fr);
+  column-gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.mt-utt:last-child { border-bottom: 0; }
+.mt-utt .ts { font: 400 11.5px var(--mono); color: var(--faint); }
+.mt-utt .sp { font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mt-utt .tx { color: var(--text-2); }
+
+/* ── Phone cards (390×844) ─────────────────────────────────────────────────────────────────── */
+.mt-ph-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 11px 12px;
+  margin-bottom: 9px;
+}
+.mt-ph-card .top { display: flex; align-items: flex-start; gap: 9px; }
+.mt-ph-card .nm { font: 600 14px/1.3 var(--sans); color: var(--text); }
+.mt-ph-card .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; font: 400 12px/1.35 var(--sans); color: var(--muted); }
+.mt-ph-card .chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; }

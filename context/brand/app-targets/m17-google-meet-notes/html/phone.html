@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- Milestone 17's targets on a phone (390×844), dark and light:
+       ?scene=list    project-meetings-list-phone: stacked meeting cards, filters, Import CTA.
+       ?scene=refine  meeting-refine-draft-review-phone: proposed tickets checklist, Outside attendees
+                      caution banner, board & assignee chips, sticky Create selected tickets button.
+       &theme=light   light theme variant of either scene.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · phone</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+</head>
+<body class="phone">
+<div class="ph" id="ph" style="position:relative"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const scene = q.get("scene") ?? "list";
+  const { ic, logo } = T;
+  const { mbox, outsideBadge, kindChip, cb, tchip, MEETINGS } = M17;
+  const bar = (left, title, right = "") =>
+    `<div class="pbar"><span class="ib">${ic(left)}</span><span class="tt">${title}</span><span class="r">${right}</span></div>`;
+
+  let html = "";
+
+  if (scene === "list") {
+    const cards = MEETINGS.slice(0, 5).map((m) => `
+      <div class="mt-ph-card">
+        <div class="top">
+          ${mbox("meet", "sm", 14)}
+          <div style="min-width:0;flex:1">
+            <div class="nm">${m.title}</div>
+            <div class="meta">
+              <span class="mono" style="font-size:11.5px">${m.when}</span>
+              <span class="sep">·</span>
+              <span>${m.drafts}</span>
+            </div>
+          </div>
+        </div>
+        <div class="chips">
+          ${kindChip(m.kind)}
+          ${m.outside ? outsideBadge() : ""}
+          ${m.snapshot30 ? `<span class="mt-kind snap">${ic("archive")}30d snapshot</span>` : ""}
+          ${m.tickets.slice(0, 1).map(([k, key]) => tchip(k, key)).join("")}
+        </div>
+      </div>`).join("");
+
+    html = `${bar("menu", "Meetings", `<span class="ib">${ic("sliders-horizontal")}</span>`)}
+      <div class="pbody" style="padding-top:12px">
+        <span class="field" style="width:100%;height:38px">${ic("search")}Search meetings or decisions…</span>
+        <div class="cn-cats" style="margin-top:8px">
+          <span class="cn-cat on">All</span>
+          <span class="cn-cat">Gemini notes</span>
+          <span class="cn-cat">Transcript</span>
+          <span class="cn-cat">Outside</span>
+        </div>
+        <div style="margin-top:10px">${cards}</div>
+      </div>
+      <div class="pfoot">
+        <span class="btn primary">${ic("plus")} Import from Google Meet</span>
+      </div>`;
+  }
+
+  if (scene === "refine") {
+    html = `${bar("arrow-left", "Draft tickets", `<span class="chip mono" style="height:22px;margin-right:4px">v1</span>`)}
+      <div class="pbody" style="padding-top:10px">
+        <div style="display:flex;align-items:center;gap:7px;font-size:12.5px">
+          <span class="dot amber"></span>
+          <span class="amber-t" style="font-weight:600">Needs you · 2 selected</span>
+          <span class="faint" style="margin-left:auto">Read-only</span>
+        </div>
+        <div style="font:600 16px/1.3 var(--sans);margin-top:4px">Globex Billing Handoff</div>
+        <div style="margin-top:7px;display:flex;align-items:center;gap:7px">
+          ${outsideBadge()}
+          <span class="faint" style="font-size:12px">Review before creating</span>
+        </div>
+
+        <div style="margin-top:11px;padding-left:10px;border-left:var(--rule) solid var(--amber);display:flex;flex-direction:column;gap:9px">
+          <div class="mt-ph-card" style="margin:0">
+            <div class="top" style="align-items:center">
+              ${cb(true)}
+              <div class="nm" style="font-size:13.5px">Enforce JPY 0-decimal rounding in checkout totals</div>
+            </div>
+            <div class="mt-quote" style="margin-top:6px">"@Ana Ruiz — lock JPY rounding to 0 decimals before Monday."</div>
+            <div class="chips" style="margin-top:7px">
+              <span class="mt-pill-sel">${logo("linear", 12)}CALC</span>
+              <span class="mt-pill-sel">${H.pmk(2)}High</span>
+              <span class="mt-pill-sel">${H.pa("ar", "s16")}Ana Ruiz</span>
+            </div>
+          </div>
+
+          <div class="mt-ph-card" style="margin:0">
+            <div class="top" style="align-items:center">
+              ${cb(true)}
+              <div class="nm" style="font-size:13.5px">Add KWD 3-decimal formatter to invoice PDFs</div>
+            </div>
+            <div class="mt-quote" style="margin-top:6px">"@Sam Rivera — add KWD 3-decimal display in invoice PDFs."</div>
+            <div class="chips" style="margin-top:7px">
+              <span class="mt-pill-sel">${G.gh(12)}acme/calculator</span>
+              <span class="mt-pill-sel">${H.ttype("Feature")}</span>
+              <span class="mt-pill-sel">${H.pa("sr", "s16")}Sam Rivera</span>
+            </div>
+          </div>
+
+          <div class="mt-ph-card" style="margin:0;background:var(--bg)">
+            <div class="top" style="align-items:center">
+              <span style="color:var(--green);display:inline-flex">${ic("circle-check")}</span>
+              <div class="nm" style="font-size:13.5px;color:var(--muted)">Verify Globex webhook retry headers</div>
+            </div>
+            <div class="chips" style="margin-top:6px">
+              <span class="mt-status aligned">Created</span>
+              ${tchip("jira", "PROJ-19", "teal")}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="pfoot">
+        <span class="btn amber">${ic("check")} Create selected tickets (2)</span>
+      </div>`;
+  }
+
+  document.getElementById("ph").innerHTML = html;
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.body.dataset.ready = "1";
+  });
+})();
+</script>
+</body>
+</html>

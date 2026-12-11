@@ -1,0 +1,160 @@
+<!doctype html>
+<!-- Target 4: Project › Settings › Google Meet (project-meet-sources).
+     Shows linked Drive folders (with shortcut support & last-poll status) and recurring Meet codes
+     bound to calculator via M16's Google Workspace connection, inline Add a source form,
+     Auto-draft tickets from synced meetings switch (default off) with default board, Refine profile
+     and explicit Outside attendees skip notice, plus Sync schedule & folded Details in Properties.
+       (default)     project-meet-sources
+       ?theme=light  project-meet-sources-light
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · Project › Settings › Google Meet</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="settings">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Settings</span><i data-lucide="chevron-right" class="chev"></i><b>Google Meet</b>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const { ic, logo } = T;
+  const { mbox } = M17;
+
+  const page = `
+    <div class="inner">
+      <h1 style="margin-top:0">Settings</h1>
+      <div class="tabs" style="margin-top:8px">
+        <span class="tab">General</span>
+        <span class="tab">Repos <span class="n">2</span></span>
+        <span class="tab">Access <span class="n">5</span></span>
+        <span class="tab">Slack channels <span class="n">2</span></span>
+        <span class="tab on">Google Meet <span class="n">2</span></span>
+      </div>
+
+      <p class="tlede" style="margin-top:14px">Sync Google Meet notes into <b>calculator</b> from specific Drive folders or recurring Meet codes. Other projects never see these notes.</p>
+
+      <div class="mt-conn-bar">
+        ${mbox("meet", "sm", 15)}
+        <div class="tx">
+          <div class="t1">Google Workspace — Acme <span class="cn-status"><span class="dot green"></span>Connected</span></div>
+          <div class="t2">Internal OAuth · <span class="mono" style="font-size:12px">ostra-bot@acme.dev</span> · Reuses your team's Google connection</div>
+        </div>
+        <span class="teal" style="font-size:13px;font-weight:500;white-space:nowrap">Manage in Library ${ic("arrow-up-right")}</span>
+      </div>
+
+      <div class="section" style="margin-top:18px">
+        <div class="shead"><h3>Synced sources</h3><span class="n">2</span><span class="more faint" style="font-size:12.5px">Drive shortcuts resolved automatically</span></div>
+        <div class="mt-src-rows">
+          <div class="mt-src-row">
+            ${mbox("gdrive", "sm", 14)}
+            <div style="min-width:0">
+              <div class="t1">Calculator Meet Notes <span class="mt-kind">Drive folder</span></div>
+              <div class="t2">Shared Drive · resolves Drive shortcuts to Gemini Docs · 4 notes synced</div>
+            </div>
+            <span class="st"><span class="dot green"></span>Polled 3m ago</span>
+            <div class="acts">
+              <span class="btn xs">Poll now</span>
+              <span class="btn xs ghost">Remove</span>
+            </div>
+          </div>
+          <div class="mt-src-row">
+            ${mbox("meet", "sm", 14)}
+            <div style="min-width:0">
+              <div class="t1"><span class="mono">abc-defg-hij</span> <span class="mt-kind">Meet code</span></div>
+              <div class="t2">Weekly Calc Sync · Gemini notes with transcript fallback · 2 notes synced</div>
+            </div>
+            <span class="st"><span class="dot green"></span>Polled 3m ago</span>
+            <div class="acts">
+              <span class="btn xs">Poll now</span>
+              <span class="btn xs ghost">Remove</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-add-src">
+          <span class="seg" style="flex:none">
+            <span class="on">${ic("folder")} Drive folder</span>
+            <span>${ic("video")} Meet code</span>
+          </span>
+          <span class="field">${ic("link-2")}Paste Drive folder URL or ID…</span>
+          <span class="btn primary sm">Add source</span>
+        </div>
+        <p class="cn-help">ostra never imports your root <span class="mono">"Google Meet"</span> folder automatically, keeping each client's meetings inside their own project.</p>
+      </div>
+
+      <div class="section" style="margin-top:20px">
+        <div class="shead"><h3>Auto-draft tickets from synced meetings</h3></div>
+        <div class="mt-auto-box">
+          <div class="cn-swrow flat">
+            <span class="sw" role="switch" aria-checked="false"></span>
+            <div>
+              <b>Start a draft tickets task automatically when a new meeting syncs</b>
+              <p><b>Off by default.</b> Members can still click <b>Draft tickets</b> on any meeting note. When turned on, ostra runs at most one read-only refine task per synced meeting.</p>
+            </div>
+          </div>
+          <div class="mt-auto-grid">
+            <div>
+              <div class="lb">Default target board</div>
+              <div class="mt-select">${logo("linear", 14)}<span>Calculator</span><span class="mono faint" style="font-size:12px">· CALC</span>${ic("chevron-down", "chev")}</div>
+            </div>
+            <div>
+              <div class="lb">Refine profile</div>
+              <div class="mt-select">${ic("sliders-horizontal", "i14")}<span>Refine</span><span class="chip" style="height:18px;font-size:11px">built-in</span>${ic("chevron-down", "chev")}</div>
+            </div>
+          </div>
+          <div class="cn-note" style="margin-top:11px">
+            ${ic("shield-alert")}
+            <div><b>Skipped on Outside attendees.</b> Meetings with external, anonymous or phone callers never auto-draft unattended — a member reviews the note and clicks <b>Draft tickets</b> manually.</div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  const props = `
+    <div class="group">
+      <h5>Sync schedule</h5>
+      <div class="prop"><span class="k">Method</span><span class="v">${ic("refresh-cw", "i14")}Zero-Pub/Sub polling</span></div>
+      <div class="prop"><span class="k">Interval</span><span class="v">Every <span class="mono">5</span> min</span></div>
+      <div class="prop"><span class="k">Last poll</span><span class="v mono">3m ago</span></div>
+      <div class="prop"><span class="k">Next poll</span><span class="v mono">in 2m</span></div>
+      <p class="help" style="margin-top:6px;line-height:1.5">Works behind a firewall with no Google Cloud Pub/Sub setup. Ended calls retry with backoff until Gemini finishes generating the Doc.</p>
+    </div>
+    <div class="group">
+      <h5>30-day retention</h5>
+      <p class="help" style="line-height:1.55">Google Meet deletes conference participants and transcript entries after 30 days. ostra snapshots both at sync time so meeting notes stay complete.</p>
+    </div>
+    <div class="group">
+      <h5>Client isolation</h5>
+      <p class="help" style="line-height:1.55">Every synced note stays inside <b>calculator</b>. Agents on other projects get <span class="mono" style="font-size:12px">not found</span> if they ask for it, and Google tokens never enter the box.</p>
+    </div>
+    <div class="cn-dtl" style="margin-top:14px">
+      <div class="dh">${ic("chevron-right")}<span>Details</span><span class="hint">Drive page token · scopes</span></div>
+    </div>`;
+
+  document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>M17.projectNav(5);</script>
+</body>
+</html>

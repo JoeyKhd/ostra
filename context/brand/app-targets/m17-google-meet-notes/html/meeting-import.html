@@ -1,0 +1,133 @@
+<!doctype html>
+<!-- Target 3: Import from Google Meet modal (meeting-import-modal).
+     Centered 620px modal over dimmed Project › Meetings list. Two tabs:
+       - Recent meetings (active): checkbox list from conferenceRecords.list showing title, date,
+         Gemini notes / Transcript availability, Outside attendees badge, and Already imported rows.
+       - Paste Doc URL or Meet code (shown on state board for instant URL preview & non-conference Docs).
+       (default)     meeting-import-modal
+       ?theme=light  meeting-import-modal-light
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · Import from Google Meet</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="meetings">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><b>Meetings</b>
+      <div class="right">
+        <span class="faint" style="font-size:12.5px;margin-right:4px">Polled 3m ago</span>
+        <span class="btn sm"><i data-lucide="refresh-cw"></i> Sync now</span>
+      </div>
+    </div>
+    <div class="content" id="content"></div>
+    <div class="scrim"></div>
+    <div class="mt-dlg" role="dialog" aria-label="Import from Google Meet" id="dialog"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { mbox, outsideBadge, kindChip, cb, meetingsListContent } = M17;
+  const { page, props } = meetingsListContent();
+  document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+
+  document.getElementById("dialog").innerHTML = `
+    <div class="dh">
+      ${mbox("meet", "", 20)}
+      <div>
+        <h2>Import from Google Meet</h2>
+        <p>Choose specific meetings to import into <b>calculator</b>. Nothing is imported until you check it.</p>
+      </div>
+      <span class="x">${ic("x")}</span>
+    </div>
+    <div class="db">
+      <div class="cn-seg">
+        <span class="on">${ic("calendar-clock")} Recent meetings</span>
+        <span>${ic("link-2")} Paste Doc URL or Meet code</span>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;margin-top:12px">
+        <span class="field" style="flex:1">${ic("search")}Filter last 30 days of meetings…</span>
+        <span class="faint" style="font-size:12px;white-space:nowrap">Google Workspace — Acme</span>
+      </div>
+
+      <div class="mt-pick-list">
+        <div class="mt-pick-row on">
+          ${cb(true)}
+          <div style="min-width:0">
+            <div class="t1"><span class="nm">Tax Engine Edge Cases Walkthrough</span>${kindChip("gemini")}</div>
+            <div class="t2"><span>Today · 13:00 (34 min)</span><span class="sep">·</span><span>3 internal attendees</span><span class="sep">·</span><span class="mono">xyz-mnop-qrs</span></div>
+          </div>
+          <span class="r">Ready</span>
+        </div>
+
+        <div class="mt-pick-row on">
+          ${cb(true)}
+          <div style="min-width:0">
+            <div class="t1"><span class="nm">Support Escalation: Decimal Export</span>${kindChip("transcript")}${outsideBadge()}</div>
+            <div class="t2"><span>Yesterday · 11:15 (12 min)</span><span class="sep">·</span><span>2 internal · 1 external</span></div>
+          </div>
+          <span class="r">Transcript only</span>
+        </div>
+
+        <div class="mt-pick-row">
+          ${cb(false)}
+          <div style="min-width:0">
+            <div class="t1"><span class="nm">Design Crit: Error Copy</span>${kindChip("gemini")}</div>
+            <div class="t2"><span>8 Dec · 16:00 (28 min)</span><span class="sep">·</span><span>4 internal attendees</span></div>
+          </div>
+          <span class="r">Ready</span>
+        </div>
+
+        <div class="mt-pick-row dim">
+          <span class="cn-cb" style="opacity:0.5;background:var(--surface)"><i data-lucide="check" style="width:11px;height:11px;color:var(--faint)"></i></span>
+          <div style="min-width:0">
+            <div class="t1"><span class="nm">Q1 Checkout &amp; Rounding Kickoff</span>${kindChip("gemini")}</div>
+            <div class="t2"><span>Today · 10:00 (42 min)</span><span class="sep">·</span><span>Synced from Calculator Meet Notes</span></div>
+          </div>
+          <span class="r" style="color:var(--faint)">Already imported</span>
+        </div>
+
+        <div class="mt-pick-row dim">
+          <span class="cn-cb" style="opacity:0.35"></span>
+          <div style="min-width:0">
+            <div class="t1"><span class="nm">Friday All-Hands</span><span class="mt-kind" style="color:var(--faint)">Generating notes…</span></div>
+            <div class="t2"><span>Today · 14:00 (ended 6m ago)</span><span class="sep">·</span><span>Gemini notes still generating</span></div>
+          </div>
+          <span class="r" style="color:var(--faint)">Try shortly</span>
+        </div>
+      </div>
+
+      <div class="cn-note" style="margin-top:11px">
+        ${ic("info")}
+        <div>Participants and transcripts are snapshotted into <b>calculator</b> at import time so they stay readable past Google Meet's 30-day API retention.</div>
+      </div>
+    </div>
+    <div class="df">
+      <span class="hint">2 meetings selected · project-scoped</span>
+      <span class="btn">Cancel</span>
+      <span class="btn primary">Import 2 meetings</span>
+    </div>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>M17.projectNav(5);</script>
+</body>
+</html>

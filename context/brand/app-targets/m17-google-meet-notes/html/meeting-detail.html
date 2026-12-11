@@ -1,0 +1,191 @@
+<!doctype html>
+<!-- Target 2: Meeting note detail (meeting-note-detail).
+     One ingested Google Meet note ("Globex Billing Handoff") with Outside attendees caution banner,
+     Quick notes / Full notes / Transcript tabs, Gemini Summary, Decisions with status tags &
+     Propose memory on Aligned items, Next steps with @Person email chips, and sidebar of linked
+     tickets, linked tasks, drafted tickets, attendees and folded Details.
+       (default)     meeting-note-detail
+       ?theme=light  meeting-note-detail-light
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · Meeting note detail</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="meetings">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Meetings</span><i data-lucide="chevron-right" class="chev"></i><b>Globex Billing Handoff</b>
+      <div class="right">
+        <span class="btn sm"><i data-lucide="external-link"></i> Open in Google Docs</span>
+        <span class="btn primary sm"><i data-lucide="file-plus-2"></i> Draft tickets</span>
+      </div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { mbox, outsideBadge, kindChip, tchip } = M17;
+
+  const page = `
+    <div style="display:flex;align-items:center;gap:12px">
+      ${mbox("meet", "lg", 21)}
+      <div style="min-width:0">
+        <h1 style="margin:0;font-size:24px">Globex Billing Handoff</h1>
+        <div class="mt-dmeta">
+          <span>Thu 10 Dec · 15:30–16:15</span>
+          <span class="sep">·</span>
+          ${kindChip("gemini")}
+          ${outsideBadge()}
+          <span class="sep">·</span>
+          <span>Calculator Meet Notes</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-sep-note" style="margin-top:12px">
+      ${ic("shield-alert")}
+      <span><b>Outside attendees joined this call</b> (1 external guest, 1 phone caller). Text is fenced as untrusted data for agents, and auto-drafting was paused. Review the notes before clicking <b>Draft tickets</b>.</span>
+    </div>
+
+    <div class="tabs" style="margin-top:12px">
+      <span class="tab">Quick notes</span>
+      <span class="tab on">Full notes</span>
+      <span class="tab">Transcript <span class="n">42</span></span>
+    </div>
+
+    <div class="mt-scroll">
+      <div class="mt-sec" style="margin-top:4px">
+        <div class="mt-sec-h"><h3>Summary</h3></div>
+        <p class="mt-summary">Walked Globex's finance team through Q1 multi-currency rounding rules and webhook retry headers on <span class="mono" style="font-size:13px">PROJ-14</span>. Agreed to lock JPY to 0 decimals and display KWD with 3 decimals on invoice PDFs; deferred custom rounding overrides until Q2.</p>
+      </div>
+
+      <div class="mt-sec">
+        <div class="mt-sec-h">
+          <h3>Decisions</h3>
+          <span class="n">3</span>
+          <span class="hint">Never added to project memory automatically</span>
+        </div>
+        <div class="mt-drows">
+          <div class="mt-drow">
+            <span class="tx">JPY totals round to 0 decimal places using half-even rounding across checkout and refunds.</span>
+            <span class="acts">
+              <span class="mt-status aligned">${ic("check")}Aligned</span>
+              <span class="mt-propose">${ic("book-open")}Propose memory</span>
+            </span>
+          </div>
+          <div class="mt-drow">
+            <span class="tx">Globex webhook deliveries include an <span class="mono" style="font-size:12.5px">X-Idempotency-Key</span> header on every retry.</span>
+            <span class="acts">
+              <span class="mt-status aligned">${ic("check")}Aligned</span>
+              <span class="mt-propose done">${ic("check")}Proposed</span>
+            </span>
+          </div>
+          <div class="mt-drow">
+            <span class="tx">Per-customer rounding override rules for enterprise contracts.</span>
+            <span class="acts">
+              <span class="mt-status discuss">Needs further discussions</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-sec">
+        <div class="mt-sec-h">
+          <h3>Next steps</h3>
+          <span class="n">3</span>
+          <span class="hint">Smart chips pre-match assignees when drafting tickets</span>
+        </div>
+        <div class="mt-steps">
+          <div class="mt-step">
+            <span class="bullet"></span>
+            <div class="body">
+              <span class="line1">Lock JPY rounding to 0 decimals in checkout totals and add regression tests for <span class="mono" style="font-size:12.5px">CALC-204</span> before Monday.</span>
+              <div class="meta">
+                <span class="mt-person">${H.pa("ar", "s18")}Ana Ruiz <span class="em">ana@acme.dev</span></span>
+                ${tchip("linear", "CALC-204")}
+              </div>
+            </div>
+          </div>
+          <div class="mt-step">
+            <span class="bullet"></span>
+            <div class="body">
+              <span class="line1">Add KWD 3-decimal currency formatting to invoice PDF generation and verify totals match ledger export.</span>
+              <div class="meta">
+                <span class="mt-person">${H.pa("sr", "s18")}Sam Rivera <span class="em">sam@acme.dev</span></span>
+              </div>
+            </div>
+          </div>
+          <div class="mt-step">
+            <span class="bullet"></span>
+            <div class="body">
+              <span class="line1">Verify Globex webhook retry headers on <span class="mono" style="font-size:12.5px">PROJ-14</span> against staging sandbox.</span>
+              <div class="meta">
+                <span class="mt-person">${H.pa("ak", "s18")}Alex Kim <span class="em">alex@acme.dev</span></span>
+                ${tchip("jira", "PROJ-14")}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  const props = `
+    <div class="group">
+      <h5>Linked tickets <span class="n">2</span><span class="teal" style="font-size:12px;font-weight:500">+ Attach</span></h5>
+      <div class="mt-srow">${tchip("jira", "PROJ-14")}<span class="end">Auto-matched</span><span class="xbtn">${ic("x")}</span></div>
+      <div class="mt-srow">${tchip("linear", "CALC-204")}<span class="end">Manual</span><span class="xbtn">${ic("x")}</span></div>
+    </div>
+    <div class="group">
+      <h5>Linked tasks <span class="n">1</span><span class="teal" style="font-size:12px;font-weight:500">+ Attach</span></h5>
+      <div class="mt-srow">
+        <span class="dot green"></span>
+        <span class="mono" style="font-size:12.5px">CALC-204</span>
+        <span class="muted" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Multi-currency rounding</span>
+      </div>
+    </div>
+    <div class="group">
+      <h5>Drafted tickets <span class="n">1</span></h5>
+      <div class="mt-srow">${tchip("jira", "PROJ-19", "teal")}<span class="end">Created</span></div>
+      <div class="mt-srow" style="margin-top:2px">
+        <span class="dot amber"></span>
+        <span class="amber-t" style="font-size:12.5px;font-weight:500">Refine draft waiting</span>
+        <span class="teal end" style="font-weight:500">Review →</span>
+      </div>
+    </div>
+    <div class="group">
+      <h5>Attendees <span class="n">5</span></h5>
+      <div class="mt-att-row">${H.pa("ak", "s20")}<span class="nm">Alex Kim</span><span class="role">Internal</span></div>
+      <div class="mt-att-row">${H.pa("ar", "s20")}<span class="nm">Ana Ruiz</span><span class="role">Internal</span></div>
+      <div class="mt-att-row">${H.pa("sr", "s20")}<span class="nm">Sam Rivera</span><span class="role">Internal</span></div>
+      <div class="mt-att-row">${H.pa("jd", "s20")}<span class="nm">jordan@globex.io</span><span class="role ext">External</span></div>
+      <div class="mt-att-row"><span class="pa gh s20" title="Phone">${ic("phone")}</span><span class="nm mono" style="font-size:12px">+1 (415) •••-0192</span><span class="role ext">Phone</span></div>
+    </div>
+    <div class="cn-dtl" style="margin-top:14px">
+      <div class="dh">${ic("chevron-right")}<span>Details</span><span class="hint">Doc ID · revision · 30d snapshot</span></div>
+    </div>`;
+
+  document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>M17.projectNav(5);</script>
+</body>
+</html>

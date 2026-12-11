@@ -1,0 +1,181 @@
+<!doctype html>
+<!-- Target 6: Meeting refine multi-ticket draft review (meeting-refine-draft-review).
+     Meeting-sourced refine task waiting in Needs you: banner naming "Globex Billing Handoff" with
+     Outside attendees caution, amber-ruled multi-ticket draft list with checkboxes, editable fields,
+     verbatim sourceActionItem quotes, board pickers across Linear / GitHub Issues / Jira, priority/type,
+     pre-matched assignees from PersonProperties.email, already-created indicator for reopened drafts,
+     and Create selected tickets button.
+       (default)     meeting-refine-draft-review
+       ?theme=light  meeting-refine-draft-review-light
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · Meeting refine draft review</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="calc-161">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b>Draft tickets · Globex Billing Handoff</b>
+      <div class="right">
+        <span class="ib" title="Copy link"><i data-lucide="link"></i></span>
+        <span class="btn sm"><i data-lucide="message-square"></i> Ask for changes</span>
+      </div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const { ic, logo } = T;
+  const { mbox, outsideBadge, cb, tchip } = M17;
+
+  const page = `
+    <div class="key" style="display:flex;align-items:center;gap:7px">
+      ${M17.meet(14)}
+      <span>Meeting refine</span>
+      <span class="chip mono" style="height:20px">refine</span>
+      <span class="faint" style="font-family:var(--sans)">· Read-only: this task never pushes</span>
+    </div>
+    <h1 style="margin:4px 0 4px;font-size:24px">Draft tickets from Globex Billing Handoff</h1>
+    <p class="doing" style="display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted)">
+      <span class="st"><span class="dot amber"></span><span class="amber-t">Needs you · 3 proposed tickets ready</span></span>
+      <span class="sep">·</span>
+      <span>Grounded in <span class="mono" style="font-size:12.5px">acme/calculator</span> and open tickets</span>
+    </p>
+
+    <div class="tabs" style="margin-top:10px">
+      <span class="tab">Activity</span>
+      <span class="tab on">Draft <span class="n">v1</span></span>
+      <span class="tab">Event log <span class="n">6</span></span>
+    </div>
+
+    <div class="mt-banner">
+      ${mbox("meet", "xs", 13)}
+      <span>From <b>Globex Billing Handoff</b> (Thu 10 Dec). External and phone attendees joined — review every ticket before creating it.</span>
+      <span class="r">${outsideBadge()}<span class="teal" style="font-weight:500;white-space:nowrap">Open note ${ic("arrow-up-right")}</span></span>
+    </div>
+
+    <div class="mt-draft-wrap">
+      <div class="mt-draft-bar">
+        <span class="cnt"><b>2</b> selected to create <span class="faint">· 1 already created on reopened draft</span></span>
+        <div class="r">
+          <span class="btn sm">Discard</span>
+          <span class="btn amber sm">${ic("check")} Create selected tickets (2)</span>
+        </div>
+      </div>
+
+      <!-- Ticket 1: checked & expanded -->
+      <div class="mt-titem">
+        <div class="mt-titem-h">
+          ${cb(true)}
+          <div class="tinp">Enforce JPY 0-decimal rounding in checkout totals</div>
+          <span class="btn xs ghost" style="padding:0 6px">${ic("chevron-up")}</span>
+        </div>
+        <div class="mt-titem-b">
+          <div class="mt-quote"><b>From Next steps:</b> "@Ana Ruiz — lock JPY rounding to 0 decimals in checkout totals and add regression tests before Monday."</div>
+          <div class="mt-picks">
+            <span class="mt-pill-sel">${logo("linear", 12)}Calculator <span class="f">CALC</span>${ic("chevron-down")}</span>
+            <span class="mt-pill-sel">${H.pmk(2)}High${ic("chevron-down")}</span>
+            <span class="mt-pill-sel">${H.pa("ar", "s16")}Ana Ruiz <span class="f">ana@acme.dev</span>${ic("chevron-down")}</span>
+          </div>
+          <div class="mt-ed-box">Update <span class="mono" style="font-size:12px">packages/pricing/src/round.ts</span> to apply 0-decimal half-even rounding for <span class="mono" style="font-size:12px">JPY</span> across checkout totals and partial refunds. Preserve existing <span class="mono" style="font-size:12px">USD</span> snapshot precision.</div>
+          <div class="mt-ac-list">
+            <div class="mt-ac"><span class="n">1.</span><span>Checkout and refund calculations return integer minor units for JPY.</span></div>
+            <div class="mt-ac"><span class="n">2.</span><span>Regression tests cover half-even tie cases (0.5, 1.5, 2.5) and existing USD snapshots pass.</span></div>
+            <span class="teal" style="font-size:12px;font-weight:500;margin-top:1px">+ Add criterion · + Edge case</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ticket 2: checked & collapsed -->
+      <div class="mt-titem">
+        <div class="mt-titem-h">
+          ${cb(true)}
+          <span class="ttxt">Add KWD 3-decimal formatter to invoice PDFs</span>
+          <span class="btn xs ghost" style="padding:0 6px">Edit ${ic("chevron-down")}</span>
+        </div>
+        <div class="mt-titem-b" style="padding-bottom:9px">
+          <div class="mt-quote"><b>From Next steps:</b> "@Sam Rivera — add KWD 3-decimal currency formatting to invoice PDF generation and verify ledger totals."</div>
+          <div class="mt-picks">
+            <span class="mt-pill-sel">${G.gh(12)}acme/calculator${ic("chevron-down")}</span>
+            <span class="mt-pill-sel">${H.ttype("Feature")}${ic("chevron-down")}</span>
+            <span class="mt-pill-sel">${H.pmk(3)}Medium${ic("chevron-down")}</span>
+            <span class="mt-pill-sel">${H.pa("sr", "s16")}Sam Rivera <span class="f">sam@acme.dev</span>${ic("chevron-down")}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ticket 3: already created on earlier run (idempotency proof) -->
+      <div class="mt-titem done">
+        <div class="mt-titem-h">
+          <span style="display:inline-grid;place-items:center;color:var(--green)">${ic("circle-check")}</span>
+          <span class="ttxt">Verify Globex webhook retry headers against staging</span>
+          <div style="display:flex;align-items:center;gap:8px;flex:none">
+            <span class="mt-status aligned">Created</span>
+            ${tchip("jira", "PROJ-19", "teal")}
+          </div>
+        </div>
+        <div class="mt-titem-b" style="padding-bottom:8px">
+          <span class="faint" style="font-size:12px">Already created on Globex Jira and linked back to the meeting note — skipped automatically on retry.</span>
+        </div>
+      </div>
+    </div>`;
+
+  const props = `
+    <div class="group">
+      <h5>Source meeting</h5>
+      <div class="prop"><span class="k">Meeting</span><span class="v">Globex Billing Handoff</span></div>
+      <div class="prop"><span class="k">Date</span><span class="v mono">10 Dec · 15:30</span></div>
+      <div class="prop"><span class="k">Attendance</span><span class="v">${outsideBadge()}</span></div>
+      <div class="prop"><span class="k">Snapshot</span><span class="v mono" style="font-size:12px">.ostra/meetings/</span></div>
+    </div>
+    <div class="group">
+      <h5>Task</h5>
+      <div class="prop"><span class="k">Kind</span><span class="v">Refine</span></div>
+      <div class="prop"><span class="k">Pushes</span><span class="v muted">None: read-only</span></div>
+      <div class="prop"><span class="k">Driven by</span><span class="v">${H.pa("ak", "s22")}Alex Kim</span></div>
+      <div class="prop"><span class="k">Agent</span><span class="v">OpenCode <span class="tag">Sonnet 5.5</span></span></div>
+    </div>
+    <div class="group">
+      <h5>Memory proposals <span class="n">1</span></h5>
+      <p class="help" style="line-height:1.45">OpenCode proposed 1 aligned decision for project memory. Nothing enters Memory until a member approves it.</p>
+      <div style="margin-top:6px"><span class="teal" style="font-size:13px;font-weight:500">Review in Memory ${ic("arrow-right")}</span></div>
+    </div>
+    <div class="group">
+      <h5>On trackers</h5>
+      <div class="mt-srow">${tchip("jira", "PROJ-19")}<span class="end green">Created</span></div>
+      <p class="help" style="margin-top:5px;line-height:1.45">Nothing reaches Linear or GitHub until you click <b>Create selected tickets</b>. Retries never create duplicates.</p>
+    </div>`;
+
+  document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>
+(() => {
+  M17.projectNav(5);
+  const live = document.querySelector(".ctx .live.on");
+  if (live) {
+    live.querySelector(".t").textContent = "Draft tickets · Globex Billing…";
+    live.querySelector(".d").innerHTML = 'Meeting refine · <span class="amber-t">Needs you</span>';
+  }
+})();
+</script>
+</body>
+</html>

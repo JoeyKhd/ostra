@@ -1,0 +1,190 @@
+<!doctype html>
+<!-- State board for milestone 17 (google-meet-notes-states):
+       1. Project › Meetings empty state (pointing to Import from Google Meet or Meet sources settings)
+       2. Import modal: Paste Doc URL or Meet code tab (including non-conference Doc with Attendance: Unknown)
+       3. Meeting note detail: Quick notes tab & Transcript tab after Google Meet's 30-day API expiry
+          ("Local snapshot preserved")
+       4. Meet source poll & Doc errors: 403 unshared Doc, 404 deleted Doc, ENDED backoff retry
+       5. New task / Ticket sidebar meeting attachment picker
+       6. Partial-failure ticket creation retry (idempotent skip) & IDs-only audit log entries
+     Dark theme, 1440 wide, fullPage. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · Google Meet notes states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+<style>
+  body { width: 1440px; height: auto; overflow: visible; }
+  .colw { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .gframe.pp { padding: 14px 16px; }
+  .audit-r {
+    display: grid;
+    grid-template-columns: 42px 206px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: baseline;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+  .st-err-row {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .st-err-row:last-child { border-bottom: 0; }
+  .st-err-row .t1 { font: 500 13.5px var(--sans); color: var(--text); display: flex; align-items: center; gap: 7px; }
+  .st-err-row .t2 { font-size: 12.5px; color: var(--faint); margin-top: 2px; line-height: 1.4; }
+  .audit-r:last-child { border-bottom: 0; }
+  .audit-r .mono { font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="gsheet" id="sheet"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { mbox, kindChip, cb, tchip } = M17;
+  const cell = (title, note, body, cls = "pp") =>
+    `<div class="gcell"><h4>${title} <span class="w">${note}</span></h4><div class="gframe ${cls}">${body}</div></div>`;
+
+  document.getElementById("sheet").innerHTML = `
+    <div class="ghead">
+      <h2>Google Meet meeting notes: empty, import URL, 30-day snapshot, error &amp; retry states</h2>
+      <span>Zero Pub/Sub, zero Google tokens in the box, zero note text in logs. Amber only for real Needs you.</span>
+    </div>
+
+    <div class="ggrid two">
+      <div class="colw">
+        ${cell("Project › Meetings — empty state", "F-180/c2, c3: points to Import modal or Meet sources settings", `
+          <div style="display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:6px 4px">
+            ${mbox("meet", "lg", 22)}
+            <div style="font:600 15.5px var(--sans);color:var(--text)">No meeting notes in calculator yet</div>
+            <p style="font-size:13.5px;line-height:1.5;color:var(--muted);max-width:540px">Import a Google Meet call or Gemini notes Google Doc directly, or connect a project Drive folder or recurring Meet code so notes sync here automatically.</p>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:2px">
+              <span class="btn primary sm">${ic("plus")} Import from Google Meet</span>
+              <span class="btn sm">${ic("sliders-horizontal")} Configure Meet sources</span>
+            </div>
+            <p class="cn-help" style="margin-top:2px">Synced notes stay inside <b>calculator</b> and never enter project Memory automatically.</p>
+          </div>`)}
+
+        ${cell("Import modal: Paste Doc URL or Meet code tab", "F-180/c3: supports in-person / Zoom / Teams Gemini Docs without a conference record", `
+          <div class="cn-seg">
+            <span>${ic("calendar-clock")} Recent meetings</span>
+            <span class="on">${ic("link-2")} Paste Doc URL or Meet code</span>
+          </div>
+          <div class="cn-lb" style="margin-top:10px"><span>Google Doc URL or Meet code</span><span class="hint">e.g. docs.google.com/document/d/… or abc-defg-hij</span></div>
+          <div class="cn-in mono">https://docs.google.com/document/d/1x9K_q4mR8p…/edit</div>
+          <div style="margin-top:10px;padding:10px 12px;border:1px solid var(--line-2);border-radius:7px;background:var(--surface)">
+            <div style="display:flex;align-items:center;gap:8px">
+              ${mbox("gdoc", "xs", 13)}
+              <span style="font:500 13.5px var(--sans);color:var(--text)">Q1 Roadmap Working Session — Notes by Gemini</span>
+              ${kindChip("gemini")}
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-top:5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span>2 tabs: Quick notes, Full notes</span>
+              <span class="sep">·</span>
+              <span>3 decisions · 4 next steps</span>
+              <span class="sep">·</span>
+              <span style="color:var(--text-2)">Attendance: Unknown (pasted Doc)</span>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:10px">
+            <span class="faint" style="font-size:12px;margin-right:auto">Read via Google Workspace — Acme</span>
+            <span class="btn sm">Cancel</span>
+            <span class="btn primary sm">Import meeting note</span>
+          </div>`)}
+
+        ${cell("Meet source sync errors & Gemini backoff states", "F-180/c4, c5: graceful per-Doc 403/404 and STARTED/ENDED backoff without breaking poll", `
+          <div>
+            <div class="st-err-row">
+              ${mbox("gdrive", "sm", 14)}
+              <div style="min-width:0">
+                <div class="t1">Client Sync — 10 Dec <span class="mt-status disagreed">403 · Unshared</span></div>
+                <div class="t2">Host restricted sharing to organizers. Share the Google Doc with <span class="mono" style="font-size:11.5px">ostra-bot@acme.dev</span> to sync.</div>
+              </div>
+              <span class="btn xs">Retry</span>
+            </div>
+            <div class="st-err-row">
+              ${mbox("gdoc", "sm", 14)}
+              <div style="min-width:0">
+                <div class="t1">Draft Architecture Notes <span class="mt-status shelved">404 · Deleted in Drive</span></div>
+                <div class="t2">Original Google Doc was removed. Existing local snapshot in ostra stays readable.</div>
+              </div>
+              <span class="faint" style="font-size:12px;white-space:nowrap">Kept local</span>
+            </div>
+            <div class="st-err-row">
+              ${mbox("meet", "sm", 14)}
+              <div style="min-width:0">
+                <div class="t1"><span class="mono">abc-defg-hij</span> <span class="mt-kind"><span class="spin" style="width:9px;height:9px"></span>Waiting for Gemini</span></div>
+                <div class="t2">Call ended 8m ago (<span class="mono" style="font-size:11.5px">ENDED</span>). Checking again in 5 min (backoff up to 2h).</div>
+              </div>
+              <span class="faint" style="font-size:12px;white-space:nowrap">Retry 2/5</span>
+            </div>
+          </div>`)}
+      </div>
+
+      <div class="colw">
+        ${cell("Meeting detail: Transcript tab & 30-day expired Meet API snapshot", "F-180/c5, F-181/c2: participants & utterances stay readable after Google Meet's 30-day API expiry", `
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+            <span style="font:600 14px var(--sans);color:var(--text)">November Architecture Sync</span>
+            <span class="mt-kind snap">${ic("archive")}30-day Meet record expired · Snapshot preserved</span>
+          </div>
+          <div class="tabs" style="gap:16px">
+            <span class="tab" style="height:30px">Quick notes</span>
+            <span class="tab" style="height:30px">Full notes</span>
+            <span class="tab on" style="height:30px">Transcript <span class="n">64</span></span>
+          </div>
+          <div style="margin-top:8px">
+            <div class="mt-utt"><span class="ts">00:14</span><span class="sp">Alex Kim</span><span class="tx">Let's keep all Google tokens in core's secret store — nothing inside the runner box.</span></div>
+            <div class="mt-utt"><span class="ts">00:29</span><span class="sp">Ana Ruiz</span><span class="tx">Agreed. That matches <span class="mono" style="font-size:11.5px">CALC-142</span> and keeps personal and pool runners identical.</span></div>
+            <div class="mt-utt"><span class="ts">00:48</span><span class="sp">Sam Rivera</span><span class="tx">I'll snapshot participants and utterances on ingest so 30-day expiry doesn't drop speakers.</span></div>
+          </div>`)}
+
+        ${cell("New task modal — Attach meeting notes field", "F-182/c2: members attach project meetings directly when starting a prompt task", `
+          <div class="cn-lb" style="margin-top:0"><span>Meeting notes <span class="hint">optional · saved to .ostra/meetings/</span></span></div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;border:1px solid var(--control-line);border-radius:6px;background:var(--surface)">
+            <span class="mt-tchip">${M17.meet(12)}<span>Q1 Checkout &amp; Rounding Kickoff</span><i data-lucide="x" style="width:12px;height:12px;color:var(--faint)"></i></span>
+            <span class="teal" style="font-size:12.5px;font-weight:500;margin-left:4px">+ Attach meeting</span>
+          </div>
+          <div class="mt-picker-pop" style="margin-top:8px;box-shadow:none">
+            <div class="srch">${ic("search")}Search calculator's meetings…</div>
+            <div class="opt on">${cb(true)}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Q1 Checkout &amp; Rounding Kickoff</span><span class="dt">Today</span></div>
+            <div class="opt">${cb(false)}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Globex Billing Handoff · <span class="faint">Outside attendees</span></span><span class="dt">10 Dec</span></div>
+          </div>`)}
+
+        ${cell("Partial-failure ticket creation retry & IDs-only audit log", "F-183/c5, F-180/c7: idempotent retry skips already-created items; zero note content logged", `
+          <div class="cn-note err" style="margin-top:0">
+            ${ic("triangle-alert")}
+            <div><b>1 of 2 tickets wasn't created:</b> GitHub returned <span class="mono">429 rate limit</span> for <span class="mono">kwd-invoice-pdf</span>. Linear ticket <span class="teal mono">CALC-211</span> was created and linked. <span class="teal" style="font-weight:500;margin-left:4px">Retry remaining (1)</span></div>
+          </div>
+          <div style="margin-top:10px;border:1px solid var(--line);border-radius:7px;background:var(--surface)">
+            <div class="audit-r"><span class="mono faint">10:04</span><span class="mono">meeting.source_added</span><span class="muted">source=<span class="mono">msrc_4c1a</span> kind=<span class="mono">drive_folder</span> project=<span class="mono">prj_calc</span></span></div>
+            <div class="audit-r"><span class="mono faint">10:08</span><span class="mono">meeting.note_imported</span><span class="muted">note=<span class="mono">mn_9b3e</span> kind=<span class="mono">gemini_notes</span> trust=<span class="mono">outside_attendees</span></span></div>
+            <div class="audit-r"><span class="mono faint">10:08</span><span class="mono">meeting.auto_refine_skipped</span><span class="muted">note=<span class="mono">mn_9b3e</span> reason=<span class="mono">outside-attendees</span></span></div>
+            <div class="audit-r"><span class="mono faint">10:19</span><span class="mono green">meeting.draft_tickets_created</span><span class="muted">note=<span class="mono">mn_9b3e</span> created=<span class="mono">1</span> skipped=<span class="mono">1</span> failed=<span class="mono">1</span></span></div>
+          </div>`)}
+      </div>
+    </div>`;
+
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.body.dataset.ready = "1";
+  });
+})();
+</script>
+</body>
+</html>

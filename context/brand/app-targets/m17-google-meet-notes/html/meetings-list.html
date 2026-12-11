@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- Target 1: Project › Meetings list (project-meetings-list).
+     Shows ingested Google Meet notes for calculator with source kind (Gemini notes / Transcript),
+     Outside attendees badge, 30-day preserved snapshot badge, auto-matched ticket chips, draft counts,
+     search & filters, Import from Google Meet CTA, and right preview panel.
+       (default)     project-meetings-list
+       ?theme=light  project-meetings-list-light
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · Project › Meetings</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+</head>
+<body data-space="projects" data-panel="project" data-active="meetings">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><b>Meetings</b>
+      <div class="right">
+        <span class="faint" style="font-size:12.5px;margin-right:4px">Polled 3m ago</span>
+        <span class="btn sm"><i data-lucide="refresh-cw"></i> Sync now</span>
+      </div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const { page, props } = M17.meetingsListContent();
+  document.getElementById("content").innerHTML = `<div class="page">${page}</div><aside class="props">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>M17.projectNav(5);</script>
+</body>
+</html>

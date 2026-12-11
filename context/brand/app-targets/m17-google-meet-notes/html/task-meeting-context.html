@@ -1,0 +1,167 @@
+<!doctype html>
+<!-- Target 5: Task / Ticket meeting context (task-meeting-context).
+     Expanded "What the agent got" bubble on calculator › Tasks › CALC-204 showing attached
+     .ostra/meetings/<slug>.md rows (with title, date, Gemini notes, Outside attendees badge,
+     auto-matched vs manual source), plus the Task Properties sidebar Meeting notes group with
+     detach controls and an open Attach meeting note picker.
+       (default)     task-meeting-context
+       ?theme=light  task-meeting-context-light
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m17 · Task meeting context</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../task-review-simpler/html/rb.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="../../m16-connectors-and-docs/html/m16.css">
+<link rel="stylesheet" href="m17.css">
+<style>
+  .chat { -webkit-mask-image: none; mask-image: none; padding-top: 2px; }
+  .key { display: inline-flex; align-items: center; gap: 6px; }
+  .um:first-child { margin-top: 4px; margin-bottom: 12px; }
+  .bubble.got.open { width: 95%; max-width: 95%; padding: 11px 14px 10px; }
+  .bubble.got.open .tt { font-size: 15px; margin-bottom: 2px; }
+  .bubble.got.open .desc2 { font-size: 13.5px; line-height: 1.5; color: var(--text-2); margin-top: 5px; }
+  .bubble.got.open .gsec { margin-top: 10px; }
+  .bubble.got.open .gfoot2 { margin-top: 10px; padding-top: 8px; }
+  .cn-skip-note { margin-top: 6px; font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
+  .cn-skip-note svg.lucide { width: 13px; height: 13px; flex: none; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="calc-192">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b>CALC-204</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="../../m16-connectors-and-docs/html/m16.js"></script>
+<script src="m17.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { icon } = M16;
+  const { mbox, outsideBadge, cb } = M17;
+  document.getElementById("bar-right").innerHTML = H.barRight();
+
+  const thread = `
+    <div class="um">
+      <div class="by"><b>Alex Kim</b><span class="mono">14:16</span><span class="tag">· started from Inbox</span></div>
+      <div class="bubble got open">
+        <div class="src">${icon("linear", 13)}<span class="mono">CALC-204</span>from Linear · what the agent got<span class="tlink2" style="margin-left:auto">Open in Linear ${ic("arrow-up-right")}</span></div>
+        <div class="tt">Add multi-currency rounding rules to checkout</div>
+        <div class="facts">
+          ${H.ttype("Feature")}
+          <span class="pri">${H.pmk(2)}High</span>
+          ${H.st("In progress")}
+          <span class="who3">${H.pas(["ak"])}Alex Kim</span>
+        </div>
+        <p class="desc2">Implement currency-specific rounding (JPY 0 decimals, KWD 3 decimals, banker's rounding for EUR/USD) per this week's kickoff and Globex handoff.</p>
+
+        <div class="gsec">
+          <div class="gl2">${ic("video")}Meeting notes<span class="faint">· 2 saved in .ostra/meetings/</span></div>
+          <div class="cn-docs-list">
+            <div class="cn-doc-row">
+              <div class="r1">
+                ${mbox("meet", "xs", 13)}
+                <span class="dtitle">Q1 Checkout &amp; Rounding Kickoff</span>
+                <span class="cn-doc-meta">11 Dec · Auto-matched</span>
+              </div>
+              <div class="r2">
+                <span class="cn-doc-path">.ostra/meetings/2026-12-11-q1-checkout-rounding.md</span>
+                <span class="cn-doc-meta">Gemini notes · 4 internal</span>
+              </div>
+            </div>
+            <div class="cn-doc-row">
+              <div class="r1">
+                ${mbox("meet", "xs", 13)}
+                <span class="dtitle">Globex Billing Handoff</span>
+                ${outsideBadge()}
+                <span class="cn-doc-meta">10 Dec · Attached</span>
+              </div>
+              <div class="r2">
+                <span class="cn-doc-path">.ostra/meetings/2026-12-10-globex-billing-handoff.md</span>
+                <span class="cn-doc-meta">Gemini notes</span>
+              </div>
+            </div>
+          </div>
+          <div class="cn-skip-note">${ic("shield")}<span>Saved outside the repo as untrusted meeting data. Agents can also search this project's meetings via <span class="mono" style="font-size:11.5px">meeting_notes_search</span>.</span></div>
+        </div>
+
+        <div class="gsec">
+          <div class="gl2">${ic("message-square")}Comments<span class="faint">1</span></div>
+          <div class="gcm">${H.pa("ar")}<span class="tx2"><b>Ana Ruiz</b><span class="mono">45m</span>Keep existing USD snapshot tests passing without precision drift.</span></div>
+        </div>
+
+        <div class="gfoot2">${ic("paperclip")}<span>Saved for OpenCode with 2 meeting notes (fenced as untrusted data) and 1 comment</span><span class="r tlink2">Show full prompt ${ic("chevron-down")}</span></div>
+      </div>
+    </div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Read <span class="mono">.ostra/meetings/2026-12-11-q1-checkout-rounding.md</span> and 2 files</span><i data-lucide="chevron-right" class="chev"></i><span class="at">14:17</span></div>
+    <div class="livestep" role="button" aria-expanded="false"><span class="spin"></span><span class="now">Searching project meetings for "KWD invoice rounding"</span><span class="m">· 3 steps done · <span class="mono">0:41</span></span><i data-lucide="chevron-right" class="chev"></i></div>`;
+
+  const props = `
+    <div class="prop"><span class="k">Ticket</span><span class="v">${icon("linear", 14)}<span class="teal">CALC-204${ic("arrow-up-right")}</span></span></div>
+    <div class="prop"><span class="k">Priority</span><span class="v">${H.pmk(2)}High</span></div>
+    <div class="prop"><span class="k">Driven by</span><span class="v">${H.pa("ak", "s22")}<span>Alex Kim</span><span class="f">· you</span></span></div>
+    <div class="prop"><span class="k">Agent</span><span class="v">OpenCode<span class="tag">Sonnet 5.5</span></span></div>
+    <div class="group cn-pg">
+      <h5>Meeting notes <span class="n">2</span><span class="teal" style="font-size:12px;font-weight:500">+ Attach</span></h5>
+      <div class="cn-inst-row" style="padding:5px 0">
+        ${mbox("meet", "sm", 14)}
+        <div style="min-width:0"><div class="t1">Q1 Checkout &amp; Rounding…</div><div class="t2">11 Dec · Auto-matched</div></div>
+        <span class="xbtn" title="Detach">${ic("x")}</span>
+      </div>
+      <div class="cn-inst-row" style="padding:5px 0">
+        ${mbox("meet", "sm", 14)}
+        <div style="min-width:0"><div class="t1">Globex Billing Handoff</div><div class="t2">10 Dec · Outside attendees</div></div>
+        <span class="xbtn" title="Detach">${ic("x")}</span>
+      </div>
+
+      <div class="mt-picker-pop">
+        <div class="srch">${ic("search")}Attach a meeting to this task…</div>
+        <div class="opt on">${cb(false)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">API Rate Limits &amp; Retry Standup</span><span class="dt">9 Dec</span></div>
+        <div class="opt">${cb(false)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Mobile Offline Cache Review</span><span class="dt">4 Dec</span></div>
+        <div class="opt">${cb(false)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">November Architecture Sync</span><span class="dt">8 Nov</span></div>
+      </div>
+    </div>
+    <div class="tp-details"><div class="tp-dt" role="button" aria-expanded="false">${ic("chevron-right")}Details</div></div>`;
+
+  document.getElementById("content").innerHTML = `
+    <div class="page">
+      <div class="key">${icon("linear", 13)}CALC-204 · from Linear</div>
+      <h1>Add multi-currency rounding rules to checkout</h1>
+      <p class="doing"><span class="st"><span class="dot green"></span><span>Running</span></span></p>
+      <div class="tabs"><span class="tab on">Activity</span><span class="tab">Changes <span class="n">2</span></span><span class="tab">Checks</span><span class="tab">Event log <span class="n">7</span></span></div>
+      <div class="chatwrap"><div class="chat"><div class="col">${thread}</div></div></div>
+      ${H.composer("Message OpenCode…", "Attaching a meeting note adds it to .ostra/meetings/ on the next turn.")}
+    </div>
+    <aside class="props tp">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>
+(() => {
+  M17.projectNav(5);
+  const first = document.querySelector(".ctx .live.on");
+  if (first) {
+    first.querySelector(".t").textContent = "Add multi-currency rounding…";
+    first.querySelector(".d").textContent = "CALC-204 · Searching meetings";
+  }
+})();
+</script>
+</body>
+</html>
