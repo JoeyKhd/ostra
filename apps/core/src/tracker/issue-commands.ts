@@ -26,6 +26,8 @@ import {
 import type { ConnectionId, OrganizationId, ProjectId, TaskId } from "@ostra/protocol";
 import { z } from "zod";
 
+import { prefetchLinkedDocsForTask } from "../connectors/linked-docs.ts";
+import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import type { ConnectionTrackers } from "./connections.ts";
 
 // Issue commands (milestone 14, F-162, ADR 0077 section 6; Q391, Q392, Q393): `/ostra` and `@ostra`
@@ -51,6 +53,8 @@ export type IssueCommandDeps = {
   readonly logger: Logger;
   readonly spendCap?: SpendCapSettings;
   readonly timers?: SessionTimers;
+  /** Milestone 16 (F-178/c1, F-178/c2): linked-doc pre-fetch for trusted issue commands. */
+  readonly linkedDocs?: LinkedDocsPrefetchDeps;
 };
 
 export type IssueCommandResult =
@@ -504,6 +508,26 @@ export const handleIssueCommand = async (
             reason: sent.error,
           });
           return { outcome: "ignored", reason: sent.error };
+        }
+        if (deps.linkedDocs !== undefined && decision.text !== "") {
+          await prefetchLinkedDocsForTask(deps.linkedDocs, {
+            organizationId: input.organizationId,
+            projectId,
+            taskId: decision.taskId,
+            sources: [
+              {
+                kind: "issue_command",
+                text: decision.text,
+                author: {
+                  id: githubUserId,
+                  outside,
+                  authorAssociation: association,
+                  publicRepo: repoVisibility === "public",
+                },
+              },
+            ],
+            linkedMembers: new Set([githubUserId]),
+          });
         }
         logger.info("tracker.issue-command", {
           organizationId: input.organizationId,

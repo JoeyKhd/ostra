@@ -60,6 +60,7 @@ const itemSelect = {
   id: true,
   kind: true,
   name: true,
+  sourceKind: true,
   source: true,
   currentVersion: { select: { ...versionSelect, files: true, serverEntry: true, serverInputs: true, toolNames: true } },
   versions: { where: { state: { in: FOUND_BEFORE } }, select: versionSelect },
@@ -69,6 +70,7 @@ type CheckedItem = {
   readonly id: string;
   readonly kind: "skill" | "mcp_server";
   readonly name: string;
+  readonly sourceKind: DbEnum.LibraryItemSourceKind;
   readonly source: unknown;
   readonly currentVersion: {
     readonly id: string;
@@ -355,6 +357,10 @@ export const checkUpdates: CheckUpdates = async (deps, input) => {
   let refused = 0;
   let failures = 0;
   for (const item of items) {
+    // Milestone 16 (F-179): gallery connectors are checked by core's connector health/tool-hash check, not registry/git diffs.
+    if (item.sourceKind === "gallery") {
+      continue;
+    }
     const itemId = libraryItemIdSchema.parse(item.id);
     const source = librarySourceSchema.safeParse(item.source);
     const outcome = source.success ? await checkItem(deps, input.organizationId, item, source.data) : failed("source-unreadable");

@@ -46,6 +46,8 @@ import { admitHandler, applyOfferResultsInTx, dispatchHandler, offerTimeoutHandl
 import type { DispatcherDeps } from "./dispatch/dispatcher.ts";
 import { handleTaskEndpoint } from "./dispatch/endpoints.ts";
 import { handleBuiltinMcpEndpoint } from "./connectors/builtin-mcp.ts";
+import type { ConnectorHealthDeps } from "./connectors/health.ts";
+import type { LinkedDocsPrefetchDeps } from "./connectors/linked-docs.ts";
 import { createConnectorOAuthBroker, handleCimdEndpoint } from "./connectors/oauth-broker.ts";
 import { handleMemoryEndpoint } from "./memory/endpoints.ts";
 import { blobCiLogStore, ciEvaluateHandler } from "./review-loop/ci.ts";
@@ -412,6 +414,33 @@ export const startCore = async (
     notionApiUrl: settings.connectors.notionApiUrl,
     googleApiUrl: settings.connectors.googleApiUrl,
   });
+  const linkedDocsDeps: LinkedDocsPrefetchDeps = {
+    db,
+    blobs,
+    secretStore: adapters.secretStore,
+    oauthBroker,
+    fetch: connectorFetch,
+    clock: systemClock,
+    logger,
+    serverVersion: CORE_VERSION,
+    limits: {
+      maxDocs: settings.connectors.linkedDocsMax,
+      maxBytes: settings.connectors.linkedDocsMaxBytes,
+    },
+    notionApiUrl: settings.connectors.notionApiUrl,
+    googleApiUrl: settings.connectors.googleApiUrl,
+  };
+  const connectorHealthDeps: ConnectorHealthDeps = {
+    db,
+    secretStore: adapters.secretStore,
+    oauthBroker,
+    audit: postgresAuditLog,
+    notices,
+    clock: systemClock,
+    logger,
+    fetch: connectorFetch,
+    serverVersion: CORE_VERSION,
+  };
   const cimdEndpoint = handleCimdEndpoint({ publicUrl: settings.publicUrl });
   const builtinMcpEndpoint = handleBuiltinMcpEndpoint({
     db,
@@ -732,6 +761,7 @@ export const startCore = async (
           logger,
           spendCap: roundSpendCap,
           timers,
+          linkedDocs: linkedDocsDeps,
         },
       },
       githubWebhookHandler(prDeps),
@@ -823,8 +853,8 @@ export const startCore = async (
     logger,
   };
   await jobs.work("library.seed-sources", seedSourcesHandler(libraryDeps), { localConcurrency: 1 });
-  // Ticket 28: the update check, an organization's window or one item an admin asked for.
-  await jobs.work("library.check-updates", checkUpdatesHandler({ ...libraryDeps, readBlob: libraryBlobRead(blobs) }), { localConcurrency: 2 });
+  // Ticket 28 & Milestone 16 (F-179): the update check + connector OAuth health & tool-list hash check.
+  await jobs.work("library.check-updates", checkUpdatesHandler({ ...libraryDeps, readBlob: libraryBlobRead(blobs), connectorHealth: connectorHealthDeps }), { localConcurrency: 2 });
   // The daily clean-up: library files no version in use names, and out-of-use secret inputs.
   await jobs.work("library.cleanup", libraryCleanupHandler({ db, clock: systemClock, blobs, secretStore: adapters.secretStore, logger }), { localConcurrency: 1 });
   await enqueueLibrarySourceSeeds({ db, jobs }).catch((error: unknown) => {
@@ -975,13 +1005,13 @@ export const startCore = async (
     publicUrl: settings.publicUrl,
     team: settings.team,
   });
-  // A ticket task's context, files and first prompt, then its dispatch (ticket 18; milestone 9's ticket 12).
-  await jobs.work("ticket.fetch-context", fetchContextHandler({ ...ticketFileDeps, jobs, notices, clock: systemClock, trackers, tokenRefused }), { localConcurrency: 4 });
-  // Milestone 9 (F-149, ticket 12): a ticket task's ticket read again, for a reopen, "Send ticket
+  // A ticket task's context, files, linked docs and first prompt, then its dispatch (ticket 18; milestone 9's ticket 12; milestone 16's ticket 08).
+  await jobs.work("ticket.fetch-context", fetchContextHandler({ ...ticketFileDeps, jobs, notices, clock: systemClock, trackers, tokenRefused, linkedDocs: linkedDocsDeps }), { localConcurrency: 4 });
+  // Milestone 9 (F-149, ticket 12) & Milestone 16 (F-178/c4): a ticket task's ticket read again, for a reopen, "Send ticket
   // updates" and Retry.
   await jobs.work(
     "ticket.read-changes",
-    readChangesHandler({ ...ticketFileDeps, jobs, outbox: postgresCommandOutbox, notices, audit: postgresAuditLog, clock: systemClock, trackers, tokenRefused }),
+    readChangesHandler({ ...ticketFileDeps, jobs, outbox: postgresCommandOutbox, notices, audit: postgresAuditLog, clock: systemClock, trackers, tokenRefused, linkedDocs: linkedDocsDeps }),
     { localConcurrency: 2 },
   );
   // Search (ticket 11): the entries of tasks from before milestone 4, once per task.

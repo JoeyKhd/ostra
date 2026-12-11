@@ -96,6 +96,15 @@ export type ReadTicketDeps = Pick<Ports, "jobs" | "outbox" | "notices" | "audit"
   readonly limits: FileLimits;
   /** Which agents take images; the defaults when left out. */
   readonly files?: MessageFilesDeps;
+  /** Milestone 16 (F-178/c4): optional hook run after reading fresh ticket context (pre-fetches new linked docs & returns URL digests for `TaskTicketRead.fileKeys`). */
+  readonly onContextRead?: (input: {
+    readonly organizationId: OrganizationId;
+    readonly projectId: ProjectId;
+    readonly taskId: TaskId;
+    readonly context: TicketContext;
+    readonly ownUserId: string | null;
+    readonly earlierFileKeys: readonly string[];
+  }) => Promise<{ readonly extraFileKeys: readonly string[]; readonly promptNotes: string }>;
 };
 
 export type TicketReadReasonAfterStart = "reopen" | "member" | "retry";
@@ -303,6 +312,8 @@ export type TicketStartInput = {
   /** The connection's own user: ostra's comments are left out by it. */
   readonly ownUserId: string | null;
   readonly files: FetchedTicketFiles;
+  /** Milestone 16 (F-178/c4): additional file/document digests recorded in `TaskTicketRead.fileKeys` (e.g. linked-doc URL hashes). */
+  readonly extraFileKeys?: readonly string[];
   readonly now: number;
 };
 
@@ -363,7 +374,7 @@ export const writeTicketStartInTx = async (
       return readOf(bound);
     });
   }
-  const record = ticketReadRecordOf(input.context, input.ownUserId, recordedFileKeys([], input.files));
+  const record = ticketReadRecordOf(input.context, input.ownUserId, [...new Set([...recordedFileKeys([], input.files), ...(input.extraFileKeys ?? [])])]);
   await tx.taskTicketRead.create({
     data: {
       organizationId: input.organizationId,
@@ -405,6 +416,20 @@ export const readTicketForTask = async (deps: ReadTicketDeps, input: ReadTicketI
   // What changed, and which files to fetch: a Retry's are its failed ones, found on the ticket by their source key.
   let changes: TicketChanges | null = null;
   let files: FetchedTicketFiles = noTicketFiles;
+  let linkedDocsExtraKeys: readonly string[] = [];
+  let linkedDocsNotes = "";
+  if (read.ok && deps.onContextRead !== undefined && input.reason !== "retry") {
+    const linked = await deps.onContextRead({
+      organizationId: input.organizationId,
+      projectId: projectIdSchema.parse(row.projectId),
+      taskId: input.taskId,
+      context: read.context,
+      ownUserId: read.ownUserId,
+      earlierFileKeys: last?.record.fileKeys ?? [],
+    });
+    linkedDocsExtraKeys = linked.extraFileKeys;
+    linkedDocsNotes = linked.promptNotes;
+  }
   if (read.ok && last !== null) {
     if (input.reason === "retry") {
       const failed = await deps.db.messageFile.findMany({ where: { taskId: input.taskId, origin: "ticket", state: "failed" }, select: { id: true, ticketSourceKey: true } });
@@ -431,7 +456,15 @@ export const readTicketForTask = async (deps: ReadTicketDeps, input: ReadTicketI
           ? null
           : ticketUpdatePrompt(changes, read.context.ticket);
   // The files that didn't come are named in the message's words too: the runner's block names only those it got.
-  const text = words === null ? null : withLeftOutLines(words, { notes: files.notes, notFetched: false });
+  const baseText = words === null ? null : withLeftOutLines(words, { notes: files.notes, notFetched: false });
+  const text =
+    baseText !== null
+      ? linkedDocsNotes === ""
+        ? baseText
+        : `${baseText.replace(/\s+$/, "")}\n\n${linkedDocsNotes}\n`
+      : linkedDocsNotes !== "" && linkedDocsExtraKeys.length > 0
+        ? linkedDocsNotes
+        : null;
   return deps.db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${input.taskId} FOR UPDATE`;
     const task = mapTask(await tx.task.findUniqueOrThrow({ where: { id: input.taskId } }));
@@ -469,13 +502,13 @@ export const readTicketForTask = async (deps: ReadTicketDeps, input: ReadTicketI
     } else if (last === null) {
       // A task started before milestone 9 has no record: this read is its baseline, and passes nothing on.
       round = 1;
-      const record = ticketReadRecordOf(read.context, read.ownUserId, read.context.files.filter((file) => !file.byOstra).map((file) => ticketFileSourceKey(file.url)));
+      const record = ticketReadRecordOf(read.context, read.ownUserId, [...new Set([...read.context.files.filter((file) => !file.byOstra).map((file) => ticketFileSourceKey(file.url)), ...linkedDocsExtraKeys])]);
       await tx.taskTicketRead.create({
         data: { organizationId, projectId, taskId: task.id, round, reason: input.reason, descriptionSha256: record.descriptionSha256, comments: [...record.comments], fileKeys: [...record.fileKeys] },
       });
     } else if (text === null) {
       // Nothing new: no message, and the round says so (every list empty, no description).
-      const record = ticketReadRecordOf(read.context, read.ownUserId, recordedFileKeys(last.record.fileKeys, files));
+      const record = ticketReadRecordOf(read.context, read.ownUserId, [...new Set([...recordedFileKeys(last.record.fileKeys, files), ...linkedDocsExtraKeys])]);
       await writeRound(sessionIdSchema.parse(session.id), record, null, { ...nothing, ...(read.capability === "none" ? { filesNotFetched: true as const } : {}) });
     } else {
       outcome = "sent";
@@ -504,7 +537,7 @@ export const readTicketForTask = async (deps: ReadTicketDeps, input: ReadTicketI
         steered = true;
       }
       // The read's record: the ticket as read, the files' keys given and left out (a failed one isn't, so the next read tries it).
-      const record = ticketReadRecordOf(read.context, read.ownUserId, recordedFileKeys(last.record.fileKeys, files));
+      const record = ticketReadRecordOf(read.context, read.ownUserId, [...new Set([...recordedFileKeys(last.record.fileKeys, files), ...linkedDocsExtraKeys])]);
       const edited = new Set(changes?.comments.edited.map((comment) => comment.id) ?? []);
       const comments = changes === null ? [] : [...changes.comments.new, ...changes.comments.edited];
       await writeRound(sessionId, record, seq, {

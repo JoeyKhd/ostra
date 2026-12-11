@@ -7,5 +7,7 @@ export * from "./gateway/device-sessions.ts";
 export * from "./blobs/blob-service.ts";
 export * from "./connectors/builtin-mcp.ts";
 export * from "./connectors/builtin-tools.ts";
+export * from "./connectors/health.ts";
+export * from "./connectors/linked-docs.ts";
 export * from "./connectors/oauth-broker.ts";
 export * from "./connectors/project-scope.ts";

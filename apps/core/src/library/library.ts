@@ -5,6 +5,8 @@ import type { JobHandler } from "@ostra/jobs";
 import { libraryItemIdSchema, organizationIdSchema } from "@ostra/protocol";
 
 import type { BlobService } from "../blobs/blob-service.ts";
+import { checkConnectorHealth } from "../connectors/health.ts";
+import type { ConnectorHealthDeps } from "../connectors/health.ts";
 
 // The library in core (F-145, ADR 0069, ticket 27). The use cases are the domain's
 // (`packages/domain/src/library/`), so the panel's procedures (ticket 30) and core's jobs run the
@@ -59,13 +61,17 @@ export const libraryBlobRead =
     return read.ok ? { ok: true, bytes: read.value.bytes } : { ok: false, message: read.message };
   };
 
-/** `library.check-updates`: an organization's window, or one item an admin asked for. */
+/** `library.check-updates`: an organization's window, or one item an admin asked for (plus M16 connector health & tool-list hash checks). */
 export const checkUpdatesHandler =
-  (deps: LibraryCheckDeps): JobHandler<"library.check-updates"> =>
+  (deps: LibraryCheckDeps & { readonly connectorHealth?: ConnectorHealthDeps }): JobHandler<"library.check-updates"> =>
   async (context) => {
     const organizationId = organizationIdSchema.parse(context.payload.organizationId);
     const itemId = "itemId" in context.payload ? libraryItemIdSchema.parse(context.payload.itemId) : null;
     const result = await checkUpdates(deps, { organizationId, itemId });
+    const health =
+      deps.connectorHealth === undefined
+        ? null
+        : await checkConnectorHealth(deps.connectorHealth, { organizationId, itemId });
     context.logger.info("library.check-updates", {
       organizationId,
       itemId,
@@ -73,6 +79,14 @@ export const checkUpdatesHandler =
       found: result.found.filter((entry) => entry.update.kind !== "none").length,
       refused: result.refused,
       failed: result.failed,
+      ...(health === null
+        ? {}
+        : {
+            connectorsChecked: health.checked,
+            connectorsNeedsReauth: health.needsReauth,
+            connectorsToolsChanged: health.toolsChanged,
+            connectorsFailed: health.failed,
+          }),
     });
   };
 

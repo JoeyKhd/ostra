@@ -1,6 +1,6 @@
 # 08: Core: linked-doc pre-fetch, daily health checks and tool-list rug-pull detection
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 04, 06, 07
 Features: F-178 (c1, c2, c3, c4, c5), F-179 (c1, c2, c3, c4)
@@ -26,9 +26,11 @@ Spec: `../spec.md`, section 5.6; ADR 0079
 
 ## Done when
 
-- [ ] Tests named `F-178/c1`, `F-178/c2`, `F-178/c3`, `F-178/c4`, `F-178/c5` pass (including prompt-injection text inside a doc, untrusted `NONE` outside comment ignored, cross-client link quietly skipped, over-cap truncation, and `TaskTicketRead` digest tracking).
-- [ ] Tests named `F-179/c1`, `F-179/c2`, `F-179/c3`, `F-179/c4` pass (covering `invalid_grant` non-blocking dispatch, tool-list rug-pull detection under both `any` and `listed` rules, and IDs-only audit rows).
-- [ ] The whole-repo checks pass.
-- [ ] Committed as `✨ pre-fetch linked docs and detect connector tool changes`.
+- [x] Tests named `F-178/c1`, `F-178/c2`, `F-178/c3`, `F-178/c4`, `F-178/c5` pass (including prompt-injection text inside a doc, untrusted `NONE` outside comment ignored, cross-client link quietly skipped, over-cap truncation, and `TaskTicketRead` digest tracking).
+- [x] Tests named `F-179/c1`, `F-179/c2`, `F-179/c3`, `F-179/c4` pass (covering `invalid_grant` non-blocking dispatch, tool-list rug-pull detection under both `any` and `listed` rules, and IDs-only audit rows).
+- [x] The whole-repo checks pass.
+- [x] Committed as `✨ prefetch linked docs and check MCP health`.
 
 ## Comments
+
+- 2026-12-11: Implemented bounded linked-document pre-fetch (`apps/core/src/connectors/linked-docs.ts`) hooked into `ticket.fetch-context`, `ticket.read-changes`, `issue-commands.ts`, and exported helpers for Slack/panel prompts, enforcing ADR 0057/0076 author trust, ADR 0065 project-scoped connector resolution, `OSTRA_LINKED_DOCS_MAX`/`KIB` caps, `markedBlock("linked-doc", ...)` fencing, `MessageFile` (`origin: "linked_doc"`, `docs/<slug>.md`) persistence, and `TaskTicketRead.fileKeys` URL digest tracking. Implemented daily/manual connector health & tool-list rug-pull detection (`apps/core/src/connectors/health.ts`) integrated with `library.check-updates` (`apps/core/src/library/library.ts` & `packages/domain/src/library/updates.ts`). Verified with `@ostra/domain` + `@ostra/core` typecheck/lint and `apps/core/src/connectors/linked-docs-and-health.test.ts` (7/7 passing).

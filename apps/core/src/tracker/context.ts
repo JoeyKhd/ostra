@@ -25,6 +25,8 @@ import { z } from "zod";
 
 import { coreMessageFilesDeps } from "../agents/prompt-images.ts";
 import type { BlobService } from "../blobs/blob-service.ts";
+import { linkedDocSourcesFromTicketContext, linkedDocsPromptSection, prefetchLinkedDocsForTask } from "../connectors/linked-docs.ts";
+import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import type { DocumentTextReader } from "../files/text/index.ts";
 import type { ConnectionTrackers } from "./connections.ts";
 import { ticketReadPorts } from "./ticket-reads.ts";
@@ -61,6 +63,8 @@ export type FetchContextDeps = {
   readonly logger: Logger;
   /** Milestone 11 (F-008/c8): a token the tracker refuses (401) fails its connection at once (`failRefusedToken`). */
   readonly tokenRefused?: NonNullable<TicketReadsDeps["tokenRefused"]>;
+  /** Milestone 16 (F-178, ADR 0079): bounded linked-document pre-fetch for Notion & Google Docs links. */
+  readonly linkedDocs?: LinkedDocsPrefetchDeps;
 };
 
 /** Thrown so the queue retries: the tracker didn't answer, and nothing was written. */
@@ -303,16 +307,31 @@ export const fetchContextHandler =
       select: { payload: true },
     });
     const parsedCommandEvent = taskEventSchema.safeParse(commandEvent?.payload);
-    const commandNote =
+    const commandText =
       parsedCommandEvent.success &&
       parsedCommandEvent.data.kind === "user.message" &&
       parsedCommandEvent.data.clientMessageId.startsWith("issue-comment:") &&
       parsedCommandEvent.data.text.trim() !== ""
-        ? `## Command note\n\n${markTicketBlock(parsedCommandEvent.data.text)}`
+        ? parsedCommandEvent.data.text
         : null;
+    const commandNote = commandText !== null ? `## Command note\n\n${markTicketBlock(commandText)}` : null;
+
+    // Milestone 16 (F-178/c1..c5, ADR 0079): pre-fetch Notion & Google Docs links from trusted ticket text/comments/links/commands.
+    const linkedDocs =
+      deps.linkedDocs === undefined
+        ? null
+        : await prefetchLinkedDocsForTask(deps.linkedDocs, {
+            organizationId: payload.organizationId,
+            projectId,
+            taskId: payload.taskId,
+            sessionId: payload.sessionId,
+            sources: linkedDocSourcesFromTicketContext(ticketContext, { ownUserId, commandText }),
+          });
+    const linkedDocsNote = linkedDocs === null ? "" : linkedDocsPromptSection(linkedDocs);
+
     // The files the agent doesn't have are named with why (F-149/c3); the runner's block names those it
     // has. Milestone 13 (F-154/c8): so are the comments by outside authors, by their count.
-    const leftOut = [commandNote, commentsLeftOutLine(read.ok ? (read.commentsLeftOut ?? 0) : 0), ticketFilesLeftOutLines(files)].filter((line) => line !== null && line !== "").join("\n\n");
+    const leftOut = [commandNote, commentsLeftOutLine(read.ok ? (read.commentsLeftOut ?? 0) : 0), ticketFilesLeftOutLines(files), linkedDocsNote].filter((line) => line !== null && line !== "").join("\n\n");
     const prompt = (leftOut === "" ? rendered : `${rendered.replace(/\s+$/, "")}\n\n${leftOut}\n`).slice(0, PROMPT_MAX_CHARS);
 
     const outcome = await deps.db.$transaction(async (tx) => {
@@ -336,6 +355,7 @@ export const fetchContextHandler =
           context: ticketContext,
           ownUserId,
           files,
+          ...(linkedDocs !== null && linkedDocs.urlHashes.length > 0 ? { extraFileKeys: linkedDocs.urlHashes } : {}),
           now: deps.clock.now(),
           ...(read.ok && read.commentsLeftOut !== undefined ? { commentsLeftOut: read.commentsLeftOut } : {}),
         },
