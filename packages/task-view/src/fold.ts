@@ -305,6 +305,17 @@ const descriptorOf = (approval: ApprovalRecord): ApprovalDescriptor => {
   return { options: approval.options, ...(receipt === undefined ? {} : { receipt }) };
 };
 
+const closedApprovalError = (reason: "cancelled" | "expired"): string => {
+  switch (reason) {
+    case "expired":
+      return "The approval expired";
+    case "cancelled":
+      return "The approval was cancelled";
+    default:
+      return reason satisfies never;
+  }
+};
+
 // One state machine for every kind. `I` and `O` are the kind's normalised input and output.
 const buildInvocation = <I, O>(
   rec: ToolRecord,
@@ -355,7 +366,7 @@ const buildInvocation = <I, O>(
     };
   }
   if (status?.state === "closed" && rec.outcome === undefined) {
-    return { ...base, state: "output-error", input, errorText: `approval ${status.reason}` };
+    return { ...base, state: "output-error", input, errorText: closedApprovalError(status.reason) };
   }
   if (rec.outcome?.type === "done") {
     const parsed = parseOutput(rec.outcome.output);

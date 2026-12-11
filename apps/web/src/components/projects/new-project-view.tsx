@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightIcon, ArrowUpRightIcon, CircleAlertIcon, LoaderCircleIcon, LockIcon, SearchIcon, SquareKanbanIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpRightIcon, CircleAlertIcon, LoaderCircleIcon, LockIcon, SearchIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -9,15 +9,16 @@ import type { ReactNode, SubmitEvent } from "react";
 
 import { providerIdSchema } from "@ostra/protocol";
 
+import { BoardGroups } from "@/components/boards/attach-picker";
+import type { AttachableConnection } from "@/components/boards/board-words";
 import { installationSettingsUrl } from "@/components/github/github-view";
 import { PageFrame, PageHeading, Section } from "@/components/shell/page-frame";
-import { TrackerMark, trackerMarkAt } from "@/components/trackers/tracker-mark";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
@@ -51,6 +52,19 @@ const boardOf = (connections: TeamsData["connections"], value: string | null): {
   }
   return undefined;
 };
+
+/** Shapes `boards.teams` connections for the shared `BoardGroups` picker (Linear teams, Jira projects, GitHub Issues repos, and pending/failed states). */
+export const attachableConnectionsOf = (connections: TeamsData["connections"]): readonly AttachableConnection[] =>
+  connections.map((connection) => ({
+    ...connection,
+    items: connection.items.map((item) => ({
+      ...item,
+      attachedHere: false,
+      alsoOn: [],
+      visibility: null,
+      statuses: false,
+    })),
+  }));
 
 /** The repos whose full name holds the filter, ignoring case. */
 export const filterRepos = <T extends { readonly fullName: string }>(repos: readonly T[], query: string): readonly T[] => {
@@ -329,22 +343,7 @@ export const NewProjectView = () => {
                         <SelectValue placeholder={t("projects.trackerPickBoard")} />
                       </SelectTrigger>
                       <SelectContent align="end" className="w-[300px]">
-                        {connections.map((connection) => (
-                          <SelectGroup key={connection.id}>
-                            <SelectLabel className="flex items-center gap-2">
-                              <TrackerMark kind={connection.kind} size={trackerMarkAt.attachGroup.size} label={false} />
-                              <span className="min-w-0 truncate text-xs font-medium text-faint">{connection.name}</span>
-                              <span className="ml-auto font-mono text-[11.5px] font-normal text-faint">{t(connection.kind === "jira" ? "boards.attach.projects" : "boards.attach.teams")}</span>
-                            </SelectLabel>
-                            {connection.items.map((item) => (
-                              <SelectItem key={item.externalId} value={`${connection.id}:${item.externalId}`}>
-                                <SquareKanbanIcon aria-hidden />
-                                <span className="truncate">{item.name}</span>
-                                <span className="font-mono text-sm text-muted">· {item.key}</span>
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        ))}
+                        <BoardGroups connections={attachableConnectionsOf(connections)} />
                       </SelectContent>
                     </Select>
                   ) : null}

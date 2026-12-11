@@ -23,7 +23,7 @@ import { foldTaskEvents } from "@ostra/task-view";
 import type { TaskUIMessage } from "@ostra/task-view";
 import { calc192, review483, review483Prompt, s3, sceneWorld } from "@ostra/task-view/testing";
 
-import { agentMessageOf, agentMessageSummary, agentMessageTag, isAutomatic, reviewedText, UserMessageText } from "./agent-message-view";
+import { agentMessageOf, agentMessageSummary, agentMessageTag, isAutomatic, jobEnded, reviewedText, UserMessageText } from "./agent-message-view";
 
 // F-072's fix for every message ostra writes for the agent: the thread draws a member message from
 // what it carried, read from its blocks, never its prompt. Each case folds the message as the log
@@ -128,6 +128,14 @@ describe("a message ostra wrote for the agent, in the thread", () => {
     expect(shown.body).toContain("test (linux)");
     expect(shown.body).toContain("failed");
     expect(shown.body).toContain("timed out");
+    expect([jobEnded("startup_failure"), jobEnded("action_required"), jobEnded("timed_out"), jobEnded("cancelled"), jobEnded("error"), jobEnded("failure")]).toEqual([
+      "couldn’t start",
+      "needs action",
+      "timed out",
+      "cancelled",
+      "error",
+      "failed",
+    ]);
     expectNoPrompt(shown, ["CI failed on your pull request", "Read the logs", "ci/0196.log", "no log"]);
   });
 

@@ -329,9 +329,13 @@ const StreamFrame = ({ viewId, linkToken, input, name, onStatus, onSize, onScale
 
   const onKey = (action: "down" | "up") => (event: KeyboardEvent<HTMLDivElement>) => {
     if (!input) return;
+    const rawKey: unknown = event.key;
+    const rawCode: unknown = event.code;
+    if (typeof rawKey !== "string") return;
+    const code = typeof rawCode === "string" ? rawCode : "";
     // Tab moves the focus on, as everywhere in the panel: the frame is never a trap.
-    if (event.key === "Tab") return;
-    if (action === "down" && (event.key === "Escape" || (event.key === "." && (event.metaKey || event.ctrlKey)))) {
+    if (rawKey === "Tab") return;
+    if (action === "down" && (rawKey === "Escape" || (rawKey === "." && (event.metaKey || event.ctrlKey)))) {
       event.preventDefault();
       latest.current.onLeave?.();
       return;
@@ -340,7 +344,7 @@ const StreamFrame = ({ viewId, linkToken, input, name, onStatus, onSize, onScale
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat && action === "up") return;
-    batcher.current?.push({ kind: "key", action, key: event.key.slice(0, 64) || "Unidentified", code: event.code.slice(0, 64), modifiers: modifiersOf(event) });
+    batcher.current?.push({ kind: "key", action, key: rawKey.slice(0, 64) || "Unidentified", code: code.slice(0, 64), modifiers: modifiersOf(event) });
   };
 
   const fit = size === null || room === null ? 1 : Math.min(1, room.width / size.width, room.height / size.height);

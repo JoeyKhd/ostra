@@ -16,6 +16,7 @@ import { t } from "@/lib/messages";
 import { TRPCProvider } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import { earlierPrStateWords } from "./task-properties";
 import { panelTurnsOf } from "./task-properties-words";
 import type { PanelTurns } from "./task-properties-words";
 import { Properties } from "./task-view";
@@ -475,5 +476,11 @@ describe("the properties panel's groups (F-151/c3)", () => {
     const html = renderPanel(task, s3.events, panelTurnsOf(s3.events, turns, true));
     expect(detailsTitles(html)).not.toContain(t("taskPage.panel.review"));
     expect(html).not.toContain('data-testid="task-result"');
+    expect([
+      earlierPrStateWords({ state: "closed_unmerged", draft: false }),
+      earlierPrStateWords({ state: "merged", draft: false }),
+      earlierPrStateWords({ state: "open", draft: true }),
+      earlierPrStateWords({ state: "open", draft: false }),
+    ]).toEqual(["Closed unmerged", "Merged", "Draft", "Open"]);
   });
 });

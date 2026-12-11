@@ -130,6 +130,21 @@ const PrState = ({ repo }: { readonly repo: Task["repos"][number] }) =>
     </span>
   );
 
+/** An earlier PR's state in Details' Code group: `Open`, `Draft`, `Merged` or `Closed unmerged`. */
+export const earlierPrStateWords = (pr: Pick<Task["repos"][number]["pullRequests"][number], "state" | "draft">): string => {
+  if (pr.draft && pr.state === "open") return t("taskPage.prState.draft");
+  switch (pr.state) {
+    case "open":
+      return t("taskPage.prState.open");
+    case "merged":
+      return t("taskPage.prState.merged");
+    case "closed_unmerged":
+      return t("taskPage.prState.closed");
+    default:
+      return pr.state satisfies never;
+  }
+};
+
 /** A repo's rows in Details' Code group: Repo, Branch, its earlier PRs, ostra's checks (once), and the code host's on its PR's head. */
 const RepoRows = ({ repo, checks }: { readonly repo: Task["repos"][number]; readonly checks: ReactNode }) => (
   <div>
@@ -138,7 +153,7 @@ const RepoRows = ({ repo, checks }: { readonly repo: Task["repos"][number]; read
     {repo.pullRequests.filter((pr) => pr.number !== repo.pr?.number).map((pr) => (
       <PropRow key={pr.number} label={t("taskPage.pr")}>
         <a href={safeHref(pr.url) ?? "#"} target="_blank" rel="noopener noreferrer" className="text-teal hover:underline" data-testid="pr-earlier">#{pr.number}</a>
-        <Tail>{pr.state}</Tail>
+        <Tail>{earlierPrStateWords(pr)}</Tail>
       </PropRow>
     ))}
     {repo.pr === null || repo.ci === null ? null : <CiRow ci={repo.ci} />}

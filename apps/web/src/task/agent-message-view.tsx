@@ -245,9 +245,17 @@ const FailingRow = ({ name, ended, log }: { readonly name: string; readonly ende
   </div>
 );
 
-/** How a job ended on its row: milestone 6's words. */
-const jobEnded = (conclusion: string | null): string | null =>
-  conclusion === "timed_out" ? t("review.round.timedOut") : conclusion === "cancelled" ? t("review.round.cancelled") : conclusion === null ? null : t("review.round.failed");
+/** How a job ended on its row: milestone 6's words, plus `needs action`, `couldn’t start` and `error`. */
+export const jobEnded = (conclusion: string | null): string | null =>
+  conclusion === "timed_out"
+    ? t("review.round.timedOut")
+    : conclusion === "cancelled"
+      ? t("review.round.cancelled")
+      : conclusion === "action_required" || conclusion === "startup_failure" || conclusion === "error"
+        ? t(`task.agentMessage.ciConclusion.${conclusion}`)
+        : conclusion === null
+          ? null
+          : t("review.round.failed");
 
 /** The round's hold, inside its bubble: `pause-circle` and milestone 6's held words, while held or once released. */
 const HeldLine = ({ round }: { readonly round: RoundView["round"] }) => {

@@ -168,7 +168,9 @@ const kindCases: Readonly<Record<TaskEventKind, KindCase>> = {
   "approval.closed": {
     prefix: approvalPrefix,
     check: (m) => {
-      expect(toolEdit(m).state).toBe("output-error");
+      const part = toolEdit(m);
+      expect(part.state).toBe("output-error");
+      if (part.state === "output-error") expect(part.errorText).toBe("The approval was cancelled");
     },
   },
   "question.asked": {
