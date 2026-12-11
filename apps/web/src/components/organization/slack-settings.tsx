@@ -665,7 +665,7 @@ export const ConnectWorkspaceForm = ({
               {format === "yaml" ? t("slack.connect.manifestFileYaml") : t("slack.connect.manifestFileJson")}
             </span>
             <div className="flex items-center gap-1.5">
-              <div className="inline-flex rounded-sm border border-line-2 bg-bg p-0.5" role="group" aria-label="Manifest format">
+              <div className="inline-flex rounded-sm border border-line-2 bg-bg p-0.5" role="group" aria-label={t("slack.connect.manifestFormat")}>
                 <button
                   type="button"
                   onClick={() => { setFormat("yaml"); }}

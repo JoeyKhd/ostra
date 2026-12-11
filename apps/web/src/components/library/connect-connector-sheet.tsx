@@ -809,7 +809,7 @@ export const ConnectGoogleDocsForm = ({
         <FoldedDetails hint={t("library.connect.googleDetailsHint")} testId="google-docs-details">
           <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-y-1.5">
             <dt className="text-faint">{t("library.connect.detailsEndpoint")}</dt>
-            <dd className="truncate font-mono text-text-2">core built-in google-docs MCP</dd>
+            <dd className="truncate font-mono text-text-2">{t("library.connect.googleBuiltInEndpoint")}</dd>
             <dt className="text-faint">{t("library.connect.detailsCallback")}</dt>
             <dd className="truncate font-mono text-text-2">{callbackUrl}</dd>
           </dl>

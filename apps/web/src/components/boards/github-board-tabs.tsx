@@ -430,7 +430,7 @@ export const GitHubFieldsBody = ({
                           if (parsed === 1 || parsed === 2 || parsed === 3 || parsed === 4) setOptionLevel(option, parsed);
                         }}
                       >
-                        <SelectTrigger aria-label={`${option} priority`} className="h-[32px] w-full max-sm:h-10">
+                        <SelectTrigger aria-label={t("boards.github.fields.optionPriority", { option })} className="h-[32px] w-full max-sm:h-10">
                           <SelectValue>{priorityWord(level)}</SelectValue>
                         </SelectTrigger>
                         <SelectContent align="start">

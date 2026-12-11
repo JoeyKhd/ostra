@@ -240,7 +240,10 @@
       "branch": "Branch",
       "head": "Head",
       "ci": "CI",
-      "ciPassed": { "one": "Passed · {n} job", "other": "Passed · {n} jobs" },
+      "ciPassed": {
+        "one": "Passed · {n} job",
+        "other": "Passed · {n} jobs"
+      },
       "ciFailed": "Failed · {jobs}",
       "ciRunning": "Running · {jobs}",
       "aiReview": "AI review",
@@ -2483,8 +2486,7 @@
         "one": "{n} project field",
         "other": "{n} project fields"
       },
-      "savedWithFields": "Saved for {agent} with the issue's fields, project fields and links",
-      "hiddenOnPublic": "Hidden on this public repo"
+      "savedWithFields": "Saved for {agent} with the issue's fields, project fields and links"
     },
     "linkedDocs": {
       "heading": "Linked documents",
@@ -2664,7 +2666,10 @@
         "changesAsked": "Working on the changes {name} asked for",
         "aiReviewWaiting": "AI review waiting to start",
         "aiReviewRunning": "AI review running",
-        "aiReviewFixing": { "one": "Fixing 1 issue the AI review found", "other": "Fixing {n} issues the AI review found" },
+        "aiReviewFixing": {
+          "one": "Fixing 1 issue the AI review found",
+          "other": "Fixing {n} issues the AI review found"
+        },
         "nobodyAsked": "No one is asked to review yet",
         "waitingPerson": "Waiting for {name} to review on GitHub",
         "waitingPeople": "Waiting for {n} people to review on GitHub",
@@ -2747,7 +2752,10 @@
         "stopped": "Stopped",
         "running": "Running",
         "clean": "Nothing to fix",
-        "suggestions": { "one": "1 suggestion", "other": "{n} suggestions" },
+        "suggestions": {
+          "one": "1 suggestion",
+          "other": "{n} suggestions"
+        },
         "toFix": "{n} to fix",
         "sentTo": "sent to {agent}",
         "again": "Review again"
@@ -2821,7 +2829,10 @@
       "prApproved": "{name} approved on GitHub",
       "aiReview": {
         "clean": "AI review: nothing to fix",
-        "nits": { "one": "AI review: nothing to fix, 1 suggestion", "other": "AI review: nothing to fix, {n} suggestions" },
+        "nits": {
+          "one": "AI review: nothing to fix, 1 suggestion",
+          "other": "AI review: nothing to fix, {n} suggestions"
+        },
         "blocking": "AI review: {n} to fix",
         "sentTo": "sent to {agent}",
         "open": "Open the review"
@@ -2996,28 +3007,66 @@
     "run": {
       "thought": "thought for {n}s",
       "thoughtUntimed": "thought",
-      "read": { "one": "read {n} file", "other": "read {n} files" },
+      "read": {
+        "one": "read {n} file",
+        "other": "read {n} files"
+      },
       "readShort": "read {n}",
-      "edit": { "one": "edited {n} file", "other": "edited {n} files" },
+      "edit": {
+        "one": "edited {n} file",
+        "other": "edited {n} files"
+      },
       "editShort": "edited {n}",
-      "command": { "one": "ran {n} command", "other": "ran {n} commands" },
-      "search": { "one": "searched the code once", "two": "searched the code twice", "other": "searched the code {n} times" },
-      "webSearch": { "one": "searched the web once", "two": "searched the web twice", "other": "searched the web {n} times" },
-      "fetch": { "one": "fetched {n} page", "other": "fetched {n} pages" },
-      "screenshot": { "one": "took a screenshot", "other": "took {n} screenshots" },
-      "recording": { "one": "recorded a video", "other": "recorded {n} videos" },
-      "subagent": { "one": "ran {n} subagent", "other": "ran {n} subagents" },
+      "command": {
+        "one": "ran {n} command",
+        "other": "ran {n} commands"
+      },
+      "search": {
+        "one": "searched the code once",
+        "two": "searched the code twice",
+        "other": "searched the code {n} times"
+      },
+      "webSearch": {
+        "one": "searched the web once",
+        "two": "searched the web twice",
+        "other": "searched the web {n} times"
+      },
+      "fetch": {
+        "one": "fetched {n} page",
+        "other": "fetched {n} pages"
+      },
+      "screenshot": {
+        "one": "took a screenshot",
+        "other": "took {n} screenshots"
+      },
+      "recording": {
+        "one": "recorded a video",
+        "other": "recorded {n} videos"
+      },
+      "subagent": {
+        "one": "ran {n} subagent",
+        "other": "ran {n} subagents"
+      },
       "setup": "set up the box in {duration}",
       "setupUntimed": "set up the box",
-      "compaction": { "one": "compacted the context", "other": "compacted the context {n} times" },
-      "tool": { "one": "used {n} tool", "other": "used {n} tools" },
+      "compaction": {
+        "one": "compacted the context",
+        "other": "compacted the context {n} times"
+      },
+      "tool": {
+        "one": "used {n} tool",
+        "other": "used {n} tools"
+      },
       "steps": "{n} steps: {counts}",
       "recovered": "{n} {failed}, then passed",
       "failed": "failed",
       "approved": "{n} approved by {name}",
       "deniedBy": "{n} {denied} by {name}",
       "denied": "denied",
-      "withReason": { "one": ", with a reason", "other": ", with reasons" }
+      "withReason": {
+        "one": ", with a reason",
+        "other": ", with reasons"
+      }
     },
     "step": {
       "read": "Read",
@@ -3038,7 +3087,10 @@
       "wrote": "Wrote",
       "compacted": "Compacted",
       "compacting": "Compacting",
-      "files": { "one": "{n} file", "other": "{n} files" },
+      "files": {
+        "one": "{n} file",
+        "other": "{n} files"
+      },
       "added": "+{n}",
       "removed": "−{n}",
       "exitOk": "✓ exit 0",
@@ -3049,7 +3101,10 @@
       "expired": "expired",
       "cancelled": "cancelled",
       "searchIn": "{query} in {folder}",
-      "matches": { "one": "{n} match", "other": "{n} matches" },
+      "matches": {
+        "one": "{n} match",
+        "other": "{n} matches"
+      },
       "web": "the web",
       "webFor": "the web for “{query}”",
       "status": "{code} {text}",
@@ -3060,9 +3115,18 @@
       "previewPort": ":{port}",
       "previewApp": "the app",
       "subagentAbout": " · {description}",
-      "calls": { "one": "{n} call", "other": "{n} calls" },
+      "calls": {
+        "one": "{n} call",
+        "other": "{n} calls"
+      },
       "callsFor": "{calls} · {duration}",
-      "subagentState": { "done": "done", "running": "running", "needsApproval": "needs approval", "failed": "failed", "stopped": "stopped" },
+      "subagentState": {
+        "done": "done",
+        "running": "running",
+        "needsApproval": "needs approval",
+        "failed": "failed",
+        "stopped": "stopped"
+      },
       "theBox": "the box",
       "setupDone": "done",
       "setupDoneIn": "done · {duration}",
@@ -3158,7 +3222,10 @@
       "wantsReach": "Wants to reach {host}",
       "wantsCall": "Wants to call {tool}",
       "needsApproval": "needs approval",
-      "stepsDone": { "one": "{n} step done", "other": "{n} steps done" },
+      "stepsDone": {
+        "one": "{n} step done",
+        "other": "{n} steps done"
+      },
       "withFailed": "{done}, {n} {failed}",
       "failed": "failed",
       "planStep": "Plan step {i} of {n}: {entry}"
@@ -3196,15 +3263,24 @@
       "heldOrganization": "Held: the organization's budget for {month} is reached. It starts when the budget allows.",
       "openSpend": "Open spend",
       "expired": "Nobody answered in time, so the turn was cancelled.",
-      "expiredAfter": { "one": "Nobody answered in {n} minute, so the turn was cancelled.", "other": "Nobody answered in {n} minutes, so the turn was cancelled." },
+      "expiredAfter": {
+        "one": "Nobody answered in {n} minute, so the turn was cancelled.",
+        "other": "Nobody answered in {n} minutes, so the turn was cancelled."
+      },
       "answerAnyway": "Answer anyway"
     },
     "result": {
       "pushed": "Pushed {branch}",
       "pushedSha": "Pushed {sha}",
       "checks": {
-        "passed": { "one": "{n} check passed in the box", "other": "{n} checks passed in the box" },
-        "failed": { "one": "{k} of {n} check {failed} in the box", "other": "{k} of {n} checks {failed} in the box" },
+        "passed": {
+          "one": "{n} check passed in the box",
+          "other": "{n} checks passed in the box"
+        },
+        "failed": {
+          "one": "{k} of {n} check {failed} in the box",
+          "other": "{k} of {n} checks {failed} in the box"
+        },
         "failedWord": "failed",
         "rowPassed": "{passed} of {total} passed",
         "rowFailed": "{failed} of {total} failed",
@@ -3225,15 +3301,24 @@
         "nothingBlocking": "nothing blocking",
         "blocking": "{n} blocking",
         "noNits": "no nits",
-        "nits": { "one": "{n} nit", "other": "{n} nits" },
+        "nits": {
+          "one": "{n} nit",
+          "other": "{n} nits"
+        },
         "both": "{blocking}, {nits}"
       },
       "openReview": "Open the review",
       "draft": "Handed in draft v{n}",
       "draftWith": "Handed in draft v{n} · {counts}",
       "draftCounts": "{criteria}, {subTickets}",
-      "criteria": { "one": "{n} acceptance criterion", "other": "{n} acceptance criteria" },
-      "subTickets": { "one": "{n} sub-ticket", "other": "{n} sub-tickets" },
+      "criteria": {
+        "one": "{n} acceptance criterion",
+        "other": "{n} acceptance criteria"
+      },
+      "subTickets": {
+        "one": "{n} sub-ticket",
+        "other": "{n} sub-tickets"
+      },
       "openDraft": "Open the draft",
       "preview": "Preview {target}",
       "previewPath": "Preview {target} {path}",
@@ -3252,26 +3337,46 @@
       "open": {
         "pushed": "Pushed",
         "checked": "Checked",
-        "ahead": { "one": "{n} commit ahead of {base}", "other": "{n} commits ahead of {base}" },
+        "ahead": {
+          "one": "{n} commit ahead of {base}",
+          "other": "{n} commits ahead of {base}"
+        },
         "changes": "changes",
         "changesName": "Show the changes up to {sha}",
         "checkOutputName": "Show the output of {name} in the Checks tab"
       }
     },
     "ci": {
-      "running": { "one": "CI on GitHub: running, {done} of {total} job done", "other": "CI on GitHub: running, {done} of {total} jobs done" },
+      "running": {
+        "one": "CI on GitHub: running, {done} of {total} job done",
+        "other": "CI on GitHub: running, {done} of {total} jobs done"
+      },
       "runningNoJobs": "CI on GitHub: running",
       "thenReview": "then the AI review",
-      "passed": { "one": "CI on GitHub passed · {n} job", "other": "CI on GitHub passed · {n} jobs" },
+      "passed": {
+        "one": "CI on GitHub passed · {n} job",
+        "other": "CI on GitHub passed · {n} jobs"
+      },
       "passedNoJobs": "CI on GitHub passed",
       "failedJobs": "CI on GitHub {failed}: {jobs}",
       "failedNoJobs": "CI on GitHub {failed}",
       "failed": "failed",
       "more": "{job} and {n} more",
       "none": "No CI on GitHub",
-      "jobsOf": { "one": "{done} of {total} job", "other": "{done} of {total} jobs" },
-      "jobs": { "one": "{n} job", "other": "{n} jobs" },
-      "row": { "running": "Running", "passed": "Passed", "failed": "Failed", "none": "No CI" }
+      "jobsOf": {
+        "one": "{done} of {total} job",
+        "other": "{done} of {total} jobs"
+      },
+      "jobs": {
+        "one": "{n} job",
+        "other": "{n} jobs"
+      },
+      "row": {
+        "running": "Running",
+        "passed": "Passed",
+        "failed": "Failed",
+        "none": "No CI"
+      }
     },
     "footer": {
       "turn": "Turn {n}",
@@ -3377,7 +3482,10 @@
       "pill": {
         "question": "Needs you · question",
         "plan": "Needs you · plan",
-        "approval": { "one": "Needs you · approval", "other": "Needs you · {n} approvals" },
+        "approval": {
+          "one": "Needs you · approval",
+          "other": "Needs you · {n} approvals"
+        },
         "reply": "Needs you · reply",
         "other": "Needs you"
       }
@@ -3787,9 +3895,7 @@
       "linkGitHub": "Link GitHub",
       "notMentioned": "{name} hasn't linked a GitHub account, so ostra named them without an @.",
       "commandHint": "Commenting {cmd} again on {key} sends a message here, or reopens the task once it's done.",
-      "startedByCommand": "{name} · /ostra",
-      "ticketType": "Type",
-      "ticketPriority": "Priority"
+      "ticketType": "Type"
     },
     "ticketTracker": "Tracker",
     "subTasks": "Sub-tasks",
@@ -3901,10 +4007,12 @@
       "runsOn": "Runs on",
       "kind": "Kind",
       "eventLog": "Event log",
-      "result": "Result",
       "resultClean": "Nothing to fix",
       "resultToFix": "{n} to fix",
-      "suggestions": { "one": "1 suggestion", "other": "{n} suggestions" }
+      "suggestions": {
+        "one": "1 suggestion",
+        "other": "{n} suggestions"
+      }
     },
     "synced": "Synced",
     "createTicket": "Create ticket",
@@ -3974,7 +4082,6 @@
     "syncedSeconds": "{n} s ago",
     "syncedMinutes": "{n} min ago"
   },
-
   "trackers": {
     "title": "Trackers",
     "lede": "Where the organization's tickets live. Each client can bring its own Linear workspace, Jira site or GitHub account; a project's Boards then attach teams, projects and repos from any of them.",
@@ -4626,7 +4733,10 @@
         "disconnectConfirm": "Stops reading {account}'s issues and pauses its {boards}, which stay attached. Nothing changes on GitHub: the GitHub App keeps its access, which pull requests use too.",
         "disconnectConfirmNoBoards": "Stops reading {account}'s issues. Nothing changes on GitHub: the GitHub App keeps its access, which pull requests use too.",
         "disconnecting": "Disconnecting…",
-        "boards": { "one": "{n} board", "other": "{n} boards" },
+        "boards": {
+          "one": "{n} board",
+          "other": "{n} boards"
+        },
         "openOnGitHub": "Open on GitHub"
       },
       "failure": {
@@ -5412,7 +5522,6 @@
       "afterBody": "You choose how ostra moves this repo's issues. Nothing is created on GitHub unless you ask.",
       "labelWord": "label {label}",
       "label": "label",
-      "note": "GitHub has two states, Open and Closed. The steps between are step labels on an open issue.",
       "openHint": "Issues the Inbox shows",
       "startedEffect": "adds the label, and takes off the board's other step label",
       "inReviewEffect": "swaps {label} for this one",
@@ -5520,8 +5629,6 @@
         "fallbackTitle": "This board went back to step labels.",
         "fallbackBody": "GitHub stopped offering its statuses on {repo} on {when}. Nothing failed: ostra moves issues with the step labels below, and you can choose GitHub statuses again here once GitHub offers them.",
         "fallbackGeneric": "GitHub stopped offering its statuses on {repo}. Nothing failed: ostra moves issues with the step labels below, and you can choose GitHub statuses again here once GitHub offers them.",
-        "recordedTitle": "Recorded",
-        "recordedBody": "The switch is in the audit log: {action}, {when}.",
         "stepsTitle": "Steps",
         "stepsNoteStatuses": "each of ostra's steps, as a status on GitHub",
         "stepsNoteLabels": "each of ostra's steps, as a label on GitHub",
@@ -5561,11 +5668,7 @@
         "nowDivider": "the filter now",
         "empty": "No filter yet. Every open issue of {repo} comes to the Inbox.",
         "matchCount": "{matched} of {repo}'s {total} open issues match now",
-        "matchCountSimple": "{matched} open issues match now",
-        "panelMatching": "Matching now",
-        "panelMoreInInbox": "and {n} more in the Inbox →",
-        "panelLeftOut": "Left out now",
-        "issuesRow": "{n} open"
+        "matchCountSimple": "{matched} open issues match now"
       },
       "fields": {
         "priorityTitle": "Priority",
@@ -5594,10 +5697,6 @@
         "grantWalkPath": "Organization permissions › Issue fields",
         "grantWalkLevel": "Read-only",
         "definedGrant": "Reading all {n} of {account}'s issue fields and their options from GitHub. Checked {checked}.",
-        "panelSeen": "Fields seen on {repo}",
-        "panelDefined": "Fields on {account}",
-        "panelSeenFoot": "Read from its open issues, every poll.",
-        "panelTypes": "Types on {repo}",
         "kind": {
           "single_select": "single select",
           "multi_select": "multi select",
@@ -5605,16 +5704,12 @@
           "text": "text",
           "number": "number"
         },
-        "optionCount": {
-          "one": "{n} option",
-          "other": "{n} options"
-        }
+        "optionPriority": "{option} priority"
       },
       "projectsRead": {
         "title": "Projects to read",
         "note": "ostra can read fields from {account}'s GitHub Projects, such as an issue's Iteration, to show them on its issues and to filter by them.",
         "addField": "+ field",
-        "pickField": "Pick a field to read",
         "noMoreFields": "Every field is already picked",
         "noFields": "No fields found on this project",
         "ok": "ostra can read {account}'s projects. Checked {checked}.",
@@ -5624,16 +5719,11 @@
         "waitingBody": "Projects appear here once {account}'s owner accepts.",
         "checkAgain": "Check again",
         "personal": "{account} is a personal account, and GitHub doesn't let ostra reach a personal account's projects. Boards on an organization's repos can read and update Projects.",
-        "statusWriteTitle": "Set a project's Status as the task moves",
-        "stopSetting": "Stop setting a Status",
         "statusSync": "If {project} keeps its Status in step with issue statuses on GitHub, the two agree: ostra sets {started}, {inReview} and {done} on the issue and on the project alike.",
         "panelTitle": "Projects",
         "panelReads": "Reads",
-        "panelSetsStatus": "Sets Status on",
         "panelCanRead": "Can read",
         "panelCanReadWrite": "Can read and update",
-        "panelLastRead": "Last read",
-        "panelEvery": "every {minutes} min",
         "pollNote": "GitHub doesn't tell ostra when a project changes, so ostra reads each one every {minutes} minutes."
       },
       "people": {
@@ -5655,12 +5745,7 @@
         "linkButton": "Link your GitHub account",
         "linkedLine": "Your GitHub account is linked: {login}. Your {cmd} comments on GitHub start tasks as you.",
         "commentsPublicHint": "a public repo only",
-        "commentsOffM14": "{off} the agent doesn't read comments from people outside {repo}, and their {cmd} starts nothing. Their issues still show in the Inbox, marked Outside.",
-        "panelMembers": "Members on GitHub",
-        "panelLinkedCount": "{linked} of {total} linked",
-        "panelNotLinked": "not linked",
-        "panelYou": "you",
-        "panelMentionNote": "ostra assigns and mentions members by their linked account. Someone who isn't linked is named in ostra's comment without an @."
+        "commentsOffM14": "{off} the agent doesn't read comments from people outside {repo}, and their {cmd} starts nothing. Their issues still show in the Inbox, marked Outside."
       }
     },
     "assign": {
@@ -5720,8 +5805,7 @@
         "2": "High",
         "3": "Medium",
         "4": "Low"
-      },
-      "capabilityNote": "Only fields available on {kind} are listed"
+      }
     }
   },
   "insights": {
@@ -5842,7 +5926,6 @@
     "filter": {
       "text": "Filter by title or key",
       "assignedToMe": "Assigned to me",
-      "type": "Type",
       "status": "Status",
       "label": "Label",
       "priority": "Priority",
@@ -8363,8 +8446,14 @@
       "lastUsed": "Last used",
       "used": "Used",
       "reads": "reads",
-      "usedTimes": { "one": "{n} time", "other": "{n} times" },
-      "inTasks": { "one": "in {n} task", "other": "in {n} tasks" },
+      "usedTimes": {
+        "one": "{n} time",
+        "other": "{n} times"
+      },
+      "inTasks": {
+        "one": "in {n} task",
+        "other": "in {n} tasks"
+      },
       "versions": "Versions"
     },
     "note": {
@@ -9650,7 +9739,6 @@
       }
     }
   },
-
   "approvals": {
     "title": "Needs approval",
     "lede": "Tasks started from a tracker by people who aren't members of {project}. Nothing runs until a member approves.",
@@ -9738,7 +9826,6 @@
     "tabs": {
       "label": "Library items",
       "connectors": "Connectors",
-      "all": "All",
       "skills": "Skills",
       "mcp": "MCP servers",
       "updates": "Updates"
@@ -9751,8 +9838,6 @@
     },
     "band": {
       "suggested": "Suggested",
-      "skills": "Skills",
-      "mcp": "MCP servers",
       "allSuggestions": "All suggestions"
     },
     "kind": {
@@ -10352,7 +10437,8 @@
       "detailsDcr": "Dynamic Client Registration (localhost / private host)",
       "detailsCallback": "Callback URI",
       "urlParamsHeading": "Optional URL parameters",
-      "connectedToast": "{name} connected."
+      "connectedToast": "{name} connected.",
+      "googleBuiltInEndpoint": "core built-in google-docs MCP"
     },
     "connectorDetail": {
       "statusConnected": "Connected",
@@ -10372,8 +10458,6 @@
       "tabUsedBy": "Used by",
       "signedInAs": "signed in as {account}",
       "connectedByOn": "connected by {name} on {date}",
-      "scopedToList": "scoped to {projects}",
-      "lastHealthy": "last healthy {date}",
       "projectAccessHeading": "Project access",
       "projectAccessSub": "Team or client projects",
       "scopedCount": "Scoped to {n} of {total} projects",
@@ -10426,7 +10510,6 @@
       "tokensLabel": "Tokens",
       "inSecretStore": "In secret store",
       "toolHashLabel": "Tool hash",
-      "savedHashLabel": "Saved hash",
       "pendingHashLabel": "Pending hash",
       "auditLabel": "Audit",
       "auditIdsOnly": "Logged (IDs only)",
@@ -10550,7 +10633,6 @@
     "checkedOk": "Connection verified.",
     "detailsWhat": "App ID, granted scopes, Socket Mode limits & manifest",
     "copyManifest": "Copy manifest",
-    "copied": "Copied",
     "appId": "App ID",
     "teamId": "Team ID",
     "clientId": "Client ID",
@@ -10618,7 +10700,6 @@
       "manifestFileJson": "ostra-slack-manifest.json",
       "yaml": "YAML",
       "json": "JSON",
-      "copy": "Copy",
       "step3SocketTitle": "Paste the two tokens from Slack",
       "step3SocketHelp": "Copy the Bot User OAuth Token from OAuth & Permissions and an App-Level Token with connections:write from Basic Information.",
       "botTokenLabel": "Bot token",
@@ -10647,10 +10728,10 @@
       "clientIdLabel": "Client ID",
       "clientSecretLabel": "Client secret",
       "signingSecretLabel": "Signing secret",
-      "optionalAppTokenLabel": "App-level token (Socket Mode only)",
       "botTokenRequired": "Paste a bot token starting with xoxb-.",
       "appTokenRequired": "Paste an app-level token starting with xapp-.",
-      "oauthFieldsRequired": "Enter the app's Client ID and Client Secret."
+      "oauthFieldsRequired": "Enter the app's Client ID and Client Secret.",
+      "manifestFormat": "Manifest format"
     }
   },
   "accountSlack": {
@@ -10709,14 +10790,12 @@
       "confirming": "Confirming…",
       "cancel": "Cancel",
       "missingState": "This link expired or was already used. Link requests expire after 10 minutes. Click Connect in Slack again, or use Account › Slack.",
-      "expiredError": "This link expired or was already used. Link requests expire after 10 minutes. Click Connect in Slack again, or use Account › Slack.",
       "successTitle": "Slack account linked",
       "successBody": "You can now start tasks, steer threads, and answer needs-you cards from Slack.",
       "backToAccountSlack": "Go to Account › Slack"
     }
   },
   "projectSlack": {
-    "title": "Slack channels",
     "lede": "Channels ostra watches for {project}. Mention @ostra in a bound channel to start a task and follow its progress in the thread.",
     "noWorkspaceTitle": "No Slack workspace is connected to {organization} yet.",
     "noWorkspaceBody": "Connect one first to bind project channels.",
@@ -10799,10 +10878,7 @@
     "propertiesLabel": "Slack thread",
     "threadHintChannel": "Replying in #{channel}'s thread sends a message here, or reopens the task once it's done.",
     "threadHintDm": "Replying in the Slack DM thread sends a message here, or reopens the task once it's done.",
-    "composerHintChannel": "Replies in Slack's #{channel} thread also reach {agent}.",
-    "composerHintDm": "Replies in the Slack DM thread also reach {agent}.",
-    "answeredInSlack": "{receipt} in Slack",
-    "answeredByInSlack": "Answered by {name} in Slack"
+    "answeredInSlack": "{receipt} in Slack"
   },
   "meetings": {
     "sourceKind": {

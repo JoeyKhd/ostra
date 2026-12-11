@@ -202,14 +202,14 @@ export const organizationGroups: readonly RowGroup<OrganizationRow>[] = [
   },
 ];
 
-/** The member's own pages: the account, its notifications, its Claude subscriptions, and the runner sign-in page. */
+/** The member's own pages: the account, its notifications, its Claude subscriptions, its Slack links, and the runner sign-in page. */
 export const settingsRows: readonly PanelRow<SettingsRow>[] = [
   { id: "account", href: "/account", label: "shell.account", icon: "user", gate: "member" },
-  // Milestone 15 (F-168; account-slack.md): the member's verified Slack links.
-  { id: "slack", href: "/account/slack", label: "shell.slack", icon: "message-square", gate: "member" },
   { id: "notifications", href: "/account/notifications", label: "shell.notifications", icon: "bell", gate: "member" },
   // Milestone 12 (F-018, the targets' choice 1): the member's own Claude subscriptions, third.
   { id: "claude", href: "/account/claude", label: "shell.claude", icon: "claude", gate: "member" },
+  // Milestone 15 (F-168; account-slack.md): the member's verified Slack links.
+  { id: "slack", href: "/account/slack", label: "shell.slack", icon: "message-square", gate: "member" },
   { id: "device", href: "/device", label: "shell.panel.device", icon: "monitor-smartphone", gate: "member" },
 ];
 

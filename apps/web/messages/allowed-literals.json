@@ -45,6 +45,15 @@
     { "text": "ostra preview", "reason": "A command of ostra's CLI." },
     { "text": "localhost", "reason": "A host's name." },
     { "text": "preview.localhost", "reason": "A host's name (the development preview domain)." },
-    { "text": "*.localhost", "reason": "A host name's pattern." }
+    { "text": "*.localhost", "reason": "A host name's pattern." },
+    { "text": "/ostra", "reason": "The tracker command prefix written in issue comments." },
+    { "text": "xoxb-…", "reason": "An example of a Slack bot token's prefix." },
+    { "text": "xapp-…", "reason": "An example of a Slack app-level token's prefix." },
+    { "text": "https://mcp.notion.com/mcp", "reason": "Notion's hosted MCP server URL." },
+    { "text": "service-account.json", "reason": "An example of a Google service-account key file's name." },
+    { "text": "….apps.googleusercontent.com", "reason": "Google OAuth client ID host suffix." },
+    { "text": "GOCSPX-…", "reason": "An example of a Google OAuth client secret's prefix." },
+    { "text": "AR", "reason": "Initials in the example GitHub comment's avatar." },
+    { "text": "Slack", "reason": "The integration's proper name, as an account fallback." }
   ]
 }
