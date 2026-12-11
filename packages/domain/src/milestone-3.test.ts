@@ -354,7 +354,10 @@ describe("the choices", () => {
       emailOn: true,
       memberHasEmail: true,
     };
-    expect(channelsFor(base)).toEqual([...notificationChannels]);
+    expect(channelsFor(base)).toEqual(["panel", "tracker", "email"]);
+    expect(channelsFor({ ...base, slackOn: true, choices: [{ kind: "approval", channel: "slack", enabled: true }] })).toEqual([
+      ...notificationChannels,
+    ]);
     expect(channelsFor({ ...base, taskHasTicket: false })).toEqual(["panel", "email"]);
     expect(channelsFor({ ...base, emailOn: false })).toEqual(["panel", "tracker"]);
     expect(channelsFor({ ...base, memberHasEmail: false })).toEqual(["panel", "tracker"]);
@@ -368,7 +371,7 @@ describe("the choices", () => {
         ),
       ),
     );
-    expect(keys.size).toBe(6);
+    expect(keys.size).toBe(notificationChannels.length * 2);
   });
 
   it("F-036: a ticket's later moment within the window edits the last comment; an answer edits its own", () => {

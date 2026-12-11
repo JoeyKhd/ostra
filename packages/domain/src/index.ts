@@ -328,3 +328,9 @@ export * from "./claude/setup.ts";
 export * from "./claude/start.ts";
 export * from "./claude/subscriptions.ts";
 export * from "./claude/switch.ts";
+// Milestone 15 (F-057, F-167..F-172, ADR 0078): talking to ostra in Slack.
+export * from "./lifecycles/m15-slack.ts";
+export * from "./use-cases/slack-installation.ts";
+export * from "./use-cases/slack-links.ts";
+export * from "./use-cases/slack-channels.ts";
+export * from "./slack/commands.ts";

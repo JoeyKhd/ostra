@@ -31,6 +31,10 @@ import type {
   RepoId,
   ResetLinkGrantId,
   RunnerId,
+  SlackInstallationId,
+  SlackLinkId,
+  SlackProjectChannelId,
+  SlackTaskThreadId,
   TaskId,
   TaskRepoId,
   TicketId,
@@ -123,7 +127,12 @@ export type EntityId =
   | ClaudeSubscriptionId
   // Milestone 14 (F-158, F-162): boards and tickets in tracker audit entries.
   | BoardId
-  | TicketId;
+  | TicketId
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078): Slack installations, links, channels and task threads.
+  | SlackInstallationId
+  | SlackLinkId
+  | SlackProjectChannelId
+  | SlackTaskThreadId;
 
 /** A change to tell the panel's live views about: IDs only (ADR 0035). */
 export type ChangeNoticeInput = {

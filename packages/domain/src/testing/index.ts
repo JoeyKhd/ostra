@@ -195,6 +195,19 @@ export type { FakeGitHubIssuesAccessKit, FakeGitHubIssuesInstallation, FakeInsta
 export { createFakeClaudeAccountKit, FAKE_CLAUDE_ACCOUNTS } from "./claude-account.ts";
 export type { FakeClaudeAccount, FakeClaudeAccountKit } from "./claude-account.ts";
 
+// ---------- milestone 15: talking to ostra in Slack (ticket 04) ----------
+
+export { createFakeSlackConnectKit } from "./slack-connect.ts";
+export type {
+  FakeSlackAppRefreshEntry,
+  FakeSlackAppTokenEntry,
+  FakeSlackBotRefreshEntry,
+  FakeSlackBotTokenEntry,
+  FakeSlackConnectCall,
+  FakeSlackConnectKit,
+  FakeSlackOAuthCodeEntry,
+} from "./slack-connect.ts";
+
 /** An audit entry whose time a fixture controls: the e2e thread seed's `budget.set` has its own date. */
 export const seedAuditEntry = async (db: Db, entry: Prisma.AuditEntryUncheckedCreateInput): Promise<void> => {
   await db.auditEntry.create({ data: entry });

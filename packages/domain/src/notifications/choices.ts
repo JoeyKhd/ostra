@@ -31,9 +31,17 @@ export const momentKindOf = (kind: string): MomentKind => {
   return kind;
 };
 
-/** The three channels of milestone 3 (post-v1 F-057 adds `slack` to this list in ticket 04). */
-export const notificationChannels = ["panel", "tracker", "email"] as const;
+/** The four notification channels (ADR 0050, ADR 0078, F-036, F-115, F-057). */
+export const notificationChannels = ["panel", "tracker", "email", "slack"] as const;
 export type NotificationChannel = (typeof notificationChannels)[number];
+
+/** External notification channels whose adapters edit sent messages in place on answer or dismissal (ADR 0050, F-057, F-172). */
+export const editableChannels = ["tracker", "slack"] as const;
+export type EditableNotificationChannel = (typeof editableChannels)[number];
+
+/** Whether a channel edits its sent notification message in place when the moment closes. */
+export const isEditableChannel = (value: string): value is EditableNotificationChannel =>
+  editableChannels.some((channel) => channel === value);
 
 /** Whether a stored channel (Postgres's enum, which F-057 widened) is one of the domain's. */
 export const isNotificationChannel = (value: string): value is NotificationChannel => notificationChannels.some((channel) => channel === value);
@@ -110,7 +118,7 @@ const EMAIL_BY_DEFAULT: ReadonlySet<MomentKind> = new Set<MomentKind>([
 /** A member's saved choice for one moment and channel. No row means the default. */
 export type NotificationChoice = { readonly kind: MomentKind; readonly channel: NotificationChannel; readonly enabled: boolean };
 
-/** A moment's default on a channel: the panel and the ticket always on, email for the moments above. */
+/** A moment's default on a channel: the panel and the ticket always on, email for the moments above, Slack off by default (F-057). */
 export const defaultChoice = (kind: MomentKind, channel: NotificationChannel): boolean => {
   switch (channel) {
     case "panel":
@@ -118,6 +126,8 @@ export const defaultChoice = (kind: MomentKind, channel: NotificationChannel): b
       return true;
     case "email":
       return EMAIL_BY_DEFAULT.has(kind);
+    case "slack":
+      return false;
     default:
       return channel satisfies never;
   }
@@ -137,7 +147,8 @@ export const wantsChannel = (kind: MomentKind, channel: NotificationChannel, cho
 
 /**
  * The channels a delivery goes out on for one member: the panel always; the ticket when the task
- * has one; email when the install has it on and the member has an address; each as they choose.
+ * has one; email when the install has it on and the member has an address; Slack when the
+ * organization has an active Slack installation; each as they choose.
  */
 export const channelsFor = (input: {
   readonly kind: MomentKind;
@@ -145,12 +156,17 @@ export const channelsFor = (input: {
   readonly taskHasTicket: boolean;
   readonly emailOn: boolean;
   readonly memberHasEmail: boolean;
+  /** Whether the organization has an active Slack installation (F-057). Absent means off. */
+  readonly slackOn?: boolean;
 }): readonly NotificationChannel[] =>
   notificationChannels.filter((channel) => {
     if (channel === "tracker" && !input.taskHasTicket) {
       return false;
     }
     if (channel === "email" && (!input.emailOn || !input.memberHasEmail)) {
+      return false;
+    }
+    if (channel === "slack" && input.slackOn !== true) {
       return false;
     }
     return wantsChannel(input.kind, channel, input.choices);

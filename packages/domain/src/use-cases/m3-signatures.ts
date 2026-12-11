@@ -226,9 +226,19 @@ export type FanOutNotification = (
 
 /**
  * Why a delivery was skipped: the member read it first, the item was no longer open, the channel is
- * off for them, mail is off for the install, they have no address, the task has no ticket, or there was nothing to edit.
+ * off for them, mail is off for the install, they have no address, the task has no ticket, there
+ * was nothing to edit, Slack is off for the organization, or the member has no Slack account.
  */
-export type DeliverySkipReason = "read" | "closed" | "channel-off" | "mail-off" | "no-address" | "no-ticket" | "nothing-to-edit";
+export type DeliverySkipReason =
+  | "read"
+  | "closed"
+  | "channel-off"
+  | "mail-off"
+  | "no-address"
+  | "no-ticket"
+  | "nothing-to-edit"
+  | "slack-off"
+  | "no-slack-account";
 
 /** A delivery's outcome, from `notify.deliver`. `error` holds words and IDs, never a body. */
 export type RecordDelivery = (
@@ -247,7 +257,7 @@ export type MarkNotificationRead = (
 
 /** A member's choices; the panel's can't be turned off. Each saved row gets `updatedAt`. */
 export type SaveNotificationPreferences = (
-  deps: M3Deps,
+  deps: Pick<M3Deps, "db">,
   scope: MemberScope,
   input: { readonly choices: readonly NotificationChoice[] },
 ) => Promise<UseCaseResult<{ readonly saved: number }, "panel-is-always-on">>;

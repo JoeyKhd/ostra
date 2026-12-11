@@ -1,4 +1,4 @@
-import { choosableNotificationKinds, defaultChoice } from "@ostra/domain";
+import { choosableNotificationKinds, defaultChoice, notificationChannels } from "@ostra/domain";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createApiHarness, seedLinearConnection } from "../testing/index.ts";
@@ -23,7 +23,7 @@ const choiceOf = (view: Awaited<ReturnType<Awaited<ReturnType<ApiHarness["as"]>>
 describe("notifications.preferences", () => {
   it("F-036: shows every moment on every channel with its default, before the member changed anything", async () => {
     const view = await (await harness.as(harness.fixture.a.member)).notifications.preferences.get();
-    expect(view.choices).toHaveLength(choosableNotificationKinds.length * 3);
+    expect(view.choices).toHaveLength(choosableNotificationKinds.length * notificationChannels.length);
     expect(view.choices.some((choice) => choice.kind === "test")).toBe(false);
     for (const choice of view.choices) {
       expect(choice.saved).toBe(false);

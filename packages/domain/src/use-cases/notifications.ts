@@ -2,7 +2,16 @@ import type { DbEnum, Tx } from "@ostra/db";
 import { memberIdSchema, notificationDeliveryIdSchema, notificationIdSchema, organizationIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { MemberId, NeedsYouItemId, NotificationDeliveryId, NotificationId, OrganizationId, ProjectId } from "@ostra/protocol";
 
-import { channelsFor, deliveryKey, EMAIL_DELAY_SECONDS_DEFAULT, emailDueAt, isMomentKind, isNotificationChannel } from "../notifications/choices.ts";
+import {
+  channelsFor,
+  deliveryKey,
+  editableChannels,
+  EMAIL_DELAY_SECONDS_DEFAULT,
+  emailDueAt,
+  isEditableChannel,
+  isMomentKind,
+  isNotificationChannel,
+} from "../notifications/choices.ts";
 import type { NotificationChannel, NotificationChoice } from "../notifications/choices.ts";
 import { resolveAudience } from "../notifications/choices.ts";
 import type { UseCaseResult } from "./common.ts";
@@ -34,7 +43,7 @@ export const projectMemberIdsInTx = async (
   return members.filter((member) => member.role === "admin" || listed.has(member.id)).map((member) => memberIdSchema.parse(member.id));
 };
 
-/** The adapter's registered name for a channel's deliveries: the panel's, the tracker's, or the provider's. */
+/** The adapter's registered name for a channel's deliveries: the panel's, the tracker's, the provider's, or Slack. */
 const adapterNameOf = (channel: NotificationChannel, provider: DbEnum.EmailProvider): string => {
   switch (channel) {
     case "panel":
@@ -43,6 +52,8 @@ const adapterNameOf = (channel: NotificationChannel, provider: DbEnum.EmailProvi
       return "tracker";
     case "email":
       return provider === "off" ? "email" : provider;
+    case "slack":
+      return "slack";
     default:
       return channel satisfies never;
   }
@@ -76,7 +87,10 @@ const nothing: FanOutResult = { ok: true, notifications: 0, deliveries: 0 };
  * email delay. `answered` and `dismissed`: the members' notifications close, and the ticket's
  * comment is edited. The counts are what this run wrote: a replay writes and counts none.
  */
-export const fanOutNotification = async (deps: M3Deps, input: FanOutInput): Promise<FanOutResult> =>
+export const fanOutNotification = async (
+  deps: Pick<M3Deps, "db" | "clock" | "jobs" | "notices">,
+  input: FanOutInput,
+): Promise<FanOutResult> =>
   deps.db.$transaction(async (tx): Promise<FanOutResult> => {
     const item = await tx.needsYouItem.findUnique({
       where: { id: input.itemId },
@@ -119,12 +133,14 @@ export const fanOutNotification = async (deps: M3Deps, input: FanOutInput): Prom
       return closeNotificationsInTx(deps, tx, { organizationId, projectId, itemId: item.id, change: input.change, memberIds, now });
     }
 
-    const [emailSettings, preferences, delaySeconds] = await Promise.all([
+    const [emailSettings, preferences, delaySeconds, activeSlack] = await Promise.all([
       tx.emailSettings.findUnique({ where: { id: "instance" }, select: { provider: true } }),
       tx.notificationPreference.findMany({ where: { memberId: { in: [...memberIds] }, kind }, select: { memberId: true, kind: true, channel: true, enabled: true } }),
       emailDelaySecondsInTx(tx, input.emailDelaySeconds),
+      tx.slackInstallation.findFirst({ where: { organizationId, state: "active" }, select: { id: true } }),
     ]);
     const provider = emailSettings?.provider ?? "off";
+    const slackOn = activeSlack !== null;
 
     const createdNotifications = await tx.notification.createManyAndReturn({
       data: memberIds.map((memberId) => ({
@@ -143,13 +159,12 @@ export const fanOutNotification = async (deps: M3Deps, input: FanOutInput): Prom
 
     // An item already closed by the time its fan-out runs notifies the panel only: nothing outside needs it.
     const deliveries = notifications.flatMap((notification) => {
-      // A stored channel the domain doesn't offer (F-057's `slack`, until ticket 04 widens the list)
-      // is no choice here: the delivery is written when the list offers it.
       const choices: readonly NotificationChoice[] = preferences.flatMap((row) =>
         row.memberId === notification.memberId && isMomentKind(row.kind) && isNotificationChannel(row.channel) ? [{ ...row, kind: row.kind, channel: row.channel }] : [],
       );
-      // Mail is decided when it's due (`off`, no address, read), so its delivery is written either way.
-      const channels = channelsFor({ kind, choices, taskHasTicket, emailOn: true, memberHasEmail: true });
+      // Mail is decided when it's due (`off`, no address, read), so its delivery is written either way;
+      // Slack is written when the organization has an active installation and the member opted in.
+      const channels = channelsFor({ kind, choices, taskHasTicket, emailOn: true, memberHasEmail: true, slackOn });
       return channels
         .filter((channel) => item.state === "open" || channel === "panel")
         .map((channel) => ({
@@ -180,7 +195,7 @@ export const fanOutNotification = async (deps: M3Deps, input: FanOutInput): Prom
  * gets one comment that mentions every recipient, never one each.
  */
 const enqueueDeliveriesInTx = async (
-  deps: M3Deps,
+  deps: Pick<M3Deps, "jobs">,
   tx: Tx,
   organizationId: OrganizationId,
   created: readonly { readonly id: string; readonly channel: DbEnum.NotificationChannel; readonly dueAt: Date }[],
@@ -206,7 +221,7 @@ const enqueueDeliveriesInTx = async (
 
 /** An answer or a dismissal: the members' notifications close, and each sent ticket comment is edited to say so. */
 const closeNotificationsInTx = async (
-  deps: M3Deps,
+  deps: Pick<M3Deps, "jobs" | "notices">,
   tx: Tx,
   input: {
     readonly organizationId: OrganizationId;
@@ -221,27 +236,37 @@ const closeNotificationsInTx = async (
   await tx.notification.updateMany({ where: { id: { in: closing.map((row) => row.id) }, state: "open" }, data: { state: input.change } });
   const all = await tx.notification.findMany({ where: { needsYouItemId: input.itemId }, select: { id: true, memberId: true } });
 
-  // Edit the ticket comment of each notification whose comment was sent: its delivery's provider ID says which.
+  // Edit every sent notification on an editable channel (`tracker` comment and `slack` DM): its
+  // delivery's provider ID says which message to edit in place (F-057/c6, F-172/c4).
   const sent = await tx.notificationDelivery.findMany({
-    where: { notificationId: { in: all.map((row) => row.id) }, channel: "tracker", state: "sent", providerMessageId: { not: null } },
+    where: {
+      notificationId: { in: all.map((row) => row.id) },
+      channel: { in: [...editableChannels] },
+      state: "sent",
+      providerMessageId: { not: null },
+    },
     orderBy: { createdAt: "asc" },
-    select: { notificationId: true, providerMessageId: true },
+    select: { notificationId: true, channel: true, providerMessageId: true },
   });
   const memberOf = new Map(all.map((row) => [row.id, row.memberId]));
   const seen = new Set<string>();
   const edits = sent.flatMap((delivery) => {
     const memberId = memberOf.get(delivery.notificationId);
-    if (memberId === undefined || seen.has(delivery.notificationId)) {
+    if (memberId === undefined || !isEditableChannel(delivery.channel)) {
       return [];
     }
-    seen.add(delivery.notificationId);
+    const dedupeKey = `${delivery.notificationId}:${delivery.channel}`;
+    if (seen.has(dedupeKey)) {
+      return [];
+    }
+    seen.add(dedupeKey);
     return [
       {
         organizationId: input.organizationId,
         notificationId: delivery.notificationId,
-        channel: "tracker" as const,
-        adapter: "tracker",
-        idempotencyKey: deliveryKey({ itemId: input.itemId, change: input.change, memberId: memberIdSchema.parse(memberId), channel: "tracker" }),
+        channel: delivery.channel,
+        adapter: delivery.channel,
+        idempotencyKey: deliveryKey({ itemId: input.itemId, change: input.change, memberId: memberIdSchema.parse(memberId), channel: delivery.channel }),
         providerMessageId: delivery.providerMessageId,
         dueAt: new Date(input.now),
       },
@@ -265,6 +290,8 @@ const SKIP_WORDS: Readonly<Record<DeliverySkipReason, string>> = {
   "no-address": "The member has no address.",
   "no-ticket": "The task has no ticket.",
   "nothing-to-edit": "There was no comment to edit.",
+  "slack-off": "Slack is off.",
+  "no-slack-account": "The member has no Slack account.",
 };
 
 /** What a skipped delivery says on the notification, in words. */

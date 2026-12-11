@@ -7,13 +7,14 @@
 ```
 Install ── Organization ─┬─ Member (admin | member)
                          ├─ Connection (GitHub Apps; tracker connections: Linear workspaces, Jira sites, GitHub accounts' issues) ── Installation (linked)
+                         ├─ Slack installation (Socket Mode | HTTP) ── Slack link (verified), Slack identity (DM email fallback)
                          ├─ Model provider ── Model
                          ├─ Runner pool ── Runner        (a personal runner belongs to one member)
                          ├─ Agent profile ── Library item (attached, or on every profile)
                          ├─ Library item ── Version (its pin); Library source (the allowlist), Library suggestion
                          ├─ Memory note, Budget, Audit entry
                          └─ Project ─┬─ Project member (admin | member), when the project is restricted
-                                     ├─ Repo (linked), Board
+                                     ├─ Repo (linked), Board, Project channel (Slack)
                                      ├─ Provider list (its own, or the organization's default) ── Model choice
                                      ├─ Environment ── Variable or secret (per repo), Service, Check, Snapshot, App process
                                      ├─ Automation (intake rule | schedule)
@@ -22,6 +23,7 @@ Install ── Organization ─┬─ Member (admin | member)
                                           ├─ Session ── Turn ── Event
                                           ├─ Needs-you item, Approval
                                           ├─ Task repo (branch, PR)        one per repo the task changed
+                                          ├─ Slack task thread ── Thread card (needs-you)
                                           ├─ Box (through a lease) ── App process in the box, View of a preview
                                           ├─ Attachment (screenshot | recording), Announced preview
                                           ├─ Preview access (level, named people), Preview link, One-time code
@@ -38,6 +40,9 @@ Outside ostra:  Ticket (the tracker) ── source of ──▶ Task ──▶ P
 | **Member** | an organization | An account with a unique username, an email address and a password (Q54, F-002). One account can be a member of several organizations in the data model, and in the product after v1 (F-134). Is an admin or a member of the organization (Q35, F-003). Links a GitHub account once, for identity only: co-author credit, `@ostra` and matching reviewers (Q55, F-119, F-053). |
 | **Connection** | an organization | The organization's own GitHub App and any App a client's GitHub organization owns, connected beside it; and its tracker connections, each one Linear workspace, one Jira Cloud site or one GitHub account's issues, named, any number of any kind, one per workspace, site or account (ADR 0071). A GitHub Issues connection holds no secret of its own: it reads and writes through one linked installation of one of the organization's GitHub Apps, with tokens minted from that App's key, and its access (`ready`, `needs-issues-access`, `github-not-connected`) and what's missing come from its last read of that installation (ADR 0076). Webhooks are routed by connection, not by one install-wide address, and a board's tickets move only through its own connection (Q102, F-005, F-006, F-136, F-152, F-154). |
 | **Installation** | a connection | A GitHub account's install of the App, with the repos that account chose. ostra works only through a linked one: the App owner's own account is linked when seen, any other waits until an organization admin links it. For an installation that isn't linked, ostra mints no token, offers no repo and stores no webhook delivery (Q279, Q280, F-136). |
+| **Slack installation** | an organization | One organization's own internal Slack app installed in one Slack workspace (`(organizationId, teamId)`, Q396), over Socket Mode by default or HTTP mode over HTTPS (ADR 0078, F-057, F-167). Every credential is stored only as a `SecretRef`. |
+| **Slack link** | an installation and a member | A verified binding between a Slack user in an installation and an active ostra member, created through standardized app authentication (`user_connection`) or Account › Slack (F-168). Required for every inbound Slack action; unlinking stops actions at once. |
+| **Slack identity** | an organization and a member | A cached confirmed-email match (`is_email_confirmed: true`, non-restricted, non-external) used only as a fallback for one-way F-057 notification DMs when the member has no verified Slack link (Q398). Never authorizes inbound actions. |
 | **Model provider** | an organization | An API base URL and a token, in one of the two API formats that "Test connection" detects (Q34, F-088). Each is one key, and an organization may hold several that serve the same models, one per client (F-135). Usable on personal runners only when an admin allows it for that provider; off by default (Q47). |
 | **Model** | a model provider | Listed from the endpoint itself. Names, limits and prices come from the models.dev catalog, the endpoint's own list, or a price an admin enters (Q34, Q105). |
 | **Runner pool** | an organization | A named set of runners that projects send tasks to (Q9, F-091). Has its join tokens, may require an admin to approve each new runner, and caps its total boxes and each project's share (Q43, Q48). |
@@ -56,6 +61,7 @@ Outside ostra:  Ticket (the tracker) ── source of ──▶ Task ──▶ P
 | **Project member** | a project | A member's role in a restricted project: admin or member (Q35, F-087). |
 | **Repo** | a project | A GitHub repo from a linked installation of one of the organization's Apps, linked to the project. A project's repos may come from several GitHub accounts (F-136). A repo linked to two projects is two links, with a separate set of secrets in each environment (Q29). |
 | **Board** | a project | A Linear team or Linear project, a Jira project, or a GitHub repo, through one tracker connection; a project may attach boards of several connections and kinds, and the same external ID under two connections is two boards. Maps ticket statuses to its steps' target statuses, "ready" among them (Q67, F-007, F-031, F-152). A GitHub repo board has a **status source** (`statuses`, GitHub's issue statuses mapped by category when the repo has them, or `labels`, milestone 13's `open`, `label:<name>` step labels and `closed:*` states, which it falls back to if statuses stop answering; F-158) and a **board filter** sharing the ticket-conditions schema with intake rules (labels any/all/none, types, milestones, assignees, issue fields, Project fields and authors; a stored milestone 13 `labelFilter` reads as "labels: all of", F-161). Its mapping also names a **priority field** and option map (F-159), a **child type** for refine sub-issues (F-160), organization Projects to read (F-165), `commentsFromAnyone` (ADR 0076, F-154), and **assign the ticket to whoever drives the task** (`assignDriver`, on by default for newly attached boards and off for existing ones; Q390, F-164, ADR 0077). A project may have no board and run on prompts only (Q31). |
+| **Project channel** | a project | A Slack channel from one of the organization's active Slack installations bound to a project by a project admin (F-169, ADR 0078). A private Slack channel (`isPrivate: true`) may bind only to a restricted project after the admin confirms every member of that project may read tasks started there (Q399). Unbinding removes only the binding and leaves existing tasks untouched. |
 | **Environment** | a project | One per project: the recipe for every box. A base image, a setup script, services, checks, and variables, secrets and files that each belong to one repo (Q33, F-050). Drafted by detection (Q2, F-112), and checked by the onboarding task (Q49, F-113). |
 | **Variable or secret** | an environment | Names one repo. A secret marked "available during setup" is mounted for the snapshot's build only (Q39). Secrets stay visible to the code under test (Q17). |
 | **Service** | an environment | A program started beside the agent for its tests, such as a database: image, variables, port, health check (Q40, Q96, F-094). The `host` executor starts none (ADR 0029). |
@@ -71,6 +77,7 @@ Outside ostra:  Ticket (the tracker) ── source of ──▶ Task ──▶ P
 |---|---|---|
 | **Task** | a project | ostra's long-lived unit of work in one project (ADR 0006, ADR 0027). Has a kind (refine, code or review) and a source (a ticket, a prompt, or later a PR) (Q64, Q31, F-097). Holds the driver, its sessions and its task repos. May change any of the project's repos (Q29, F-098). A review task links to the code task it reviews (Q71): it's that task's follow-up, which ostra starts for the code task's member, runs where the code task ran or on the pools, and the panel shows under it (ADR 0059 amended 2026-11-21). |
 | **Task repo** | a task | One per repo the task changed: the branch and the PR. The branch name is the same in every repo, and the PRs link to each other and to the ticket (Q29, F-030, F-031). |
+| **Slack task thread** | a task | The bound channel or DM thread (`(installationId, slackChannelId, threadTs)`) tied to a task started from Slack, holding its single milestone-edited status message (`statusMessageTs`), reconnect catch-up cursor (`lastCaughtUpTs`), optional Slack agent session state, and its needs-you Block Kit thread cards (F-170, F-171, F-172, ADR 0078). |
 | **Workspace** | a task | The checkouts of the project's repos inside the task's box, side by side, on the task's branches (F-016). The agent starts inside the repo when the project has one, and at the workspace root when it has several, with instructions that name each repo's folder. A file left in the root, outside every repo, belongs to no branch: ostra says so and never moves it (Q133). |
 | **Box** | a task, through a lease | The task's own isolated computer: the agent's container (the repos and the tools, no credentials), the sidecar, and the environment's services (Q38, ADR 0029). Serves one task and can be thrown away at any time. The `host` executor has no box: the task runs in a worktree, and the runner process does the sidecar's work. |
 | **Sidecar** | a box | The ostra container that holds the task's credentials, runs the key proxy, the git proxy, ostra's MCP tools and the ACP driver, and spools events. It connects to the server itself, with a task token: a token for that one task, valid exactly as long as the task's lease, and the only thing the box's credentials are given to (Q26, Q38, Q129, ADR 0030, ADR 0034). |
@@ -403,6 +410,32 @@ An organization holds one connection per workspace or site among those not revok
 | **attached** | Its connection is active: polled, its tickets start tasks, ticket sync moves them | Its connection fails or is disconnected (→ paused), or a project admin detaches it (→ detached) |
 | **paused** | Its connection isn't active: `pausedBy` is `failed`, or `disconnected` (revoked, or not connected yet). It stays the project's board with its mapping, tickets and tasks, read-only: nothing moves on the tracker, it isn't polled, and no rule, schedule, prompt ticket or start begins a task from it | Its connection is active again, or the same site connects again and takes it (→ attached), or a project admin detaches it (→ detached) |
 | **detached** | A project admin detached it: no polling, no new task; its tickets stay cached and its tasks keep their links and their ticket sync | Its team or project is attached again, through its active connection (→ attached) |
+
+## Slack: installations, links, channels and task threads
+
+*Added 2026-12-11 for milestone 15 (ADR 0078, F-057, F-167 to F-172). The code: `packages/domain/src/lifecycles/m15-slack.ts`, `packages/domain/src/use-cases/slack-*.ts`, and `packages/domain/src/slack/commands.ts`.*
+
+A **Slack installation** is one organization's own internal Slack app connected to one Slack workspace (`(organizationId, teamId)` among non-revoked rows, Q396), over Socket Mode by default or HTTP mode over HTTPS. Every credential (`botToken`, `refreshToken`, `appToken`, `appTokenRefresh`, `clientSecret`, `signingSecret`) is kept only as a `SecretRef`.
+
+```
+ pending ──▶ active ◀──▶ failed
+    │          │           │
+    └──────────┴─────┬─────┘
+                     ▼
+                  revoked   (all secrets deleted; workspace name kept for history)
+```
+
+| State | Means | Leaves when |
+|---|---|---|
+| **pending** | OAuth v2 install started, holding a 10-minute SHA-256 `oauthStateHash` and no bot token yet | OAuth callback completes and activates it (→ active), or an admin disconnects it (→ revoked) |
+| **active** | Connected: Socket Mode or HTTP events arrive, channels can be bound, and F-057 DMs go out | Slack refuses a token or token refresh (→ failed), or an admin disconnects it (→ revoked) |
+| **failed** | Slack refused a token or refresh, recorded as words and codes only (never a token) | A passing re-check fixes it (→ active), or an admin disconnects it (→ revoked) |
+| **revoked** | Disconnected: every secret ref is deleted from the secret store and `teamId` is freed so the workspace may be reconnected later; `teamName` stays for history | Never |
+
+- **Slack link (`SlackLink`) and link state (`SlackLinkState`).** Every inbound Slack action (starting, steering, stopping, reopening or clicking a needs-you button) requires a verified `SlackLink` binding `(installationId, slackUserId)` to an active member who can open the project. Members link via Slack's standardized app authentication (`user_connection` → `apps.user.connection.requestAuth`) or Account › Slack's private-URL hand-off; both use a single-use `SlackLinkState` whose 32-byte nonce is stored only as a SHA-256 hash with a 10-minute TTL. Unlinking deletes `SlackLink` and blocks further Slack actions at once. Bots and Slack Connect outsiders (`is_stranger` or foreign `team_id`) are ignored with an audit count only.
+- **Slack identity (`SlackIdentity`).** A cached confirmed-email match used strictly as a fallback for one-way F-057 notification DMs when a member has no verified `SlackLink`, accepted only when `is_email_confirmed` is true and the user is neither restricted, ultra-restricted, a bot, deleted, nor a Slack Connect stranger (Q398). Email never authorizes inbound Slack actions.
+- **Project channel (`SlackProjectChannel`).** Binds one Slack channel from an active installation to one project. Public channels may bind to any project; a private channel (`isPrivate: true`) may bind only to a restricted project after a project admin confirms every member of that project may read tasks started there (Q399).
+- **Slack task thread (`SlackTaskThread`), thread card (`SlackThreadCard`) and inbound inbox (`SlackInboundEvent`).** Each task started from Slack owns one `SlackTaskThread` tracking its single milestone-edited status card (`statusMessageTs`), reconnect catch-up cursor (`lastCaughtUpTs`) and optional Slack agent session status. Each needs-you moment posts a new `SlackThreadCard` (`open` → `answered` | `dismissed`) edited in place alongside every sent F-057 DM (`editableChannels = ["tracker", "slack"]`). Every inbound Socket Mode envelope or HTTP event is persisted in `SlackInboundEvent` by `(installationId, deliveryKey)` before acknowledgement (ADR 0011), storing no raw message body; non-task channel history messages are dropped before writing any row.
 
 ## A member's Claude subscription
 

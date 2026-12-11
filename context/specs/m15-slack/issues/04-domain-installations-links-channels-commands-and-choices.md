@@ -1,6 +1,6 @@
 # 04: Domain: Slack installations, verified links, project channels, commands and F-057 choices
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 01, 02
 Features: F-057 (c1..c8), F-167 (c2), F-168 (c1..c6), F-169 (c1..c5), F-170 (c1), F-171 (c1, c5), F-172 (c2, c4)
@@ -31,9 +31,11 @@ Spec: `../spec.md`, section 5.4 and section 14; ADR 0078
 
 ## Done when
 
-- [ ] Keyed domain tests pass for `F-057/c1..c8`, `F-167/c2`, `F-168/c1..c6`, `F-169/c1..c5`, `F-171/c1`, `c5`, `F-172/c2`, `c4` (including untrusted text, shell metacharacters, private-channel refusal and cross-org isolation).
-- [ ] `context/domain-model.md` updated in the same commit.
+- [x] Keyed domain tests pass for `F-057/c1..c8`, `F-167/c2`, `F-168/c1..c6`, `F-169/c1..c5`, `F-171/c1`, `c5`, `F-172/c2`, `c4` (including untrusted text, shell metacharacters, private-channel refusal and cross-org isolation).
+- [x] `context/domain-model.md` updated in the same commit.
 - [ ] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
 - [ ] Committed as `✨ add Slack domain use cases, commands and choices`.
 
 ## Comments
+
+- *2026-12-11:* Implemented Slack domain modules in `packages/domain` (`lifecycles/m15-slack.ts`, `notifications/choices.ts`, `notifications/slack.ts`, `use-cases/notifications.ts`, `use-cases/slack-installation.ts`, `use-cases/slack-links.ts`, `use-cases/slack-channels.ts`, `slack/commands.ts`, `testing/slack-connect.ts`, `audit/actions.ts`, `ports.ts`) and updated `context/domain-model.md`. Keyed domain tests in `packages/domain/src/milestone-15-slack.test.ts` (16 tests covering `F-057/c1..c8`, `F-167/c2`, `F-168/c1..c6`, `F-169/c1..c5`, `F-170/c1`, `F-171/c1`, `c5`, `F-172/c2`, `c4`) and `packages/domain/src/milestone-3.test.ts` (48 tests) pass; `@ostra/domain` typecheck/lint and `@ostra/api` + `@ostra/core` typecheck pass. Note for lead: `packages/api/src/routers/notification-preferences.test.ts:26` still asserts `choosableNotificationKinds.length * 3` (to be updated with Ticket 07 or before whole-repo `pnpm test`).

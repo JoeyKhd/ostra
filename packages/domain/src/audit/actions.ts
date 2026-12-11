@@ -285,6 +285,17 @@ export const auditActions = {
   "claude.pin_changed": "task",
   /** An organization admin's switch for members' subscriptions. */
   "claude.subscriptions_switched": "organization",
+  // ---- Slack (milestone 15, F-057, F-167..F-172, ADR 0078): IDs and outcomes only, never tokens, secrets or message text ----
+  "slack.installed": "connection",
+  "slack.token-refreshed": "connection",
+  "slack.failed": "connection",
+  "slack.disconnected": "connection",
+  "slack.linked": "member",
+  "slack.unlinked": "member",
+  "slack.channel-bound": "project",
+  "slack.channel-unbound": "project",
+  "slack.command": "project",
+  "slack.ignored-external": "connection",
 } as const;
 
 export type AuditAction = keyof typeof auditActions;
