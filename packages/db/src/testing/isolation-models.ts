@@ -146,6 +146,12 @@ export const isolationModelList = [
   "OAuthClientRegistration",
   "OAuthGrant",
   "OAuthAttempt",
+  // Milestone 17 (F-180..F-183, ADR 0080).
+  "MeetingSource",
+  "MeetingNote",
+  "MeetingNoteTicketLink",
+  "MeetingNoteTaskLink",
+  "MeetingDraftTicket",
 ] as const;
 
 export type IsolationModelName = (typeof isolationModelList)[number];
@@ -736,6 +742,77 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
         },
       })
     ).id,
+  // Milestone 17 (F-180..F-183, ADR 0080): project-scoped Google Meet sources, meeting notes,
+  // ticket/task links and idempotent draft ticket records.
+  MeetingSource: async ({ db, organizationId, projectId, memberId }, ensure) =>
+    (
+      await db.meetingSource.create({
+        data: {
+          organizationId,
+          projectId,
+          googleConnectionId: await ensure("LibraryItem"),
+          kind: "drive_folder",
+          externalId: `folder-${tag()}`,
+          label: `Meet folder ${tag()}`,
+          createdByMemberId: memberId,
+        },
+      })
+    ).id,
+  MeetingNote: async ({ db, organizationId, projectId }, ensure) =>
+    (
+      await db.meetingNote.create({
+        data: {
+          organizationId,
+          projectId,
+          meetingSourceId: await ensure("MeetingSource"),
+          googleDocId: `doc-${tag()}`,
+          sourceKind: "gemini_notes",
+          title: `Fixture sync ${tag()}`,
+          attendanceTrust: "internal_only",
+          quickNotesMarkdown: "Discussed rollout.",
+        },
+      })
+    ).id,
+  MeetingNoteTicketLink: async ({ db, organizationId, projectId, memberId }, ensure) =>
+    (
+      await db.meetingNoteTicketLink.create({
+        data: {
+          organizationId,
+          projectId,
+          meetingNoteId: await ensure("MeetingNote"),
+          ticketId: await ensure("Ticket"),
+          linkSource: "auto",
+          createdByMemberId: memberId,
+        },
+      })
+    ).id,
+  MeetingNoteTaskLink: async ({ db, organizationId, projectId, memberId }, ensure) =>
+    (
+      await db.meetingNoteTaskLink.create({
+        data: {
+          organizationId,
+          projectId,
+          meetingNoteId: await ensure("MeetingNote"),
+          taskId: await ensure("Task"),
+          attachedVia: "manual",
+          createdByMemberId: memberId,
+        },
+      })
+    ).id,
+  MeetingDraftTicket: async ({ db, organizationId, projectId }, ensure) =>
+    (
+      await db.meetingDraftTicket.create({
+        data: {
+          organizationId,
+          projectId,
+          meetingNoteId: await ensure("MeetingNote"),
+          refineTaskId: await ensure("Task"),
+          draftId: await ensure("RefineDraft"),
+          draftItemKey: `item-${tag()}`,
+          boardId: await ensure("Board"),
+        },
+      })
+    ).id,
   EnvironmentRepoDraft: async ({ db, organizationId, projectId, memberId }, ensure) => {
     // A draft waits only beside a saved environment: saved, with a plain script the draft would
     // change, so its readers return it and a leak check would see it cross.
@@ -853,6 +930,12 @@ export const isolationProjectModels: ReadonlySet<IsolationModelName> = new Set<I
   "SlackThreadCard",
   // Milestone 16.
   "LibraryItemProject",
+  // Milestone 17.
+  "MeetingSource",
+  "MeetingNote",
+  "MeetingNoteTicketLink",
+  "MeetingNoteTaskLink",
+  "MeetingDraftTicket",
 ]);
 
 export const isolationModelNames = (): readonly IsolationModelName[] => isolationModelList;

@@ -109,4 +109,10 @@ export type {
   OAuthClientRegistration,
   OAuthGrant,
   OAuthAttempt,
+  // Milestone 17 (F-180..F-183, ADR 0080).
+  MeetingSource,
+  MeetingNote,
+  MeetingNoteTicketLink,
+  MeetingNoteTaskLink,
+  MeetingDraftTicket,
 } from "./generated/prisma/client.ts";

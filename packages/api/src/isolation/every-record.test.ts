@@ -537,6 +537,12 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   OAuthClientRegistration: [],
   OAuthGrant: [],
   OAuthAttempt: [],
+  // Milestone 17 (F-180..F-183, ADR 0080): Google Meet notes readers are ticket 09's.
+  MeetingSource: [],
+  MeetingNote: [],
+  MeetingNoteTicketLink: [],
+  MeetingNoteTaskLink: [],
+  MeetingDraftTicket: [],
 };
 
 /** Calls a procedure by its dotted path, as the panel does. */

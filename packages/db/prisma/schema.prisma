@@ -201,6 +201,12 @@ model Organization {
   oauthClientRegistrations OAuthClientRegistration[]
   oauthGrants              OAuthGrant[]
   oauthAttempts            OAuthAttempt[]
+  // Milestone 17 (F-180..F-183, ADR 0080): Google Meet meeting notes, sources and draft links.
+  meetingSources         MeetingSource[]
+  meetingNotes           MeetingNote[]
+  meetingNoteTicketLinks MeetingNoteTicketLink[]
+  meetingNoteTaskLinks   MeetingNoteTaskLink[]
+  meetingDraftTickets    MeetingDraftTicket[]
   // The pre-launch security review's L-2: a personal runner's one-time registration grants.
   runnerRegistrationGrants RunnerRegistrationGrant[]
   // Milestone 12 (F-018, ADR 0062): members' Claude subscriptions, their sign-ins, agent images.
@@ -1101,6 +1107,18 @@ model Project {
   slackThreadCards           SlackThreadCard[]
   // ---- milestone 16 (F-175, ADR 0079) ----
   libraryItemProjects        LibraryItemProject[]
+  // ---- milestone 17 (F-180..F-183, ADR 0080): Google Meet meeting notes ----
+  /// Opt-in to auto-start at most one refine task per newly synced internal meeting note (Q410).
+  meetingAutoRefine          Boolean                 @default(false)
+  /// Optional default board ID for meeting-drafted tickets.
+  meetingDefaultBoardId      String?
+  /// Optional default refine agent profile ID for meeting refine tasks.
+  meetingRefineProfileId     String?
+  meetingSources             MeetingSource[]
+  meetingNotes               MeetingNote[]
+  meetingNoteTicketLinks     MeetingNoteTicketLink[]
+  meetingNoteTaskLinks       MeetingNoteTaskLink[]
+  meetingDraftTickets        MeetingDraftTicket[]
 
   // The target of every project record's composite foreign key (ADR 0026).
   @@unique([id, organizationId])
@@ -1235,10 +1253,12 @@ model Board {
   /// "who's outside" line. `null` on a tracker that doesn't say (Linear, Jira).
   visibility            String?
 
-  tickets       Ticket[]
-  ticketWrites  TicketWrite[]
-  tasks         Task[]
-  agentSessions AgentSession[]
+  tickets             Ticket[]
+  ticketWrites        TicketWrite[]
+  tasks               Task[]
+  agentSessions       AgentSession[]
+  // ---- milestone 17 ----
+  meetingDraftTickets MeetingDraftTicket[]
 
   /// One board per team or project of a connection in a project: two connections' boards may share
   /// an external ID (two Jira sites each have a project `10000`). It replaced `(projectId,
@@ -1328,9 +1348,11 @@ model Ticket {
   tasks        Task[]
   ticketWrites TicketWrite[]
   // ---- milestone 6 ----
-  automationRuns AutomationRun[]
-  bulkStartItems BulkStartItem[]
-  agentSessions  AgentSession[]
+  automationRuns   AutomationRun[]
+  bulkStartItems   BulkStartItem[]
+  agentSessions    AgentSession[]
+  // ---- milestone 17 ----
+  meetingNoteLinks MeetingNoteTicketLink[]
 
   @@unique([boardId, externalId])
   @@unique([id, projectId])
@@ -1823,9 +1845,13 @@ model RefineDraft {
   readyAt          DateTime?
   /// The ticket "Create ticket" made from a prompt task's draft.
   createdTicketKey String?
+  // ---- milestone 17 (F-183, ADR 0080): multi-ticket meeting drafts ----
+  /// Array of meeting draft items (`proposedTickets[]`); null for single-ticket/prompt drafts. Never logged.
+  proposedTickets  Json?
   createdAt        DateTime           @default(now())
 
-  images RefineDraftImage[]
+  images              RefineDraftImage[]
+  meetingDraftTickets MeetingDraftTicket[]
 
   @@unique([taskId, version])
   @@unique([id, projectId])
@@ -2131,6 +2157,10 @@ model Task {
   /// The wait when no allowed subscription can pay: the earliest reset, and its window.
   limitResetAt            DateTime?
   limitWindow             ClaudeLimitWindow?
+  // ---- milestone 17 (F-183, ADR 0080): meeting-sourced refine tasks ----
+  /// The source `MeetingNote` when `source === "meeting_note"`.
+  meetingNoteId           String?
+  meetingNote             MeetingNote?    @relation(fields: [meetingNoteId, projectId], references: [id, projectId], onDelete: SetNull)
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
@@ -2181,6 +2211,9 @@ model Task {
   usageLimitHeldTurns  UsageLimitHeldTurn[]
   // ---- milestone 15 ----
   slackThread          SlackTaskThread?
+  // ---- milestone 17 ----
+  meetingNoteLinks     MeetingNoteTaskLink[]
+  meetingDraftTickets  MeetingDraftTicket[]
 
   @@unique([id, projectId])
   /// One active code task per ticket per project (spec section 11, item 12).
@@ -2718,8 +2751,11 @@ model Blob {
   // ---- milestone 8 (F-121) ----
   taskAttachments TaskAttachment[]
   // ---- milestone 9 (F-148, F-150) ----
-  messageFiles     MessageFile[] @relation("MessageFileBlob")
-  messageFileTexts MessageFile[] @relation("MessageFileTextBlob")
+  messageFiles           MessageFile[] @relation("MessageFileBlob")
+  messageFileTexts       MessageFile[] @relation("MessageFileTextBlob")
+  // ---- milestone 17 (F-181, F-182) ----
+  meetingNoteSnapshots   MeetingNote[] @relation("MeetingNoteSnapshotBlob")
+  meetingNoteTranscripts MeetingNote[] @relation("MeetingNoteTranscriptBlob")
 
   @@unique([store, key])
   @@unique([id, organizationId])
@@ -3601,6 +3637,8 @@ enum BuiltInProfileKind {
 enum TaskSource {
   prompt
   ticket
+  // Milestone 17 (F-183, ADR 0080): a refine task started from a Google Meet meeting note.
+  meeting_note
 }
 
 enum TaskState {
@@ -5035,6 +5073,8 @@ model LibraryItem {
   oauthGrant         OAuthGrant?
   oauthAttempts      OAuthAttempt[]
   linkedMessageFiles MessageFile[]
+  // ---- milestone 17 ----
+  meetingSources     MeetingSource[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, kind, name], where: raw("\"removedAt\" IS NULL"), map: "library_item_one_name")
@@ -5277,11 +5317,12 @@ enum LibrarySuggestionState {
 // Milestone 9 (spec section 5.3, ADR 0070): files for the agent
 // =============================================================================
 
-/// Whose file it is: a member's upload, a file core fetched from a ticket, or a pre-fetched linked doc (F-178).
+/// Whose file it is: a member's upload, a file core fetched from a ticket, a pre-fetched linked doc (F-178), or a meeting note snapshot (F-182).
 enum MessageFileOrigin {
   member
   ticket
   linked_doc
+  meeting
 }
 
 /// A file's state: a member's `uploaded` until a message takes it (`sent`) or the sweep deletes it
@@ -5739,4 +5780,206 @@ model OAuthAttempt {
   @@index([organizationId, expiresAt])
   @@index([organizationId, memberId])
   @@map("oauth_attempt")
+}
+
+// ===========================================================================
+// Milestone 17: Google Meet meeting notes (F-180..F-183, ADR 0080)
+// ===========================================================================
+
+/// What kind of Google Meet source a project admin linked (F-180, ADR 0080).
+enum MeetingSourceKind {
+  drive_folder
+  meet_space
+}
+
+/// How a meeting note was captured (F-181, ADR 0080).
+enum MeetingNoteSourceKind {
+  gemini_notes
+  transcript
+  pasted_doc
+}
+
+/// Attendance trust classification of a meeting note (F-181, Q412, ADR 0080).
+enum MeetingAttendanceTrust {
+  internal_only
+  outside_attendees
+  unknown
+}
+
+/// How a meeting note was linked to a ticket (F-182, F-183, ADR 0080).
+enum MeetingLinkSource {
+  auto
+  manual
+  draft_created
+}
+
+/// How a meeting note was attached to a task (F-182, F-183, ADR 0080).
+enum MeetingTaskAttachVia {
+  ticket_start
+  manual
+  refine_source
+}
+
+/// A project-scoped Google Drive folder or recurring Meet space polled for meeting notes (F-180, ADR 0080).
+model MeetingSource {
+  id                 String            @id @default(uuid(7))
+  organizationId     String
+  organization       Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId          String
+  project            Project           @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// Milestone 16 Google Workspace connector (`LibraryItem`) used to poll this source.
+  googleConnectionId String
+  googleConnection   LibraryItem       @relation(fields: [googleConnectionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  kind               MeetingSourceKind
+  /// Drive folder ID or normalized recurring Meet code (`abc-defg-hij`).
+  externalId         String
+  label              String
+  /// Stored Drive `changes.list` page token for incremental folder polling.
+  drivePageToken     String?
+  lastPolledAt       DateTime?
+  lastErrorCode      String?
+  enabled            Boolean           @default(true)
+  /// No foreign key: kept by ID if the admin leaves.
+  createdByMemberId  String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  notes MeetingNote[]
+
+  @@unique([id, projectId])
+  @@unique([projectId, kind, externalId])
+  @@index([organizationId, projectId])
+  @@map("meeting_source")
+}
+
+/// A project-scoped Google Meet note or transcript snapshot (F-181, F-182, F-183, ADR 0080).
+/// Kept strictly separate from `MemoryNote` (Q414); every text field is untrusted data, never logged.
+model MeetingNote {
+  id                    String                    @id @default(uuid(7))
+  organizationId        String
+  organization          Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId             String
+  project               Project                   @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  meetingSourceId       String?
+  meetingSource         MeetingSource?            @relation(fields: [meetingSourceId, projectId], references: [id, projectId], onDelete: SetNull)
+  /// Google Docs document ID; null only for pure `transcripts.entries` notes with no Doc.
+  googleDocId           String?
+  googleDocUrl          String?
+  googleDocRevisionId   String?
+  /// Google Meet `conferenceRecords/{id}` resource name.
+  conferenceRecordName  String?
+  smartNoteName         String?
+  meetingCode           String?
+  sourceKind            MeetingNoteSourceKind
+  /// Untrusted meeting title; never logged.
+  title                 String
+  meetingStartedAt      DateTime?
+  meetingEndedAt        DateTime?
+  attendanceTrust       MeetingAttendanceTrust    @default(unknown)
+  /// Snapshotted before Meet's 30-day API expiry: `[{ kind, displayName, email?, external }]`. Never logged.
+  participants          Json                      @default("[]")
+  /// Extracted Gemini Decisions: `[{ text, status }]`. Never logged.
+  decisions             Json                      @default("[]")
+  /// Extracted Next steps: `[{ text, assigneeName?, assigneeEmail? }]`. Never logged.
+  actionItems           Json                      @default("[]")
+  /// Untrusted Quick notes tab Markdown; never logged.
+  quickNotesMarkdown    String?
+  /// Untrusted Full notes tab Markdown; never logged.
+  fullNotesMarkdown     String?
+  /// Canonical fenced Markdown snapshot blob (`purpose: meeting_note_snapshot`) for `.ostra/meetings/`.
+  snapshotBlobId        String?
+  snapshotBlob          Blob?                     @relation("MeetingNoteSnapshotBlob", fields: [snapshotBlobId, organizationId], references: [id, organizationId], onDelete: SetNull)
+  /// Pre-30-day transcript snapshot blob (`purpose: meeting_transcript`).
+  transcriptBlobId      String?
+  transcriptBlob        Blob?                     @relation("MeetingNoteTranscriptBlob", fields: [transcriptBlobId, organizationId], references: [id, organizationId], onDelete: SetNull)
+  /// Simple tsvector for exact identifier / ticket-key fallback (ADR 0044, ADR 0080). Generated, GIN-indexed.
+  vector                Unsupported("tsvector")?  @default(dbgenerated("to_tsvector('simple'::regconfig, ((((title || ' '::text) || COALESCE(\"quickNotesMarkdown\", ''::text)) || ' '::text) || COALESCE(\"fullNotesMarkdown\", ''::text)))"))
+  /// English weighted tsvector (title A, notes B) for ranked `meeting_notes_search` (ADR 0044, ADR 0080). Generated, GIN-indexed.
+  searchVector          Unsupported("tsvector")?  @default(dbgenerated("(setweight(to_tsvector('english'::regconfig, title), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, ((COALESCE(\"quickNotesMarkdown\", ''::text) || ' '::text) || COALESCE(\"fullNotesMarkdown\", ''::text))), 'B'::\"char\"))"))
+  /// Set when an unattended auto-refine task starts, ensuring at most one per note (Q410).
+  autoRefineTriggeredAt DateTime?
+  lastSyncedAt          DateTime                  @default(now())
+  syncErrorCode         String?
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+
+  ticketLinks  MeetingNoteTicketLink[]
+  taskLinks    MeetingNoteTaskLink[]
+  draftTickets MeetingDraftTicket[]
+  refineTasks  Task[]
+
+  @@unique([id, projectId])
+  @@unique([projectId, googleDocId], where: raw("\"googleDocId\" IS NOT NULL"), map: "meeting_note_project_doc_unique")
+  @@unique([projectId, conferenceRecordName], where: raw("\"conferenceRecordName\" IS NOT NULL AND \"googleDocId\" IS NULL"), map: "meeting_note_project_conference_unique")
+  @@index([organizationId, projectId, meetingStartedAt])
+  @@index([vector], type: Gin, map: "meeting_note_vector_idx")
+  @@index([searchVector], type: Gin, map: "meeting_note_search_vector_idx")
+  @@map("meeting_note")
+}
+
+/// Links a `MeetingNote` to a project's cached `Ticket` (auto-matched, manual, or created from a draft) (F-182, F-183).
+model MeetingNoteTicketLink {
+  id                String            @id @default(uuid(7))
+  organizationId    String
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId         String
+  project           Project           @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  meetingNoteId     String
+  meetingNote       MeetingNote       @relation(fields: [meetingNoteId, projectId], references: [id, projectId], onDelete: Cascade)
+  ticketId          String
+  ticket            Ticket            @relation(fields: [ticketId, projectId], references: [id, projectId], onDelete: Cascade)
+  linkSource        MeetingLinkSource
+  createdByMemberId String?
+  createdAt         DateTime          @default(now())
+
+  @@unique([meetingNoteId, ticketId])
+  @@index([organizationId, projectId, ticketId])
+  @@map("meeting_note_ticket_link")
+}
+
+/// Attaches a `MeetingNote` as context for a `Task` (F-182, F-183).
+model MeetingNoteTaskLink {
+  id                String               @id @default(uuid(7))
+  organizationId    String
+  organization      Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId         String
+  project           Project              @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  meetingNoteId     String
+  meetingNote       MeetingNote          @relation(fields: [meetingNoteId, projectId], references: [id, projectId], onDelete: Cascade)
+  taskId            String
+  task              Task                 @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Cascade)
+  attachedVia       MeetingTaskAttachVia
+  createdByMemberId String?
+  createdAt         DateTime             @default(now())
+
+  @@unique([meetingNoteId, taskId])
+  @@index([organizationId, projectId, taskId])
+  @@map("meeting_note_task_link")
+}
+
+/// Idempotency and back-link record for a tracker ticket created from a meeting refine draft item (F-183, ADR 0080).
+model MeetingDraftTicket {
+  id               String      @id @default(uuid(7))
+  organizationId   String
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId        String
+  project          Project     @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  meetingNoteId    String
+  meetingNote      MeetingNote @relation(fields: [meetingNoteId, projectId], references: [id, projectId], onDelete: Cascade)
+  refineTaskId     String
+  refineTask       Task        @relation(fields: [refineTaskId, projectId], references: [id, projectId], onDelete: Cascade)
+  draftId          String
+  draft            RefineDraft @relation(fields: [draftId, projectId], references: [id, projectId], onDelete: Cascade)
+  draftItemKey     String
+  boardId          String
+  board            Board       @relation(fields: [boardId, projectId], references: [id, projectId], onDelete: Cascade)
+  externalTicketId String?
+  ticketKey        String?
+  ticketUrl        String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@unique([meetingNoteId, draftItemKey])
+  @@index([organizationId, projectId, refineTaskId])
+  @@map("meeting_draft_ticket")
 }

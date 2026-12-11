@@ -1,4 +1,4 @@
-import type { Tx } from "@ostra/db";
+import type { DbEnum, Tx } from "@ostra/db";
 import { mapTask } from "@ostra/db";
 import {
   agentProfileIdSchema,
@@ -364,7 +364,7 @@ type DraftTask = {
   readonly boardId: string | null;
   /** The task is done: its draft went to the tracker, and nothing more changes it (ticket 27). */
   readonly done: boolean;
-  readonly source: "prompt" | "ticket";
+  readonly source: DbEnum.TaskSource;
   readonly title: string;
 };
 

@@ -91,13 +91,14 @@ type FileRow = {
 /** A stored name, as safe as the box holds it. */
 const nameOf = (name: string): string => (safeFileNameSchema.safeParse(name).success ? name : safeFileName(name, null));
 
-/** Maps DB file origins onto the current thread view origin until ticket 09 surfaces linked docs. */
+/** Maps DB file origins onto the current thread view origin until m16/m17 UI tickets surface linked docs and meetings. */
 const originOf = (origin: DbEnum.MessageFileOrigin): UserMessageFile["origin"] => {
   switch (origin) {
     case "member":
       return "member";
     case "ticket":
     case "linked_doc":
+    case "meeting":
       return "ticket";
     default:
       return origin satisfies never;
