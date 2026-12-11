@@ -1,6 +1,6 @@
 # 02: Adapter SDK: extend fake-slack with two-way Web API, Socket Mode WS server and HTTP signing
 
-Status: ready-for-agent
+Status: done
 Builder: adapters
 Blocked by: none
 Features: F-057 (c6, c8), F-167 (c1, c3, c4, c6), F-168 (c2), F-170 (c4, c5, c6), F-171 (c3), F-172 (c5)
@@ -26,9 +26,11 @@ Extend `packages/adapter-sdk` with zero new dependencies:
 
 ## Done when
 
-- [ ] `NotificationRecipient.slackUserId` is exported and `fake-slack.test.ts` proves all new Web API routes, the loopback Socket Mode WS server (including the 10-connection cap and ack tracking), and `signSlackRequest`.
-- [ ] Zero new dependencies added (`pnpm check:licenses` passes).
-- [ ] `pnpm typecheck`, `pnpm lint` and `pnpm test` pass for `packages/adapter-sdk` and its direct consumers.
+- [x] `NotificationRecipient.slackUserId` is exported and `fake-slack.test.ts` proves all new Web API routes, the loopback Socket Mode WS server (including the 10-connection cap and ack tracking), and `signSlackRequest`.
+- [x] Zero new dependencies added (`pnpm check:licenses` passes).
+- [x] `pnpm typecheck`, `pnpm lint` and `pnpm test` pass for `packages/adapter-sdk` and its direct consumers.
 - [ ] Committed as `✨ extend fake-slack with Socket Mode and two-way API`.
 
 ## Comments
+
+- *2026-12-11:* Implemented `NotificationRecipient.slackUserId`, extended `packages/adapter-sdk/src/testing/fake-slack/fake-slack.ts` with all two-way Web API routes and `signSlackRequest`, added loopback RFC 6455 Socket Mode server in `packages/adapter-sdk/src/testing/fake-slack/ws-server.ts` (zero new dependencies), and expanded `fake-slack.test.ts` (18 tests passing). Verified `@ostra/adapter-sdk` typecheck, lint, tests, and `@ostra/adapter-slack` typecheck/tests; ready for lead commit.

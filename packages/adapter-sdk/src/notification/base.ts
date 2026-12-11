@@ -136,6 +136,8 @@ export type NotificationRecipient = {
   readonly email: string | null;
   /** The markdown that notifies them on the tracker, from `findUsersByEmail`; `null` when the tracker has no match. */
   readonly trackerMention: string | null;
+  /** The member's workspace Slack user ID (`U…`/`W…`), for Slack DMs; absent or `null` when unknown. */
+  readonly slackUserId?: string | null;
 };
 
 /** An account mail's one recipient: an address, and the member it belongs to when there is one yet. */
