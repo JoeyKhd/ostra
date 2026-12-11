@@ -39,6 +39,8 @@ let idsOfB: readonly string[];
 let idsOfRestricted: readonly string[];
 /** The restricted project's ticket's key and title. */
 let wordsOfRestricted: readonly string[];
+/** Milestone 14: B's GitHub issue, and the words its type, assignees, fields and Project fields hold. */
+let issueOfB: { readonly id: string; readonly words: readonly string[] };
 let projectAdmin: SeededMember;
 /** Milestone 11: each organization's tracker connections, by kind, for the procedures that take one. */
 let trackersOf: ReadonlyMap<string, { readonly linear: string; readonly jira: string }>;
@@ -84,14 +86,44 @@ beforeAll(async () => {
   // Milestone 11 (F-152, ADR 0071): B holds several tracker connections, two of one kind and one of
   // another, each with a board and a ticket on its project; none of them may reach A's answers.
   // Milestone 13 (F-154): and a GitHub Issues connection, its repo's board and a cached issue.
+  // Milestone 14 (ticket 01): that issue has a type, assignees, fields and a Project's fields, whose
+  // words every leak check looks for beside its ID.
   const jiraOf = new Map<string, string>();
   for (const [kind, name] of [["linear", "B's second Linear"], ["jira", "B's Jira"], ["jira", "B's second Jira"], ["github_issues", "B's GitHub Issues"]] as const) {
     const connection = await harness.test.db.connection.create({ data: { organizationId: b.organization.id, kind, name, appId: `${kind}-${randomUUID()}`, externalWorkspaceId: randomUUID() } });
     if (kind === "jira" && !jiraOf.has(b.organization.id)) jiraOf.set(b.organization.id, connection.id);
     const board = await harness.test.db.board.create({ data: { organizationId: b.organization.id, projectId: b.project.id, connectionId: connection.id, externalId: "10000", name, statusMap: {} } });
-    await harness.test.db.ticket.create({
-      data: { organizationId: b.organization.id, projectId: b.project.id, boardId: board.id, connectionId: connection.id, externalId: randomUUID(), key: "B-1", title: "B's", url: "https://tracker.invalid/b-1", trackerUpdatedAt: new Date() },
+    const base = { organizationId: b.organization.id, projectId: b.project.id, boardId: board.id, connectionId: connection.id, externalId: randomUUID(), key: "B-1", title: "B's", url: "https://tracker.invalid/b-1", trackerUpdatedAt: new Date() };
+    if (kind !== "github_issues") {
+      await harness.test.db.ticket.create({ data: base });
+      continue;
+    }
+    const word = (label: string): string => `${label}-of-b-${randomUUID().slice(0, 8)}`;
+    const type = { id: word("type-id"), name: word("type") };
+    const assignees = [
+      { id: word("assignee-id"), name: word("assignee") },
+      { id: word("assignee-id"), name: word("assignee") },
+    ];
+    const fields = [
+      { name: word("field"), type: "single_select", value: word("option") },
+      { name: word("field"), type: "multi_select", value: [word("option"), word("option")] },
+      { name: word("field"), type: "text", value: word("text") },
+    ];
+    const projectFields = [{ projectNumber: 7, field: word("project-field"), value: word("iteration") }];
+    const [first] = assignees;
+    const issue = await harness.test.db.ticket.create({
+      data: { ...base, typeId: type.id, typeName: type.name, assigneeId: first?.id ?? null, assigneeName: first?.name ?? null, assignees, fields, projectFields, commandReplyAt: new Date() },
     });
+    issueOfB = {
+      id: issue.id,
+      words: [
+        type.id,
+        type.name,
+        ...assignees.flatMap((assignee) => [assignee.id, assignee.name]),
+        ...fields.flatMap((field) => [field.name, ...(Array.isArray(field.value) ? field.value : [field.value])]),
+        ...projectFields.flatMap((value) => [value.field, value.value]),
+      ],
+    };
   }
   // Milestone 11 (ticket 09): A's Jira connection, connected by polling, beside the fixture's Linear one.
   const cloudId = randomUUID();
@@ -114,7 +146,7 @@ beforeAll(async () => {
     return [ticket.key, ticket.title];
   };
   wordsOfRestricted = await wordsOf(restricted.get("Ticket"));
-  idsOfB = [b.organization.id, ...(await idsWhere(harness.test.db, "organizationId", b.organization.id)), ...(await wordsOf(other.get("Ticket")))];
+  idsOfB = [b.organization.id, ...(await idsWhere(harness.test.db, "organizationId", b.organization.id)), ...(await wordsOf(other.get("Ticket"))), ...issueOfB.words];
   idsOfRestricted = [a.restrictedProject.id, ...(await idsWhere(harness.test.db, "projectId", a.restrictedProject.id)), ...wordsOfRestricted];
   // The newest delivery on the connection of A's boards is about the restricted project's ticket, and
   // on B's about B's: a board's last event names it on no other board, so every leak check below
@@ -553,6 +585,23 @@ describe("the guards (F-049)", () => {
       expect(idsOfB).not.toContain(inOpen);
       expect(idsOfRestricted).not.toContain(inOpen);
     }
+  });
+
+  it("F-160/c1, F-159/c1, F-164/c1, F-165/c1: B holds a GitHub issue with a type, assignees, fields and a Project's fields, and every leak check looks for their words", async () => {
+    const issue = await harness.test.db.ticket.findUniqueOrThrow({
+      where: { id: issueOfB.id },
+      select: { organizationId: true, projectId: true, typeId: true, typeName: true, assigneeId: true, assignees: true, fields: true, projectFields: true, commandReplyAt: true },
+    });
+    expect(issue).toMatchObject({ organizationId: harness.fixture.b.organization.id, projectId: harness.fixture.b.project.id });
+    expect([issue.typeId, issue.typeName, issue.assigneeId, issue.commandReplyAt]).not.toContain(null);
+    const text = JSON.stringify([issue.typeId, issue.typeName, issue.assignees, issue.fields, issue.projectFields]);
+    expect(issueOfB.words.length).toBe(15);
+    for (const word of issueOfB.words) {
+      expect(text, word).toContain(word);
+      // Every procedure of every role of A below is checked for it, as for B's IDs.
+      expect(idsOfB, word).toContain(word);
+    }
+    expect(idsOfB).toContain(issueOfB.id);
   });
 
   it("F-148/c3: a task's files reach who can open the task: its readers return the row, so the leak checks below would see one crossing", async () => {

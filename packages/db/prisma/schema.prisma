@@ -1274,6 +1274,25 @@ model Ticket {
   /// What the tracker says of the author's access to the board: `true` without it (an outside
   /// author on a public repo), `false` with it, `null` when it doesn't say.
   authorOutside      Boolean?
+  // ---- milestone 14 (F-159, F-160, F-162, F-164, F-165, ADR 0077) ----
+  // The JSON columns are parsed by the domain at each read; `null` on a row no read has filled
+  // since this milestone, or when the adapter doesn't say.
+  /// The ticket's type, as of the last read: GitHub's issue type or Jira's issue type, its ID and
+  /// name (F-160). `null` when it has none, or its tracker has no types (Linear).
+  typeId             String?
+  typeName           String?
+  /// Every assignee, as of the last read, in the tracker's order: `[{ id, name }]`, at most 10
+  /// (GitHub's limit). `assigneeId` and `assigneeName` stay the first (F-164).
+  assignees          Json?
+  /// The ticket's fields, as of the last read: `[{ name, type, value }]`, values as text, numbers
+  /// or ISO dates (F-159). Content: never logged.
+  fields             Json?
+  /// The board's picked GitHub Projects' field values for this issue, `[{ projectNumber, field,
+  /// value }]` (F-165). Content: never logged.
+  projectFields      Json?
+  /// When ostra last replied "link your account" to a command on this issue, so it replies once
+  /// per issue (F-162).
+  commandReplyAt     DateTime?
   url              String
   /// Open on the tracker: not done, cancelled or archived.
   open             Boolean               @default(true)

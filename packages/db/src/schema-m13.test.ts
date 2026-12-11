@@ -212,7 +212,8 @@ describe("the milestone 13 migration", () => {
       expect(without(connections, ["codeHostInstallationId"])).toEqual(before[0]);
       expect(installations).toEqual(before[1]);
       expect(without(boards, ["pollValidators", "visibility"])).toEqual(before[2]);
-      expect(without(tickets, ["authorExternalId", "authorName", "authorOutside"])).toEqual(before[3]);
+      // Milestone 14's columns come with the later migrations applied here (its own test checks them).
+      expect(without(tickets, ["authorExternalId", "authorName", "authorOutside", "typeId", "typeName", "assignees", "fields", "projectFields", "commandReplyAt"])).toEqual(before[3]);
       expect(repos).toEqual(before[4]);
       expect(connections.map((row) => row["codeHostInstallationId"])).toEqual(connections.map(() => null));
       expect(boards.map((row) => [row["pollValidators"], row["visibility"]])).toEqual(boards.map(() => [null, null]));
