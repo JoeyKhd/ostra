@@ -27,6 +27,7 @@ import {
   defineTrackerMentionSuite,
   defineTrackerMilestone6Suite,
 } from "./testing/tracker-suite.ts";
+import { defineTrackerMilestone14Suite } from "./testing/tracker-milestone-14-cases.ts";
 import { defineModelProviderContractSuite } from "./testing/model-provider-suite.ts";
 import { defineSecretStoreContractSuite } from "./testing/secret-store-suite.ts";
 import {
@@ -154,6 +155,10 @@ defineTrackerMilestone6Suite({
       },
     });
   },
+});
+defineTrackerMilestone14Suite({
+  name: "tiny tracker",
+  create: () => Promise.resolve({ adapter: new TinyTracker(), fixture: { board: { externalId: "tiny-board" } } }),
 });
 defineBlobStoreFirstCases({
   name: "tiny blob store",

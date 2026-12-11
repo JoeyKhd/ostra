@@ -161,6 +161,12 @@ export class TinyTracker extends TrackerAdapter {
     magicWords: false,
     richText: "markdown" as const,
     jqlFilter: false,
+    // Milestone 14 (ADR 0077 section 10): no types, filter, assigning or commands, each answered
+    // `unsupported` by the base class.
+    ticketTypes: false,
+    boardFilter: false,
+    assign: false,
+    commentCommands: false,
   };
   /** Milestone 3: the board's users, by email, for `findUsersByEmail`; milestone 6 names them for `getUser`. */
   readonly users: { readonly email: string; readonly userId: string; readonly name?: string }[] = [];

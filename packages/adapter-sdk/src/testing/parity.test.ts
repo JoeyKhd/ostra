@@ -168,7 +168,7 @@ describe("adapter parity, the tracker fakes", () => {
   const board = { externalId: site.projects[0]?.id ?? "" };
 
   it("F-008/c5: the Jira fake and the tiny tracker declare magicWords, richText and jqlFilter, and answer readWorkflow, as their entries say", async () => {
-    expect(trackerParityRows).toEqual(["F-008 The magic word", "F-008 Rich text", "F-008 The JQL filter", "F-008 The workflow read"]);
+    expect(trackerParityRows.slice(0, 4)).toEqual(["F-008 The magic word", "F-008 Rich text", "F-008 The JQL filter", "F-008 The workflow read"]);
     expect(Object.keys(trackerParityTable).sort()).toEqual(["github-issues", "jira", "jira-fake", "linear", "tiny-tracker"]);
     expect(await checkTrackerParity(new JiraFakeAdapter({ site }), board)).toEqual([]);
     expect(await checkTrackerParity(new TinyTracker(), { externalId: "tiny-board" })).toEqual([]);
@@ -189,5 +189,28 @@ describe("adapter parity, the tracker fakes", () => {
       "jira-fake: F-008 The JQL filter: declares true, the table says false",
     ]);
     expect(await checkTrackerParity(fake, board, {})).toEqual(["jira-fake: no entry in the tracker parity table"]);
+  });
+
+  it("F-160/c1: every tracker's entry declares ticketTypes, boardFilter, assign and commentCommands as milestone 14's section 6 says, and the check names a difference", async () => {
+    expect(trackerParityRows.slice(4)).toEqual(["F-160 Ticket types", "F-161 Board filters", "F-164 Assigning", "F-162 Commands in a comment"]);
+    const row = (name: string) => {
+      const entry = trackerParityTable[name];
+      return entry === undefined ? undefined : { ticketTypes: entry.ticketTypes, boardFilter: entry.boardFilter, assign: entry.assign, commentCommands: entry.commentCommands };
+    };
+    // GitHub Issues has all four; Jira (and its fake) types and assigning; Linear assigning alone.
+    expect(row("github-issues")).toEqual({ ticketTypes: true, boardFilter: true, assign: true, commentCommands: true });
+    expect(row("jira")).toEqual({ ticketTypes: true, boardFilter: false, assign: true, commentCommands: false });
+    expect(row("jira-fake")).toEqual(row("jira"));
+    expect(row("linear")).toEqual({ ticketTypes: false, boardFilter: false, assign: true, commentCommands: false });
+    expect(row("tiny-tracker")).toEqual({ ticketTypes: false, boardFilter: false, assign: false, commentCommands: false });
+    const fake = new JiraFakeAdapter({ site });
+    const jiraFake = trackerParityTable["jira-fake"];
+    if (jiraFake === undefined) throw new Error("the Jira fake has an entry");
+    expect(await checkTrackerParity(fake, board, { "jira-fake": { ...jiraFake, ticketTypes: false, boardFilter: true, assign: false, commentCommands: true } })).toEqual([
+      "jira-fake: F-160 Ticket types: declares true, the table says false",
+      "jira-fake: F-161 Board filters: declares false, the table says true",
+      "jira-fake: F-164 Assigning: declares true, the table says false",
+      "jira-fake: F-162 Commands in a comment: declares false, the table says true",
+    ]);
   });
 });

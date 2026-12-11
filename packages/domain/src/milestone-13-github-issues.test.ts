@@ -76,6 +76,10 @@ const githubIssuesCapabilities: TrackerCapabilities = {
   magicWords: true,
   richText: "markdown",
   jqlFilter: false,
+  ticketTypes: true,
+  boardFilter: true,
+  assign: true,
+  commentCommands: true,
 };
 const kinds: TrackerKindCapabilities = { linear: githubIssuesCapabilities, jira: githubIssuesCapabilities, github_issues: githubIssuesCapabilities };
 

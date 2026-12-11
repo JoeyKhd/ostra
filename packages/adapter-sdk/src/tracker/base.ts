@@ -2,7 +2,7 @@ import type { ExternalTicketId, TicketKey, WebhookDeliveryId } from "@ostra/prot
 
 import { createPlumbing, defaultAdapterContext } from "../common/context.ts";
 import type { AdapterContext, Plumbing } from "../common/context.ts";
-import { adapterError } from "../common/result.ts";
+import { adapterError, ok } from "../common/result.ts";
 import type { AdapterResult, HealthReport } from "../common/result.ts";
 import type { TicketFilesCapability, TrackerCapabilities } from "./capabilities.ts";
 import type { TrackerWorkflow, TransitionTaken } from "./workflow.ts";
@@ -51,6 +51,58 @@ export type BoardRef = {
    * removes the others. Absent: no step labels. Every other adapter ignores it.
    */
   readonly stepLabels?: readonly string[];
+  /**
+   * Milestone 14 (F-158, ADR 0077 section 1): where the board's statuses come from, for a tracker
+   * that has both (GitHub Issues): `statuses`, the tracker's own (GitHub's issue statuses, mapped by
+   * category), or `labels`, its step labels (`stepLabels`). Absent: `labels`, as a milestone 13
+   * board. Every other adapter ignores it.
+   */
+  readonly statusSource?: TrackerStatusSource;
+  /**
+   * Milestone 14 (F-161, ADR 0077 section 4): the board's filter, for a tracker that declares
+   * `boardFilter`. ostra decides which tickets match it; the adapter may narrow what it lists by a
+   * label every match carries. Absent: every ticket of the board. Every other adapter ignores it.
+   */
+  readonly filter?: BoardFilter;
+  /**
+   * Milestone 14 (F-159, ADR 0077 section 2): the field a ticket's `priority` comes from, for a
+   * tracker whose priority is one of its fields (GitHub's issue fields). Absent: no priority, as a
+   * milestone 13 board. Every other adapter ignores it: Linear and Jira have their own.
+   */
+  readonly priorityField?: PriorityField;
+};
+
+/** Milestone 14 (F-158): where a board's statuses come from (`BoardRef.statusSource`). */
+export type TrackerStatusSource = "statuses" | "labels";
+
+export const trackerStatusSources: readonly TrackerStatusSource[] = ["statuses", "labels"];
+
+/**
+ * Milestone 14 (F-161, ADR 0077 section 4): a board's filter, as a tracker reads it. The domain's
+ * ticket conditions (`TicketConditions`, one schema for a board's filter and an intake rule's) fit
+ * this shape, as its board mapping fits `StatusMapping`: this package never imports the domain
+ * (ADR 0045), so only what an adapter reads is named here. ostra, never the adapter, decides
+ * whether a ticket matches every condition.
+ */
+export type BoardFilter = {
+  /**
+   * Labels a ticket carries, `any` or `all` of them. With `all`, every match carries each one, so
+   * the adapter may list by one of them, and puts them on a ticket it makes on the board.
+   */
+  readonly labels?: { readonly mode: "any" | "all"; readonly names: readonly string[] } | null;
+};
+
+/** Milestone 14 (F-159): ostra's priority scale, Linear's: 1 urgent, 2 high, 3 medium, 4 low. */
+export type TicketPriority = 1 | 2 | 3 | 4;
+
+/**
+ * Milestone 14 (F-159, ADR 0077 section 2): a single-select field that holds a ticket's priority,
+ * by its name, and each of its options' place on ostra's scale, by the option's name. A ticket whose
+ * value names no option here has no priority.
+ */
+export type PriorityField = {
+  readonly name: string;
+  readonly options: Readonly<Record<string, TicketPriority>>;
 };
 
 /** Milestone 13 (F-154): who may see a board, where the tracker says (a GitHub repo's visibility). */
@@ -81,10 +133,16 @@ export type TrackerProject = {
   readonly closed: boolean;
 };
 
-/** A project's single-select field (its Status), with its options: IDs and names only. */
+/** A project's field, with its options for single-select fields: IDs and names only. */
 export type TrackerProjectField = {
   readonly id: string;
   readonly name: string;
+  /**
+   * Milestone 14 (F-165): the field's data type, as the tracker names it (`single_select`,
+   * `iteration`, `text`, `number`, `date`, …). Absent on milestone 13 callers that only list
+   * single-selects.
+   */
+  readonly dataType?: string;
   readonly options: readonly { readonly id: string; readonly name: string }[];
 };
 
@@ -108,6 +166,54 @@ export type TicketAuthor = {
   readonly id: string;
   readonly name: string;
   readonly outside?: boolean | null;
+};
+
+/**
+ * A person on a ticket, as the tracker names them: its ID for the person, and the name it shows.
+ * On GitHub the name is the login, by which it assigns and mentions them.
+ */
+export type TicketPerson = { readonly id: string; readonly name: string };
+
+/** Milestone 14 (F-160): a ticket's type, as the tracker names it: a GitHub issue type, a Jira issue type. */
+export type TicketType = { readonly id: string; readonly name: string };
+
+/** Milestone 14 (F-159): the kinds of value a ticket's field holds (GitHub's issue field types). */
+export type TicketFieldType = "text" | "date" | "single_select" | "multi_select" | "number";
+
+export const ticketFieldTypes: readonly TicketFieldType[] = ["text", "date", "single_select", "multi_select", "number"];
+
+/**
+ * Milestone 14 (F-159): a field's value, as its type holds it: text, a date as `YYYY-MM-DD`, a
+ * number, a single-select's option by name, a multi-select's options by name. `null`: unset.
+ */
+export type TicketFieldValue =
+  | { readonly type: "text"; readonly value: string | null }
+  | { readonly type: "date"; readonly value: string | null }
+  | { readonly type: "number"; readonly value: number | null }
+  | { readonly type: "single_select"; readonly value: string | null }
+  | { readonly type: "multi_select"; readonly value: readonly string[] | null };
+
+/** Milestone 14 (F-159): a value `setTicketFields` writes to the field of this name. */
+export type TicketFieldWrite = TicketFieldValue & { readonly name: string };
+
+/**
+ * Milestone 14 (F-159, ADR 0077 section 2): one of a ticket's fields, as the tracker shows it.
+ * `visible: false`: the tracker hides the value from ostra (a Restricted field on a public GitHub
+ * repo), so it's unknown, never empty, and its `value` is `null`. Absent: the value is seen.
+ */
+export type TicketField = TicketFieldWrite & { readonly visible?: boolean };
+
+/**
+ * Milestone 14 (F-165, ADR 0077 section 8): a Project field's value on a ticket's item, read
+ * loosely, as the tracker owns the format: a single-select by its option's name, an iteration by
+ * its title, a date as `YYYY-MM-DD`, a number and text as given, any other shape as its text.
+ * `null`: unset.
+ */
+export type ProjectFieldValue = {
+  readonly projectNumber: number;
+  /** The field's name, as the Project shows it. */
+  readonly field: string;
+  readonly value: string | number | null;
 };
 
 /** The four categories every tracker's statuses map to (Linear's types, Jira's categories). */
@@ -158,9 +264,33 @@ export type Ticket = {
   readonly labels: readonly string[];
   /**
    * Who the ticket is assigned to, for the Inbox's filter and panel. `null`: nobody. Missing: the
-   * adapter doesn't say (an older one), which the cache keeps as no assignee.
+   * adapter doesn't say (an older one), which the cache keeps as no assignee. Milestone 14: the
+   * first of `assignees`, for older callers.
    */
-  readonly assignee?: { readonly id: string; readonly name: string } | null;
+  readonly assignee?: TicketPerson | null;
+  /**
+   * Milestone 14 (F-164, ADR 0077 section 5): every assignee, in the tracker's order (GitHub
+   * allows ten; Linear and Jira give one), `assignee` being the first. `[]`: nobody. Missing: the
+   * adapter doesn't say, and `assignee` is all there is.
+   */
+  readonly assignees?: readonly TicketPerson[];
+  /**
+   * Milestone 14 (F-160, ADR 0077 section 3): the ticket's type, on a tracker that declares
+   * `ticketTypes` (GitHub's issue types, Jira's). `null`: none. Missing on any other tracker.
+   * Untrusted text.
+   */
+  readonly type?: TicketType | null;
+  /**
+   * Milestone 14 (F-159, ADR 0077 section 2): the ticket's fields beside its text (GitHub's issue
+   * fields), each with its value, in the tracker's order. A value the tracker hides from ostra is
+   * `visible: false`, never empty. Missing: the tracker has no fields (Linear, Jira). Untrusted text.
+   */
+  readonly fields?: readonly TicketField[];
+  /**
+   * Milestone 14 (F-165, ADR 0077 section 8): the values of the picked Projects' fields on the
+   * ticket, which `listProjectItems` reads and core joins to the ticket. Missing: none read.
+   */
+  readonly projectFields?: readonly ProjectFieldValue[];
   /**
    * Milestone 6 (F-011): the tracker's own project the ticket is in (Linear's project), which an
    * intake rule's filter can name. `null`: none. Missing: the adapter doesn't say, which the cache
@@ -470,6 +600,16 @@ export type NewTicket = {
    * `subIssues`; without it, a ticket with a parent is `unsupported`.
    */
   readonly parent?: TicketRef;
+  /**
+   * Milestone 14 (F-160, ADR 0077 section 3): the new ticket's type by name (a refine draft's child
+   * type, such as `"Task"`). Ignored on a tracker without `ticketTypes`.
+   */
+  readonly type?: string;
+  /**
+   * Milestone 14 (F-159, ADR 0077 section 2): field values to set on the new ticket (a refine
+   * draft's Priority). Ignored on a tracker without fields.
+   */
+  readonly fields?: readonly TicketFieldWrite[];
 };
 
 /**
@@ -625,6 +765,118 @@ export type TrackerPerson = {
   readonly email: string | null;
   readonly active: boolean;
 };
+
+// ---------- milestone 14: GitHub Issues, complete (ADR 0077 section 10, spec section 5.2) ----------
+
+/**
+ * Milestone 14 (F-158, ADR 0077 section 1): what `probeStatuses` found. `available`: the board has
+ * the tracker's own statuses (GitHub answered its repo's issue statuses), each mapped by its
+ * category as `listStatuses` lists them on a board whose `statusSource` is `statuses`. Not
+ * available: the board keeps its step labels.
+ */
+export type StatusProbe = { readonly available: true; readonly statuses: readonly TrackerStatus[] } | { readonly available: false };
+
+/**
+ * Milestone 14 (F-159): where `listFields`' definitions come from: `defined`, the tracker's own
+ * (GitHub's, with the organization's "Issue Fields: read"); `seen`, the fields and options seen on
+ * the board's tickets, which core passes in (Q389).
+ */
+export type TrackerFieldSource = "defined" | "seen";
+
+/** Milestone 14 (F-159): a field a board's tickets may carry: its name, its type, and a select's options. */
+export type TrackerFieldDefinition = {
+  readonly name: string;
+  readonly type: TicketFieldType;
+  /** A select field's options by name, in the tracker's order (a priority field maps by it); `[]` for any other type. */
+  readonly options: readonly string[];
+};
+
+/** Milestone 14 (F-159): `listFields`' answer. */
+export type TrackerFields = { readonly source: TrackerFieldSource; readonly fields: readonly TrackerFieldDefinition[] };
+
+/**
+ * Milestone 14 (F-159): what `setTicketFields` read back: the ticket's fields after the write, and
+ * the names of those whose value the tracker didn't keep (GitHub drops a write it won't take).
+ */
+export type FieldsWritten = { readonly fields: readonly TicketField[]; readonly dropped: readonly string[] };
+
+/**
+ * Milestone 14 (F-163, F-164, ADR 0077 sections 5 and 7): what a member is known by, which
+ * `mentionFor` matches to the tracker's user. Core fills it from the member's verified addresses and
+ * linked accounts (`driverIdentity`). Never logged.
+ */
+export type MemberIdentities = {
+  /** The member's verified addresses: Linear and Jira match a user by one (`findUsersByEmail`). */
+  readonly emails: readonly string[];
+  /** The member's verified GitHub link (F-119), or `null` without one: GitHub Issues matches by it alone. */
+  readonly github: { readonly userId: string; readonly login: string } | null;
+};
+
+/** Milestone 14 (F-163, F-164): the tracker's user `mentionFor` matched a member to, which `assignTicket` takes. */
+export type TrackerUserMatch = {
+  /** The tracker's ID for the user, as a ticket's `assignees` name them. */
+  readonly userId: string;
+  /**
+   * The tracker's name for the user, as a ticket's `assignees` name them, where the match knows it:
+   * GitHub's login, by which it assigns. `null` for a match by address.
+   */
+  readonly name: string | null;
+  /** Markdown that mentions the user, which notifies them: `@login`, Linear's profile link, Jira's `[~accountid:…]`. */
+  readonly mention: string;
+};
+
+/** Milestone 14 (F-164, ADR 0077 section 5): whom `assignTicket` adds to a ticket. */
+export type AssignRequest = {
+  /** The users to add, as `mentionFor` matched them. */
+  readonly add: readonly TrackerUserMatch[];
+  /**
+   * On a tracker whose tickets take one assignee (Linear, Jira): an add takes the place of the one
+   * there only with it (the board's setting, spec section 5.4); without it, the one there stays and
+   * the user's outcome is `kept`. A tracker with several assignees never removes anyone, and
+   * ignores it.
+   */
+  readonly replace?: boolean;
+};
+
+/**
+ * Milestone 14 (F-164): what came of one user `assignTicket` was asked to add. `added`: assigned by
+ * this call. `already`: assigned before it, so nothing was written for them. `kept`: the tracker
+ * takes one assignee and another holds it, so they stay and this user isn't assigned. `dropped`:
+ * written, but the tracker didn't keep it (GitHub drops an assignee it won't take).
+ */
+export type AssignOutcome = "added" | "already" | "kept" | "dropped";
+
+export const assignOutcomes: readonly AssignOutcome[] = ["added", "already", "kept", "dropped"];
+
+/** Milestone 14 (F-164): `assignTicket`'s answer, read back from the tracker after the write. */
+export type AssignResult = {
+  /** The ticket's assignees after the call, in the tracker's order. */
+  readonly assignees: readonly TicketPerson[];
+  /** Each user asked for, in the order asked, with what came of them. */
+  readonly outcomes: readonly { readonly userId: string; readonly outcome: AssignOutcome }[];
+};
+
+/** Milestone 14 (F-162): a comment on a ticket, as `react` finds it. */
+export type TicketCommentRef = { readonly ticket: TicketRef; readonly commentId: string };
+
+/** Milestone 14 (F-162, ADR 0077 section 6): what ostra reacts to a comment with: 👀, it read the command. */
+export type TicketReaction = "eyes";
+
+/** Milestone 14 (F-165): one of a Project's items that is an issue of the board, with the fields asked for. */
+export type ProjectItem = {
+  /** The ticket's stable ID, by which core joins the item to its cached ticket. */
+  readonly ticketExternalId: ExternalTicketId;
+  readonly fields: readonly ProjectFieldValue[];
+};
+
+/**
+ * Milestone 14 (F-165, ADR 0077 section 8): `listProjectItems`' answer. `changed: false`: the
+ * tracker answered the validator as unchanged (GitHub's `304`), so nothing was read. Otherwise
+ * every item for the board, across the tracker's pages, and the validator to send next time.
+ */
+export type ProjectItems =
+  | { readonly changed: false }
+  | { readonly changed: true; readonly items: readonly ProjectItem[]; readonly validator: string | null };
 
 const refId = (ref: TicketRef): string => ("externalId" in ref ? ref.externalId : ref.key);
 
@@ -877,5 +1129,95 @@ export abstract class TrackerAdapter {
   listAttachments(board: BoardRef, ref: TicketRef): Promise<AdapterResult<readonly TicketAttachment[]>> {
     this.plumbing.logger.debug("listAttachments is not supported", { board: board.externalId, ticket: refId(ref) });
     return Promise.resolve(adapterError("unsupported", `${this.name} can't list a ticket's attachments`));
+  }
+
+  // ---------- milestone 14 (ADR 0077 section 10): each `unsupported` until an adapter has it ----------
+
+  /**
+   * F-158 (ADR 0077 section 1): whether the board has the tracker's own statuses beside its step
+   * labels (GitHub's issue statuses: a `200` lists them, a `404` has none), each mapped by its
+   * category as `listStatuses` lists them on a `statuses` board. Run on attaching a board and on
+   * each connection check. On an adapter that doesn't override it, `unsupported`: Linear's and
+   * Jira's statuses are their own.
+   */
+  probeStatuses(board: BoardRef): Promise<AdapterResult<StatusProbe>> {
+    this.plumbing.logger.debug("probeStatuses is not supported", { board: board.externalId });
+    return Promise.resolve(adapterError("unsupported", `${this.name} has no statuses to probe`));
+  }
+
+  /** F-160 (ADR 0077 section 3): the board's ticket types, in the tracker's order. Needs `ticketTypes`. */
+  listTicketTypes(board: BoardRef): Promise<AdapterResult<readonly TicketType[]>> {
+    this.plumbing.logger.debug("listTicketTypes is not supported", { board: board.externalId });
+    return Promise.resolve(adapterError("unsupported", `${this.name} has no ticket types`));
+  }
+
+  /**
+   * F-159 (ADR 0077 section 2): the fields the board's tickets may carry, for a priority field and
+   * filters: the tracker's own definitions where the credential reads them (`source: "defined"`),
+   * else those in `seen`, the fields on the board's cached tickets that core passes in
+   * (`source: "seen"`). On an adapter that doesn't override it, `unsupported`. Never logged.
+   */
+  listFields(board: BoardRef, seen?: readonly TicketField[]): Promise<AdapterResult<TrackerFields>> {
+    this.plumbing.logger.debug("listFields is not supported", { board: board.externalId, seen: seen?.length ?? 0 });
+    return Promise.resolve(adapterError("unsupported", `${this.name} has no ticket fields`));
+  }
+
+  /**
+   * F-159: writes these fields' values to the ticket (a refine draft's Priority), and reads them
+   * back: a value the tracker didn't keep is in `dropped`, never retried here. On an adapter that
+   * doesn't override it, `unsupported`. The values are never logged.
+   */
+  setTicketFields(board: BoardRef, ref: TicketRef, values: readonly TicketFieldWrite[]): Promise<AdapterResult<FieldsWritten>> {
+    this.plumbing.logger.debug("setTicketFields is not supported", { board: board.externalId, ticket: refId(ref), count: values.length });
+    return Promise.resolve(adapterError("unsupported", `${this.name} can't write a ticket's fields`));
+  }
+
+  /**
+   * F-164 (ADR 0077 section 5): adds these users as the ticket's assignees and reads the ticket
+   * back, never removing anyone (but with `replace` on a one-assignee tracker), and answers what
+   * came of each. Needs `assign`; without it, `unsupported`.
+   */
+  assignTicket(board: BoardRef, ref: TicketRef, request: AssignRequest): Promise<AdapterResult<AssignResult>> {
+    this.plumbing.logger.debug("assignTicket is not supported", { board: board.externalId, ticket: refId(ref), count: request.add.length });
+    return Promise.resolve(adapterError("unsupported", `${this.name} can't assign a ticket`));
+  }
+
+  /**
+   * F-162 (ADR 0077 section 6): reacts to a person's comment, once however often it's asked: 👀
+   * says ostra read the command in it. Needs `commentCommands`; without it, `unsupported`.
+   */
+  react(board: BoardRef, comment: TicketCommentRef, reaction: TicketReaction): Promise<AdapterResult<void>> {
+    this.plumbing.logger.debug("react is not supported", { board: board.externalId, ticket: refId(comment.ticket), commentId: comment.commentId, reaction });
+    return Promise.resolve(adapterError("unsupported", `${this.name} can't react to a comment`));
+  }
+
+  /**
+   * F-165 (ADR 0077 section 8): the board's tickets among a Project's items, with these fields'
+   * values (by the IDs `listProjectFields` gave), across the tracker's pages. `validator` is what
+   * the last answer gave, so an unchanged Project costs nothing (`changed: false`). On an adapter
+   * that doesn't override it, and where the tracker can't reach the Project (a personal account's
+   * installation), `unsupported`.
+   */
+  listProjectItems(board: BoardRef, projectNumber: number, fieldIds: readonly string[], validator: string | null): Promise<AdapterResult<ProjectItems>> {
+    this.plumbing.logger.debug("listProjectItems is not supported", { board: board.externalId, projectNumber, fields: fieldIds.length, validator: validator !== null });
+    return Promise.resolve(adapterError("unsupported", `${this.name} has no projects`));
+  }
+
+  /**
+   * F-163 (ADR 0077 section 7): the tracker's user a member is known as, with the markdown that
+   * mentions them; `null` when nobody matches, never an error. The base matches by address through
+   * `findUsersByEmail`, the member's addresses in order, so it needs `mentions` as that does (Linear,
+   * Jira); a tracker that knows people by a linked account (GitHub, by the member's login)
+   * overrides it. The identities are never logged.
+   */
+  async mentionFor(board: BoardRef, identities: MemberIdentities): Promise<AdapterResult<TrackerUserMatch | null>> {
+    const found = await this.findUsersByEmail(board, identities.emails);
+    if (!found.ok) {
+      return found;
+    }
+    const key = (email: string): string => email.trim().toLowerCase();
+    const byEmail = new Map(found.value.map((user) => [key(user.email), user]));
+    const user = identities.emails.map((email) => byEmail.get(key(email))).find((match) => match !== undefined) ?? found.value[0];
+    return ok(user === undefined ? null : { userId: user.userId, name: null, mention: user.mention });
   }
 }

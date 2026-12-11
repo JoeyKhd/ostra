@@ -309,6 +309,12 @@ describe("the Linear adapter", () => {
       magicWords: true,
       richText: "markdown",
       jqlFilter: false,
+      // Milestone 14 (spec section 6): no ticket types, no board filter, one assignee set, no
+      // commands in a comment (agent mode instead).
+      ticketTypes: false,
+      boardFilter: false,
+      assign: true,
+      commentCommands: false,
     });
   });
 });

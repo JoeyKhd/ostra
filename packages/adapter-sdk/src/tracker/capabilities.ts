@@ -74,4 +74,28 @@ export type TrackerCapabilities = {
    * webhook JQL), shown as a row of the connect steps. Linear no.
    */
   readonly jqlFilter: boolean;
+  /**
+   * Milestone 14 (F-160, ADR 0077 section 3): a ticket has a type (`Ticket.type`), and the board's
+   * types are listed with `listTicketTypes`. GitHub Issues' issue types and Jira's; Linear has none.
+   * Without it, `listTicketTypes` answers `unsupported` and no ticket reports a type.
+   */
+  readonly ticketTypes: boolean;
+  /**
+   * Milestone 14 (F-161, ADR 0077 section 4): a board takes ostra's filter (`BoardRef.filter`),
+   * which ostra evaluates over the tickets it reads. GitHub Issues; Linear's and Jira's boards are a
+   * team and a project, and ignore a filter. The panel offers a board filter only with it.
+   */
+  readonly boardFilter: boolean;
+  /**
+   * Milestone 14 (F-164, ADR 0077 section 5): `assignTicket` adds a person as an assignee, never
+   * removing anyone. GitHub Issues, Linear and Jira. Without it, `assignTicket` answers
+   * `unsupported`.
+   */
+  readonly assign: boolean;
+  /**
+   * Milestone 14 (F-162, ADR 0077 section 6): a person's comment on a ticket can command ostra
+   * (`/ostra`), and `react` answers it. GitHub Issues; Linear has agent mode (F-012), Jira neither.
+   * Without it, `react` answers `unsupported`.
+   */
+  readonly commentCommands: boolean;
 };

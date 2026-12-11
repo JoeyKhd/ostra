@@ -22,6 +22,8 @@ import type { TicketFilesCapability } from "../tracker/capabilities.ts";
 import { defineCommonCases, useSubject } from "./common-cases.ts";
 import type { ContractSuiteOptions } from "./common-cases.ts";
 import { defineTrackerAuthorCases, defineTrackerCapabilityAbsenceCases, defineTrackerLabelCases } from "./tracker-label-cases.ts";
+import { defineTrackerMilestone14Cases } from "./tracker-milestone-14-cases.ts";
+import type { TrackerCommandHooks, TrackerPeopleHooks, TrackerStatusSourceHooks, TrackerTypeHooks } from "./tracker-milestone-14-cases.ts";
 import { defineTrackerBoardSettingsCases, defineTrackerTwoSitesCases, defineTrackerWebhookRegistrationCases, defineTrackerWorkflowCases } from "./tracker-workflow-cases.ts";
 import type { TrackerSecondSubject, TrackerWorkflowHooks } from "./tracker-workflow-cases.ts";
 
@@ -144,6 +146,19 @@ export type TrackerSuiteFixture = {
    * which names each URL once (a tracker with no link attachments, GitHub Issues).
    */
   readonly links?: "attachments" | "comment";
+  /**
+   * Milestone 14 (F-163/c1): how `mentionFor` matches a member: by `email` (default, through
+   * `findUsersByEmail` on Linear and Jira) or by their linked `github` login (GitHub Issues).
+   */
+  readonly mentionBy?: TrackerMentionBy;
+  /** Milestone 14 (F-158/c2): the tracker's own statuses beside its step labels. Absent: it has none. */
+  readonly statuses?: TrackerStatusSourceHooks;
+  /** Milestone 14 (F-160/c1): absent on a subject that declares no `ticketTypes` or whose reads wait for a later ticket. */
+  readonly types?: TrackerTypeHooks;
+  /** Milestone 14 (F-164/c1, c3): absent on a subject that doesn't report or write assignees yet. */
+  readonly people?: TrackerPeopleHooks;
+  /** Milestone 14 (F-162/c6): absent on a subject that declares no `commentCommands` or whose reaction waits for a later ticket. */
+  readonly commands?: TrackerCommandHooks;
 };
 
 /**
@@ -328,6 +343,10 @@ const trackerCapabilityTypes = {
   magicWords: "boolean",
   richText: "string",
   jqlFilter: "boolean",
+  ticketTypes: "boolean",
+  boardFilter: "boolean",
+  assign: "boolean",
+  commentCommands: "boolean",
 } as const;
 
 /** The tracker's first cases only: for an adapter whose milestone 2 operations aren't built yet. */
@@ -337,13 +356,21 @@ export const defineTrackerFirstCases = <Fixture>(options: ContractSuiteOptions<T
   });
 };
 
+/**
+ * Milestone 14 (F-163/c1): how `mentionFor` matches a member on this tracker: by `email` (the
+ * default, through `findUsersByEmail` on Linear and Jira) or by `github` (their linked GitHub
+ * account, on GitHub Issues).
+ */
+export type TrackerMentionBy = "email" | "github";
+
 /** What the mention case needs: a board and a way to add a user to the tracker. */
 export type TrackerMentionFixture = {
   readonly board: BoardRef;
   readonly seedUser?: (email: string) => Promise<SeededTrackerUser>;
+  readonly mentionBy?: TrackerMentionBy;
 };
 
-/** Milestone 3 (F-036): `findUsersByEmail`, for every tracker that has `mentions`. */
+/** Milestone 3 (F-036) and Milestone 14 (F-163): `findUsersByEmail` and `mentionFor`, for every tracker that has `mentions`. */
 const defineMentionCases = (subject: () => { readonly adapter: TrackerAdapter; readonly fixture: TrackerMentionFixture }): void => {
   it("F-036: finds tracker users by email, each with the mention that notifies them: a match, no match, two at once", async (context) => {
     const { adapter, fixture } = subject();
@@ -367,6 +394,52 @@ const defineMentionCases = (subject: () => { readonly adapter: TrackerAdapter; r
     expect(must(await adapter.findUsersByEmail(fixture.board, [`nobody-${suffix}@example.com`]), "findUsersByEmail")).toEqual([]);
     const both = must(await adapter.findUsersByEmail(fixture.board, [second.toUpperCase(), first, `nobody-${suffix}@example.com`]), "findUsersByEmail");
     expect(both.map((user) => user.userId).sort()).toEqual([one.userId, two.userId].sort());
+  });
+
+  it("F-163/c1: mentionFor matches a member by their linked login on GitHub and by address elsewhere, answers null when nobody matches, and answers unsupported without mentions", async (context) => {
+    const { adapter, fixture } = subject();
+    if (!adapter.capabilities.mentions) {
+      expect(
+        await adapter.mentionFor(fixture.board, { emails: ["a@example.com"], github: { userId: "42", login: "ada" } }),
+      ).toMatchObject({ ok: false, error: { code: "unsupported" } });
+      return;
+    }
+    if (fixture.mentionBy === "github") {
+      expect(
+        must(await adapter.mentionFor(fixture.board, { emails: ["ada@example.com"], github: { userId: "42", login: "ada" } }), "mentionFor by GitHub link"),
+      ).toEqual({ userId: "42", name: "ada", mention: "@ada" });
+      expect(
+        must(await adapter.mentionFor(fixture.board, { emails: ["ada@example.com"], github: null }), "mentionFor without a GitHub link"),
+      ).toBeNull();
+      return;
+    }
+    if (fixture.seedUser === undefined) {
+      context.skip();
+      return;
+    }
+    const suffix = Math.random().toString(36).slice(2, 8);
+    const first = `mention-first-${suffix}@example.com`;
+    const second = `mention-second-${suffix}@example.com`;
+    const one = await fixture.seedUser(first);
+    const two = await fixture.seedUser(second);
+    const matched = must(await adapter.mentionFor(fixture.board, { emails: [first], github: null }), "mentionFor");
+    expect(matched).not.toBeNull();
+    expect(matched?.userId).toBe(one.userId);
+    expect(matched?.name).toBeNull();
+    expect(matched?.mention).toContain(one.mentionHolds ?? one.userId);
+    // Addresses are matched in order: the first address with a user wins.
+    const ordered = must(
+      await adapter.mentionFor(fixture.board, { emails: [`nobody-${suffix}@example.com`, second.toUpperCase(), first], github: null }),
+      "mentionFor ordered",
+    );
+    expect(ordered?.userId).toBe(two.userId);
+    expect(
+      must(
+        await adapter.mentionFor(fixture.board, { emails: [`nobody-${suffix}@example.com`], github: { userId: "42", login: "ada" } }),
+        "mentionFor no match",
+      ),
+    ).toBeNull();
+    expect(must(await adapter.mentionFor(fixture.board, { emails: [], github: null }), "mentionFor empty")).toBeNull();
   });
 };
 
@@ -819,6 +892,7 @@ export const defineTrackerContractSuite = (options: ContractSuiteOptions<Tracker
     defineTrackerLabelCases(subject);
     defineTrackerAuthorCases(subject);
     defineTrackerCapabilityAbsenceCases(subject);
+    defineTrackerMilestone14Cases(subject);
 
     it("declares milestone 11's words: magicWords, richText and jqlFilter", () => {
       const { capabilities } = subject().adapter;

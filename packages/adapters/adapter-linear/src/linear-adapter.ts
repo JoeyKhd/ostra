@@ -284,6 +284,13 @@ export const LINEAR_CAPABILITIES: TrackerCapabilities = {
   magicWords: true,
   richText: "markdown",
   jqlFilter: false,
+  // Milestone 14 (spec section 6, ADR 0077): Linear has no ticket types; a board is a team, which
+  // takes no filter of ostra's; an issue's one assignee is set (milestone 14's ticket 06); agent
+  // mode (F-012), not a comment, is how Linear asks ostra.
+  ticketTypes: false,
+  boardFilter: false,
+  assign: true,
+  commentCommands: false,
 };
 
 export class LinearAdapter extends TrackerAdapter {

@@ -608,6 +608,13 @@ export class JiraFakeAdapter extends TrackerAdapter {
     magicWords: false,
     richText: "adf",
     jqlFilter: true,
+    // Milestone 14 (spec section 6): Jira's issue types, and its one assignee, declared as Jira's
+    // adapter declares them (their reads and writes are milestone 14's ticket 06); a project is
+    // its own filter, and Jira takes no commands in a comment.
+    ticketTypes: true,
+    boardFilter: false,
+    assign: true,
+    commentCommands: false,
   };
 
   readonly #site: JiraSite;

@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { boxIdSchema, taskIdSchema, uploadIdSchema } from "@ostra/protocol";
+import { boxIdSchema, taskIdSchema, ticketKeySchema, uploadIdSchema } from "@ostra/protocol";
 import { taskSpecFixture } from "@ostra/protocol/testing";
 
 import { AgentAdapter } from "./agent/base.ts";
@@ -118,6 +118,10 @@ describe("a missing operation", () => {
         magicWords: false,
         richText: "markdown" as const,
         jqlFilter: false,
+        ticketTypes: false,
+        boardFilter: false,
+        assign: false,
+        commentCommands: false,
       };
       health(): Promise<HealthReport> {
         return ok();
@@ -242,5 +246,32 @@ describe("milestone 2's blob store operation", () => {
   it("abortUpload has nothing to drop by default, so a store that keeps its uploads in rows the server owns needs no code for it", async () => {
     const store = new TinyBlobStore();
     expect(await store.abortUpload(uploadIdSchema.parse("upload-that-never-was"))).toEqual({ ok: true, value: undefined });
+  });
+});
+
+describe("milestone 14's tracker operations", () => {
+  it("answer unsupported in the base class, and mentionFor answers through findUsersByEmail", async () => {
+    const tracker = new TinyTracker();
+    const board = { externalId: "tiny-board" };
+    const ref = { key: ticketKeySchema.parse("TINY-1") };
+    const unsupported = { ok: false, error: { code: "unsupported" } };
+
+    expect(await tracker.probeStatuses(board)).toMatchObject(unsupported);
+    expect(await tracker.listTicketTypes(board)).toMatchObject(unsupported);
+    expect(await tracker.listFields(board)).toMatchObject(unsupported);
+    expect(await tracker.setTicketFields(board, ref, [{ name: "Priority", type: "single_select", value: "High" }])).toMatchObject(unsupported);
+    expect(await tracker.assignTicket(board, ref, { add: [{ userId: "u-1", name: "ada", mention: "@ada" }] })).toMatchObject(unsupported);
+    expect(await tracker.react(board, { ticket: ref, commentId: "c-1" }, "eyes")).toMatchObject(unsupported);
+    expect(await tracker.listProjectItems(board, 1, ["f-1"], null)).toMatchObject(unsupported);
+
+    tracker.users.push({ email: "ada@example.com", userId: "u-ada" }, { email: "grace@example.com", userId: "u-grace" });
+    expect(await tracker.mentionFor(board, { emails: ["nobody@example.com", "GRACE@EXAMPLE.COM", "ada@example.com"], github: null })).toEqual({
+      ok: true,
+      value: { userId: "u-grace", name: null, mention: "@u-grace" },
+    });
+    expect(await tracker.mentionFor(board, { emails: ["nobody@example.com"], github: { userId: "42", login: "ada" } })).toEqual({
+      ok: true,
+      value: null,
+    });
   });
 });

@@ -116,6 +116,14 @@ export const GITHUB_ISSUES_CAPABILITIES = {
   magicWords: true,
   richText: "markdown",
   jqlFilter: false,
+  // Milestone 14 (spec section 6, ADR 0077 sections 3 to 6; `research/github-issues-complete.md`):
+  // an issue's type (§3), a board's filter evaluated by ostra (§4), `POST …/assignees` (§5), and
+  // `/ostra` in a comment answered with 👀 (§7), each built in milestone 14's tickets 03 to 05.
+  // `mentions` turns true with `mentionFor` by a member's linked login (ticket 04).
+  ticketTypes: true,
+  boardFilter: true,
+  assign: true,
+  commentCommands: true,
 } as const satisfies TrackerCapabilities;
 
 export type GitHubIssuesAdapterOptions = {

@@ -192,6 +192,13 @@ export const JIRA_CAPABILITIES: TrackerCapabilities = {
   magicWords: false,
   richText: "adf",
   jqlFilter: true,
+  // Milestone 14 (spec section 6, ADR 0077): an issue's `issuetype` is its type, and its one
+  // `assignee` is set (both read and written from milestone 14's ticket 06); a board is a project,
+  // narrowed by its own JQL, not ostra's filter; Jira takes no commands in a comment.
+  ticketTypes: true,
+  boardFilter: false,
+  assign: true,
+  commentCommands: false,
 };
 
 /** The bytes copied onto an ArrayBuffer of their own, which every `BodyInit` typing accepts. */
