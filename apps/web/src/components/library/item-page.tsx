@@ -24,6 +24,7 @@ import { errorText } from "@/lib/errors";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
+import { ConnectorDetailPage } from "./connector-detail";
 import { diffCounts, ServerDiffView, SkillDiffView } from "./item-diff";
 import { ageWords, dayText, frontMatterOf, itemTabOf, itemTabsOf, pinText, sizeText, sourceTitle, updateRefusalText, versionText } from "./library-model";
 import type { ItemTab, LibraryItemDetail } from "./library-model";
@@ -57,7 +58,17 @@ const tabWord = (tab: ItemTab): string => {
 /** How long "Check for updates" keeps asking for the item while core's check runs. */
 const CHECK_WINDOW_MS = 30_000;
 
+/** Routes MCP connectors to the M16 scoping/health detail page and skills to the skill detail page. */
 export const ItemPage = ({ itemId }: { readonly itemId: LibraryItemId }) => {
+  const trpc = useTRPC();
+  const item = useQuery(trpc.library.get.queryOptions({ itemId }));
+  if (item.data?.kind === "mcp_server") {
+    return <ConnectorDetailPage itemId={itemId} />;
+  }
+  return <LibraryItemPageInner itemId={itemId} />;
+};
+
+const LibraryItemPageInner = ({ itemId }: { readonly itemId: LibraryItemId }) => {
   const id = useId();
   const trpc = useTRPC();
   const queryClient = useQueryClient();

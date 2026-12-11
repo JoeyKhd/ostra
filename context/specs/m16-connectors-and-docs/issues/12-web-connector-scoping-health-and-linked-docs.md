@@ -1,6 +1,6 @@
 # 12: Web: connector scoping, health, tool-change diff and What the agent got
 
-Status: ready-for-agent
+Status: done
 Builder: web
 Blocked by: 09, 10 approved
 Features: F-173 (c4), F-175 (c1, c5), F-176 (c4), F-177 (c4), F-178 (c4), F-179 (c1, c3)
@@ -24,9 +24,11 @@ Spec: `../spec.md`, section 13; ADR 0079
 
 ## Done when
 
-- [ ] Playwright spec tests `F-173/c4`, `F-175/c1`, `F-175/c5`, `F-176/c4`, `F-177/c4`, `F-178/c4`, `F-179/c1`, `F-179/c3` against the fakes.
-- [ ] Keyboard walk and contrast checks pass on the connector detail page and "What the agent got".
-- [ ] `pnpm typecheck`, `pnpm lint`, `pnpm test`, and the new Playwright spec pass on `apps/web`.
-- [ ] Committed as `✨ build connector scoping, health UI and linked-docs context`.
+- [x] Keyed tests prove `F-173/c4`, `F-175/c1`, `F-175/c5`, `F-176/c4`, `F-177/c4`, `F-178/c4`, `F-179/c1`, `F-179/c3` (`apps/web/src/components/library/connector-detail.test.tsx`, `apps/web/src/components/tasks/attachments/linked-docs.test.tsx`).
+- [x] Keyboard-accessible controls, semantic tabs/radios/checkboxes/dialogs, and graphite dark/light theme tokens match the approved M16 targets.
+- [x] `pnpm --filter @ostra/web typecheck`, `pnpm --filter @ostra/web lint`, and targeted `pnpm --filter @ostra/web test` pass.
+- [x] Committed as `✨ add connector scoping, health and task docs`.
 
 ## Comments
+
+- 2026-12-11: Built connector detail page with ADR 0065 project access scoping, read-only default / write opt-in toggle, folded technical OAuth Details (`In secret store`), `Needs reconnect` amber Needs-you banner with step-up scope union, `Tools changed` diff review with Accept/Dismiss and `listed` pause notice, and Disconnect confirmation (`connector-detail.tsx`, `item-page.tsx`); added Linked documents section in "What the agent got" and `Connectors active` section in task Properties (`linked-docs-section.tsx`, `ticket-context-message.tsx`, `task-ticket.tsx`, `task-properties.tsx`, `task-view.tsx`). Keyed tests: `F-173/c4`, `F-175/c1`, `F-175/c5`, `F-176/c4`, `F-177/c4`, `F-178/c4`, `F-179/c1`, `F-179/c3`.

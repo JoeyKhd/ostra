@@ -28,6 +28,7 @@ import { composerWordsOf, showsInterrupt } from "@/task/thread/composer-words";
 import { useTaskLog } from "@/task/use-task-log";
 
 import { TaskAppSupportLine } from "./attachments/attachments-group";
+import type { ActiveTaskConnector } from "./attachments/linked-docs-section";
 import { TicketContextRows } from "./attachments/ticket-context-thread";
 import { monthWord } from "./budget-reason";
 import { PhoneTaskSections } from "./phone-task-sections";
@@ -138,6 +139,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const me = useQuery(trpc.me.get.queryOptions());
   const members = useQuery(trpc.organization.members.queryOptions());
   const project = useQuery(trpc.projects.get.queryOptions(task.data === undefined ? skipToken : { projectId: task.data.projectId }));
+  const orgConnectors = useQuery(trpc.library.connectors.list.queryOptions());
   // F-040: an outside task waiting for approval shows its block, from the project's Needs approval.
   const outsideApprovals = useQuery(trpc.tasks.needsApproval.queryOptions(task.data?.state === "awaiting_approval" ? { projectId: task.data.projectId } : skipToken));
   const waitingTask = outsideApprovals.data?.tasks.find((one) => one.taskId === taskId);
@@ -603,6 +605,20 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
     />
   ) : null;
 
+  const activeConnectors: readonly ActiveTaskConnector[] = (orgConnectors.data ?? [])
+    .filter(
+      (item) =>
+        item.healthState === "active" &&
+        (item.projectScope === "all" || item.projects.some((p) => p.projectId === data.projectId)),
+    )
+    .map((item) => ({
+      itemId: item.itemId,
+      name: item.name,
+      gallerySlug: item.gallerySlug,
+      writeEnabled: item.writeEnabled,
+      builtin: item.authMode === "google_service_account" || item.authMode === "notion_rest_token" || (item.remoteUrl?.includes("mcp-builtin") ?? false),
+    }));
+
   const properties = (
     <Properties
       task={data}
@@ -620,6 +636,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       details={details}
       eventLogHref={`/tasks/${taskId}?tab=events`}
       turns={panelTurns}
+      activeConnectors={activeConnectors}
       effort={
         <TaskEffortRow
           effort={effort}
@@ -755,7 +772,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           ) : null}
           {/* Under 640px the ticket, its sync and the PRs are sections of their own (m2's `phone-task`). */}
           <div className="max-sm:hidden">
-            {data.source === "ticket" && tab !== "draft" && !contextInThread ? <AgentGot files={data.contextFiles} /> : null}
+            {data.source === "ticket" && tab !== "draft" && !contextInThread ? <AgentGot files={data.contextFiles} linkedDocs={data.linkedDocs} /> : null}
+            {data.source === "prompt" && tab !== "draft" && data.linkedDocs.length > 0 ? <AgentGot files={[]} linkedDocs={data.linkedDocs} /> : null}
           </div>
           <PhoneTaskSections
             // The phone's Pull requests stay, as the desktop panel's Pull request row does: each repo's

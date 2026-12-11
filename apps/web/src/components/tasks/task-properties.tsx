@@ -21,6 +21,8 @@ import { safeHref } from "@/task/renderers";
 import { checksRow, ciRow } from "@/task/thread/words";
 
 import { TaskAttachmentsGroup } from "./attachments/attachments-group";
+import { TaskConnectorsGroup } from "./attachments/linked-docs-section";
+import type { ActiveTaskConnector } from "./attachments/linked-docs-section";
 import { KeyRow } from "./no-key";
 import { ReasoningRow } from "./task-effort";
 import { boxRowWords, savedWorkWords, tokensWords } from "./task-properties-words";
@@ -227,7 +229,7 @@ const Details = ({ open, onOpen, children }: { readonly open: boolean; readonly 
  * and Memory when there are some, then Details with everything else. Its Tokens, Cache, Cost and
  * Agent time rows are F-084's, under Details' Cost.
  */
-export const Properties = ({ task, meId = null, tokens, reasoningTokens, context, now, onTakeOver, takingOver, ticket, draft = null, rounds = null, effort, noKey, projectName, checks, turns, details, eventLogHref }: {
+export const Properties = ({ task, meId = null, tokens, reasoningTokens, context, now, onTakeOver, takingOver, ticket, draft = null, rounds = null, effort, noKey, projectName, checks, turns, details, eventLogHref, activeConnectors = [] }: {
   readonly task: Task;
   /** The member viewing: the driver row says ` · you` when it's them. */
   readonly meId?: string | null;
@@ -256,6 +258,8 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
   readonly details: { readonly open: boolean; readonly onOpen: (open: boolean) => void };
   /** The Event log's place, for the link at Details' end (the tab went, the maintainer's 2026-12-10 choice). */
   readonly eventLogHref: string;
+  /** Milestone 16 (F-178/c4): active MCP connectors allowed on this task's project. */
+  readonly activeConnectors?: readonly ActiveTaskConnector[];
 }) => {
   const usage = task.usage?.totals ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, spentMicroUsd: null, agentMs: 0, estimated: false };
   const live = { inputTokens: Math.max(tokens.inputTokens, task.session?.inputTokens ?? 0), outputTokens: Math.max(tokens.outputTokens, task.session?.outputTokens ?? 0) };
@@ -391,6 +395,7 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
         {draft}
         <TaskAttachmentsGroup taskId={task.id} pr={task.repos.flatMap((repo) => (repo.pr === null ? [] : [{ number: repo.pr.number, url: repo.pr.url }]))[0] ?? null} />
         <TaskMemory taskId={task.id} />
+        <TaskConnectorsGroup connectors={activeConnectors} linkedDocs={task.linkedDocs} />
         <Details open={details.open} onOpen={details.onOpen}>
           <PropGroup title={t("taskPage.panel.task")}>
             <PropRow label={t("taskPage.panel.startedBy")}>

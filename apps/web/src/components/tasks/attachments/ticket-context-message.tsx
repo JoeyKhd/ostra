@@ -25,6 +25,7 @@ import { AgentMarkdown } from "@/task/renderers";
 import { FileChipLink, LinkChip, MissingChip } from "./file-chip";
 import { FileThumb, MissingThumb, MoreThumb } from "./file-thumb";
 import { extensionOf, stripOf } from "./file-words";
+import { linkedDocsCounts, LinkedDocumentsSection } from "./linked-docs-section";
 import { imageName, LeftOutList } from "./message-files";
 import { attachmentsCountText, contextRowText, failureText, nameJoiners, shownAttachments, shownComments, ticketCounts } from "./ticket-context-words";
 
@@ -444,10 +445,13 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
   const metaFields = meta?.fields ?? [];
   const metaProjectFields = meta?.projectFields ?? [];
   const metaLinked = meta?.linkedIssues ?? [];
+  const linkedDocs = view.linkedDocs;
+  const linkedCounts = linkedDocsCounts(linkedDocs);
   const hasStructured = metaFields.length > 0 || metaProjectFields.length > 0 || metaLinked.length > 0;
   const extraCounts = [
     metaFields.length > 0 ? plural(metaFields.length, "task.ticketContext.fieldsCount.one", "task.ticketContext.fieldsCount.other") : null,
     metaProjectFields.length > 0 ? plural(metaProjectFields.length, "task.ticketContext.projectFieldsCount.one", "task.ticketContext.projectFieldsCount.other") : null,
+    linkedCounts.saved > 0 ? plural(linkedCounts.saved, "task.linkedDocs.summarySavedOne", "task.linkedDocs.summarySavedMany") : null,
   ].filter((part): part is string => part !== null);
   return (
     // Milestone 10 (F-151, parts.md part 2): "What the agent got" is the thread's first bubble (`.bubble.got`), 82% wide, filled.
@@ -505,6 +509,7 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
             {open ? (
               <>
                 <StructuredFields fields={metaFields} projectFields={metaProjectFields} />
+                <LinkedDocumentsSection docs={linkedDocs} />
                 <LinkedIssuesSection links={metaLinked} />
                 {counts.total === 0 ? null : (
                   <Section label={t("task.ticketContext.attachmentsLabel")} count={attachmentsCountText(counts)}>

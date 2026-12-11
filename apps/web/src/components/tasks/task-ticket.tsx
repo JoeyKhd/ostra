@@ -19,6 +19,7 @@ import type { MessageKey } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 import { formatSize } from "@/task/marker-words";
 
+import { LinkedDocumentsSection } from "./attachments/linked-docs-section";
 import { UnlinkedMentionNote } from "./github-command-thread";
 
 // The task page's milestone 2 pieces (task-ticket.md, task-reopen.md, task-limits.md; ticket 36):
@@ -117,8 +118,11 @@ export const SpendValue = ({ spend }: { readonly spend: Spend }) => {
   );
 };
 
-/** "What the agent got": collapsed by default; the ticket's files when it has any. */
-export const AgentGot = ({ files }: { readonly files: TaskDetail["contextFiles"] }) => {
+/** "What the agent got": collapsed by default; the ticket's files and linked docs when it has any. */
+export const AgentGot = ({ files, linkedDocs = [] }: {
+  readonly files: TaskDetail["contextFiles"];
+  readonly linkedDocs?: TaskDetail["linkedDocs"];
+}) => {
   const [open, setOpen] = useState(false);
   return (
     <div className="mt-3" data-testid="agent-got">
@@ -128,19 +132,25 @@ export const AgentGot = ({ files }: { readonly files: TaskDetail["contextFiles"]
         <span className="text-muted">
           {t("taskPage.agentGotSummary")}
           {files.length === 0 ? "" : `, ${plural(files.length, "taskPage.agentGotFiles.one", "taskPage.agentGotFiles.other")}`}
+          {linkedDocs.length === 0 ? "" : `, ${plural(linkedDocs.filter((d) => d.state === "ready").length, "task.linkedDocs.summarySavedOne", "task.linkedDocs.summarySavedMany")}`}
         </span>
         <span className="text-faint">· {t("taskPage.agentGotTemplate")}</span>
       </button>
-      {open && files.length > 0 ? (
-        <ul className="mt-2 space-y-1 pl-[25px]">
-          {files.map((file) => (
-            <li key={file.blobId} className="flex items-center gap-2 text-ui text-muted">
-              <PaperclipIcon aria-hidden className="size-[13px] stroke-[1.75]" />
-              <span className="font-mono text-text">.ostra/ticket/{file.name}</span>
-              <span className="font-mono text-xs text-faint">{formatSize(file.size)}</span>
-            </li>
-          ))}
-        </ul>
+      {open && (files.length > 0 || linkedDocs.length > 0) ? (
+        <div className="mt-2 pl-[25px]">
+          {files.length > 0 ? (
+            <ul className="space-y-1">
+              {files.map((file) => (
+                <li key={file.blobId} className="flex items-center gap-2 text-ui text-muted">
+                  <PaperclipIcon aria-hidden className="size-[13px] stroke-[1.75]" />
+                  <span className="font-mono text-text">.ostra/ticket/{file.name}</span>
+                  <span className="font-mono text-xs text-faint">{formatSize(file.size)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <LinkedDocumentsSection docs={linkedDocs} />
+        </div>
       ) : null}
     </div>
   );
