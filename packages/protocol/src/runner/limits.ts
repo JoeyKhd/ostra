@@ -136,8 +136,26 @@ export const runnerLimits = {
   memoryIndexMaxBytes: 8 * KiB,
   /** ADR 0044, F-110: the "always" notes' size together (`OSTRA_MEMORY_ALWAYS_MAX_KIB`). */
   memoryAlwaysMaxBytes: 8 * KiB,
-  /** ADR 0044, F-110: the memory block a spec carries: the "always" notes, the index and the instruction. */
-  memoryBlockMaxBytes: 24 * KiB,
+  /** ADR 0044, F-110; extended ADR 0082: the memory block a spec carries (always + repo maps + matched + index + instructions). */
+  memoryBlockMaxBytes: 36 * KiB,
+  /** ADR 0082, F-186: full living repository architecture map size in UTF-8 bytes. */
+  memoryRepoMapMaxBytes: 16 * KiB,
+  /** ADR 0082, F-186: budget for repository architecture digests rendered in a task's start block. */
+  memoryRepoMapDigestMaxBytes: 4 * KiB,
+  /** ADR 0082, F-188: max task-matched notes dynamically rendered in a task's start block. */
+  memoryMatchedMaxNotes: 5,
+  /** ADR 0082, F-188: byte budget for task-matched notes rendered in a task's start block. */
+  memoryMatchedMaxBytes: 4 * KiB,
+  /** ADR 0082, F-185: max repo-relative file/directory paths attached to one note or proposal. */
+  memoryPathsMax: 20,
+  /** ADR 0082, F-185: max characters per attached path. */
+  memoryPathMaxChars: 240,
+  /** ADR 0082, F-187: max topic/entity tags attached to one note or proposal. */
+  memoryTagsMax: 12,
+  /** ADR 0082, F-187: max characters per tag. */
+  memoryTagMaxChars: 48,
+  /** ADR 0082, F-187: max characters for a stakeholder/decider attribution label. */
+  memoryStakeholderMaxChars: 120,
   /** ADR 0044, F-110: a memory search's query, in characters. */
   memoryQueryMaxChars: 500,
   /** ADR 0044, F-110: the most results one memory search returns. */

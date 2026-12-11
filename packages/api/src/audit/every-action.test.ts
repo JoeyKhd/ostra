@@ -4,7 +4,7 @@ import type { Db, Tx } from "@ostra/db";
 import type { SeededMember } from "@ostra/db/testing";
 import { postgresAuditLog, recordAudit, sweepRetention, SYSTEM_ACTOR_NAME } from "@ostra/domain";
 import type { AuditAction } from "@ostra/domain";
-import { approvalIdSchema, memberIdSchema, noteIdSchema, organizationIdSchema, poolIdSchema, projectIdSchema, repoFullNameSchema, runnerIdSchema, taskIdSchema, userIdSchema } from "@ostra/protocol";
+import { approvalIdSchema, memberIdSchema, noteIdSchema, organizationIdSchema, poolIdSchema, projectIdSchema, repoFullNameSchema, repoIdSchema, runnerIdSchema, taskIdSchema, userIdSchema } from "@ostra/protocol";
 import type { ProjectId } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -283,6 +283,18 @@ const cases: readonly Case[] = [
     actor: member,
     setup: async () => ({ noteId: (await newNote()).noteId }),
     act: (caller, made) => caller.memory.archive({ noteId: noteIdSchema.parse(need(made, "noteId")) }),
+  },
+  {
+    action: "memory.repo-map-saved",
+    actor: member,
+    setup: async () => {
+      const repo = await harness.test.db.repo.findFirstOrThrow({ where: { projectId }, select: { id: true } });
+      const summary = `Repo overview ${unique("map-canary")}`;
+      const architecture = `Entry points and boundaries ${unique("arch-canary")}`;
+      content.push(summary, architecture);
+      return { repoId: repo.id, summary, architecture };
+    },
+    act: (caller, made) => caller.memory.saveRepoMap({ projectId, repoId: repoIdSchema.parse(need(made, "repoId")), summary: need(made, "summary"), architecture: need(made, "architecture") }),
   },
   // ---- milestone 4: members, invitations, project access and the instance admin (tickets 22, 23, 43) ----
   { action: "invitation.created", actor: admin, setup: () => Promise.resolve({ email: `${unique("invitee")}@example.com` }), act: (caller, made) => caller.members.invite({ email: need(made, "email"), role: "member", projectGrants: [] }) },

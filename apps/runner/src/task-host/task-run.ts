@@ -2054,6 +2054,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         ? {
             memory: {
               link: deps.link.memory,
+              ...(deps.link.memoryRepoMaps === undefined ? {} : { repoMaps: deps.link.memoryRepoMaps }),
               onUsed: (event: TaskEventOf<"memory.used">) => {
                 if (channel?.supports("memory.used") === true) {
                   void emit(event);

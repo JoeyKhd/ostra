@@ -6,6 +6,7 @@ import {
   environmentProposalIdSchema,
   noteIdSchema,
   poolIdSchema,
+  repoIdSchema,
   reviewRunIdSchema,
   runnerIdSchema,
   snapshotIdSchema,
@@ -17,6 +18,7 @@ import {
   httpUrlSchema,
   imageDigestSchema,
   leaseEpochSchema,
+  repoFullNameSchema,
   runnerKindSchema,
   runnerLabelSchema,
 } from "../common.ts";
@@ -24,9 +26,13 @@ import {
   memoryKindSchema,
   memoryNoteSchema,
   memoryNoteTitleSchema,
+  memoryPathSchema,
   memoryProposalInputSchema,
   memoryProposalRefSchema,
   memoryScopeSchema,
+  memoryStakeholderSchema,
+  repoMemoryMapSaveInputSchema,
+  repoMemoryMapSchema,
 } from "../memory/notes.ts";
 import {
   environmentProposalSchema,
@@ -87,6 +93,9 @@ export const runnerPaths = {
   /** `POST`: propose a note, for a member to approve (F-111). */
   taskMemoryProposals: (taskId: string): string =>
     `${RUNNER_PATH_PREFIX}/tasks/${encodeURIComponent(taskId)}/memory/proposals`,
+  /** `GET` / `POST`: read or save a shared living repository architecture map (F-186, ADR 0082). */
+  taskMemoryRepoMaps: (taskId: string): string =>
+    `${RUNNER_PATH_PREFIX}/tasks/${encodeURIComponent(taskId)}/memory/repo-maps`,
   // Minor 4 (milestone 5): the registry's short-lived credentials (F-120, ADR 0060).
   /** `POST`: the pull credential for the lease's snapshot image, for the runner that holds the lease. */
   taskPullCredential: (taskId: string): string =>
@@ -447,6 +456,10 @@ export const memorySearchRequestSchema = z
   .strictObject({
     query: z.string().trim().min(1).max(runnerLimits.memoryQueryMaxChars),
     limit: z.number().int().min(1).max(runnerLimits.memorySearchResultsMax),
+    /** ADR 0082: optional filters (omitted when unspecified to preserve legacy wire shape). */
+    scope: memoryScopeSchema.optional(),
+    kind: memoryKindSchema.optional(),
+    repo: repoFullNameSchema.optional(),
   })
   .describe("A memory search. The query is never logged.");
 export type MemorySearchRequest = z.infer<typeof memorySearchRequestSchema>;
@@ -459,6 +472,10 @@ export const memorySearchResultSchema = z.strictObject({
   line: z.string().max(runnerLimits.memoryQueryMaxChars),
   kind: memoryKindSchema,
   scope: memoryScopeSchema,
+  /** ADR 0082: optional repo full name, stakeholder, and paths metadata. */
+  repo: repoFullNameSchema.optional(),
+  stakeholder: memoryStakeholderSchema.optional(),
+  paths: z.array(memoryPathSchema).max(runnerLimits.memoryPathsMax).optional(),
 });
 export type MemorySearchResult = z.infer<typeof memorySearchResultSchema>;
 
@@ -494,6 +511,33 @@ export type MemoryProposalRefusal = z.infer<typeof memoryProposalRefusalSchema>;
 /** The proposal's answer: its ID, or a refusal. */
 export const memoryProposalResponseSchema = z.union([memoryProposalRefSchema, memoryProposalRefusalSchema]);
 export type MemoryProposalResponse = z.infer<typeof memoryProposalResponseSchema>;
+
+/** `GET /tasks/:taskId/memory/repo-maps?repo=owner/name`: one repo map, or null when unmapped (F-186). */
+export const repoMemoryMapReadResponseSchema = z
+  .strictObject({ map: repoMemoryMapSchema.nullable() })
+  .describe("A repository architecture map lookup. Its text is never logged.");
+export type RepoMemoryMapReadResponse = z.infer<typeof repoMemoryMapReadResponseSchema>;
+
+/** `POST /tasks/:taskId/memory/repo-maps`: save or update a repo map (F-186). */
+export const repoMemoryMapSaveRequestSchema = repoMemoryMapSaveInputSchema;
+export type RepoMemoryMapSaveRequest = z.infer<typeof repoMemoryMapSaveRequestSchema>;
+
+export const repoMemoryMapSaveResponseSchema = z.union([
+  z.strictObject({
+    repoId: repoIdSchema,
+    version: z.number().int().positive(),
+    verified: z.boolean(),
+  }),
+  z.discriminatedUnion("code", [
+    z.strictObject({
+      code: z.literal("secret-found"),
+      found: z.array(z.string().min(1).max(100)).min(1).max(20),
+    }),
+    z.strictObject({ code: z.literal("unknown-repo") }),
+    z.strictObject({ code: z.literal("invalid") }),
+  ]),
+]);
+export type RepoMemoryMapSaveResponse = z.infer<typeof repoMemoryMapSaveResponseSchema>;
 
 // ---------- the HTTP fallback carrier (milestone 5) ----------
 

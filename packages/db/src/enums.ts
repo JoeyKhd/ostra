@@ -288,10 +288,12 @@ export const memoryKindFromDb = {
   decision: "decision",
   preference: "preference",
   term: "term",
+  architecture: "architecture",
 } as const satisfies Record<DbMemoryKind, MemoryKind> & Record<MemoryKind, DbMemoryKind>;
 export const memoryScopeFromDb = {
   organization: "organization",
   project: "project",
+  repo: "repo",
 } as const satisfies Record<DbMemoryScope, MemoryScope> & Record<MemoryScope, DbMemoryScope>;
 export const memoryUseViaFromDb = {
   index: "index",
@@ -302,6 +304,7 @@ export const memoryUseViaFromDb = {
 export const proposalRelationFromDb = {
   contradicts: "contradicts",
   refines: "refines",
+  supersedes: "supersedes",
 } as const satisfies Record<DbProposalRelation, ProposalRelation> & Record<ProposalRelation, DbProposalRelation>;
 export const reviewCheckStatusFromDb = {
   pending: "pending",

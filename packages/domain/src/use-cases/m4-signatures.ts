@@ -5,12 +5,14 @@ import type {
   MemberId,
   MemoryKind,
   MemoryScope,
+  MemorySearchResult,
   MemoryUseVia,
   ModelId,
   NoteId,
   OrganizationId,
   ProjectId,
   ProposalId,
+  ProposalRelation,
   RepoId,
   ResetLinkGrantId,
   SessionId,
@@ -236,10 +238,16 @@ export type SaveNoteInput = {
   readonly expectedVersion: number | null;
   readonly scope: MemoryScope;
   readonly projectId: ProjectId | null;
+  readonly repoId?: RepoId | null;
   readonly title: string;
   readonly body: string;
   readonly kind: MemoryKind;
   readonly always: boolean;
+  readonly paths?: readonly string[];
+  readonly tags?: readonly string[];
+  readonly stakeholder?: string | null;
+  readonly supersedesNoteId?: NoteId | null;
+  readonly expiresAt?: number | null;
 };
 
 export type SaveNote = (
@@ -259,16 +267,32 @@ export type ArchiveNote = (
   input: { readonly noteId: NoteId },
 ) => Promise<UseCaseResult<{ readonly archivedAt: number }, "forbidden" | "not-found">>;
 
-/** Full-text search over the notes the task's organization and project hold, by bound parameter. */
+/** Full-text search over the notes the task's organization, project, and repos hold, by bound parameter. */
 export type SearchNotes = (
   db: Db,
-  input: { readonly organizationId: OrganizationId; readonly projectId: ProjectId | null; readonly query: string; readonly limit: number },
-) => Promise<readonly { readonly noteId: NoteId; readonly title: string; readonly line: string; readonly kind: MemoryKind; readonly scope: MemoryScope }[]>;
+  input: {
+    readonly organizationId: OrganizationId;
+    readonly projectId: ProjectId | null;
+    readonly query: string;
+    readonly limit: number;
+    readonly scope?: MemoryScope;
+    readonly kind?: MemoryKind;
+    readonly repoId?: RepoId | null;
+    readonly now?: number;
+  },
+) => Promise<readonly MemorySearchResult[]>;
 
 /** The session's memory, rendered for its spec (`buildMemoryIndex`, `renderMemoryBlock`). */
 export type BuildMemoryBlock = (
   db: Db,
-  input: { readonly organizationId: OrganizationId; readonly projectId: ProjectId; readonly tools: boolean },
+  input: {
+    readonly organizationId: OrganizationId;
+    readonly projectId: ProjectId;
+    readonly tools: boolean;
+    readonly now?: number;
+    readonly taskRepos?: readonly { readonly repoId: RepoId; readonly fullName: RepoFullName; readonly headSha?: string | null }[];
+    readonly taskQuery?: string;
+  },
 ) => Promise<TaskSpecMemory | null>;
 
 /** From `memory.used`: one row per session, note and way; only `read` and `search` move a note's last use. */
@@ -288,10 +312,20 @@ export type ProposeNote = (
     readonly kind: MemoryKind;
     readonly scope: MemoryScope;
     readonly relatesTo: NoteId | null;
-    readonly relation: "contradicts" | "refines" | null;
+    readonly relation: ProposalRelation | null;
     readonly source: "agent" | "closing_turn";
+    readonly repo?: RepoFullName;
+    readonly paths?: readonly string[];
+    readonly tags?: readonly string[];
+    readonly stakeholder?: string;
+    readonly expiresAt?: number;
   },
-) => Promise<UseCaseResult<{ readonly proposalId: ProposalId }, "secret-found" | "limit-reached" | "invalid" | "not-found">>;
+) => Promise<
+  UseCaseResult<
+    { readonly proposalId: ProposalId; readonly recommendedScope?: MemoryScope; readonly routingReason?: string },
+    "secret-found" | "limit-reached" | "invalid" | "not-found"
+  >
+>;
 
 export type RememberThis = (
   deps: M4Deps,
@@ -303,8 +337,14 @@ export type DecideProposal = (
   deps: M4Deps,
   scope: MemberScope,
   input:
-    | { readonly proposalId: ProposalId; readonly decision: "approve" }
-    | { readonly proposalId: ProposalId; readonly decision: "approve_and_archive"; readonly archiveNoteId: NoteId }
+    | { readonly proposalId: ProposalId; readonly decision: "approve"; readonly scope?: MemoryScope; readonly repoId?: RepoId | null }
+    | {
+        readonly proposalId: ProposalId;
+        readonly decision: "approve_and_archive";
+        readonly archiveNoteId: NoteId;
+        readonly scope?: MemoryScope;
+        readonly repoId?: RepoId | null;
+      }
     | { readonly proposalId: ProposalId; readonly decision: "reject" }
     | {
         readonly proposalId: ProposalId;

@@ -1,6 +1,6 @@
 "use client";
 
-import { BookAIcon, GavelIcon, PinIcon, RulerIcon, TerminalIcon, ThumbsUpIcon, TriangleAlertIcon } from "lucide-react";
+import { BookAIcon, GavelIcon, LayersIcon, PinIcon, RulerIcon, TerminalIcon, ThumbsUpIcon, TriangleAlertIcon } from "lucide-react";
 import { Fragment } from "react";
 import type { ReactNode } from "react";
 
@@ -21,6 +21,7 @@ const KIND_ICONS = {
   decision: GavelIcon,
   preference: ThumbsUpIcon,
   term: BookAIcon,
+  architecture: LayersIcon,
 } as const satisfies Record<MemoryKind, unknown>;
 
 export const KindIcon = ({ kind, className }: { readonly kind: MemoryKind; readonly className?: string }) => {

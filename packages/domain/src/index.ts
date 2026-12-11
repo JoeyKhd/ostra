@@ -115,6 +115,8 @@ export * from "./use-cases/members.ts";
 export * from "./budget/gate.ts";
 export * from "./insights/figures.ts";
 export * from "./memory/secret-scan.ts";
+export * from "./memory/router.ts";
+export * from "./memory/repo-maps.ts";
 export * from "./memory/block.ts";
 export * from "./memory/remember-this.ts";
 export * from "./memory/store.ts";

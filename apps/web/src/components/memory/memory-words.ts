@@ -7,7 +7,7 @@ import type { MemoryKind, ProjectId } from "@ostra/protocol";
 import { plural, t } from "@/lib/messages";
 import type { MessageKey } from "@/lib/messages";
 
-export const MEMORY_KINDS = ["convention", "command", "gotcha", "decision", "preference", "term"] as const satisfies readonly MemoryKind[];
+export const MEMORY_KINDS = ["convention", "command", "gotcha", "decision", "preference", "term", "architecture"] as const satisfies readonly MemoryKind[];
 
 const KIND_WORDS = {
   convention: "memory.kind.convention",
@@ -16,6 +16,7 @@ const KIND_WORDS = {
   decision: "memory.kind.decision",
   preference: "memory.kind.preference",
   term: "memory.kind.term",
+  architecture: "memory.kind.architecture",
 } as const satisfies Record<MemoryKind, MessageKey>;
 
 export const kindWord = (kind: MemoryKind): string => t(KIND_WORDS[kind]);

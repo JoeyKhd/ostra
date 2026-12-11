@@ -12,9 +12,11 @@ import {
 import type { OrganizationId, ProjectId, SessionId, TaskId, TicketKey } from "./ids.ts";
 import * as protocol from "./index.ts";
 
-const idSchemas = Object.entries(protocol).flatMap(([name, value]) =>
-  name.endsWith("IdSchema") && value instanceof z.ZodType ? [[name, value] as const] : [],
-);
+const toIdSchemaEntry = (entry: readonly [string, unknown]): readonly (readonly [string, z.ZodType])[] => {
+  const [name, value] = entry;
+  return name.endsWith("IdSchema") && value instanceof z.ZodType ? [[name, value] as const] : [];
+};
+const idSchemas = Object.entries(protocol).flatMap(toIdSchemaEntry);
 
 /** The IDs with a fixed format of their own, which a plain ID doesn't fit. */
 const formattedIds: ReadonlySet<string> = new Set(["previewIdSchema"]);

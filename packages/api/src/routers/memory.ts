@@ -3,6 +3,7 @@ import {
   archiveNote,
   buildMemoryIndex,
   canArchiveNote,
+  classifyMemoryScope,
   decideProposal,
   loadBlockNotes,
   proposeRememberThis,
@@ -11,6 +12,7 @@ import {
   relatedNotes,
   rememberThis,
   saveNote,
+  saveRepoMemoryMap,
 } from "@ostra/domain";
 import type { MemberScope, NotesDeps, RememberThisSource } from "@ostra/domain";
 import type { Db, DbOrTx } from "@ostra/db";
@@ -20,15 +22,22 @@ import {
   memoryKindSchema,
   memoryNoteBodySchema,
   memoryNoteTitleSchema,
+  memoryPathSchema,
   memoryScopeSchema,
+  memoryStakeholderSchema,
+  memoryTagSchema,
   memoryUseViaSchema,
   noteIdSchema,
   projectIdSchema,
   proposalIdSchema,
+  proposalRelationSchema,
+  repoFullNameSchema,
+  repoIdSchema,
+  runnerLimits,
   sessionIdSchema,
   taskIdSchema,
 } from "@ostra/protocol";
-import type { MemberId, OrganizationId, ProjectId } from "@ostra/protocol";
+import type { MemberId, MemoryScope, OrganizationId, ProjectId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
@@ -47,17 +56,26 @@ const noteStatusSchema = z.enum(["active", "archived"]);
 const sourceKindSchema = z.enum(["member", "task", "proposal", "diff_comment", "pr_comment", "ai_finding"]);
 
 const personSchema = z.object({ memberId: memberIdSchema, name: z.string() });
+const repoRefSchema = z.object({ repoId: repoIdSchema, fullName: z.string() });
+const noteLinkSchema = z.object({ noteId: noteIdSchema, title: z.string() });
 
 export const noteViewSchema = z.object({
   noteId: noteIdSchema,
   scope: memoryScopeSchema,
   projectId: projectIdSchema.nullable(),
+  repo: repoRefSchema.nullable(),
   title: z.string(),
   body: z.string(),
   kind: memoryKindSchema,
   always: z.boolean(),
   status: noteStatusSchema,
   version: z.number().int(),
+  paths: z.array(z.string()),
+  tags: z.array(z.string()),
+  stakeholder: z.string().nullable(),
+  supersedes: noteLinkSchema.nullable(),
+  supersededBy: noteLinkSchema.nullable(),
+  expiresAt: z.number().nullable(),
   source: z.object({ kind: sourceKindSchema, taskId: taskIdSchema.nullable(), ref: z.string().nullable() }),
   author: personSchema.nullable(),
   /** The last time an agent read it or found it by search (ADR 0044, Q91); `null` before. */
@@ -77,16 +95,24 @@ export const proposalViewSchema = z.object({
   proposalId: proposalIdSchema,
   scope: memoryScopeSchema,
   projectId: projectIdSchema.nullable(),
+  repo: repoRefSchema.nullable(),
+  recommendedScope: memoryScopeSchema.nullable(),
+  recommendedRepo: repoRefSchema.nullable(),
+  routingReason: z.string().nullable(),
   title: z.string(),
   body: z.string(),
   kind: memoryKindSchema,
+  paths: z.array(z.string()),
+  tags: z.array(z.string()),
+  stakeholder: z.string().nullable(),
+  expiresAt: z.number().nullable(),
   state: proposalStateSchema,
   source: proposalSourceSchema,
   /** The task it came from, with its title (the panel links it); `null` once the task is gone. */
   task: z.object({ taskId: taskIdSchema, title: z.string(), projectId: projectIdSchema }).nullable(),
   proposedBy: personSchema.nullable(),
   /** The note the agent says it relates to, and how. */
-  relatesTo: z.object({ noteId: noteIdSchema, relation: z.enum(["contradicts", "refines"]).nullable() }).nullable(),
+  relatesTo: z.object({ noteId: noteIdSchema, relation: proposalRelationSchema.nullable() }).nullable(),
   decidedBy: personSchema.nullable(),
   decidedAt: z.number().nullable(),
   resultNoteId: noteIdSchema.nullable(),
@@ -94,7 +120,7 @@ export const proposalViewSchema = z.object({
 });
 export type ProposalView = z.infer<typeof proposalViewSchema>;
 
-type ScopeInput = { readonly scope: "organization" | "project"; readonly projectId?: ProjectId | undefined };
+type ScopeInput = { readonly scope: MemoryScope; readonly projectId?: ProjectId | undefined };
 
 const scopeInputSchema = z.strictObject({ scope: memoryScopeSchema, projectId: projectIdSchema.optional() });
 
@@ -126,8 +152,38 @@ const personOf = (names: ReadonlyMap<string, string>, id: string | null): { read
 
 type NoteRow = Awaited<ReturnType<DbOrTx["memoryNote"]["findMany"]>>[number];
 
+const reposById = async (db: DbOrTx, organizationId: OrganizationId, ids: readonly (string | null)[]): Promise<ReadonlyMap<string, string>> => {
+  const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (wanted.length === 0) return new Map();
+  const rows = await db.repo.findMany({ where: { organizationId, id: { in: wanted } }, select: { id: true, fullName: true } });
+  return new Map(rows.map((row) => [row.id, row.fullName] as const));
+};
+
+const noteTitlesById = async (db: DbOrTx, organizationId: OrganizationId, ids: readonly (string | null)[]): Promise<ReadonlyMap<string, string>> => {
+  const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (wanted.length === 0) return new Map();
+  const rows = await db.memoryNote.findMany({ where: { organizationId, id: { in: wanted } }, select: { id: true, title: true } });
+  return new Map(rows.map((row) => [row.id, row.title] as const));
+};
+
+const repoRefOf = (map: ReadonlyMap<string, string>, id: string | null) => {
+  if (id === null) return null;
+  const fullName = map.get(id);
+  return fullName === undefined ? null : { repoId: repoIdSchema.parse(id), fullName };
+};
+
+const noteLinkOf = (map: ReadonlyMap<string, string>, id: string | null) => {
+  if (id === null) return null;
+  const title = map.get(id);
+  return title === undefined ? null : { noteId: noteIdSchema.parse(id), title };
+};
+
 const noteViews = async (db: DbOrTx, scope: MemberScope, rows: readonly NoteRow[], projectAccess: ReadonlyMap<string, "open" | "restricted">): Promise<NoteView[]> => {
-  const names = await namesOf(db, scope.organizationId, rows.map((row) => row.authorMemberId));
+  const [names, repoNames, linkedTitles] = await Promise.all([
+    namesOf(db, scope.organizationId, rows.map((row) => row.authorMemberId)),
+    reposById(db, scope.organizationId, rows.map((row) => row.repoId)),
+    noteTitlesById(db, scope.organizationId, rows.flatMap((row) => [row.supersedesNoteId, row.supersededByNoteId])),
+  ]);
   return rows.map((row) => {
     const projectId = row.projectId === null ? null : projectIdSchema.parse(row.projectId);
     const access = projectId === null ? null : projectAccess.get(projectId);
@@ -135,12 +191,19 @@ const noteViews = async (db: DbOrTx, scope: MemberScope, rows: readonly NoteRow[
       noteId: noteIdSchema.parse(row.id),
       scope: row.scope,
       projectId,
+      repo: repoRefOf(repoNames, row.repoId),
       title: row.title,
       body: row.body,
       kind: row.kind,
       always: row.always,
       status: row.status,
       version: row.version,
+      paths: row.paths,
+      tags: row.tags,
+      stakeholder: row.stakeholder,
+      supersedes: noteLinkOf(linkedTitles, row.supersedesNoteId),
+      supersededBy: noteLinkOf(linkedTitles, row.supersededByNoteId),
+      expiresAt: row.expiresAt?.getTime() ?? null,
       source: { kind: row.sourceKind, taskId: row.sourceTaskId === null ? null : taskIdSchema.parse(row.sourceTaskId), ref: row.sourceRef },
       author: personOf(names, row.authorMemberId),
       lastUsedAt: row.lastUsedAt?.getTime() ?? null,
@@ -167,9 +230,12 @@ const projectAccessOf = async (db: DbOrTx, organizationId: OrganizationId, proje
 type ProposalRow = Awaited<ReturnType<DbOrTx["memoryProposal"]["findMany"]>>[number];
 
 const proposalViews = async (db: DbOrTx, organizationId: OrganizationId, rows: readonly ProposalRow[]): Promise<ProposalView[]> => {
-  const names = await namesOf(db, organizationId, rows.flatMap((row) => [row.proposedByMemberId, row.decidedByMemberId]));
   const taskIds = [...new Set(rows.flatMap((row) => (row.taskId === null ? [] : [row.taskId])))];
-  const tasks = taskIds.length === 0 ? [] : await db.task.findMany({ where: { organizationId, id: { in: taskIds } }, select: { id: true, title: true, projectId: true } });
+  const [names, tasks, repoNames] = await Promise.all([
+    namesOf(db, organizationId, rows.flatMap((row) => [row.proposedByMemberId, row.decidedByMemberId])),
+    taskIds.length === 0 ? [] : db.task.findMany({ where: { organizationId, id: { in: taskIds } }, select: { id: true, title: true, projectId: true } }),
+    reposById(db, organizationId, rows.flatMap((row) => [row.repoId, row.recommendedRepoId])),
+  ]);
   const taskOf = new Map(tasks.map((task) => [task.id, task] as const));
   return rows.map((row) => {
     const task = row.taskId === null ? undefined : taskOf.get(row.taskId);
@@ -177,9 +243,17 @@ const proposalViews = async (db: DbOrTx, organizationId: OrganizationId, rows: r
       proposalId: proposalIdSchema.parse(row.id),
       scope: row.scope,
       projectId: row.projectId === null ? null : projectIdSchema.parse(row.projectId),
+      repo: repoRefOf(repoNames, row.repoId),
+      recommendedScope: row.recommendedScope,
+      recommendedRepo: repoRefOf(repoNames, row.recommendedRepoId),
+      routingReason: row.routingReason,
       title: row.title,
       body: row.body,
       kind: row.kind,
+      paths: row.paths,
+      tags: row.tags,
+      stakeholder: row.stakeholder,
+      expiresAt: row.expiresAt?.getTime() ?? null,
       state: row.state,
       source: row.sourceKind,
       task: task === undefined ? null : { taskId: taskIdSchema.parse(task.id), title: task.title, projectId: projectIdSchema.parse(task.projectId) },
@@ -311,7 +385,8 @@ export const memoryRouter = router({
     .input(
       scopeInputSchema.extend({
         query: z.string().max(200).optional(),
-        kinds: z.array(memoryKindSchema).max(6).optional(),
+        kinds: z.array(memoryKindSchema).max(7).optional(),
+        repoId: repoIdSchema.optional(),
         status: noteStatusSchema.optional(),
       }),
     )
@@ -322,9 +397,23 @@ export const memoryRouter = router({
       const projectId = await scopeProject(ctx, input);
       const status = input.status ?? "active";
       const query = input.query?.trim() ?? "";
+      const includeRepoNotes = input.scope === "project";
       let ids: readonly string[] | null = null;
       if (query !== "") {
-        const ranked = await rankNotes(db, { kind: "scope", organizationId, scope: input.scope, projectId, status }, query, MAX_NOTES);
+        const ranked = await rankNotes(
+          db,
+          {
+            kind: "scope",
+            organizationId,
+            scope: input.scope,
+            projectId,
+            includeRepoNotes,
+            ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+            status,
+          },
+          query,
+          MAX_NOTES,
+        );
         if (ranked.length === 0) {
           return { notes: [], openProposals: await openProposals(db, organizationId, projectId) };
         }
@@ -333,9 +422,10 @@ export const memoryRouter = router({
       const rows = await db.memoryNote.findMany({
         where: {
           organizationId,
-          scope: input.scope,
+          scope: includeRepoNotes ? { in: ["project", "repo"] } : input.scope,
           projectId,
           status,
+          ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
           ...(input.kinds === undefined ? {} : { kind: { in: input.kinds } }),
           ...(ids === null ? {} : { id: { in: [...ids] } }),
         },
@@ -430,15 +520,36 @@ export const memoryRouter = router({
         expectedVersion: z.number().int().positive().nullable(),
         scope: memoryScopeSchema,
         projectId: projectIdSchema.nullable(),
+        repoId: repoIdSchema.nullable().optional(),
         title: memoryNoteTitleSchema,
         body: memoryNoteBodySchema,
         kind: memoryKindSchema,
         always: z.boolean(),
+        paths: z.array(memoryPathSchema).max(runnerLimits.memoryPathsMax).optional(),
+        tags: z.array(memoryTagSchema).max(runnerLimits.memoryTagsMax).optional(),
+        stakeholder: memoryStakeholderSchema.nullable().optional(),
+        supersedesNoteId: noteIdSchema.nullable().optional(),
+        expiresAt: z.number().int().positive().nullable().optional(),
       }),
     )
     .output(z.object({ noteId: noteIdSchema, version: z.number().int() }))
     .mutation(async ({ ctx, input }) => {
-      const saved = await saveNote(notesDeps(ctx), ctx.scope, input);
+      const saved = await saveNote(notesDeps(ctx), ctx.scope, {
+        noteId: input.noteId,
+        expectedVersion: input.expectedVersion,
+        scope: input.scope,
+        projectId: input.projectId,
+        title: input.title,
+        body: input.body,
+        kind: input.kind,
+        always: input.always,
+        ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+        ...(input.paths === undefined ? {} : { paths: input.paths }),
+        ...(input.tags === undefined ? {} : { tags: input.tags }),
+        ...(input.stakeholder === undefined ? {} : { stakeholder: input.stakeholder }),
+        ...(input.supersedesNoteId === undefined ? {} : { supersedesNoteId: input.supersedesNoteId }),
+        ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+      });
       if (!saved.ok) {
         return refuse(saved);
       }
@@ -466,7 +577,12 @@ export const memoryRouter = router({
       const organizationId = ctx.scope.organizationId;
       const projectId = await scopeProject(ctx, input);
       const rows = await db.memoryProposal.findMany({
-        where: { organizationId, scope: input.scope, projectId, ...(input.state === undefined ? {} : { state: input.state }) },
+        where: {
+          organizationId,
+          scope: input.scope === "project" ? { in: ["project", "repo"] } : input.scope,
+          projectId,
+          ...(input.state === undefined ? {} : { state: input.state }),
+        },
         orderBy: [{ createdAt: "desc" }, { id: "asc" }],
         take: MAX_NOTES,
       });
@@ -496,7 +612,7 @@ export const memoryRouter = router({
             noteId: noteIdSchema,
             title: z.string(),
             version: z.number().int(),
-            relation: z.enum(["contradicts", "refines"]).nullable(),
+            relation: proposalRelationSchema.nullable(),
             /** The note's kind and its body's first line (memory-proposals.md, a related note's two lines). */
             kind: memoryKindSchema,
             firstLine: z.string(),
@@ -537,8 +653,19 @@ export const memoryRouter = router({
   decide: memberProcedure
     .input(
       z.discriminatedUnion("decision", [
-        z.strictObject({ proposalId: proposalIdSchema, decision: z.literal("approve") }),
-        z.strictObject({ proposalId: proposalIdSchema, decision: z.literal("approve_and_archive"), archiveNoteId: noteIdSchema }),
+        z.strictObject({
+          proposalId: proposalIdSchema,
+          decision: z.literal("approve"),
+          scope: memoryScopeSchema.optional(),
+          repoId: repoIdSchema.nullable().optional(),
+        }),
+        z.strictObject({
+          proposalId: proposalIdSchema,
+          decision: z.literal("approve_and_archive"),
+          archiveNoteId: noteIdSchema,
+          scope: memoryScopeSchema.optional(),
+          repoId: repoIdSchema.nullable().optional(),
+        }),
         z.strictObject({ proposalId: proposalIdSchema, decision: z.literal("reject") }),
         z.strictObject({
           proposalId: proposalIdSchema,
@@ -552,11 +679,191 @@ export const memoryRouter = router({
     )
     .output(z.object({ noteId: noteIdSchema.nullable() }))
     .mutation(async ({ ctx, input }) => {
-      const decided = await decideProposal(notesDeps(ctx), ctx.scope, input);
+      const normalized =
+        input.decision === "approve"
+          ? {
+              proposalId: input.proposalId,
+              decision: "approve" as const,
+              ...(input.scope === undefined ? {} : { scope: input.scope }),
+              ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+            }
+          : input.decision === "approve_and_archive"
+            ? {
+                proposalId: input.proposalId,
+                decision: "approve_and_archive" as const,
+                archiveNoteId: input.archiveNoteId,
+                ...(input.scope === undefined ? {} : { scope: input.scope }),
+                ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+              }
+            : input;
+      const decided = await decideProposal(notesDeps(ctx), ctx.scope, normalized);
       if (!decided.ok) {
         return refuse(decided);
       }
       return { noteId: decided.noteId };
+    }),
+
+  /** Deterministic Scope Router preview for live UI hints (F-185, ADR 0082). */
+  classifyScope: memberProcedure
+    .input(
+      z.strictObject({
+        projectId: projectIdSchema.nullable().optional(),
+        title: z.string().max(runnerLimits.memoryNoteTitleMaxChars),
+        body: z.string().max(runnerLimits.memoryNoteBodyMaxBytes),
+        kind: memoryKindSchema,
+        paths: z.array(z.string().max(runnerLimits.memoryPathMaxChars)).max(runnerLimits.memoryPathsMax).optional(),
+        requestedScope: memoryScopeSchema.optional(),
+        requestedRepoId: repoIdSchema.nullable().optional(),
+      }),
+    )
+    .output(
+      z.object({
+        recommendedScope: memoryScopeSchema,
+        recommendedRepoId: repoIdSchema.nullable(),
+        recommendedRepoFullName: z.string().nullable(),
+        extractedPaths: z.array(z.string()),
+        confidence: z.enum(["high", "medium"]),
+        reason: z.string(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const targetProjectId = input.projectId;
+      const repos =
+        targetProjectId === undefined || targetProjectId === null
+          ? []
+          : await (async () => {
+              const { projectId } = await loadProjectAccess(ctx.deps.db, ctx.scope, targetProjectId, "read");
+              const rows = await ctx.deps.db.repo.findMany({
+                where: { organizationId: ctx.scope.organizationId, projectId },
+                select: { id: true, fullName: true },
+                orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+              });
+              return rows.map((row) => ({ repoId: repoIdSchema.parse(row.id), fullName: repoFullNameSchema.parse(row.fullName) }));
+            })();
+      const decision = classifyMemoryScope({
+        title: input.title,
+        body: input.body,
+        kind: input.kind,
+        repos,
+        ...(input.paths === undefined ? {} : { paths: input.paths }),
+        ...(input.requestedScope === undefined ? {} : { requestedScope: input.requestedScope }),
+        ...(input.requestedRepoId === undefined ? {} : { requestedRepoId: input.requestedRepoId }),
+      });
+      return {
+        recommendedScope: decision.recommendedScope,
+        recommendedRepoId: decision.recommendedRepoId,
+        recommendedRepoFullName: decision.recommendedRepoFullName,
+        extractedPaths: [...decision.extractedPaths],
+        confidence: decision.confidence,
+        reason: decision.reason,
+      };
+    }),
+
+  /** Lists all repos of a project alongside their shared living RepoMemoryMap (F-186, ADR 0082). */
+  repoMaps: memberProcedure
+    .input(z.strictObject({ projectId: projectIdSchema }))
+    .output(
+      z.object({
+        repos: z.array(
+          z.object({
+            repoId: repoIdSchema,
+            fullName: z.string(),
+            defaultBranch: z.string(),
+            map: z
+              .object({
+                summary: z.string(),
+                architecture: z.string(),
+                commands: z.string(),
+                keyPaths: z.array(z.string()),
+                analyzedSha: z.string().nullable(),
+                version: z.number().int(),
+                verified: z.boolean(),
+                sourceTaskId: taskIdSchema.nullable(),
+                updatedBy: personSchema.nullable(),
+                lastReadAt: z.number().nullable(),
+                readCount: z.number().int(),
+                updatedAt: z.number(),
+              })
+              .nullable(),
+          }),
+        ),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const { db } = ctx.deps;
+      const organizationId = ctx.scope.organizationId;
+      const { projectId } = await loadProjectAccess(db, ctx.scope, input.projectId, "read");
+      const [repos, maps] = await Promise.all([
+        db.repo.findMany({
+          where: { organizationId, projectId },
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+          select: { id: true, fullName: true, defaultBranch: true },
+        }),
+        db.repoMemoryMap.findMany({ where: { organizationId, projectId } }),
+      ]);
+      const names = await namesOf(db, organizationId, maps.map((map) => map.updatedByMemberId));
+      const mapByRepoId = new Map(maps.map((map) => [map.repoId, map] as const));
+      return {
+        repos: repos.map((repo) => {
+          const map = mapByRepoId.get(repo.id);
+          return {
+            repoId: repoIdSchema.parse(repo.id),
+            fullName: repo.fullName,
+            defaultBranch: repo.defaultBranch,
+            map:
+              map === undefined
+                ? null
+                : {
+                    summary: map.summary,
+                    architecture: map.architecture,
+                    commands: map.commands,
+                    keyPaths: map.keyPaths,
+                    analyzedSha: map.analyzedSha,
+                    version: map.version,
+                    verified: map.verified,
+                    sourceTaskId: map.sourceTaskId === null ? null : taskIdSchema.parse(map.sourceTaskId),
+                    updatedBy: personOf(names, map.updatedByMemberId),
+                    lastReadAt: map.lastReadAt?.getTime() ?? null,
+                    readCount: map.readCount,
+                    updatedAt: map.updatedAt.getTime(),
+                  },
+          };
+        }),
+      };
+    }),
+
+  /** Creates, edits, or verifies a repository's shared living architecture map (F-186, ADR 0082). */
+  saveRepoMap: memberProcedure
+    .input(
+      z.strictObject({
+        projectId: projectIdSchema,
+        repoId: repoIdSchema,
+        summary: z.string().trim().min(1).max(2000),
+        architecture: z.string().trim().min(1).max(runnerLimits.memoryRepoMapMaxBytes),
+        commands: z.string().max(4096).optional(),
+        keyPaths: z.array(memoryPathSchema).max(runnerLimits.memoryPathsMax).optional(),
+        analyzedSha: z.string().trim().min(7).max(64).nullable().optional(),
+      }),
+    )
+    .output(z.object({ repoId: repoIdSchema, version: z.number().int(), verified: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const { projectId } = await loadProjectAccess(ctx.deps.db, ctx.scope, input.projectId, "read");
+      const saved = await saveRepoMemoryMap(notesDeps(ctx), {
+        organizationId: ctx.scope.organizationId,
+        projectId,
+        repoId: input.repoId,
+        summary: input.summary,
+        architecture: input.architecture,
+        ...(input.commands === undefined ? {} : { commands: input.commands }),
+        ...(input.keyPaths === undefined ? {} : { keyPaths: input.keyPaths }),
+        ...(input.analyzedSha === undefined ? {} : { analyzedSha: input.analyzedSha }),
+        verified: true,
+        updatedByMemberId: ctx.scope.memberId,
+      });
+      if (!saved.ok) {
+        return refuse({ error: saved.error === "unknown-repo" ? "not-found" : saved.error === "invalid" ? "invalid-input" : saved.error, message: saved.message });
+      }
+      return { repoId: saved.repoId, version: saved.version, verified: saved.verified };
     }),
 
   /**

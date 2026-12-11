@@ -229,6 +229,7 @@ export const auditActions = {
   "memory.proposal-approved": "memory-proposal",
   "memory.proposal-merged": "memory-proposal",
   "memory.proposal-rejected": "memory-proposal",
+  "memory.repo-map-saved": "repo-memory-map",
   // ---- automations and bulk starts (milestone 6, F-011, F-106, F-107, ADR 0056) ----
   "automation.created": "automation",
   "automation.updated": "automation",

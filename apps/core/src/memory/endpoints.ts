@@ -2,7 +2,16 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Logger, SecretStoreAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { isClosingTurnMessageId, lastMessageIdInTx, proposeNote, readNote, searchNotes } from "@ostra/domain";
+import {
+  isClosingTurnMessageId,
+  lastMessageIdInTx,
+  proposeNote,
+  readNote,
+  readRepoMemoryMapForTask,
+  resolveProjectRepoByName,
+  saveRepoMemoryMap,
+  searchNotes,
+} from "@ostra/domain";
 import type { AuditLog, Clock } from "@ostra/domain";
 import {
   memoryProposalRequestSchema,
@@ -10,11 +19,24 @@ import {
   noteIdSchema,
   organizationIdSchema,
   projectIdSchema,
+  repoFullNameSchema,
+  repoMemoryMapSaveRequestSchema,
   RUNNER_PATH_PREFIX,
   sessionIdSchema,
   taskIdSchema,
 } from "@ostra/protocol";
-import type { MemoryNoteResponse, MemoryProposalResponse, MemorySearchResponse, OrganizationId, ProjectId, RunnerId, SessionId, TaskId } from "@ostra/protocol";
+import type {
+  MemoryNoteResponse,
+  MemoryProposalResponse,
+  MemorySearchResponse,
+  OrganizationId,
+  ProjectId,
+  RepoMemoryMapReadResponse,
+  RepoMemoryMapSaveResponse,
+  RunnerId,
+  SessionId,
+  TaskId,
+} from "@ostra/protocol";
 
 import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
@@ -29,7 +51,7 @@ import { readJsonBody, sendError, sendJson } from "../http.ts";
 // project only. A query, a note's text and a proposal's text never reach a log line: the lines name
 // the task, the note and the proposal.
 
-const memoryPath = new RegExp(`^${RUNNER_PATH_PREFIX}/tasks/([^/]+)/memory/(search|proposals|notes/([^/]+))$`);
+const memoryPath = new RegExp(`^${RUNNER_PATH_PREFIX}/tasks/([^/]+)/memory/(search|proposals|repo-maps|notes/([^/]+))$`);
 
 export type MemoryEndpointDeps = {
   readonly db: Db;
@@ -158,11 +180,19 @@ export const handleMemoryEndpoint =
         sendError(response, 400, "bad-request", "the body is not a memory search");
         return true;
       }
+      const resolvedRepo =
+        parsed.data.repo === undefined
+          ? null
+          : await resolveProjectRepoByName(deps.db, context.organizationId, context.projectId, parsed.data.repo);
       const results = await searchNotes(deps.db, {
         organizationId: context.organizationId,
         projectId: context.projectId,
         query: parsed.data.query,
         limit: parsed.data.limit,
+        now: deps.clock.now(),
+        ...(parsed.data.scope === undefined ? {} : { scope: parsed.data.scope }),
+        ...(parsed.data.kind === undefined ? {} : { kind: parsed.data.kind }),
+        ...(resolvedRepo === null ? {} : { repoId: resolvedRepo.repoId }),
       });
       logger.info("memory.searched", { results: results.length });
       const answer: MemorySearchResponse = { results: [...results] };
@@ -170,9 +200,93 @@ export const handleMemoryEndpoint =
       return true;
     }
 
+    if (which === "repo-maps" && request.method === "GET") {
+      const rawRepo = url.searchParams.get("repo");
+      const parsedRepo = rawRepo === null ? null : repoFullNameSchema.safeParse(rawRepo);
+      if (parsedRepo === null || !parsedRepo.success) {
+        sendError(response, 400, "bad-request", "name the repository as owner/name in ?repo=");
+        return true;
+      }
+      const found = await readRepoMemoryMapForTask(deps.db, {
+        organizationId: context.organizationId,
+        projectId: context.projectId,
+        repoFullName: parsedRepo.data,
+        now: deps.clock.now(),
+      });
+      if (found.kind === "unknown-repo") {
+        sendError(response, 404, "not-found", "no such repository in this project");
+        return true;
+      }
+      logger.info("memory.repo-map-read", { found: found.map !== null, ...(found.map === null ? {} : { repoId: found.map.repoId, version: found.map.version }) });
+      const answer: RepoMemoryMapReadResponse = { map: found.map };
+      sendJson(response, 200, answer);
+      return true;
+    }
+
+    if (which === "repo-maps" && request.method === "POST") {
+      const body = await readJsonBody(request, 32 * 1024);
+      const parsed = body.ok ? repoMemoryMapSaveRequestSchema.safeParse(body.value) : undefined;
+      if (parsed?.success !== true) {
+        logger.info("memory.repo-map-refused", { code: "invalid" });
+        const refusal: RepoMemoryMapSaveResponse = { code: "invalid" };
+        sendJson(response, 200, refusal);
+        return true;
+      }
+      const resolved = await resolveProjectRepoByName(deps.db, context.organizationId, context.projectId, parsed.data.repo);
+      if (resolved === null) {
+        logger.info("memory.repo-map-refused", { code: "unknown-repo" });
+        const refusal: RepoMemoryMapSaveResponse = { code: "unknown-repo" };
+        sendJson(response, 200, refusal);
+        return true;
+      }
+      const saved = await saveRepoMemoryMap(
+        { db: deps.db, audit: deps.audit, clock: deps.clock, adapters: { secretStore: deps.secretStore } },
+        {
+          organizationId: context.organizationId,
+          projectId: context.projectId,
+          repoId: resolved.repoId,
+          summary: parsed.data.summary,
+          architecture: parsed.data.architecture,
+          ...(parsed.data.commands === undefined ? {} : { commands: parsed.data.commands }),
+          ...(parsed.data.keyPaths === undefined ? {} : { keyPaths: parsed.data.keyPaths }),
+          ...(parsed.data.analyzedSha === undefined ? {} : { analyzedSha: parsed.data.analyzedSha }),
+          verified: false,
+          sourceTaskId: context.taskId,
+        },
+      );
+      if (saved.ok) {
+        logger.info("memory.repo-map-saved", { repoId: saved.repoId, version: saved.version });
+        const answer: RepoMemoryMapSaveResponse = { repoId: saved.repoId, version: saved.version, verified: saved.verified };
+        sendJson(response, 200, answer);
+        return true;
+      }
+      logger.info("memory.repo-map-refused", { code: saved.error });
+      switch (saved.error) {
+        case "secret-found": {
+          const refusal: RepoMemoryMapSaveResponse = { code: "secret-found", found: [...saved.found] };
+          sendJson(response, 200, refusal);
+          return true;
+        }
+        case "unknown-repo": {
+          const refusal: RepoMemoryMapSaveResponse = { code: "unknown-repo" };
+          sendJson(response, 200, refusal);
+          return true;
+        }
+        case "invalid": {
+          const refusal: RepoMemoryMapSaveResponse = { code: "invalid" };
+          sendJson(response, 200, refusal);
+          return true;
+        }
+        default:
+          return saved satisfies never;
+      }
+    }
+
     if (which?.startsWith("notes/") === true && request.method === "GET") {
       const noteId = noteIdSchema.safeParse(decodeURIComponent(rawNoteId ?? ""));
-      const note = noteId.success ? await readNote(deps.db, { organizationId: context.organizationId, projectId: context.projectId, noteId: noteId.data }) : null;
+      const note = noteId.success
+        ? await readNote(deps.db, { organizationId: context.organizationId, projectId: context.projectId, noteId: noteId.data, now: deps.clock.now() })
+        : null;
       if (note === null) {
         sendError(response, 404, "not-found", "no such note");
         return true;
@@ -213,11 +327,20 @@ export const handleMemoryEndpoint =
           relatesTo: parsed.data.relatesTo,
           relation: parsed.data.relation,
           source: lastMessage !== null && isClosingTurnMessageId(lastMessage) ? "closing_turn" : "agent",
+          ...(parsed.data.repo === undefined ? {} : { repo: parsed.data.repo }),
+          ...(parsed.data.paths === undefined ? {} : { paths: parsed.data.paths }),
+          ...(parsed.data.tags === undefined ? {} : { tags: parsed.data.tags }),
+          ...(parsed.data.stakeholder === undefined ? {} : { stakeholder: parsed.data.stakeholder }),
+          ...(parsed.data.expiresAt === undefined ? {} : { expiresAt: parsed.data.expiresAt }),
         },
       );
       if (result.ok) {
         logger.info("memory.proposed", { proposalId: result.proposalId });
-        const answer: MemoryProposalResponse = { proposalId: result.proposalId };
+        const answer: MemoryProposalResponse = {
+          proposalId: result.proposalId,
+          ...(result.recommendedScope === undefined ? {} : { recommendedScope: result.recommendedScope }),
+          ...(result.routingReason === undefined ? {} : { routingReason: result.routingReason }),
+        };
         sendJson(response, 200, answer);
         return true;
       }

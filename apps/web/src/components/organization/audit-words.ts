@@ -168,6 +168,7 @@ const kindWords = {
   organization: "audit.kind.organization",
   project: "audit.kind.project",
   registry: "audit.kind.registry",
+  "repo-memory-map": "audit.kind.repoMap",
   runner: "audit.kind.runner",
   "runner-pool": "audit.kind.pool",
   task: "audit.kind.task",

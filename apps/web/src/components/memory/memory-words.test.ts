@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bodySize, conflictOf, secretFoundOf, sourceFilterOf, usedText, versionSourceParts } from "./memory-words";
+import { MEMORY_KINDS, bodySize, conflictOf, kindWord, secretFoundOf, sourceFilterOf, usedText, versionSourceParts } from "./memory-words";
 
 // F-109, F-111 (ticket 38): the words Memory builds from the API's refusals, and the Source filter.
 
@@ -23,6 +23,11 @@ describe("memory words", () => {
     expect(sourceFilterOf("proposal")).toBe("agent");
     expect(sourceFilterOf("diff_comment")).toBe("diff_comment");
     expect(sourceFilterOf("member")).toBe("member");
+  });
+
+  it("F-186/c1: every memory kind including architecture has a localized label", () => {
+    expect(MEMORY_KINDS).toContain("architecture");
+    expect(kindWord("architecture")).toBe("Architecture");
   });
 });
 

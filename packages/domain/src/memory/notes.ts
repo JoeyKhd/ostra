@@ -4,13 +4,16 @@ import {
   memberIdSchema,
   memoryNoteBodySchema,
   memoryNoteTitleSchema,
+  memoryPathSchema,
+  memoryStakeholderSchema,
+  memoryTagSchema,
   noteIdSchema,
   organizationIdSchema,
   projectIdSchema,
   proposalIdSchema,
   sessionIdSchema,
 } from "@ostra/protocol";
-import type { MemberId, MemoryKind, MemoryNote, MemoryScope, NoteId, OrganizationId, ProjectId, ProposalId, TaskId } from "@ostra/protocol";
+import type { MemberId, MemoryKind, MemoryNote, MemoryScope, NoteId, OrganizationId, ProjectId, ProposalId, ProposalRelation, RepoId, TaskId } from "@ostra/protocol";
 
 import { canArchiveNote, canWriteNote, requireProjectAccess } from "../access.ts";
 import type { MemberScope, NoteAccessInfo, ProjectAccessInfo } from "../access.ts";
@@ -113,6 +116,34 @@ export type SaveNoteResult =
   | NoteSecretFound
   | Failure<"forbidden" | "not-found" | "invalid-input">;
 
+const normalizeStringArray = (items: readonly string[] | undefined, parse: (value: string) => { readonly success: boolean; readonly data?: string }, max: number): readonly string[] => {
+  if (items === undefined) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const parsed = parse(item);
+    if (parsed.success && parsed.data !== undefined && !seen.has(parsed.data)) {
+      seen.add(parsed.data);
+      out.push(parsed.data);
+    }
+    if (out.length >= max) break;
+  }
+  return out;
+};
+
+const scopeValid = (scope: MemoryScope, projectId: ProjectId | null, repoId: RepoId | null): boolean => {
+  switch (scope) {
+    case "organization":
+      return projectId === null && repoId === null;
+    case "project":
+      return projectId !== null && repoId === null;
+    case "repo":
+      return projectId !== null && repoId !== null;
+    default:
+      return scope satisfies never;
+  }
+};
+
 /**
  * Writes a new note, or edits one at the version the member opened. A saved note keeps its scope.
  * Every save writes a `MemoryNoteVersion`, numbered without gaps under the note's lock.
@@ -120,13 +151,37 @@ export type SaveNoteResult =
 export const saveNote = (async (deps: NotesDeps, scope: MemberScope, input): Promise<SaveNoteResult> => {
   const title = memoryNoteTitleSchema.safeParse(input.title);
   const body = memoryNoteBodySchema.safeParse(input.body);
-  if (!title.success || !body.success || (input.scope === "project") !== (input.projectId !== null)) {
-    return { ok: false, error: "invalid-input", message: "A note has a one-line title, a body of at most 4 KiB, and a project when it's a project's." };
+  const repoId = input.repoId ?? null;
+  if (!title.success || !body.success || !scopeValid(input.scope, input.projectId, repoId)) {
+    return {
+      ok: false,
+      error: "invalid-input",
+      message: "A note has a one-line title, a body of at most 4 KiB, a project for project/repo scope, and a repo for repo scope.",
+    };
   }
+  const cleanPaths = normalizeStringArray(input.paths, (v) => memoryPathSchema.safeParse(v), 20);
+  const cleanTags = normalizeStringArray(input.tags, (v) => memoryTagSchema.safeParse(v), 12);
+  const cleanStakeholder =
+    input.stakeholder === undefined || input.stakeholder === null || input.stakeholder.trim() === ""
+      ? null
+      : (memoryStakeholderSchema.safeParse(input.stakeholder).data ?? null);
+  const expiresAt = input.expiresAt === undefined || input.expiresAt === null ? null : new Date(input.expiresAt);
   const organizationId = scope.organizationId;
-  const found = await scan(deps, organizationId, [title.data, body.data]);
+  const found = await scan(deps, organizationId, [
+    title.data,
+    body.data,
+    ...cleanPaths,
+    ...cleanTags,
+    ...(cleanStakeholder === null ? [] : [cleanStakeholder]),
+  ]);
   if (found !== null) {
     return found;
+  }
+  if (repoId !== null && input.projectId !== null) {
+    const repoExists = await deps.db.repo.findFirst({ where: { id: repoId, organizationId, projectId: input.projectId }, select: { id: true } });
+    if (repoExists === null) {
+      return { ok: false, error: "not-found", message: "No such repository in this project" };
+    }
   }
   const now = new Date(deps.clock.now());
   if (input.noteId === null) {
@@ -135,15 +190,29 @@ export const saveNote = (async (deps: NotesDeps, scope: MemberScope, input): Pro
       return { ok: false, error: "not-found", message: "No such project" };
     }
     return deps.db.$transaction(async (tx) => {
+      const supersedesNoteId = input.supersedesNoteId ?? null;
+      if (supersedesNoteId !== null) {
+        const oldNote = await lockNote(tx, organizationId, supersedesNoteId);
+        const oldAccess = oldNote === null ? null : await noteAccess(tx, organizationId, oldNote);
+        if (oldNote === null || oldAccess === null || !canWriteNote(scope, oldAccess)) {
+          return notFound;
+        }
+      }
       const note = await tx.memoryNote.create({
         data: {
           organizationId,
           projectId: input.projectId,
+          repoId,
           scope: input.scope,
           title: title.data,
           body: body.data,
           kind: input.kind,
           always: input.always,
+          paths: [...cleanPaths],
+          tags: [...cleanTags],
+          stakeholder: cleanStakeholder,
+          supersedesNoteId,
+          expiresAt,
           version: 1,
           sourceKind: "member",
           authorMemberId: scope.memberId,
@@ -152,8 +221,27 @@ export const saveNote = (async (deps: NotesDeps, scope: MemberScope, input): Pro
         select: { id: true },
       });
       const noteId = noteIdSchema.parse(note.id);
+      if (supersedesNoteId !== null) {
+        await tx.memoryNote.update({
+          where: { id: supersedesNoteId },
+          data: { status: "archived", supersededByNoteId: noteId, supersededAt: now, updatedAt: now },
+        });
+      }
       await tx.memoryNoteVersion.create({
-        data: { organizationId, noteId, version: 1, title: title.data, body: body.data, kind: input.kind, always: input.always, editedByMemberId: scope.memberId, createdAt: now },
+        data: {
+          organizationId,
+          noteId,
+          version: 1,
+          title: title.data,
+          body: body.data,
+          kind: input.kind,
+          always: input.always,
+          paths: [...cleanPaths],
+          tags: [...cleanTags],
+          stakeholder: cleanStakeholder,
+          editedByMemberId: scope.memberId,
+          createdAt: now,
+        },
       });
       await deps.audit.recordInTx(tx, {
         organizationId,
@@ -162,7 +250,7 @@ export const saveNote = (async (deps: NotesDeps, scope: MemberScope, input): Pro
         action: "memory.note-created",
         entity: "memory-note",
         entityId: noteId,
-        data: { scope: input.scope, kind: input.kind, always: input.always },
+        data: { scope: input.scope, kind: input.kind, always: input.always, ...(supersedesNoteId === null ? {} : { supersedesNoteId }) },
       });
       return { ok: true, noteId, version: 1 } as const;
     });
@@ -181,7 +269,7 @@ export const saveNote = (async (deps: NotesDeps, scope: MemberScope, input): Pro
     if (note.status !== "active") {
       return { ok: false, error: "forbidden", message: "This note is archived." };
     }
-    if (note.scope !== input.scope || note.projectId !== input.projectId) {
+    if (note.scope !== input.scope || note.projectId !== input.projectId || (note.repoId ?? null) !== repoId) {
       return { ok: false, error: "invalid-input", message: "A saved note keeps its scope." };
     }
     if (expected === null) {
@@ -191,9 +279,24 @@ export const saveNote = (async (deps: NotesDeps, scope: MemberScope, input): Pro
     if (!check.ok) {
       return conflictOf(tx, organizationId, check.currentVersion, check.savedBy);
     }
+    const nextPaths = input.paths === undefined ? note.paths : [...cleanPaths];
+    const nextTags = input.tags === undefined ? note.tags : [...cleanTags];
+    const nextStakeholder = input.stakeholder === undefined ? note.stakeholder : cleanStakeholder;
+    const nextExpiresAt = input.expiresAt === undefined ? note.expiresAt : expiresAt;
     await tx.memoryNote.update({
       where: { id: note.id },
-      data: { title: title.data, body: body.data, kind: input.kind, always: input.always, version: check.nextVersion, updatedAt: now },
+      data: {
+        title: title.data,
+        body: body.data,
+        kind: input.kind,
+        always: input.always,
+        paths: nextPaths,
+        tags: nextTags,
+        stakeholder: nextStakeholder,
+        expiresAt: nextExpiresAt,
+        version: check.nextVersion,
+        updatedAt: now,
+      },
     });
     await tx.memoryNoteVersion.create({
       data: {
@@ -204,6 +307,9 @@ export const saveNote = (async (deps: NotesDeps, scope: MemberScope, input): Pro
         body: body.data,
         kind: input.kind,
         always: input.always,
+        paths: nextPaths,
+        tags: nextTags,
+        stakeholder: nextStakeholder,
         editedByMemberId: scope.memberId,
         createdAt: now,
       },
@@ -341,17 +447,35 @@ export const decideProposal = (async (deps: NotesDeps, scope: MemberScope, input
     const decided = (state: "approved" | "rejected" | "merged", resultNoteId: NoteId | null) =>
       tx.memoryProposal.update({ where: { id: proposal.id }, data: { state, decidedByMemberId: scope.memberId, decidedAt: now, resultNoteId } });
 
-    const approve = async (): Promise<NoteId> => {
+    const approve = async (override?: { readonly scope?: MemoryScope; readonly repoId?: RepoId | null; readonly supersedesNoteId?: NoteId | null }): Promise<NoteId> => {
       // A comment's proposal keeps the comment as the note's source; an agent's is "approved by".
       const fromComment = commentSourceOf(proposal);
+      const targetScope = override?.scope ?? proposal.scope;
+      const targetProjectId = targetScope === "organization" ? null : proposal.projectId;
+      const targetRepoId =
+        targetScope === "repo"
+          ? (override?.repoId ?? proposal.repoId ?? proposal.recommendedRepoId)
+          : null;
+      const effectiveScope: MemoryScope =
+        targetScope === "repo" && (targetProjectId === null || targetRepoId === null)
+          ? (targetProjectId === null ? "organization" : "project")
+          : targetScope === "project" && targetProjectId === null
+            ? "organization"
+            : targetScope;
       const note = await tx.memoryNote.create({
         data: {
           organizationId,
-          projectId: proposal.projectId,
-          scope: proposal.scope,
+          projectId: effectiveScope === "organization" ? null : targetProjectId,
+          repoId: effectiveScope === "repo" ? targetRepoId : null,
+          scope: effectiveScope,
           title: proposal.title,
           body: proposal.body,
           kind: proposal.kind,
+          paths: proposal.paths,
+          tags: proposal.tags,
+          stakeholder: proposal.stakeholder,
+          supersedesNoteId: override?.supersedesNoteId ?? null,
+          expiresAt: proposal.expiresAt,
           version: 1,
           sourceKind: fromComment?.kind ?? "proposal",
           sourceTaskId: proposal.taskId,
@@ -363,7 +487,21 @@ export const decideProposal = (async (deps: NotesDeps, scope: MemberScope, input
       });
       const noteId = noteIdSchema.parse(note.id);
       await tx.memoryNoteVersion.create({
-        data: { organizationId, noteId, version: 1, title: proposal.title, body: proposal.body, kind: proposal.kind, always: false, editedByMemberId: scope.memberId, proposalId, createdAt: now },
+        data: {
+          organizationId,
+          noteId,
+          version: 1,
+          title: proposal.title,
+          body: proposal.body,
+          kind: proposal.kind,
+          always: false,
+          paths: proposal.paths,
+          tags: proposal.tags,
+          stakeholder: proposal.stakeholder,
+          editedByMemberId: scope.memberId,
+          proposalId,
+          createdAt: now,
+        },
       });
       await decided("approved", noteId);
       return noteId;
@@ -371,7 +509,10 @@ export const decideProposal = (async (deps: NotesDeps, scope: MemberScope, input
 
     switch (input.decision) {
       case "approve": {
-        const noteId = await approve();
+        const noteId = await approve({
+          ...(input.scope === undefined ? {} : { scope: input.scope }),
+          ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+        });
         await audit("memory.proposal-approved", proposalId, { noteId });
         return { ok: true, noteId };
       }
@@ -380,7 +521,16 @@ export const decideProposal = (async (deps: NotesDeps, scope: MemberScope, input
         if (!archived.ok) {
           return archived;
         }
-        const noteId = await approve();
+        const noteId = await approve({
+          ...(input.scope === undefined ? {} : { scope: input.scope }),
+          ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+          supersedesNoteId: input.archiveNoteId,
+        });
+        // Link bi-temporal superseding pointer on the archived note (F-187, ADR 0082).
+        await tx.memoryNote.update({
+          where: { id: input.archiveNoteId },
+          data: { supersededByNoteId: noteId, supersededAt: now },
+        });
         await audit("memory.proposal-approved", proposalId, { noteId, archivedNoteId: input.archiveNoteId });
         return { ok: true, noteId };
       }
@@ -441,7 +591,7 @@ export type RelatedNote = {
   readonly title: string;
   readonly version: number;
   /** The agent's declared relation, or `null` for a note ranked by its text. */
-  readonly relation: "contradicts" | "refines" | null;
+  readonly relation: ProposalRelation | null;
 };
 
 /**

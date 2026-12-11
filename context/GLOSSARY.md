@@ -541,8 +541,20 @@ _Avoid_: release criteria, checklist
 ### Memory and budgets
 
 **Memory note**:
-One fact an organization or project wants every task to know.
+One fact an organization, project, or repository wants agents to know (ADR 0044, ADR 0082). A note can carry file `paths`, `tags`, who decided it (`stakeholder`), an expiry date, and a `supersedes` link when a newer team decision replaces an older one.
 _Avoid_: rule, knowledge
+
+**Repo map**:
+A living repository architecture summary (`RepoMemoryMap`, F-186, ADR 0082) stored centrally in Postgres per repository and shared across every session and runner. Agents read and update it through `memory_read_repo_map` and `memory_save_repo_map` when analyzing a codebase, and members inspect, edit, and verify it in **Project › Memory › Repo maps**.
+_Avoid_: repo dump, cache file
+
+**Scope router**:
+The deterministic classifier (`classifyMemoryScope`, F-185, ADR 0082) that recommends whether a note or proposal belongs in `organization`, `project`, or a specific `repo` based on repo names, file paths, and org-wide vs repo-local wording, with a reason shown in the panel and on proposals.
+_Avoid_: auto-tagger
+
+**Supersede (memory)**:
+Bi-temporal replacement of an older memory note by a newer decision (`supersedesNoteId` / `supersededByNoteId` / `supersededAt`, F-187, ADR 0082): the old note stays archived in history with a link to its replacement while new tasks only see the current truth.
+_Avoid_: delete, overwrite
 
 **Proposal**:
 A memory note suggested by an agent or a review, waiting for a member to approve it.

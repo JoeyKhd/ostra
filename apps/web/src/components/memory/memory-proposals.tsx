@@ -1,13 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { GitBranchIcon, MessageSquareIcon, EqualNotIcon } from "lucide-react";
+import { CompassIcon, EqualNotIcon, GitBranchIcon, MessageSquareIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { noteIdSchema, proposalIdSchema } from "@ostra/protocol";
-import type { NoteId } from "@ostra/protocol";
+import type { NoteId, ProposalRelation } from "@ostra/protocol";
 
 import { PageFrame, PageHeading, PropRow } from "@/components/shell/page-frame";
 import { Button } from "@/components/ui/button";
@@ -98,11 +98,37 @@ const stateWord = (state: Proposal["state"]): string => {
   }
 };
 
-const Relation = ({ relation }: { readonly relation: "contradicts" | "refines" | null }) =>
+const relationWord = (relation: ProposalRelation): string => {
+  switch (relation) {
+    case "contradicts":
+      return t("memory.proposalsList.contradicts");
+    case "refines":
+      return t("memory.proposalsList.refines");
+    case "supersedes":
+      return t("memory.proposalsList.supersedes");
+    default:
+      return relation satisfies never;
+  }
+};
+
+const saysRelationWord = (relation: ProposalRelation): string => {
+  switch (relation) {
+    case "contradicts":
+      return t("memory.proposalsList.saysContradicts");
+    case "refines":
+      return t("memory.proposalsList.saysRefines");
+    case "supersedes":
+      return t("memory.proposalsList.saysSupersedes");
+    default:
+      return relation satisfies never;
+  }
+};
+
+const Relation = ({ relation }: { readonly relation: ProposalRelation | null }) =>
   relation === null ? null : (
     <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[6px] border border-line-2 px-2 text-sm text-muted">
       <EqualNotIcon aria-hidden className="size-[13px]" />
-      {relation === "contradicts" ? t("memory.proposalsList.contradicts") : t("memory.proposalsList.refines")}
+      {relationWord(relation)}
     </span>
   );
 
@@ -137,14 +163,68 @@ const ProposalDetail = ({ proposalId, memoryRef, scopeName }: { readonly proposa
         <div>
           <h3 className="text-xs font-medium text-faint">{t("memory.proposalsList.proposed")}</h3>
           <p className="mt-1 text-[17px] font-semibold text-text">{data.title}</p>
-          <p className="mt-1.5 flex items-center gap-2 text-sm text-muted">
+          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-muted">
             <Chip>{kindWord(data.kind)}</Chip>
-            {data.scope === "organization" ? t("memory.proposalsList.forOrganization") : scopeName === null ? t("memory.proposalsList.forProject") : t("memory.proposalsList.forNamed", { project: scopeName })}
+            {data.scope === "organization"
+              ? t("memory.proposalsList.forOrganization")
+              : data.scope === "repo"
+                ? t("memory.proposalsList.forRepo", { repo: data.repo?.fullName ?? "" })
+                : scopeName === null
+                  ? t("memory.proposalsList.forProject")
+                  : t("memory.proposalsList.forNamed", { project: scopeName })}
+            {data.stakeholder === null ? null : <Chip>{data.stakeholder}</Chip>}
           </p>
+          {data.paths.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {data.paths.map((path) => (
+                <code key={path} className="rounded-[5px] border border-line bg-surface px-1.5 py-px font-mono text-xs text-muted">{path}</code>
+              ))}
+            </div>
+          ) : null}
           <NoteBody body={data.body} className="mt-3" />
+          {open && data.recommendedScope !== null && (data.recommendedScope !== data.scope || (data.recommendedRepo?.repoId ?? null) !== (data.repo?.repoId ?? null)) ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[7px] border border-line-2 bg-surface px-3 py-2 text-sm text-muted" data-testid="proposal-router-hint">
+              <CompassIcon aria-hidden className="size-4 shrink-0 text-teal" />
+              <span className="min-w-0 flex-1">
+                {t("memory.proposalsList.routerSuggest", {
+                  scope:
+                    data.recommendedScope === "repo"
+                      ? (data.recommendedRepo?.fullName ?? t("memory.note.repoScopeOption"))
+                      : data.recommendedScope === "organization"
+                        ? t("memory.tabs.organization")
+                        : (scopeName ?? t("memory.tabs.project")),
+                  reason: data.routingReason ?? "",
+                })}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-[28px] px-2.5 text-sm"
+                disabled={decide.isPending}
+                onClick={() => {
+                  if (data.recommendedScope === null) return;
+                  decide.mutate({
+                    proposalId,
+                    decision: "approve",
+                    scope: data.recommendedScope,
+                    repoId: data.recommendedRepo?.repoId ?? null,
+                  });
+                }}
+              >
+                {t("memory.proposalsList.approveInScope", {
+                  scope:
+                    data.recommendedScope === "repo"
+                      ? (data.recommendedRepo?.fullName ?? t("memory.note.repoScopeOption"))
+                      : data.recommendedScope === "organization"
+                        ? t("memory.tabs.organization")
+                        : (scopeName ?? t("memory.tabs.project")),
+                })}
+              </Button>
+            </div>
+          ) : null}
           {told === undefined || toldRelation === null ? null : (
             <p className="mt-3 text-sm text-muted">
-              {toldRelation === "contradicts" ? t("memory.proposalsList.saysContradicts") : t("memory.proposalsList.saysRefines")}{" "}
+              {saysRelationWord(toldRelation)}{" "}
               <Link href={`${memoryBase(memoryRef)}/${told.noteId}`} className="font-medium text-text hover:underline">{told.title}</Link>.
             </p>
           )}
@@ -277,7 +357,13 @@ export const MemoryProposals = ({ memoryRef, projectName, organizationName }: { 
             <h3 className="mb-1 text-xs font-medium text-faint">{t("memory.proposalsList.proposal")}</h3>
             <PropRow label={t("memory.proposalsList.state")} labelWidth={96}>{stateWord(selected.state)}</PropRow>
             <PropRow label={t("memory.proposalsList.kind")} labelWidth={96}>{kindWord(selected.kind)}</PropRow>
-            <PropRow label={t("memory.panel.scope")} labelWidth={96}>{selected.scope === "project" ? scopeName : organizationName}</PropRow>
+            <PropRow label={t("memory.panel.scope")} labelWidth={96}>
+              {selected.scope === "repo"
+                ? t("memory.panel.repoScope", { repo: selected.repo?.fullName ?? "" })
+                : selected.scope === "project"
+                  ? scopeName
+                  : organizationName}
+            </PropRow>
             <PropRow label={t("memory.proposalsList.proposedAt")} labelWidth={96}><span className="font-mono" suppressHydrationWarning>{formatAge(selected.createdAt, now)}</span></PropRow>
             <div className="mt-3 border-t border-line pt-3">
               <h3 className="mb-1 text-xs font-medium text-faint">{t("memory.panel.source")}</h3>

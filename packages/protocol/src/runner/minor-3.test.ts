@@ -313,8 +313,8 @@ describe("the memory types", () => {
     expect(memoryNoteSchema.safeParse({ ...memoryNoteFixture, author: "x" }).success).toBe(false);
     expect(memoryIndexEntrySchema.safeParse({ ...memoryIndexEntryFixture, body: "x" }).success).toBe(false);
     expect(memoryProposalInputSchema.safeParse({ ...memoryProposalInputFixture, always: true }).success).toBe(false);
-    expect(memoryKindSchema.options).toEqual(["convention", "command", "gotcha", "decision", "preference", "term"]);
-    expect(memoryScopeSchema.options).toEqual(["organization", "project"]);
+    expect(memoryKindSchema.options).toEqual(["convention", "command", "gotcha", "decision", "preference", "term", "architecture"]);
+    expect(memoryScopeSchema.options).toEqual(["organization", "project", "repo"]);
   });
 
   it("F-109: hold a note to its limits", () => {
@@ -342,6 +342,7 @@ describe("the sidecar's memory endpoints", () => {
     expect(runnerPaths.taskMemorySearch("t/1")).toBe("/runner/v1/tasks/t%2F1/memory/search");
     expect(runnerPaths.taskMemoryNote("t1", "n/1")).toBe("/runner/v1/tasks/t1/memory/notes/n%2F1");
     expect(runnerPaths.taskMemoryProposals("t1")).toBe("/runner/v1/tasks/t1/memory/proposals");
+    expect(runnerPaths.taskMemoryRepoMaps("t/1")).toBe("/runner/v1/tasks/t%2F1/memory/repo-maps");
   });
 
   it("round-trip each request and answer, and refuse an unknown field", () => {

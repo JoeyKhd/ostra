@@ -1,12 +1,13 @@
 "use client";
 
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, Building2Icon, CircleAlertIcon, ShieldCheckIcon } from "lucide-react";
+import { ArchiveIcon, Building2Icon, CircleAlertIcon, CompassIcon, LayersIcon, ShieldCheckIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import type { MemoryKind, NoteId, ProjectId } from "@ostra/protocol";
+import { repoIdSchema } from "@ostra/protocol";
+import type { MemoryKind, MemoryScope, NoteId, ProjectId, RepoId } from "@ostra/protocol";
 
 import { PageFrame, PageHeading, PropRow } from "@/components/shell/page-frame";
 import { projectColour } from "@/components/shell/project-colour";
@@ -33,8 +34,31 @@ import type { MemoryScopeRef } from "./memory-words";
 // member opened. A save that holds a credential is refused with the kind named, never the value; a
 // save from a stale version says who saved first and keeps the member's text in the editor.
 
-type Draft = { readonly title: string; readonly body: string; readonly kind: MemoryKind; readonly always: boolean };
+type Draft = {
+  readonly title: string;
+  readonly body: string;
+  readonly kind: MemoryKind;
+  readonly always: boolean;
+  readonly stakeholder: string;
+  readonly pathsText: string;
+  readonly repoId: RepoId | null;
+};
 type Version = RouterOutputs["memory"]["note"]["versions"][number];
+
+const parsePaths = (raw: string): readonly string[] =>
+  raw
+    .split(/[,\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+
+const useDebouncedValue = <T,>(value: T, ms: number): T => {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => { setDebounced(value); }, ms);
+    return () => { clearTimeout(timer); };
+  }, [value, ms]);
+  return debounced;
+};
 
 /** `1.4` KiB, or `0.2`: the always notes' share of the block's 8 KiB, one decimal. */
 const kibText = (bytes: number): string => (Math.round((bytes / 1024) * 10) / 10).toString();
@@ -49,7 +73,14 @@ const versionWhat = (version: Version): string =>
       ? t("memory.note.whatWritten")
       : t("memory.note.whatEdited");
 
-const sameDraft = (x: Draft, y: Draft): boolean => x.title === y.title && x.body === y.body && x.kind === y.kind && x.always === y.always;
+const sameDraft = (x: Draft, y: Draft): boolean =>
+  x.title === y.title &&
+  x.body === y.body &&
+  x.kind === y.kind &&
+  x.always === y.always &&
+  x.stakeholder === y.stakeholder &&
+  x.pathsText === y.pathsText &&
+  x.repoId === y.repoId;
 
 /** The refusal's words, under the editor: a credential's kind, or who saved first. */
 const Refusal = ({ message, memoryRef, projectName }: { readonly message: string; readonly memoryRef: MemoryScopeRef; readonly projectName: string | null }) => {
@@ -105,14 +136,27 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
   const router = useRouter();
   const queryClient = useQueryClient();
   const note = useQuery(trpc.memory.note.queryOptions(noteId === null ? skipToken : { noteId }));
-  const loaded: Draft | null = note.data === undefined ? null : { title: note.data.title, body: note.data.body, kind: note.data.kind, always: note.data.always };
-  const empty: Draft = { title: "", body: "", kind: "convention", always: false };
+  const repoMaps = useQuery(trpc.memory.repoMaps.queryOptions(memoryRef.scope === "project" ? { projectId: memoryRef.projectId } : skipToken));
+  const projectRepos = repoMaps.data?.repos ?? [];
+  const loaded: Draft | null =
+    note.data === undefined
+      ? null
+      : {
+          title: note.data.title,
+          body: note.data.body,
+          kind: note.data.kind,
+          always: note.data.always,
+          stakeholder: note.data.stakeholder ?? "",
+          pathsText: note.data.paths.join(", "),
+          repoId: note.data.repo?.repoId ?? null,
+        };
+  const empty: Draft = { title: "", body: "", kind: "convention", always: false, stakeholder: "", pathsText: "", repoId: null };
   const [draft, setDraft] = useState<Draft | null>(noteId === null ? empty : null);
   // The scope's "always" notes in the block, counted by the domain's index builder (memory-note.md, Always).
   const index = useQuery(trpc.memory.index.queryOptions(memoryRef.scope === "project" ? { scope: "project", projectId: memoryRef.projectId } : { scope: "organization" }));
   /** The version whose text is open under its row (one at a time). */
   const [opened, setOpened] = useState<number | null>(null);
-  const [scope, setScope] = useState<"organization" | "project">(startScope ?? memoryRef.scope);
+  const [scope, setScope] = useState<MemoryScope>(startScope ?? memoryRef.scope);
   // The version the member opened: a later save names it, so a save after someone else's is refused.
   const [openedVersion, setOpenedVersion] = useState<number | null>(null);
   useEffect(() => {
@@ -134,21 +178,52 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
   const current = draft ?? empty;
   const size = bodySize(current.body);
   const archived = note.data?.status === "archived";
+  const noteScope: MemoryScope = note.data?.scope ?? scope;
+  const projectId: ProjectId | null = noteScope !== "organization" && memoryRef.scope === "project" ? memoryRef.projectId : (note.data?.projectId ?? null);
+  const selectedRepoId: RepoId | null = noteScope === "repo" ? (current.repoId ?? note.data?.repo?.repoId ?? projectRepos[0]?.repoId ?? null) : null;
+  const selectedRepoName = note.data?.repo?.fullName ?? projectRepos.find((one) => one.repoId === selectedRepoId)?.fullName ?? "";
   const changed = noteId === null ? current.title.trim() !== "" && current.body.trim() !== "" : loaded !== null && !sameDraft(current, loaded);
-  const canSave = changed && size.bytes <= NOTE_BODY_MAX_BYTES && current.title.trim() !== "" && current.body.trim() !== "" && !save.isPending && !archived;
-  const noteScope = note.data?.scope ?? scope;
-  const projectId: ProjectId | null = noteScope === "project" && memoryRef.scope === "project" ? memoryRef.projectId : (note.data?.projectId ?? null);
+  const canSave =
+    changed &&
+    size.bytes <= NOTE_BODY_MAX_BYTES &&
+    current.title.trim() !== "" &&
+    current.body.trim() !== "" &&
+    (noteScope !== "repo" || selectedRepoId !== null) &&
+    !save.isPending &&
+    !archived;
+  const debouncedTitle = useDebouncedValue(current.title, 350);
+  const debouncedBody = useDebouncedValue(current.body, 350);
+  const debouncedPaths = useDebouncedValue(current.pathsText, 350);
+  const shouldClassify = noteId === null && !archived && debouncedTitle.trim().length + debouncedBody.trim().length >= 12;
+  const routeHint = useQuery(
+    trpc.memory.classifyScope.queryOptions(
+      shouldClassify
+        ? {
+            projectId: memoryRef.scope === "project" ? memoryRef.projectId : null,
+            title: debouncedTitle,
+            body: debouncedBody,
+            kind: current.kind,
+            paths: [...parsePaths(debouncedPaths)],
+            requestedScope: noteScope,
+            requestedRepoId: selectedRepoId,
+          }
+        : skipToken,
+    ),
+  );
   const submit = (): void => {
     if (!canSave) return;
     save.mutate({
       noteId,
       expectedVersion: noteId === null ? null : (openedVersion ?? note.data?.version ?? null),
       scope: noteScope,
-      projectId: noteScope === "project" ? projectId : null,
+      projectId: noteScope === "organization" ? null : projectId,
+      repoId: noteScope === "repo" ? selectedRepoId : null,
       title: current.title.trim(),
       body: current.body.trim(),
       kind: current.kind,
       always: current.always,
+      stakeholder: current.stakeholder.trim() === "" ? null : current.stakeholder.trim(),
+      paths: [...parsePaths(current.pathsText)],
     });
   };
   useEffect(() => {
@@ -206,7 +281,7 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
           </div>
           <p className="mt-1 text-sm text-faint">
             {t("memory.note.alwaysHelp")}
-            {index.data === undefined ? null : ` ${t("memory.note.alwaysUse", { scope: noteScope === "project" ? scopeName : organizationName, used: kibText(index.data.alwaysBytes) })}`}
+            {index.data === undefined ? null : ` ${t("memory.note.alwaysUse", { scope: noteScope === "organization" ? organizationName : scopeName, used: kibText(index.data.alwaysBytes) })}`}
           </p>
         </div>
         {note.data === undefined ? null : (
@@ -273,7 +348,7 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
             </span>
           }
           title={title}
-          lede={t("memory.note.lede", { scope: noteScope === "project" ? scopeName : organizationName })}
+          lede={t("memory.note.lede", { scope: noteScope === "repo" ? selectedRepoName : noteScope === "project" ? scopeName : organizationName })}
         />
         {saved ? <p className="mt-2 text-sm text-muted" role="status">{t("memory.note.savedAs", { version: note.data?.version ?? 1 })}</p> : null}
         {draft === null ? (
@@ -302,24 +377,108 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
                 {noteId !== null || memoryRef.scope === "organization" ? (
                   // A note keeps its scope: the same box, read-only, with no chevron (memory-note.md).
                   <span id="note-scope" className="flex h-[34px] items-center gap-2 rounded-[7px] border border-line-2 bg-surface px-3 text-ui text-text">
-                    {noteScope === "project" && projectId !== null ? (
+                    {noteScope === "repo" ? (
+                      <LayersIcon aria-hidden className="size-[15px] shrink-0 stroke-[1.75] text-faint" />
+                    ) : noteScope === "project" && projectId !== null ? (
                       <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: projectColour(projectId) }} />
                     ) : (
                       <Building2Icon aria-hidden className="size-[15px] shrink-0 stroke-[1.75] text-faint" />
                     )}
-                    <span className="truncate">{noteScope === "project" ? (projectName ?? "") : t("memory.tabs.organization")}</span>
+                    <span className="truncate">
+                      {noteScope === "repo" ? selectedRepoName : noteScope === "project" ? (projectName ?? "") : t("memory.tabs.organization")}
+                    </span>
                   </span>
                 ) : (
-                <Select value={noteScope} onValueChange={(value) => { setScope(value === "organization" ? "organization" : "project"); }}>
-                  <SelectTrigger id="note-scope" className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="project">{projectName ?? ""}</SelectItem>
-                    <SelectItem value="organization">{organizationName}</SelectItem>
-                  </SelectContent>
-                </Select>
+                  <Select
+                    value={noteScope}
+                    onValueChange={(value) => {
+                      const next: MemoryScope = value === "organization" ? "organization" : value === "repo" ? "repo" : "project";
+                      setScope(next);
+                      if (next === "repo" && current.repoId === null && projectRepos[0] !== undefined) {
+                        setDraft({ ...current, repoId: projectRepos[0].repoId });
+                      }
+                    }}
+                  >
+                    <SelectTrigger id="note-scope" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="project">{projectName ?? ""}</SelectItem>
+                      {projectRepos.length > 0 ? <SelectItem value="repo">{t("memory.note.repoScopeOption")}</SelectItem> : null}
+                      <SelectItem value="organization">{organizationName}</SelectItem>
+                    </SelectContent>
+                  </Select>
                 )}
               </Field>
             </div>
+            {noteScope === "repo" && noteId === null && projectRepos.length > 0 ? (
+              <div className="mt-3">
+                <Field id="note-repo" label={t("memory.note.repoLabel")}>
+                  <Select
+                    value={selectedRepoId ?? ""}
+                    onValueChange={(value) => {
+                      const parsed = repoIdSchema.safeParse(value);
+                      if (parsed.success) setDraft({ ...current, repoId: parsed.data });
+                    }}
+                  >
+                    <SelectTrigger id="note-repo" className="w-full font-mono text-sm"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {projectRepos.map((repo) => (
+                        <SelectItem key={repo.repoId} value={repo.repoId} className="font-mono text-sm">{repo.fullName}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+            ) : null}
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field id="note-stakeholder" label={t("memory.note.stakeholderLabel")}>
+                <Input
+                  id="note-stakeholder"
+                  value={current.stakeholder}
+                  readOnly={archived}
+                  maxLength={120}
+                  placeholder={t("memory.note.stakeholderPlaceholder")}
+                  onChange={(event) => { setDraft({ ...current, stakeholder: event.target.value }); }}
+                />
+              </Field>
+              <Field id="note-paths" label={t("memory.note.pathsLabel")}>
+                <Input
+                  id="note-paths"
+                  value={current.pathsText}
+                  readOnly={archived}
+                  className="font-mono text-sm"
+                  placeholder={t("memory.note.pathsPlaceholder")}
+                  onChange={(event) => { setDraft({ ...current, pathsText: event.target.value }); }}
+                />
+              </Field>
+            </div>
+            {routeHint.data !== undefined &&
+            (routeHint.data.recommendedScope !== noteScope ||
+              (routeHint.data.recommendedScope === "repo" && routeHint.data.recommendedRepoId !== selectedRepoId)) ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[7px] border border-line-2 bg-surface px-3 py-2 text-sm text-muted" data-testid="scope-router-hint">
+                <CompassIcon aria-hidden className="size-4 shrink-0 text-teal" />
+                <span className="min-w-0 flex-1">{t("memory.note.routerHint", { reason: routeHint.data.reason })}</span>
+                <button
+                  type="button"
+                  className="shrink-0 font-medium text-teal hover:underline"
+                  onClick={() => {
+                    const rec = routeHint.data;
+                    setScope(rec.recommendedScope);
+                    if (rec.recommendedScope === "repo" && rec.recommendedRepoId !== null) {
+                      setDraft({ ...current, repoId: rec.recommendedRepoId });
+                    }
+                  }}
+                >
+                  {t("memory.note.applyScope", {
+                    scope:
+                      routeHint.data.recommendedScope === "repo"
+                        ? (routeHint.data.recommendedRepoFullName ?? t("memory.note.repoScopeOption"))
+                        : routeHint.data.recommendedScope === "organization"
+                          ? organizationName
+                          : (projectName ?? ""),
+                  })}
+                </button>
+              </div>
+            ) : null}
             <h2 className="mb-2 mt-5 text-body font-semibold text-text">
               <label htmlFor="note-body">{t("memory.note.bodyLabel")}</label>
             </h2>
@@ -375,7 +534,7 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
                       </p>
                       <p className="mt-1.5 whitespace-pre-wrap font-mono text-[13px] text-muted">{version.body}</p>
                       {archived ? null : (
-                        <button type="button" className="mt-1.5 text-sm text-teal hover:underline" onClick={() => { setDraft({ title: version.title, body: version.body, kind: version.kind, always: version.always }); }}>
+                        <button type="button" className="mt-1.5 text-sm text-teal hover:underline" onClick={() => { setDraft({ ...current, title: version.title, body: version.body, kind: version.kind, always: version.always }); }}>
                           {t("memory.note.useText")}
                         </button>
                       )}
@@ -389,7 +548,7 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
         )}
         <p className="mt-6 flex items-start gap-2 text-sm text-faint">
           <ShieldCheckIcon aria-hidden className="mt-0.5 size-[14px] shrink-0" />
-          {t("memory.note.scanned", { scope: noteScope === "project" ? scopeName : organizationName })}
+          {t("memory.note.scanned", { scope: noteScope === "repo" ? selectedRepoName : noteScope === "project" ? scopeName : organizationName })}
         </p>
       </div>
     </PageFrame>

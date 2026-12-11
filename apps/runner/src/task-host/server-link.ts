@@ -9,6 +9,8 @@ import {
   memoryProposalResponseSchema,
   memorySearchResponseSchema,
   PROTOCOL_MINOR,
+  repoMemoryMapReadResponseSchema,
+  repoMemoryMapSaveResponseSchema,
   runnerHeaders,
   runnerPaths,
   snapshotCredentialsResponseSchema,
@@ -43,6 +45,9 @@ import type {
   MemorySearchRequest,
   MemorySearchResponse,
   NoteId,
+  RepoMemoryMapReadResponse,
+  RepoMemoryMapSaveRequest,
+  RepoMemoryMapSaveResponse,
   ServiceSecrets,
   SnapshotCredentials,
   SnapshotId,
@@ -101,6 +106,12 @@ export type MemoryLink = {
   readonly propose: (taskId: TaskId, request: MemoryProposalRequest) => Promise<MemoryCallResult<MemoryProposalResponse>>;
 };
 
+/** ADR 0082 (F-186): shared living repository architecture map endpoints on core. */
+export type RepoMapsLink = {
+  readonly readRepoMap: (taskId: TaskId, repo: string) => Promise<MemoryCallResult<RepoMemoryMapReadResponse>>;
+  readonly saveRepoMap: (taskId: TaskId, request: RepoMemoryMapSaveRequest) => Promise<MemoryCallResult<RepoMemoryMapSaveResponse>>;
+};
+
 /**
  * Milestone 6 (tickets 22 and 23, protocol minor 5): the sidecar's draft, review and environment
  * proposal endpoints on core (`/runner/v1/tasks/:taskId/{draft,review,environment-proposal}`), with
@@ -144,6 +155,8 @@ export type ServerLink = {
   readonly downloadBlob: (input: DownloadInput) => Promise<BulkResult<Downloaded>>;
   /** Minor 3 (milestone 4): the memory tools' calls, on behalf of the task. */
   readonly memory: MemoryLink;
+  /** ADR 0082 (F-186): living shared repository architecture map endpoints, on behalf of the task. */
+  readonly memoryRepoMaps?: RepoMapsLink;
   /** Minor 5 (milestone 6): `submit_draft`, `submit_review` and `propose_environment`'s calls, on behalf of the task. */
   readonly team: TeamLink;
   /** Minor 13 (milestone 17): `meeting_notes_search` and `meeting_notes_read`'s calls, on behalf of the task. */
@@ -410,6 +423,7 @@ export const runnerServerLink = (input: {
     },
     openSession: (ref) => input.connection.openSession(ref),
     memory: memoryLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
+    memoryRepoMaps: repoMapsLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
     team: teamLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
     meetings: meetingsLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
     refreshMcp: async (taskId, name, request) => {
@@ -492,6 +506,36 @@ export const memoryLink = (input: { readonly serverUrl: string; readonly tokens:
     search: (taskId, request) => call(runnerPaths.taskMemorySearch(taskId), memorySearchResponseSchema, request),
     read: (taskId, noteId) => call(runnerPaths.taskMemoryNote(taskId, noteId), memoryNoteResponseSchema),
     propose: (taskId, request) => call(runnerPaths.taskMemoryProposals(taskId), memoryProposalResponseSchema, request),
+  };
+};
+
+/** Shared living repository architecture map endpoints with the link's token (ADR 0082, F-186). */
+export const repoMapsLink = (input: { readonly serverUrl: string; readonly tokens: TokenSource }): RepoMapsLink => {
+  const call = async <Schema extends z.ZodType>(
+    url: string,
+    schema: Schema,
+    body?: unknown,
+  ): Promise<MemoryCallResult<z.infer<Schema>>> => {
+    const token = await input.tokens.get();
+    if (!token.ok) {
+      return { ok: false, failure: { kind: "unavailable" } };
+    }
+    const result = await callJson({
+      url: joinUrl(input.serverUrl, url),
+      method: body === undefined ? "GET" : "POST",
+      schema,
+      ...(body === undefined ? {} : { body }),
+      bearer: token.token,
+      headers: { [runnerHeaders.minor]: String(PROTOCOL_MINOR) },
+      timeoutMs: MEMORY_TIMEOUT_MS,
+    });
+    return result.ok ? { ok: true, value: result.value } : { ok: false, failure: memoryFailureOf(result.failure) };
+  };
+  return {
+    readRepoMap: (taskId, repo) =>
+      call(`${runnerPaths.taskMemoryRepoMaps(taskId)}?repo=${encodeURIComponent(repo)}`, repoMemoryMapReadResponseSchema),
+    saveRepoMap: (taskId, request) =>
+      call(runnerPaths.taskMemoryRepoMaps(taskId), repoMemoryMapSaveResponseSchema, request),
   };
 };
 

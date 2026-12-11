@@ -1025,13 +1025,19 @@ export const unknownRepoText = (repo: string): string =>
 
 // ---------- ostra's own tools by name (minor 9, F-151) ----------
 
-// The sidecar serves the memory tools (milestone 4, ADR 0044, F-110) with the spec's `memory.tools`.
+// The sidecar serves the memory tools (milestone 4, ADR 0044, F-110) with the spec's `memory.tools`,
+// plus the living repository architecture map tools (ADR 0082, F-186).
 export const MEMORY_SEARCH_TOOL = "memory_search";
 export const MEMORY_READ_TOOL = "memory_read";
 export const MEMORY_PROPOSE_TOOL = "memory_propose";
+export const MEMORY_READ_REPO_MAP_TOOL = "memory_read_repo_map";
+export const MEMORY_SAVE_REPO_MAP_TOOL = "memory_save_repo_map";
 
-/** The memory tools' names, in the order the agent's list shows them. */
+/** The original memory tools' names, in the order the agent's list shows them. */
 export const memoryToolNames = [MEMORY_SEARCH_TOOL, MEMORY_READ_TOOL, MEMORY_PROPOSE_TOOL] as const;
+
+/** The repository architecture map tools' names (ADR 0082, F-186). */
+export const repoMapToolNames = [MEMORY_READ_REPO_MAP_TOOL, MEMORY_SAVE_REPO_MAP_TOOL] as const;
 
 /**
  * ostra's own tools as the thread names them (F-151): each with its own words instead of
@@ -1049,6 +1055,7 @@ const ostraToolKindByName: ReadonlyMap<string, OstraToolKind> = new Map<string, 
   [RECORD_APP_TOOL, "record_app"],
   [PROPOSE_ENVIRONMENT_TOOL, "propose_environment"],
   ...memoryToolNames.map((name): readonly [string, OstraToolKind] => [name, "memory"]),
+  ...repoMapToolNames.map((name): readonly [string, OstraToolKind] => [name, "memory"]),
 ]);
 
 /** The separators an agent puts between an MCP server's name and its tool's (`ostra_`, `ostra.`, `ostra/`). */

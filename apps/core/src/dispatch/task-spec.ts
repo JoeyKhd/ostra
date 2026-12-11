@@ -18,7 +18,7 @@ import {
   taskTokensInTx,
 } from "@ostra/domain";
 import type { AgentEffortLevels, EffortModel, MemoryLimits, SpendCapSettings, TaskSpecFilesCaps } from "@ostra/domain";
-import { agentOptionsSchema, gitPersonSchema, meetingNoteIdSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, sessionIdSchema, taskIdSchema, taskSpecSchema, ticketIdSchema } from "@ostra/protocol";
+import { agentOptionsSchema, gitPersonSchema, meetingNoteIdSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, runnerLimits, sessionIdSchema, taskIdSchema, taskSpecSchema, ticketIdSchema } from "@ostra/protocol";
 import type { AgentOptions, ApiFormat, GitPerson, InputModality, LeaseEpoch, OrganizationId, ProjectId, RunnerId, TaskId, TaskSpec, TokenPrices } from "@ostra/protocol";
 import { agentEffortLevels } from "../agents/effort-levels.ts";
 import type { BlobService } from "../blobs/blob-service.ts";
@@ -385,7 +385,28 @@ export const buildTaskSpec = async (
   const minor = input.minor ?? PROTOCOL_MINOR;
   const agentMemoryKind = deps.agentMemory !== undefined ? deps.agentMemory(profile.adapter) : catalogEntry(profile.adapter)?.capabilities.memory;
   const tools = minor >= 3 && agentMemoryKind === "mcp";
-  const memory = await buildMemoryBlock(db, { organizationId, projectId, tools }, deps.memoryLimits);
+  const taskReposForMemory = taskRepos.map(({ repo, headSha }) => ({
+    repoId: repoIdSchema.parse(repo.id),
+    fullName: repoFullNameSchema.parse(repo.fullName),
+    headSha,
+  }));
+  const taskQuery = [task.title, extras.ticket?.title ?? "", extras.prompt ?? task.prompt ?? ""]
+    .join(" ")
+    .replaceAll(/\s+/g, " ")
+    .trim()
+    .slice(0, runnerLimits.memoryQueryMaxChars);
+  const memory = await buildMemoryBlock(
+    db,
+    {
+      organizationId,
+      projectId,
+      tools,
+      now: Date.now(),
+      taskRepos: taskReposForMemory,
+      ...(taskQuery === "" ? {} : { taskQuery }),
+    },
+    deps.memoryLimits,
+  );
   const folded = minor < 3 ? (memory?.block ?? null) : null;
   // Milestone 8 (F-121, F-140, ticket 15): the app's processes, the after-turn screenshots and the
   // `app` tools, for a minor-7 runner; the tools for an agent that reaches ostra's MCP server, as

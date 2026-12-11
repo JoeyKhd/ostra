@@ -83,6 +83,7 @@ export const isolationModelList = [
   "MemoryNoteVersion",
   "MemoryProposal",
   "MemoryUse",
+  "RepoMemoryMap",
   "ReviewCheck",
   "ProviderListEntry",
   "ModelChoice",
@@ -387,6 +388,8 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
     (await db.memoryProposal.create({ data: { organizationId, projectId, scope: "project", title: "A fixture proposal", body: "Use pnpm.", kind: "convention", sourceKind: "agent", taskId: await ensure("Task") } })).id,
   MemoryUse: async ({ db, organizationId, projectId }, ensure) =>
     (await db.memoryUse.create({ data: { organizationId, projectId, taskId: await ensure("Task"), sessionId: await ensure("Session"), noteId: await ensure("MemoryNote"), via: "index" } })).id,
+  RepoMemoryMap: async ({ db, organizationId, projectId }, ensure) =>
+    (await db.repoMemoryMap.create({ data: { organizationId, projectId, repoId: await ensure("Repo"), summary: "Fixture repo summary.", architecture: "Packages and entrypoints." } })).id,
   ReviewCheck: async ({ db, organizationId, projectId }, ensure) => (await db.reviewCheck.create({ data: { organizationId, projectId, taskRepoId: await ensure("TaskRepo"), prNumber: 1, headSha: "b".repeat(40) } })).id,
   ProviderListEntry: async ({ db, organizationId, projectId }, ensure) => (await db.providerListEntry.create({ data: { organizationId, projectId, providerId: await ensure("ModelProvider") } })).id,
   ModelChoice: async ({ db, organizationId, projectId }, ensure) => {
@@ -891,6 +894,7 @@ export const isolationProjectModels: ReadonlySet<IsolationModelName> = new Set<I
   "MemoryNote",
   "MemoryProposal",
   "MemoryUse",
+  "RepoMemoryMap",
   "ReviewCheck",
   "ProviderListEntry",
   "ModelChoice",

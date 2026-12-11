@@ -3,12 +3,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createLogger } from "@ostra/adapter-sdk";
 import type { LogRecord } from "@ostra/adapter-sdk";
 import { createServer } from "node:http";
-import { PR_TITLE_MAX_CHARS, proposalIdSchema, repoFullNameSchema, repoIdSchema, taskIdSchema, ticketKeySchema } from "@ostra/protocol";
-import type { MemoryProposalRequest, MemoryProposalResponse, MemorySearchRequest, TaskEventOf, TicketKey } from "@ostra/protocol";
+import { MEMORY_READ_REPO_MAP_TOOL, MEMORY_SAVE_REPO_MAP_TOOL, PR_TITLE_MAX_CHARS, proposalIdSchema, repoFullNameSchema, repoIdSchema, taskIdSchema, ticketKeySchema } from "@ostra/protocol";
+import type { MemoryProposalRequest, MemoryProposalResponse, MemorySearchRequest, RepoMemoryMapSaveRequest, TaskEventOf, TicketKey } from "@ostra/protocol";
 import { memoryNoteFixture } from "@ostra/protocol/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { memoryLink } from "../task-host/server-link.ts";
-import type { MemoryCallResult, MemoryLink } from "../task-host/server-link.ts";
+import type { MemoryCallResult, MemoryLink, RepoMapsLink } from "../task-host/server-link.ts";
 import { MEMORY_PROPOSE_TOOL, MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL, MEMORY_UNAVAILABLE, PR_BODY_MAX, SET_PR_TEXT_TOOL, startMcpTools } from "./mcp-tools.ts";
 import type { McpTools } from "./mcp-tools.ts";
 
@@ -294,6 +294,78 @@ describe("ostra's memory tools (ticket 20)", () => {
     for (const secret of ["the secret query", "A private title", "A private body"]) {
       expect(logged).not.toContain(secret);
     }
+  });
+
+  it("F-186/c2: repo-map tools register when repoMaps link is supplied, read the shared map, and save updates", async () => {
+    const { link } = memoryLinkStub();
+    const saved: RepoMemoryMapSaveRequest[] = [];
+    const repoMaps: RepoMapsLink = {
+      readRepoMap: (_taskId, repo) =>
+        Promise.resolve({
+          ok: true,
+          value: {
+            map:
+              repo === "ostra-test/test1"
+                ? {
+                    repoId,
+                    repo: repoFullNameSchema.parse("ostra-test/test1"),
+                    summary: "Core monorepo",
+                    architecture: "apps/core serves HTTP; packages/domain holds use-cases.",
+                    commands: "pnpm test",
+                    keyPaths: ["apps/core/src", "packages/domain/src"],
+                    analyzedSha: "abc1234",
+                    version: 2,
+                    verified: true,
+                    updatedAt: Date.now(),
+                  }
+                : null,
+          },
+        }),
+      saveRepoMap: (_taskId, body) => {
+        saved.push(body);
+        return Promise.resolve({ ok: true, value: { repoId, version: 3, verified: false } });
+      },
+    };
+    tools = await startMcpTools({
+      taskId: taskIdSchema.parse("task-mcp"),
+      repos: [{ repoId, fullName: repoFullNameSchema.parse("ostra-test/test1"), prTemplate: null }],
+      ticketKey: null,
+      listenHost: "127.0.0.1",
+      logger: createLogger(() => undefined),
+      onPrText: () => undefined,
+      memory: { link, repoMaps, onUsed: () => undefined },
+    });
+    const client = await connect(tools);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      SET_PR_TEXT_TOOL,
+      MEMORY_SEARCH_TOOL,
+      MEMORY_READ_TOOL,
+      MEMORY_PROPOSE_TOOL,
+      MEMORY_READ_REPO_MAP_TOOL,
+      MEMORY_SAVE_REPO_MAP_TOOL,
+    ]);
+    const read = await client.callTool({ name: MEMORY_READ_REPO_MAP_TOOL, arguments: { repo: "ostra-test/test1" } });
+    expect(read.isError).not.toBe(true);
+    expect(textOf(read)).toContain("Core monorepo");
+    expect(textOf(read)).toContain("apps/core/src");
+    const miss = await client.callTool({ name: MEMORY_READ_REPO_MAP_TOOL, arguments: { repo: "ostra-test/missing" } });
+    expect(miss.isError).not.toBe(true);
+    expect(textOf(miss)).toContain("No repository architecture map");
+    const put = await client.callTool({
+      name: MEMORY_SAVE_REPO_MAP_TOOL,
+      arguments: {
+        repo: "ostra-test/test1",
+        summary: "Updated summary",
+        architecture: "Detailed architecture map",
+        commands: "pnpm typecheck",
+        keyPaths: ["packages/domain/src/memory"],
+        analyzedSha: "def5678",
+      },
+    });
+    expect(put.isError).not.toBe(true);
+    expect(textOf(put)).toContain("v3");
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ repo: "ostra-test/test1", summary: "Updated summary", analyzedSha: "def5678" });
   });
 
   it("F-110/c2: the real link answers unavailable for a server that isn't there, and core's words for a 404", async () => {

@@ -171,6 +171,7 @@ model Organization {
   insightRun         InsightRun?
   memoryNotes        MemoryNote[]
   memoryProposals    MemoryProposal[]
+  repoMemoryMaps     RepoMemoryMap[]
   // Milestone 4, keys per project (ADR 0065).
   providerListEntries ProviderListEntry[]
   modelChoices        ModelChoice[]
@@ -1054,6 +1055,7 @@ model Project {
   memoryNotes       MemoryNote[]
   memoryProposals   MemoryProposal[]
   memoryUses        MemoryUse[]
+  repoMemoryMaps    RepoMemoryMap[]
   reviewChecks      ReviewCheck[]
   /// Milestone 4 (F-135): `false` follows the organization's default provider list; `true` has its own.
   ownProviders        Boolean             @default(false)
@@ -4318,37 +4320,54 @@ model MemoryNote {
   organizationId String
   organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   /// `null` for an organization note; the migration checks it matches `scope`.
-  projectId      String?
-  project        Project?         @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
-  scope          MemoryScope
-  title          String
-  body           String
-  kind           MemoryKind
-  always         Boolean          @default(false)
-  status         MemoryNoteStatus @default(active)
-  version        Int              @default(1)
-  sourceKind     MemorySourceKind
+  projectId          String?
+  project            Project?         @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// Non-null only for `scope = repo`; no foreign key so notes outlive detached repos (ADR 0082).
+  repoId             String?
+  scope              MemoryScope
+  title              String
+  body               String
+  kind               MemoryKind
+  always             Boolean          @default(false)
+  status             MemoryNoteStatus @default(active)
+  version            Int              @default(1)
+  sourceKind         MemorySourceKind
   /// No foreign key: a note outlives the task it came from.
-  sourceTaskId   String?
+  sourceTaskId       String?
   /// The comment's URL or ID, for a note from a review comment.
-  sourceRef      String?
+  sourceRef          String?
   /// No foreign key: removed members keep their notes.
-  authorMemberId String?
-  lastUsedAt     DateTime?
-  useCount       Int              @default(0)
+  authorMemberId     String?
+  /// Optional repo-relative file/directory paths governed by this memory (ADR 0082).
+  paths              String[]         @default([])
+  /// Optional domain entities/topics for hybrid search (ADR 0082).
+  tags               String[]         @default([])
+  /// Optional stakeholder/decider attribution (e.g. "Santi (Maintainer)", "Design review").
+  stakeholder        String?
+  /// Bi-temporal superseding links (ADR 0082): preserved history without serving stale facts.
+  supersedesNoteId   String?
+  supersededByNoteId String?
+  supersededAt       DateTime?
+  /// Commit SHA when this note was last verified against code.
+  verifiedCommitSha  String?
+  /// Optional expiry for temporary operational facts (Supermemory forgetAfter, ADR 0082).
+  expiresAt          DateTime?
+  lastUsedAt         DateTime?
+  useCount           Int              @default(0)
   /// `to_tsvector('simple', title || ' ' || body)`, generated (raw SQL), GIN-indexed.
-  vector         Unsupported("tsvector")? @default(dbgenerated("to_tsvector('simple'::regconfig, ((title || ' '::text) || body))"))
+  vector             Unsupported("tsvector")? @default(dbgenerated("to_tsvector('simple'::regconfig, ((title || ' '::text) || body))"))
   /// `memory_search`'s ranking (ADR 0044, 2026-11-21): the title under `english` weighted A, the
   /// body B. Generated (raw SQL), GIN-indexed.
-  searchVector   Unsupported("tsvector")? @default(dbgenerated("(setweight(to_tsvector('english'::regconfig, title), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, body), 'B'::\"char\"))"))
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  searchVector       Unsupported("tsvector")? @default(dbgenerated("(setweight(to_tsvector('english'::regconfig, title), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, body), 'B'::\"char\"))"))
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
   versions MemoryNoteVersion[]
   uses     MemoryUse[]
 
   @@unique([id, organizationId])
   @@index([organizationId, projectId, status])
+  @@index([organizationId, projectId, repoId, status])
   @@index([vector], type: Gin, map: "memory_note_vector_idx")
   @@index([searchVector], type: Gin, map: "memory_note_search_vector_idx")
   @@map("memory_note")
@@ -4365,6 +4384,9 @@ model MemoryNoteVersion {
   body             String
   kind             MemoryKind
   always           Boolean
+  paths            String[]   @default([])
+  tags             String[]   @default([])
+  stakeholder      String?
   /// No foreign key: removed members keep their history.
   editedByMemberId String?
   /// The proposal merged into it, when this version is a merge.
@@ -4383,10 +4405,18 @@ model MemoryProposal {
   organization       Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   projectId          String?
   project            Project?           @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  repoId             String?
   scope              MemoryScope
+  recommendedScope   MemoryScope?
+  recommendedRepoId  String?
+  routingReason      String?
   title              String
   body               String
   kind               MemoryKind
+  paths              String[]           @default([])
+  tags               String[]           @default([])
+  stakeholder        String?
+  expiresAt          DateTime?
   state              ProposalState      @default(proposed)
   sourceKind         ProposalSourceKind
   /// The diff comment's ID or the PR comment's URL, for a "Remember this" proposal.
@@ -4430,6 +4460,35 @@ model MemoryUse {
   @@index([taskId])
   @@index([noteId])
   @@map("memory_use")
+}
+
+/// Living shared codebase architecture map for one repository in a project (F-186, ADR 0082).
+/// Shared centrally across every session and runner; text is never logged.
+model RepoMemoryMap {
+  id                String       @id @default(uuid(7))
+  organizationId    String
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId         String
+  project           Project      @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// No foreign key so maps survive repo re-attachment cleanly.
+  repoId            String
+  summary           String
+  architecture      String
+  commands          String       @default("")
+  keyPaths          String[]     @default([])
+  analyzedSha       String?
+  version           Int          @default(1)
+  verified          Boolean      @default(false)
+  sourceTaskId      String?
+  updatedByMemberId String?
+  lastReadAt        DateTime?
+  readCount         Int          @default(0)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@unique([organizationId, projectId, repoId])
+  @@index([organizationId, projectId])
+  @@map("repo_memory_map")
 }
 
 /// The independent-review check on one head of a task PR (F-104, ADR 0040).
@@ -4512,11 +4571,13 @@ enum MemoryKind {
   decision
   preference
   term
+  architecture
 }
 
 enum MemoryScope {
   organization
   project
+  repo
 }
 
 enum MemoryNoteStatus {
@@ -4553,6 +4614,7 @@ enum ProposalSourceKind {
 enum ProposalRelation {
   contradicts
   refines
+  supersedes
 }
 
 enum MemoryUseVia {

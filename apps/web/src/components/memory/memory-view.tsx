@@ -29,14 +29,14 @@ import type { RouterOutputs } from "@/lib/trpc";
 import { AlwaysChip, KindIcon, NoteBody } from "./memory-parts";
 import { MEMORY_KINDS, SOURCE_FILTERS, kindWord, memoryBase, sourceFilterOf, sourceWord } from "./memory-words";
 import type { MemoryScopeRef, SourceFilter } from "./memory-words";
+import { RepoMapsSection } from "./repo-maps-section";
 
-// Memory (F-109; app-targets/m4/memory.md): a scope's notes, searched by full text (the search an
+// Memory (F-109, F-185..F-188; app-targets/m4/memory.md): a scope's notes, searched by full text (the search an
 // agent's `memory_search` runs), filtered by kind, source and "always", with the selected note in the
-// panel: its Always switch, source, versions and archive. The tab, the search, the filters and the
-// selection live in the URL.
+// panel: its Always switch, source, versions and archive. On projects, also shows shared Repo maps.
 
 type Note = RouterOutputs["memory"]["notes"]["notes"][number];
-type Tab = "project" | "organization" | "archived" | "notes";
+type Tab = "project" | "repos" | "organization" | "archived" | "notes";
 
 const sourceKey = (note: Note): string | null => (note.source.taskId === null ? null : note.source.taskId.slice(-7));
 
@@ -136,8 +136,16 @@ const NoteRow = ({ note, selected, onSelect, now, archived }: { readonly note: N
     )}
   >
     <KindIcon kind={note.kind} />
-    <span className="flex min-w-0 items-center gap-2.5">
+    <span className="flex min-w-0 items-center gap-2">
       <span className={cn("truncate text-[14.5px]", archived ? "text-muted" : "text-text")}>{note.title}</span>
+      {note.scope === "repo" && note.repo !== null ? (
+        <span className="hidden shrink-0 rounded-[5px] border border-line bg-surface px-1.5 py-px font-mono text-xs text-muted sm:inline">
+          {note.repo.fullName.split("/")[1] ?? note.repo.fullName}
+        </span>
+      ) : null}
+      {note.stakeholder !== null ? (
+        <span className="hidden shrink-0 truncate text-xs text-faint lg:inline">{note.stakeholder}</span>
+      ) : null}
       {note.always && !archived ? <AlwaysChip /> : null}
     </span>
     <span className="hidden text-muted md:block">{kindWord(note.kind)}</span>
@@ -163,6 +171,18 @@ const NotePanel = ({ note, base, projectName, archived }: { readonly note: Note;
   const now = Date.now();
   const versions = detail.data?.versions ?? [];
   const current = versions.find((version) => version.version === note.version);
+  const scopeLabel = ((): string => {
+    switch (note.scope) {
+      case "repo":
+        return t("memory.panel.repoScope", { repo: note.repo?.fullName ?? "" });
+      case "project":
+        return t("memory.panel.projectScope", { project: projectName ?? "" });
+      case "organization":
+        return t("memory.panel.organizationScope");
+      default:
+        return note.scope satisfies never;
+    }
+  })();
   return (
     <div data-testid="note-panel">
       <div className="flex items-center gap-2 text-sm text-muted">
@@ -178,8 +198,37 @@ const NotePanel = ({ note, base, projectName, archived }: { readonly note: Note;
       <NoteBody body={note.body} className="mt-2" />
       <div className="mt-4 border-t border-line pt-3">
         <PropRow label={t("memory.panel.scope")} labelWidth={96}>
-          {note.scope === "project" ? t("memory.panel.projectScope", { project: projectName ?? "" }) : t("memory.panel.organizationScope")}
+          {scopeLabel}
         </PropRow>
+        {note.stakeholder === null ? null : (
+          <PropRow label={t("memory.panel.stakeholder")} labelWidth={96}>
+            <span className="truncate text-text">{note.stakeholder}</span>
+          </PropRow>
+        )}
+        {note.paths.length === 0 ? null : (
+          <PropRow label={t("memory.panel.paths")} labelWidth={96}>
+            <span className="flex flex-wrap gap-1">
+              {note.paths.map((path) => (
+                <code key={path} className="rounded-[5px] border border-line bg-surface px-1.5 py-px font-mono text-xs text-muted">{path}</code>
+              ))}
+            </span>
+          </PropRow>
+        )}
+        {note.expiresAt === null ? null : (
+          <PropRow label={t("memory.panel.expires")} labelWidth={96}>
+            <span className="font-mono text-muted">{new Date(note.expiresAt).toISOString().slice(0, 10)}</span>
+          </PropRow>
+        )}
+        {note.supersedes === null ? null : (
+          <PropRow label={t("memory.panel.supersedes")} labelWidth={96}>
+            <Link href={`${base}/${note.supersedes.noteId}`} className="truncate text-teal hover:underline">{note.supersedes.title}</Link>
+          </PropRow>
+        )}
+        {note.supersededBy === null ? null : (
+          <PropRow label={t("memory.panel.supersededBy")} labelWidth={96}>
+            <Link href={`${base}/${note.supersededBy.noteId}`} className="truncate text-teal hover:underline">{note.supersededBy.title}</Link>
+          </PropRow>
+        )}
         {archived ? null : (
           <PropRow label={t("memory.panel.always")} labelWidth={96}>
             <span className="flex items-center gap-2">
@@ -191,7 +240,7 @@ const NotePanel = ({ note, base, projectName, archived }: { readonly note: Note;
                 onCheckedChange={(next) => {
                   setAlways(next);
                   save.mutate(
-                    { noteId: note.noteId, expectedVersion: note.version, scope: note.scope, projectId: note.projectId, title: note.title, body: note.body, kind: note.kind, always: next },
+                    { noteId: note.noteId, expectedVersion: note.version, scope: note.scope, projectId: note.projectId, repoId: note.repo?.repoId ?? null, title: note.title, body: note.body, kind: note.kind, always: next },
                     { onError: () => { setAlways(!next); } },
                   );
                 }}
@@ -289,7 +338,17 @@ export const MemoryView = ({ memoryRef, projectName, organizationName }: { reado
   const wide = useWide();
   const isProject = memoryRef.scope === "project";
   const tabParam = params.get("tab");
-  const tab: Tab = tabParam === "archived" ? "archived" : isProject && tabParam === "organization" ? "organization" : isProject ? "project" : "notes";
+  const tab: Tab =
+    tabParam === "archived"
+      ? "archived"
+      : isProject && tabParam === "repos"
+        ? "repos"
+        : isProject && tabParam === "organization"
+          ? "organization"
+          : isProject
+            ? "project"
+            : "notes";
+  const repoMaps = useQuery(trpc.memory.repoMaps.queryOptions(isProject ? { projectId: memoryRef.projectId } : skipToken));
   const [q, setQ] = useState(params.get("q") ?? "");
   const query = useDebounced(q, 250);
   const kindParam = memoryKindSchema.safeParse(params.get("kind"));
@@ -343,6 +402,7 @@ export const MemoryView = ({ memoryRef, projectName, organizationName }: { reado
   const tabs = isProject
     ? [
         { id: "project" as const, label: t("memory.tabs.project"), extra: <span className="font-mono text-xs text-faint">{counts.own.data?.notes.length ?? ""}</span> },
+        { id: "repos" as const, label: t("memory.tabs.repos"), extra: <span className="font-mono text-xs text-faint">{repoMaps.data?.repos.length ?? ""}</span> },
         { id: "organization" as const, label: t("memory.tabs.organization"), extra: <span className="font-mono text-xs text-faint">{counts.organization.data?.notes.length ?? ""}</span> },
         { id: "archived" as const, label: t("memory.tabs.archived"), extra: <span className="font-mono text-xs text-faint">{counts.archived.data?.notes.length ?? ""}</span> },
       ]
@@ -357,7 +417,7 @@ export const MemoryView = ({ memoryRef, projectName, organizationName }: { reado
     <PageFrame
       crumbs={crumbs}
       wideProperties
-      {...(wide && !empty ? { properties: panel ?? <p className="text-sm text-muted">{t("memory.pick")}</p> } : {})}
+      {...(wide && !empty && tab !== "repos" ? { properties: panel ?? <p className="text-sm text-muted">{t("memory.pick")}</p> } : {})}
     >
       <PageHeading
         title={t("memory.title")}
@@ -377,7 +437,9 @@ export const MemoryView = ({ memoryRef, projectName, organizationName }: { reado
         }
       />
       <UnderlineTabs className="mt-4" idPrefix="memory" label={t("memory.tabsLabel")} selected={tab} onSelect={(next) => { go({ tab: next === "project" || next === "notes" ? null : next, note: null }); }} tabs={tabs} />
-      {empty ? (
+      {tab === "repos" && isProject ? (
+        <RepoMapsSection projectId={memoryRef.projectId} />
+      ) : empty ? (
         <div className="mt-10 max-w-[560px]" data-testid="memory-empty">
           <p className="text-[15px] font-semibold text-text">{t("memory.emptyTitle")}</p>
           <p className="mt-2 text-sm text-muted">{t("memory.emptyBody", { scope: isProject && tab !== "organization" ? (projectName ?? "") : organizationName })}</p>

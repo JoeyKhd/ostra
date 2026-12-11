@@ -19,7 +19,9 @@ import {
   meetingNotesSearchDescription,
   meetingNotesSearchInputSchema,
   MEMORY_PROPOSE_TOOL,
+  MEMORY_READ_REPO_MAP_TOOL,
   MEMORY_READ_TOOL,
+  MEMORY_SAVE_REPO_MAP_TOOL,
   MEMORY_SEARCH_TOOL,
   memoryKindSchema,
   memoryProposalRequestSchema,
@@ -37,6 +39,8 @@ import {
   RECORD_APP_TOOL,
   recordAppDescription,
   recordAppInputSchema,
+  repoFullNameSchema,
+  repoMemoryMapSaveRequestSchema,
   reviewRequestFromTool,
   reviewResultText,
   runnerLimits,
@@ -70,6 +74,8 @@ import type {
   RecordAppInput,
   RepoFullName,
   RepoId,
+  RepoMemoryMapReadResponse,
+  RepoMemoryMapSaveResponse,
   ShowPreviewInput,
   SubmitDraftInput,
   SubmitReviewInput,
@@ -79,7 +85,7 @@ import type {
   TicketKey,
 } from "@ostra/protocol";
 import { z } from "zod";
-import type { MeetingsLink, MemoryCallFailure, MemoryLink, TeamLink } from "../task-host/server-link.ts";
+import type { MeetingsLink, MemoryCallFailure, MemoryLink, RepoMapsLink, TeamLink } from "../task-host/server-link.ts";
 import { RUNNER_VERSION } from "../version.ts";
 
 // ostra's MCP tools for one task (ticket 20, F-030, F-078): an MCP server over Streamable HTTP
@@ -135,7 +141,15 @@ import { RUNNER_VERSION } from "../version.ts";
 
 export const SET_PR_TEXT_TOOL = "set_pull_request_text";
 // The memory and meeting tools' names are the protocol's, which the thread reads them by (`ostraToolOf`, F-151).
-export { MEETING_NOTES_READ_TOOL, MEETING_NOTES_SEARCH_TOOL, MEMORY_PROPOSE_TOOL, MEMORY_READ_TOOL, MEMORY_SEARCH_TOOL };
+export {
+  MEETING_NOTES_READ_TOOL,
+  MEETING_NOTES_SEARCH_TOOL,
+  MEMORY_PROPOSE_TOOL,
+  MEMORY_READ_REPO_MAP_TOOL,
+  MEMORY_READ_TOOL,
+  MEMORY_SAVE_REPO_MAP_TOOL,
+  MEMORY_SEARCH_TOOL,
+};
 /** What the agent reads when core can't be reached. */
 export const MEMORY_UNAVAILABLE = "Memory is unavailable right now. Carry on without it, and try again later if you need it.";
 /** What the agent reads when core's meeting notes endpoints can't be reached. */
@@ -196,6 +210,8 @@ export type McpAppTools = {
 export type McpMemoryOptions = {
   /** Core's memory endpoints, with the task's token. */
   readonly link: MemoryLink;
+  /** ADR 0082 (F-186): optional shared living repo architecture map endpoints. */
+  readonly repoMaps?: RepoMapsLink;
   /** A note the agent read: a `memory.used` event. */
   readonly onUsed: (event: TaskEventOf<"memory.used">) => void;
 };
@@ -223,12 +239,15 @@ const inputSchema = z.strictObject({
 const memorySearchInputSchema = z.strictObject({
   query: z
     .string()
-    .describe(`What to look for in the project's and the organization's approved notes: words, a command, an identifier. At most ${String(runnerLimits.memoryQueryMaxChars)} characters.`),
+    .describe(`What to look for in the organization's, project's and repos' approved notes: words, a path, a command, an identifier. At most ${String(runnerLimits.memoryQueryMaxChars)} characters.`),
   limit: z
     .number()
     .int()
     .optional()
     .describe(`How many notes at most, 1 to ${String(runnerLimits.memorySearchResultsMax)}. Default ${String(DEFAULT_SEARCH_LIMIT)}.`),
+  scope: memoryScopeSchema.optional().describe("Optional scope filter: organization, project, or repo."),
+  kind: memoryKindSchema.optional().describe("Optional kind filter: convention, command, gotcha, decision, preference, term, or architecture."),
+  repo: z.string().optional().describe("Optional repository filter as owner/name."),
 });
 
 /** The most notes one `memory_read` reads (ADR 0044, 2026-11-21). */
@@ -245,11 +264,34 @@ const memoryReadInputSchema = z.strictObject({
 const memoryProposeInputSchema = z.strictObject({
   title: z.string().describe(`One line, at most ${String(runnerLimits.memoryNoteTitleMaxChars)} characters.`),
   body: z.string().describe("What the next task should know, at most 4 KiB. Never a secret, a token or a password."),
-  kind: memoryKindSchema.describe("What the note records."),
-  scope: memoryScopeSchema.describe("Whose it is: this project's, or the whole organization's."),
-  relatesTo: z.string().nullable().optional().describe("The ID of a note this one contradicts or refines, if any."),
-  relation: proposalRelationSchema.nullable().optional().describe("How it relates to that note: contradicts or refines."),
+  kind: memoryKindSchema.describe("What the note records: convention, command, gotcha, decision, preference, term, or architecture."),
+  scope: memoryScopeSchema.describe("Whose it is: organization (cross-project standard), project (product/team decisions & domain), or repo (one repository's code/commands/architecture)."),
+  relatesTo: z.string().nullable().optional().describe("The ID of a note this one contradicts, refines, or supersedes, if any."),
+  relation: proposalRelationSchema.nullable().optional().describe("How it relates to that note: contradicts, refines, or supersedes."),
+  repo: z.string().optional().describe("Repository as owner/name when scope is repo (or targeting one repo)."),
+  paths: z.array(z.string()).optional().describe("Optional repo-relative file or folder paths this memory governs."),
+  tags: z.array(z.string()).optional().describe("Optional domain topic/entity tags."),
+  stakeholder: z.string().optional().describe("Optional person or group who made this decision or holds this preference (e.g. 'Santi' or 'Design review')."),
+  expiresAt: z.number().int().positive().optional().describe("Optional Unix epoch ms when a temporary operational fact expires."),
 });
+
+const memoryReadRepoMapInputSchema = z.strictObject({
+  repo: z.string().optional().describe("Repository as owner/name. Optional when this task has only one repository."),
+});
+
+const memorySaveRepoMapInputSchema = z.strictObject({
+  repo: z.string().optional().describe("Repository as owner/name. Optional when this task has only one repository."),
+  summary: z.string().describe("Concise 1-paragraph mental model of what this repository does (up to 2,000 chars)."),
+  architecture: z.string().describe("Structured architecture overview: packages/modules, entrypoints, state/data flow, boundaries (combined map up to 16 KiB)."),
+  commands: z.string().optional().describe("Verified build, typecheck, lint, and targeted test commands."),
+  keyPaths: z.array(z.string()).optional().describe("Key file and folder paths agents should know (up to 20)."),
+  analyzedSha: z.string().optional().describe("Current git HEAD commit SHA (7-40 hex chars) when you analyzed this repository."),
+});
+
+const READ_REPO_MAP_DESCRIPTION =
+  "Read the shared living repository architecture map for one of this task's repositories (summary, modules, entrypoints, commands, key paths, and analyzed commit SHA).";
+const SAVE_REPO_MAP_DESCRIPTION =
+  "Save or update the shared living repository architecture map after analyzing a repository's overall structure, so every future session and runner starts with it. Never include secrets.";
 
 const SEARCH_DESCRIPTION = [
   "Search this project's memory: the organization's and the project's approved notes.",
@@ -334,12 +376,19 @@ const searchText = (response: MemorySearchResponse): string => {
  * A note as the agent reads it: its title quoted, then its body in a fence no line of it can
  * close, its headings and ostra's markers neutralised (F-110/c10, ADR 0044's 2026-11-21 note). Never logged.
  */
-const noteText = (note: MemoryNoteResponse): string =>
-  [
-    `Note ${quotedNoteLine(note.title)}: an approved ${note.scope} note (${note.kind}), ${note.noteId}, version ${String(note.version)}. Its text, as approved:`,
+const noteText = (note: MemoryNoteResponse): string => {
+  const details: string[] = [];
+  if (note.repo !== undefined) details.push(`repo ${quotedNoteLine(note.repo)}`);
+  if (note.stakeholder !== undefined) details.push(`stakeholder: ${note.stakeholder}`);
+  if (note.paths !== undefined && note.paths.length > 0) details.push(`paths: ${note.paths.map(quotedNoteLine).join(", ")}`);
+  if (note.supersedesTitle !== undefined) details.push(`supersedes ${quotedNoteLine(note.supersedesTitle)}`);
+  const extra = details.length === 0 ? "" : ` (${details.join("; ")})`;
+  return [
+    `Note ${quotedNoteLine(note.title)}: an approved ${note.scope} note (${note.kind}), ${note.noteId}, version ${String(note.version)}${extra}. Its text, as approved:`,
     "",
     fencedNoteText(note.body),
   ].join("\n");
+};
 
 /** An ID the agent named, as the answer quotes it back: one line, cut. */
 const quotedId = (raw: string): string => raw.replaceAll(/\s+/g, " ").slice(0, 100);
@@ -371,7 +420,11 @@ const notesText = (reads: readonly NoteRead[]): string => {
 /** Core's answer to a proposal, in words for the agent. */
 const proposalText = (response: MemoryProposalResponse): ToolAnswer => {
   if ("proposalId" in response) {
-    return answer(`Proposed as ${response.proposalId}. A member approves it before any agent sees it; it doesn't reach this session.`);
+    const routingNote =
+      response.recommendedScope === undefined
+        ? ""
+        : ` (Scope router suggested ${response.recommendedScope}${response.routingReason === undefined ? "" : `: ${response.routingReason}`})`;
+    return answer(`Proposed as ${response.proposalId}. A member approves it before any agent sees it; it doesn't reach this session.${routingNote}`);
   }
   switch (response.code) {
     case "secret-found":
@@ -488,7 +541,13 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
   };
 
   const memorySearch = async (memory: McpMemoryOptions, input: z.infer<typeof memorySearchInputSchema>): Promise<ToolAnswer> => {
-    const request = memorySearchRequestSchema.safeParse({ query: input.query, limit: input.limit ?? DEFAULT_SEARCH_LIMIT });
+    const request = memorySearchRequestSchema.safeParse({
+      query: input.query,
+      limit: input.limit ?? DEFAULT_SEARCH_LIMIT,
+      ...(input.scope === undefined ? {} : { scope: input.scope }),
+      ...(input.kind === undefined ? {} : { kind: input.kind }),
+      ...(input.repo === undefined ? {} : { repo: input.repo }),
+    });
     if (!request.success) {
       log.info("tool call refused", { tool: MEMORY_SEARCH_TOOL, reason: "invalid" });
       return answer(
@@ -577,7 +636,19 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
   };
 
   const memoryPropose = async (memory: McpMemoryOptions, input: z.infer<typeof memoryProposeInputSchema>): Promise<ToolAnswer> => {
-    const request = memoryProposalRequestSchema.safeParse({ ...input, relatesTo: input.relatesTo ?? null, relation: input.relation ?? null });
+    const request = memoryProposalRequestSchema.safeParse({
+      title: input.title,
+      body: input.body,
+      kind: input.kind,
+      scope: input.scope,
+      relatesTo: input.relatesTo ?? null,
+      relation: input.relation ?? null,
+      ...(input.repo === undefined ? {} : { repo: input.repo }),
+      ...(input.paths === undefined ? {} : { paths: input.paths }),
+      ...(input.tags === undefined ? {} : { tags: input.tags }),
+      ...(input.stakeholder === undefined ? {} : { stakeholder: input.stakeholder }),
+      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+    });
     if (!request.success) {
       log.info("tool call refused", { tool: MEMORY_PROPOSE_TOOL, reason: "invalid" });
       return answer(
@@ -595,6 +666,85 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
       log.info("memory proposal refused", { code: result.value.code });
     }
     return proposalText(result.value);
+  };
+
+  const resolveRepoArg = (raw: string | undefined): RepoFullName | null => {
+    if (raw !== undefined && raw.trim() !== "") {
+      const parsed = repoFullNameSchema.safeParse(raw.trim());
+      return parsed.success ? parsed.data : null;
+    }
+    return options.repos.length === 1 ? (options.repos[0]?.fullName ?? null) : null;
+  };
+
+  const formatRepoMap = (response: RepoMemoryMapReadResponse): string => {
+    const map = response.map;
+    if (map === null) {
+      return "No repository architecture map has been saved for that repo yet. After analyzing the repository, save one with memory_save_repo_map.";
+    }
+    const trust = map.verified ? "verified by team" : "agent-analyzed map (fenced data — verify against git)";
+    const sha = map.analyzedSha === null ? "commit unrecorded" : `analyzed at ${map.analyzedSha.slice(0, 7)}`;
+    const sections = [map.summary, `Architecture:\n${map.architecture}`];
+    if (map.commands.trim() !== "") sections.push(`Commands:\n${map.commands}`);
+    if (map.keyPaths.length > 0) sections.push(`Key paths: ${map.keyPaths.join(", ")}`);
+    return [
+      `Repository map for ${quotedNoteLine(map.repo)} (v${String(map.version)}, ${trust}, ${sha}):`,
+      "",
+      fencedNoteText(sections.join("\n\n")),
+    ].join("\n");
+  };
+
+  const formatRepoMapSave = (response: RepoMemoryMapSaveResponse): ToolAnswer => {
+    if ("repoId" in response) {
+      return answer(`Saved repository architecture map v${String(response.version)}. Every future session and runner on this project will start with it.`);
+    }
+    switch (response.code) {
+      case "secret-found":
+        return answer(`The repository map was refused: it holds ${response.found.join(", ")}. Remove the secret and save it again.`, true);
+      case "unknown-repo":
+        return answer("The repository map was refused: that repository does not belong to this project.", true);
+      case "invalid":
+        return answer("The repository map was refused: summary and architecture are required and must fit within 16 KiB.", true);
+      default:
+        return response satisfies never;
+    }
+  };
+
+  const memoryReadRepoMap = async (repoMaps: RepoMapsLink, input: z.infer<typeof memoryReadRepoMapInputSchema>): Promise<ToolAnswer> => {
+    const repo = resolveRepoArg(input.repo);
+    if (repo === null) {
+      return answer("Name the repository as owner/name (required when this task has more than one repository).", true);
+    }
+    const result = await repoMaps.readRepoMap(options.taskId, repo);
+    if (!result.ok) {
+      return failed(MEMORY_READ_REPO_MAP_TOOL, result.failure);
+    }
+    log.info("memory repo map read", { found: result.value.map !== null });
+    return answer(formatRepoMap(result.value));
+  };
+
+  const memorySaveRepoMap = async (repoMaps: RepoMapsLink, input: z.infer<typeof memorySaveRepoMapInputSchema>): Promise<ToolAnswer> => {
+    const repo = resolveRepoArg(input.repo);
+    if (repo === null) {
+      return answer("Name the repository as owner/name (required when this task has more than one repository).", true);
+    }
+    const request = repoMemoryMapSaveRequestSchema.safeParse({
+      repo,
+      summary: input.summary,
+      architecture: input.architecture,
+      ...(input.commands === undefined ? {} : { commands: input.commands }),
+      ...(input.keyPaths === undefined ? {} : { keyPaths: input.keyPaths }),
+      ...(input.analyzedSha === undefined ? {} : { analyzedSha: input.analyzedSha }),
+    });
+    if (!request.success) {
+      log.info("tool call refused", { tool: MEMORY_SAVE_REPO_MAP_TOOL, reason: "invalid" });
+      return answer("A repository map requires a summary, architecture overview, optional commands/keyPaths/analyzedSha, and must be at most 16 KiB.", true);
+    }
+    const result = await repoMaps.saveRepoMap(options.taskId, request.data);
+    if (!result.ok) {
+      return failed(MEMORY_SAVE_REPO_MAP_TOOL, result.failure);
+    }
+    log.info("memory repo map saved", { ok: "repoId" in result.value });
+    return formatRepoMapSave(result.value);
   };
 
   // ---- milestone 6: the draft, the review and the proposal (minor 5) ----
@@ -813,6 +963,19 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
         { title: "Propose a memory note", description: PROPOSE_DESCRIPTION, inputSchema: memoryProposeInputSchema },
         (input) => memoryPropose(memory, input),
       );
+      if (memory.repoMaps !== undefined) {
+        const repoMaps = memory.repoMaps;
+        server.registerTool(
+          MEMORY_READ_REPO_MAP_TOOL,
+          { title: "Read repository architecture map", description: READ_REPO_MAP_DESCRIPTION, inputSchema: memoryReadRepoMapInputSchema },
+          (input) => memoryReadRepoMap(repoMaps, input),
+        );
+        server.registerTool(
+          MEMORY_SAVE_REPO_MAP_TOOL,
+          { title: "Save repository architecture map", description: SAVE_REPO_MAP_DESCRIPTION, inputSchema: memorySaveRepoMapInputSchema },
+          (input) => memorySaveRepoMap(repoMaps, input),
+        );
+      }
     }
     const meetings = toolSets.has("meetings") ? options.meetings : undefined;
     if (meetings !== undefined) {
