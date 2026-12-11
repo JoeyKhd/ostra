@@ -67,7 +67,7 @@ import { ensureStallSweepSchedule, maxDurationHandler, stallSweepHandler } from 
 import type { LimitDeps } from "./limits/limits.ts";
 import { createLiveTextWriter } from "./ingest/live-text.ts";
 import { timedIngest } from "./ingest/timing.ts";
-import { createEmailChannel, createNotificationChannels, notifyDeliverHandler, notifyFanoutHandler, realEmailFactories } from "./notifications/index.ts";
+import { createEmailChannel, createNotificationChannels, createSlackChannel, notifyDeliverHandler, notifyFanoutHandler, realEmailFactories } from "./notifications/index.ts";
 import type { NotifyDeps } from "./notifications/index.ts";
 import { accountMailSendHandler } from "./reactions/account-mail.ts";
 import { runnerJoinNoticeHandler } from "./notifications/runner-notices.ts";
@@ -133,7 +133,10 @@ import { createWebhookInbox, parseBlockedWebhooks } from "./webhooks/inbox.ts";
 import { webhookProcessHandler } from "./webhooks/process.ts";
 import type { WebhookHandlers } from "./webhooks/process.ts";
 import { createSlackWebhookHandler } from "./webhooks/slack.ts";
+import { processSlackInbound, slackInboundHandler } from "./slack/conversations.ts";
+import { createSlackPromptMemory, syncNeedsYouThreadCard } from "./slack/interactions.ts";
 import { createSlackSocketSupervisor } from "./slack/socket-supervisor.ts";
+import { createSlackStatusUpdater } from "./slack/status-updater.ts";
 import { ensureSlackTokenCheckSchedule, slackTokenCheckHandler } from "./slack/token-refresh.ts";
 
 import { runnerNpm } from "./gateway/runner-npm.ts";
@@ -505,7 +508,47 @@ export const startCore = async (
     publicUrl: settings.publicUrl,
     team: settings.team,
   });
-  // Milestone 15 (F-167, ADR 0078): HTTP-mode Slack Events/Interactivity endpoints and Socket Mode supervisor.
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078): Slack status cards, conversations, buttons/modals, HTTP mode & Socket Mode supervisor.
+  const slackStatusUpdater = createSlackStatusUpdater({
+    db,
+    secretStore: adapters.secretStore,
+    audit: postgresAuditLog,
+    notices,
+    clock: systemClock,
+    logger,
+    publicUrl: settings.publicUrl,
+    apiUrl: settings.slackApiUrl,
+  });
+  const slackPrompts = createSlackPromptMemory();
+  const slackConversationsDeps = {
+    db,
+    jobs,
+    outbox: postgresCommandOutbox,
+    notices,
+    audit: postgresAuditLog,
+    clock: systemClock,
+    secretStore: adapters.secretStore,
+    logger,
+    publicUrl: settings.publicUrl,
+    apiUrl: settings.slackApiUrl,
+    statusUpdater: slackStatusUpdater,
+    prompts: slackPrompts,
+    spendCap: { capMicroUsd: settings.taskSpendCapMicroUsd, capTokens: settings.taskTokenCap },
+    timers,
+  };
+  const onSlackAccepted = (payload: Parameters<typeof processSlackInbound>[1]): void => {
+    // Sub-3s interactive fast path (`views.open` / button clicks); `processSlackInbound` claims
+    // `SlackInboundEvent.processedAt` atomically so the queued `slack.inbound` worker is a no-op.
+    if (payload.event.kind === "block_actions" || payload.event.kind === "view_submission") {
+      void processSlackInbound(slackConversationsDeps, payload).catch((error: unknown) => {
+        logger.warn("slack.interactive.fast-path-failed", {
+          installationId: payload.installationId,
+          kind: payload.event.kind,
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      });
+    }
+  };
   const slackWebhooks = createSlackWebhookHandler({
     db,
     jobs,
@@ -513,6 +556,7 @@ export const startCore = async (
     clock: systemClock,
     logger,
     insertDeadlineMs: settings.webhookInsertDeadlineMs,
+    onAccepted: onSlackAccepted,
   });
   const slackSockets = createSlackSocketSupervisor({
     db,
@@ -526,6 +570,7 @@ export const startCore = async (
     socketMaxPerReplica: settings.slackSocketMaxPerReplica,
     tokenRefreshMinutes: settings.slackTokenRefreshMinutes,
     insertDeadlineMs: settings.webhookInsertDeadlineMs,
+    onAccepted: onSlackAccepted,
   });
   await jobs.work(
     "slack.token-check",
@@ -541,20 +586,7 @@ export const startCore = async (
     }),
     { localConcurrency: 1 },
   );
-  await jobs.work(
-    "slack.inbound",
-    async (context) => {
-      await db.slackInboundEvent.updateMany({
-        where: {
-          installationId: context.payload.installationId,
-          deliveryKey: context.payload.deliveryKey,
-          processedAt: null,
-        },
-        data: { processedAt: new Date(systemClock.now()) },
-      });
-    },
-    { localConcurrency: 4 },
-  );
+  await jobs.work("slack.inbound", slackInboundHandler(slackConversationsDeps), { localConcurrency: 4 });
   // OSTRA_LINEAR_API_URL (ticket 34: the panel's e2e stack points it at a fake Linear); the restart harness passes its own.
   const linearApiUrl = options.linearApiUrl ?? settings.linearApiUrl;
   // A connection's tracker, with its token and the organization's Postgres stores (tickets 14, 15).
@@ -799,6 +831,18 @@ export const startCore = async (
     fromSettings: settings.email,
     factories: realEmailFactories(settings.resendApiUrl),
   });
+  const slackChannel = createSlackChannel({
+    db,
+    secretStore: adapters.secretStore,
+    audit: postgresAuditLog,
+    notices,
+    clock: systemClock,
+    logger,
+    publicUrl: settings.publicUrl,
+    stallMinutes: settings.sessionStallMinutes,
+    intakeStartsPerHour: settings.team.intakeStartsPerHour,
+    apiUrl: settings.slackApiUrl,
+  });
   const notifyDeps: NotifyDeps = {
     db,
     jobs,
@@ -811,12 +855,22 @@ export const startCore = async (
     trackers,
     channels: createNotificationChannels(db, { logger, clock: adapterClock }),
     email: emailChannel,
+    slack: slackChannel,
     publicUrl: settings.publicUrl,
     emailDelaySeconds: settings.emailDelaySeconds,
     trackerCoalesceMinutes: settings.trackerNotifyCoalesceMinutes,
     stallMinutes: settings.sessionStallMinutes,
   };
-  await jobs.work("notify.fanout", notifyFanoutHandler(notifyDeps), { localConcurrency: 4 });
+  await jobs.work(
+    "notify.fanout",
+    notifyFanoutHandler({
+      ...notifyDeps,
+      onSlackNeedsYouChange: async (change) => {
+        await syncNeedsYouThreadCard(slackConversationsDeps, change);
+      },
+    }),
+    { localConcurrency: 4 },
+  );
   await jobs.work("notify.deliver", notifyDeliverHandler(notifyDeps), { localConcurrency: 4 });
   // The account mails (milestone 4, ticket 19): an invitation, a verification or a reset, at once.
   await jobs.work(
@@ -1042,6 +1096,13 @@ export const startCore = async (
     });
   }, SNAPSHOT_SWEEP_MS);
   snapshotSweep.unref();
+  // Milestone 15 (F-170/c4): keeps active Slack agent sessions alive before Slack's 1-hour expiry.
+  const slackHeartbeatSweep = setInterval(() => {
+    slackStatusUpdater.refreshAgentSessionHeartbeats().catch((error: unknown) => {
+      logger.warn("slack.agent-sessions.heartbeat-failed", { error: error instanceof Error ? error.name : "unknown" });
+    });
+  }, 5 * 60_000);
+  slackHeartbeatSweep.unref();
 
   logger.info("core.listening", { port, replicaId });
   return {
@@ -1057,9 +1118,11 @@ export const startCore = async (
       await localPreviewCheck;
       clearInterval(requeue);
       clearInterval(snapshotSweep);
+      clearInterval(slackHeartbeatSweep);
       clearInterval(drain);
       clearInterval(trackerTimer);
       clearInterval(scheduleTimer);
+      slackStatusUpdater.stop();
       await slackSockets.stop();
       await previews.stop();
       await gateway.stop();

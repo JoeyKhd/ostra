@@ -52,7 +52,7 @@ export type NotificationChannels = {
 export type ChannelOutcome =
   | { readonly outcome: "sent"; readonly providerMessageId: string | null }
   | { readonly outcome: "skipped"; readonly why: DeliverySkipReason }
-  | { readonly outcome: "failed"; readonly error: string; readonly retryable: boolean };
+  | { readonly outcome: "failed"; readonly error: string; readonly retryable: boolean; readonly retryAfterMs?: number };
 
 export const DELIVERY_SELECT = {
   id: true,
@@ -108,6 +108,8 @@ export type NotifyDeps = {
   readonly channels: NotificationChannels;
   /** The mail channel (ticket 21). */
   readonly email: EmailChannel;
+  /** The Slack DM channel (F-057, milestone 15). Defaults to `slackOffChannel` when omitted in tests. */
+  readonly slack?: SlackChannel;
   /** The panel's address, for the task's link. */
   readonly publicUrl: string;
   readonly emailDelaySeconds: number;
@@ -123,6 +125,14 @@ export type EmailChannel = {
 
 /** Mail with no provider: every delivery is skipped, in words (ticket 21 replaces it with the real one). */
 export const mailOffChannel: EmailChannel = { deliver: () => Promise.resolve({ outcome: "skipped", why: "mail-off" }) };
+
+/** The Slack DM channel (F-057, ADR 0078): sends or edits one member's metadata-only DM. */
+export type SlackChannel = {
+  readonly deliver: (row: DeliveryRow, change: "created" | "answered" | "dismissed") => Promise<ChannelOutcome>;
+};
+
+/** Slack with no installation configured: every delivery is skipped, in words. */
+export const slackOffChannel: SlackChannel = { deliver: () => Promise.resolve({ outcome: "skipped", why: "slack-off" }) };
 
 /** Errors another attempt may fix, as in the tracker writer: the vendor is busy or away. */
 export const retryable = (error: AdapterError): boolean => {
@@ -540,10 +550,7 @@ export const notifyDeliverHandler =
           result = { outcome: await deps.email.deliver(row), siblings: [] };
           break;
         case "slack":
-          // Post-v1 (F-057): ticket 05 builds the Slack channel and this branch with it. Nothing
-          // writes a Slack delivery before ticket 04's fan-out can choose it, so a row here is a
-          // bug, and one that must not be retried.
-          result = { outcome: { outcome: "failed", error: "slack: not built yet", retryable: false }, siblings: [] };
+          result = { outcome: await (deps.slack ?? slackOffChannel).deliver(row, change), siblings: [] };
           break;
         default:
           return row.channel satisfies never;
@@ -571,7 +578,7 @@ export const notifyDeliverHandler =
     if (willRetry) {
       throw new Error("the delivery failed and will be tried again");
     }
-    if (row.channel === "tracker" && change === "created" && outcome.outcome === "sent") {
+    if ((row.channel === "tracker" || row.channel === "slack") && change === "created" && outcome.outcome === "sent") {
       await editIfClosedMeanwhile(deps, row);
     }
   };
@@ -584,7 +591,7 @@ const toRecord = (deliveryId: NotificationDeliveryId, outcome: ChannelOutcome, w
       return { deliveryId, outcome: "skipped", why: outcome.why };
     case "failed":
       // A wait keeps it pending for the queue's retry; none makes the failure final.
-      return { deliveryId, outcome: "failed", error: outcome.error, retryAfterMs: willRetry ? 0 : null };
+      return { deliveryId, outcome: "failed", error: outcome.error, retryAfterMs: willRetry ? (outcome.retryAfterMs ?? 0) : null };
     default:
       return outcome satisfies never;
   }

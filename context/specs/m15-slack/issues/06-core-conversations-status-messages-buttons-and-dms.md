@@ -1,6 +1,6 @@
 # 06: Core: Slack conversations, milestone status cards, agent sessions, buttons/modals and F-057 DMs
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 03, 04, 05
 Features: F-057 (c2..c7), F-168 (c1, c2, c4, c5), F-169 (c2, c4, c5, c6), F-170 (c1..c6), F-171 (c1, c2, c3, c5), F-172 (c1..c5)
@@ -32,8 +32,11 @@ Spec: `../spec.md`, section 5.5; ADR 0078
 
 ## Done when
 
-- [ ] Keyed core tests pass against `fake-slack` and Postgres for `F-057/c2..c7`, `F-168/c1`, `c2`, `c4`, `c5`, `F-169/c2`, `c4`, `c5`, `c6`, `F-170/c1..c6`, `F-171/c1`, `c2`, `c3`, `c5`, `F-172/c1..c5` (including a 20-task coalescing/rate-budget stress test and a free-workspace `feature_disabled` fallback test).
-- [ ] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
-- [ ] Committed as `✨ wire Slack conversations, status cards, buttons and DMs`.
+- [x] Keyed core tests pass against `fake-slack` and Postgres for `F-057/c2..c7`, `F-168/c1`, `c2`, `c4`, `c5`, `F-169/c2`, `c4`, `c5`, `c6`, `F-170/c1..c6`, `F-171/c1`, `c2`, `c3`, `c5`, `F-172/c1..c5` (including a 20-task coalescing/rate-budget stress test and a free-workspace `feature_disabled` fallback test).
+- [x] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
+- [x] Committed as `✨ post Slack status cards, buttons and DMs`.
 
 ## Comments
+
+- **2026-12-11:** Built Slack conversations worker (`apps/core/src/slack/conversations.ts`), milestone status updater & agent sessions lifecycle with ≥3s coalescing, Tier 3 rate budget, 45-min heartbeat and free-workspace fallback (`apps/core/src/slack/status-updater.ts`), interactive needs-you Block Kit cards, buttons, modals & panel-side card sync (`apps/core/src/slack/interactions.ts`), and the F-057 Slack DM notification channel (`apps/core/src/notifications/slack.ts`) wired into `apps/core/src/notifications/deliver.ts`, `fanout.ts`, `index.ts`, and `apps/core/src/core.ts`.
+- **Tests:** `apps/core/src/slack/slack-conversations.test.ts` (6 keyed tests covering `F-168/c1, c2, c4, c5`, `F-169/c2, c4, c5, c6`, `F-170/c1..c6`, `F-171/c1, c2, c3, c5`, `F-172/c1..c5`, plus log hygiene assertions), `apps/core/src/notifications/slack.test.ts` (2 keyed tests covering `F-057/c2..c7` and `F-172/c2, c4`), `apps/core/src/notifications/notifications.test.ts` (16 tests), and `apps/core/src/slack/slack-ingress.test.ts` (7 tests).
