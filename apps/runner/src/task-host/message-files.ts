@@ -1,6 +1,16 @@
 import { placeBoxFile, readBoxFile } from "@ostra/adapter-sdk";
 import type { AgentPromptImage, AgentPromptInput, Logger } from "@ostra/adapter-sdk";
-import { isPromptImageContentType, messageFilesBlock, parseFileBoxPath, runnerLimits, safeFileName, taskSpecMessageFileSchema, TICKET_FILES_FOLDER } from "@ostra/protocol";
+import {
+  DOCS_FILES_FOLDER,
+  isPromptImageContentType,
+  MESSAGE_FILES_FOLDER,
+  messageFilesBlock,
+  parseFileBoxPath,
+  runnerLimits,
+  safeFileName,
+  taskSpecMessageFileSchema,
+  TICKET_FILES_FOLDER,
+} from "@ostra/protocol";
 import type {
   BlobId,
   FileNotSaved,
@@ -19,14 +29,15 @@ import { sha256Of } from "../server/bulk.ts";
 import type { ServerLink } from "./server-link.ts";
 
 // A message's files in the box, and the prompt that names them (milestone 9, ticket 13, ADR 0070,
-// F-148, F-149, F-150). Before a session starts, every file of the spec's `files`, and before a
-// message reaches the agent, its own files, are written under the workspace root's `.ostra/` at the
-// place core named (`attachments/<n>/<name>`, `ticket/<name>`), with a document's text beside it
-// (`<name>.md`), outside every repo: downloaded on the bulk path and checked against the size and
-// SHA-256 the spec names (a copy that differs is never written), the place checked again with the
-// protocol's schemas and resolved inside `.ostra/` (`placeBoxFile`). The same code on `docker`,
-// `kubernetes` and `host`, as the ticket's files (`ticket-files.ts`). A file a kept box still holds
-// with its bytes isn't downloaded or written again.
+// F-148, F-149, F-150; extended milestone 16, F-178, ADR 0079). Before a session starts, every
+// file of the spec's `files`, and before a message reaches the agent, its own files, are written
+// under the workspace root's `.ostra/` at the place core named (`attachments/<n>/<name>`,
+// `ticket/<name>`, or `docs/<slug>.md`), with a document's text beside it (`<name>.md`), outside
+// every repo: downloaded on the bulk path and checked against the size and SHA-256 the spec names
+// (a copy that differs is never written), the place checked again with the protocol's schemas and
+// resolved inside `.ostra/` (`placeBoxFile`). The same code on `docker`, `kubernetes` and `host`,
+// as the ticket's files (`ticket-files.ts`). A file a kept box still holds with its bytes isn't
+// downloaded or written again.
 //
 // The prompt is the message's text, then `messageFilesBlock` with each file's absolute path as the
 // agent sees it, then the images core marked, as images, when the session takes them
@@ -179,7 +190,22 @@ export const createMessageFiles = (deps: MessageFilesDeps): MessageFiles => {
   /** A file's name as the block names one it couldn't save: its safe name, from its place. */
   const nameOf = (file: TaskSpecMessageFile): FileNotSaved["name"] => parseFileBoxPath(file.path)?.name ?? safeFileName("file", null);
 
-  const originOf = (file: TaskSpecMessageFile): MessageFileOrigin => (parseFileBoxPath(file.path)?.folder === TICKET_FILES_FOLDER ? "ticket" : "member");
+  const originOf = (file: TaskSpecMessageFile): MessageFileOrigin => {
+    const place = parseFileBoxPath(file.path);
+    if (place === null) {
+      return "member";
+    }
+    switch (place.folder) {
+      case TICKET_FILES_FOLDER:
+        return "ticket";
+      case DOCS_FILES_FOLDER:
+        return "linked_doc";
+      case MESSAGE_FILES_FOLDER:
+        return "member";
+      default:
+        return place satisfies never;
+    }
+  };
 
   const prompt = async (input: PromptInput): Promise<BuiltPrompt> => {
     const filesOf = (message: PromptMessage): readonly TaskSpecMessageFile[] =>
@@ -226,7 +252,7 @@ export const createMessageFiles = (deps: MessageFilesDeps): MessageFiles => {
     const imagesNotSent: ImagesNotSent | null = !input.modelTakesImages ? "model" : !input.sessionTakesImages ? "agent" : null;
     const root = input.workspaceDir.replaceAll("\\", "/");
     const blocksOf = (message: PromptMessage): string[] =>
-      (["member", "ticket"] as const).map((origin) => {
+      (["member", "ticket", "linked_doc"] as const).map((origin) => {
         const files: MessageFilesBlockFile[] = [];
         const notSaved: FileNotSaved[] = [];
         for (const file of filesOf(message).filter((each) => originOf(each) === origin)) {

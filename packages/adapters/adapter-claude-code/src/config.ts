@@ -285,7 +285,15 @@ export const denyRules = (input: Pick<PrepareLaunchInput, "kind" | "allowPrototy
   ...(input.tools === undefined ? [] : SET_TOOLS.filter((entry) => !(input.tools ?? []).includes(entry.set)).map((entry) => `mcp__${OSTRA_MCP_SERVER}__${entry.tool}`)),
 ];
 
-/** An MCP server of the profile as Claude Code's settings name it, beside ostra's own. */
+/**
+ * An MCP server of the profile as Claude Code's settings name it, beside ostra's own.
+ *
+ * Milestone 16 (F-174, ADR 0079): proxied HTTP connectors carry no `oauth` config and no
+ * credentials. Unlike OpenCode (`oauth: false`), Claude Code's `.claude.json` schema has no
+ * per-server `oauth: false` toggle; omitting `oauth`, launching with `--hide-claude-auth`, and
+ * having the sidecar's MCP proxy inject/refresh tokens and strip `WWW-Authenticate` ensures
+ * Claude Code never starts an interactive OAuth sign-in inside the box.
+ */
 const mcpServerConfig = (server: LaunchMcpServer): Record<string, unknown> =>
   server.transport === "http"
     ? // At the sidecar's MCP proxy, which adds the server's secret: the address holds none.

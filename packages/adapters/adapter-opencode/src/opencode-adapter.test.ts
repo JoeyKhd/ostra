@@ -86,6 +86,32 @@ describe("the OpenCode adapter's launch", () => {
     });
   });
 
+  it("F-174/c6: configures every proxied HTTP MCP connector with oauth: false and no credential headers", async () => {
+    const { files } = await launch({
+      mcpServers: [
+        { name: "notion-acme", transport: "http", url: "http://127.0.0.1:47013/deadbeef/mcp/notion-acme", readOnly: true },
+        { name: "google-docs", transport: "http", url: "http://127.0.0.1:47013/deadbeef/mcp/google-docs", readOnly: true },
+      ],
+    });
+    const config = jsonFile(files, "opencode.json");
+    const servers = record(record(config["mcp"])["servers"]);
+    expect(servers["notion-acme"]).toEqual({
+      type: "remote",
+      url: "http://127.0.0.1:47013/deadbeef/mcp/notion-acme",
+      oauth: false,
+      codemode: false,
+    });
+    expect(servers["google-docs"]).toEqual({
+      type: "remote",
+      url: "http://127.0.0.1:47013/deadbeef/mcp/google-docs",
+      oauth: false,
+      codemode: false,
+    });
+    expect(servers["ostra"]).toMatchObject({ type: "remote", oauth: false });
+    expect(servers["notion-acme"]).not.toHaveProperty("headers");
+    expect(servers["google-docs"]).not.toHaveProperty("headers");
+  });
+
   it("picks the SDK package by API format, and asks only OpenAI-compatible endpoints for stream usage", async () => {
     const { files } = await launch({ model: { endpointModelId: "m", apiFormat: "anthropic-messages", baseUrl: "http://127.0.0.1:1/v1", placeholderKey: "k" } });
     const { ostra } = record(record(jsonFile(files, "opencode.json")["providers"]));

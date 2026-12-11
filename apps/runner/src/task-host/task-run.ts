@@ -2063,17 +2063,55 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         : {}),
     });
     // Ticket 29: the profile's HTTP MCP servers, each with its URL and headers from the credentials.
+    // Minor 12 (F-174, ADR 0079): OAuth connectors carry `refreshable` and `expiresAt` so the
+    // sidecar refreshes expired access tokens once from core without ever holding a refresh token.
     const httpServers = (taskSpec.agent.mcpServers ?? []).flatMap((server) => (server.transport === "http" ? [server] : []));
     if (httpServers.length > 0) {
       const reachable = new Map((held.mcpServers ?? []).map((server) => [server.name, server] as const));
       const routes = httpServers.flatMap((server) => {
         const found = reachable.get(server.name);
-        return found === undefined ? [] : [{ name: server.name, proxyPath: server.proxyPath, url: found.url, headers: found.headers }];
+        return found === undefined
+          ? []
+          : [
+              {
+                name: server.name,
+                proxyPath: server.proxyPath,
+                url: found.url,
+                headers: found.headers,
+                ...(found.refreshable === undefined ? {} : { refreshable: found.refreshable }),
+                ...(found.expiresAt === undefined ? {} : { expiresAt: found.expiresAt }),
+              },
+            ];
       });
       if (routes.length < httpServers.length) {
         return { ok: false, error: "an MCP server of the profile has no credentials for the task" };
       }
-      mcpProxy = await startMcpProxy({ taskId: taskSpec.taskId, routes, ...listen, logger: log });
+      mcpProxy = await startMcpProxy({
+        taskId: taskSpec.taskId,
+        routes,
+        ...listen,
+        logger: log,
+        now,
+        refreshRoute: async (name) => {
+          const refreshed = await deps.link.refreshMcp(taskSpec.taskId, name, { leaseEpoch: taskSpec.leaseEpoch });
+          if (!refreshed.ok) {
+            return { ok: false, code: refreshed.code };
+          }
+          return {
+            ok: true,
+            headers: refreshed.value.headers,
+            ...(refreshed.value.expiresAt === undefined ? {} : { expiresAt: refreshed.value.expiresAt }),
+          };
+        },
+        onScopeChallenge: (name, requiredScopes) => {
+          if (requiredScopes.length > 0) {
+            void deps.link.refreshMcp(taskSpec.taskId, name, {
+              leaseEpoch: taskSpec.leaseEpoch,
+              requiredScopes: [...requiredScopes],
+            });
+          }
+        },
+      });
     }
     const proxies = { gitBaseUrl: gitProxy.baseUrl, modelBaseUrl: keyProxy.baseUrl, mcpUrl: mcp.url };
     const step = acrossTurns ? (taskSpec.restore?.origin ?? "new") : "new";

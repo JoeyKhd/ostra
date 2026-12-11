@@ -291,6 +291,27 @@ describe("the Claude Code adapter's launch (F-018)", () => {
     expect(JSON.parse(fileOf(plan, "settings.json"))).toMatchObject({ permissions: { defaultMode: "plan" } });
   });
 
+  it("F-174/c6: configures proxied HTTP MCP connectors without OAuth or credential headers and hides Claude auth", async () => {
+    const root = await tempRoot();
+    const adapter = claudeCodeOnFake(await install());
+    const input = await launchInputFor(root, {
+      mcpServers: [
+        { name: "notion-acme", transport: "http", url: "http://127.0.0.1:47013/deadbeef/mcp/notion-acme", readOnly: true },
+        { name: "google-docs", transport: "http", url: "http://127.0.0.1:47013/deadbeef/mcp/google-docs", readOnly: true },
+      ],
+    });
+    const launch = await launched(adapter, input);
+    expect(launch.args).toContain("--hide-claude-auth");
+    const claudeJson: unknown = JSON.parse(fileOf(launch, ".claude.json"));
+    expect(claudeJson).toEqual({
+      mcpServers: {
+        "notion-acme": { type: "http", url: "http://127.0.0.1:47013/deadbeef/mcp/notion-acme" },
+        "google-docs": { type: "http", url: "http://127.0.0.1:47013/deadbeef/mcp/google-docs" },
+        ostra: { type: "http", url: "http://127.0.0.1:47012/mcp", headers: { authorization: "Bearer ostra-task-mcp-bearer" } },
+      },
+    });
+  });
+
   it("refuses a profile MCP server named ostra, a name Claude Code can't prefix, and a skill outside the agent folder", async () => {
     const root = await tempRoot();
     const adapter = claudeCodeOnFake(await install());

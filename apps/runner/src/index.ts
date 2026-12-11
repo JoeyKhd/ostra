@@ -37,7 +37,11 @@ export type { CliSessionFile } from "./cli/cli-session.ts";
 // against the runner's (`apps/core/src/previews/runner-stream.test.ts`): the runner's own link to
 // core, the box's browser, its shared pages, its app processes and its pictures.
 export { runnerServerLink } from "./task-host/server-link.ts";
-export type { ServerLink } from "./task-host/server-link.ts";
+export type { McpRefreshResult, ServerLink } from "./task-host/server-link.ts";
+// Milestone 16 (ticket 05, F-174, ADR 0079): the sidecar's MCP proxy, for core's scripted
+// connectors-and-docs flow test (`apps/core/src/library/connectors-and-docs-flow.test.ts`).
+export { parseInsufficientScopeHeader, startMcpProxy } from "./sidecar/mcp-proxy.ts";
+export type { McpProxy, McpProxyOptions, McpProxyRoute, McpRouteRefreshResult } from "./sidecar/mcp-proxy.ts";
 export { boxBrowser } from "./browser/box-browser.ts";
 export type { BoxBrowserHolder, BoxBrowserReport } from "./browser/box-browser.ts";
 export { createSharedPages } from "./task-host/shared-pages.ts";

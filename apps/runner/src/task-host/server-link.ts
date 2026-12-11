@@ -11,6 +11,8 @@ import {
   runnerPaths,
   snapshotCredentialsResponseSchema,
   taskCredentialsResponseSchema,
+  taskMcpRefreshRefusalSchema,
+  taskMcpRefreshResponseSchema,
   taskSpecResponseSchema,
   taskTokenResponseSchema,
   pullCredentialResponseSchema,
@@ -41,6 +43,9 @@ import type {
   RegistryCredential,
   TaskCredentials,
   TaskId,
+  TaskMcpRefreshRefusalCode,
+  TaskMcpRefreshRequest,
+  TaskMcpRefreshResponse,
   TaskSpec,
   PreviewMode,
   PreviewViewId,
@@ -103,6 +108,14 @@ export type TeamLink = {
   readonly environmentProposal: (taskId: TaskId, body: EnvironmentProposal) => Promise<MemoryCallResult<EnvironmentProposalResponse>>;
 };
 
+/**
+ * Minor 12 (milestone 16, F-174, ADR 0079): core's answer to `POST /runner/v1/tasks/:taskId/mcp/:name/refresh`.
+ * Never logged; never carries a refresh token or client secret.
+ */
+export type McpRefreshResult =
+  | { readonly ok: true; readonly value: TaskMcpRefreshResponse }
+  | { readonly ok: false; readonly code: TaskMcpRefreshRefusalCode | "unavailable" };
+
 export type ServerLink = {
   readonly fetchSpec: (taskId: TaskId, leaseEpoch: LeaseEpoch) => Promise<LinkResult<TaskSpec>>;
   /** The task's credentials, after the server checks the lease. Held in memory only. */
@@ -117,6 +130,12 @@ export type ServerLink = {
   readonly memory: MemoryLink;
   /** Minor 5 (milestone 6): `submit_draft`, `submit_review` and `propose_environment`'s calls, on behalf of the task. */
   readonly team: TeamLink;
+  /**
+   * Minor 12 (milestone 16, F-174, ADR 0079): asks core for fresh access-token headers for one
+   * proxied MCP server (`POST /runner/v1/tasks/:taskId/mcp/:name/refresh`), or reports an upstream
+   * `403 insufficient_scope` challenge via `requiredScopes`. Refresh tokens never leave core.
+   */
+  readonly refreshMcp: (taskId: TaskId, name: string, request: TaskMcpRefreshRequest) => Promise<McpRefreshResult>;
   /**
    * Minor 7 (tickets 22 and 18, ADR 0068): a view's preview connection to core in its mode, with
    * the link's own token (the runner's on `host`, the box's task token in a sidecar) and the lease epoch.
@@ -374,6 +393,31 @@ export const runnerServerLink = (input: {
     openSession: (ref) => input.connection.openSession(ref),
     memory: memoryLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
     team: teamLink({ serverUrl: input.serverUrl, tokens: input.tokens }),
+    refreshMcp: async (taskId, name, request) => {
+      const token = await bearer();
+      if (!token.ok) {
+        return { ok: false, code: "unavailable" };
+      }
+      const result = await callJson({
+        url: joinUrl(input.serverUrl, runnerPaths.taskMcpRefresh(taskId, name)),
+        method: "POST",
+        schema: taskMcpRefreshResponseSchema,
+        body: request,
+        bearer: token.token,
+        headers: { [runnerHeaders.minor]: String(PROTOCOL_MINOR) },
+        timeoutMs: 30_000,
+      });
+      if (result.ok) {
+        return { ok: true, value: result.value };
+      }
+      if (result.failure.kind === "refused") {
+        const parsed = taskMcpRefreshRefusalSchema.safeParse(result.failure.body);
+        if (parsed.success) {
+          return { ok: false, code: parsed.data.error.code };
+        }
+      }
+      return { ok: false, code: "unavailable" };
+    },
     uploadBlob: (upload) => bulk.upload(upload),
     downloadBlob: (download) => bulk.download(download),
     ownToken: async () => {
