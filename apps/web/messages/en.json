@@ -142,6 +142,18 @@
     "checks": {
       "title": "CI on the code host",
       "running": "running",
+      "queued": "queued",
+      "waiting": "waiting",
+      "passed": "passed",
+      "skipped": "skipped",
+      "neutral": "neutral",
+      "failed": "failed",
+      "timedOut": "timed out",
+      "cancelled": "cancelled",
+      "actionRequired": "needs action",
+      "startupFailure": "couldn't start",
+      "stale": "stale",
+      "error": "error",
       "startedRound": "started CI round {n}"
     },
     "crumb": "Review",

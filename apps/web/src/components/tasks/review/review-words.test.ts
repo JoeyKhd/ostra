@@ -1,7 +1,7 @@
 import { gitShaSchema, memberIdSchema, repoIdSchema } from "@ostra/protocol";
 import { describe, expect, it } from "vitest";
 
-import { aiReviewWords, capBody, capOf, findingStateWords, findingsSentWords, findingsSummary, prCiRow, reviewRunningText, viewerReview } from "./review-words";
+import { aiReviewWords, capBody, capOf, ciCheckRow, findingStateWords, findingsSentWords, findingsSummary, prCiRow, reviewRunningText, viewerReview } from "./review-words";
 
 // F-035, F-101, F-102 (ticket 35): the review loop's words, each on its own. Milestone 10 (ticket 17)
 // dropped the stage strip: the loop's stage is the status line's sub-state and the Checks tab's
@@ -60,13 +60,45 @@ describe("the review loop's words (ticket 35)", () => {
     const passed = { state: "passed" as const, checks: [job("build", "success"), job("lint", "success"), job("e2e", "skipped")], completedAt: 1 };
     expect(prCiRow(passed)).toEqual({ mark: "passed", words: "Passed · 3 jobs" });
     expect(prCiRow({ ...passed, checks: [job("build", "success")] }).words).toBe("Passed · 1 job");
-    expect(prCiRow({ state: "failed", checks: [job("build", "success"), job("e2e", "failure"), job("lint", "timed_out"), job("docs", null)], completedAt: 1 })).toEqual({ mark: "failed", words: "Failed · e2e, lint" });
+    expect(prCiRow({ state: "failed", checks: [job("build", "success"), job("e2e", "failure"), job("lint", "timed_out"), job("docs", null), job("test", "in_progress"), job("analyze", "queued")], completedAt: 1 })).toEqual({ mark: "failed", words: "Failed · e2e, lint" });
     expect(prCiRow({ state: "pending", checks: [job("build", null)], completedAt: null })).toEqual({ mark: "running", words: "Running · 0 of 1 job" });
     expect(prCiRow({ state: "pending", checks: [], completedAt: null })).toEqual({ mark: "running", words: "CI running" });
     expect([prCiRow(null), prCiRow({ state: "none", checks: [], completedAt: null }), prCiRow({ state: "timed_out", checks: [], completedAt: null })]).toEqual([
       { mark: "quiet", words: "No CI" },
       { mark: "quiet", words: "No CI" },
       { mark: "quiet", words: "CI timed out" },
+    ]);
+    expect([ciCheckRow(null), ciCheckRow("in_progress"), ciCheckRow("pending")]).toEqual([
+      { mark: "running", words: "running" },
+      { mark: "running", words: "running" },
+      { mark: "running", words: "running" },
+    ]);
+    expect([ciCheckRow("queued"), ciCheckRow("waiting"), ciCheckRow("requested")]).toEqual([
+      { mark: "queued", words: "queued" },
+      { mark: "queued", words: "waiting" },
+      { mark: "queued", words: "waiting" },
+    ]);
+    expect([ciCheckRow("success"), ciCheckRow("skipped"), ciCheckRow("neutral")]).toEqual([
+      { mark: "passed", words: "passed" },
+      { mark: "passed", words: "skipped" },
+      { mark: "passed", words: "neutral" },
+    ]);
+    expect([
+      ciCheckRow("failure"),
+      ciCheckRow("timed_out"),
+      ciCheckRow("cancelled"),
+      ciCheckRow("action_required"),
+      ciCheckRow("startup_failure"),
+      ciCheckRow("stale"),
+      ciCheckRow("error"),
+    ]).toEqual([
+      { mark: "failed", words: "failed" },
+      { mark: "failed", words: "timed out" },
+      { mark: "failed", words: "cancelled" },
+      { mark: "failed", words: "needs action" },
+      { mark: "failed", words: "couldn't start" },
+      { mark: "failed", words: "stale" },
+      { mark: "failed", words: "error" },
     ]);
   });
 });

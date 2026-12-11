@@ -1,20 +1,34 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, LoaderCircleIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleDashedIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 
 import type { TaskId } from "@ostra/protocol";
 
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
-import { ciWords } from "./review-words";
+import { ciCheckRow, ciWords } from "./review-words";
+import type { CiCheckMark } from "./review-words";
 
 // The Checks tab's code-host CI (task-checks growing, task-rounds.md; F-035, ticket 35): each pull
 // request's checks on its head as ostra read them, beside ostra's own checks; a failing one names
 // the log file ostra handed the agent and the round it started.
 
-const PASSING = new Set(["success", "neutral", "skipped"]);
+const CheckMarkIcon = ({ mark }: { readonly mark: CiCheckMark }) => {
+  switch (mark) {
+    case "queued":
+      return <CircleDashedIcon aria-hidden className="size-[13px] shrink-0 text-faint" />;
+    case "running":
+      return <LoaderCircleIcon aria-hidden className="size-[13px] shrink-0 text-muted motion-safe:animate-spin" />;
+    case "passed":
+      return <CheckIcon aria-hidden className="size-[13px] shrink-0 text-green" />;
+    case "failed":
+      return <XIcon aria-hidden className="size-[13px] shrink-0 text-red" />;
+    default:
+      return mark satisfies never;
+  }
+};
 
 export const CodeHostCi = ({ taskId }: { readonly taskId: TaskId }) => {
   const trpc = useTRPC();
@@ -36,14 +50,14 @@ export const CodeHostCi = ({ taskId }: { readonly taskId: TaskId }) => {
           </p>
           <ul className="mt-1">
             {(pr.ci?.checks ?? []).map((check) => {
-              const passed = check.conclusion !== null && PASSING.has(check.conclusion);
+              const row = ciCheckRow(check.conclusion);
               const round = ciRounds.find((one) => one.cause.kind === "ci" && one.cause.failing.some((failing) => failing.repo === pr.repo && failing.name === check.name));
               const log = round?.cause.kind === "ci" ? (round.cause.failing.find((failing) => failing.name === check.name)?.logFile ?? null) : null;
               return (
                 <li key={check.name} className="flex min-h-[26px] items-center gap-2 text-sm" data-check={check.name} data-conclusion={check.conclusion ?? "pending"}>
-                  {check.conclusion === null ? <LoaderCircleIcon aria-hidden className="size-[13px] animate-spin text-muted" /> : passed ? <CheckIcon aria-hidden className="size-[13px] text-green" /> : <XIcon aria-hidden className="size-[13px] text-red" />}
+                  <CheckMarkIcon mark={row.mark} />
                   <span className="font-mono text-text">{check.name}</span>
-                  <span className="text-faint">{check.conclusion ?? t("review.checks.running")}</span>
+                  <span className="text-faint">{row.words}</span>
                   {log === null ? null : <span className="font-mono text-teal">{log}</span>}
                   {round === undefined ? null : <span className="text-xs text-faint">{t("review.checks.startedRound", { n: round.number })}</span>}
                 </li>

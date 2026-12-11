@@ -93,6 +93,46 @@ export const ciWords = (state: CiState | null): string | null => {
   }
 };
 
+/** One code-host CI job's mark and words on the Checks tab (F-035, task-rounds.md). */
+export type CiCheckMark = "queued" | "running" | "passed" | "failed";
+export type CiCheckRow = { readonly mark: CiCheckMark; readonly words: string };
+
+export const ciCheckRow = (conclusion: string | null): CiCheckRow => {
+  switch (conclusion) {
+    case null:
+    case "in_progress":
+    case "pending":
+      return { mark: "running", words: t("review.checks.running") };
+    case "queued":
+      return { mark: "queued", words: t("review.checks.queued") };
+    case "waiting":
+    case "requested":
+      return { mark: "queued", words: t("review.checks.waiting") };
+    case "success":
+      return { mark: "passed", words: t("review.checks.passed") };
+    case "skipped":
+      return { mark: "passed", words: t("review.checks.skipped") };
+    case "neutral":
+      return { mark: "passed", words: t("review.checks.neutral") };
+    case "failure":
+      return { mark: "failed", words: t("review.checks.failed") };
+    case "timed_out":
+      return { mark: "failed", words: t("review.checks.timedOut") };
+    case "cancelled":
+      return { mark: "failed", words: t("review.checks.cancelled") };
+    case "action_required":
+      return { mark: "failed", words: t("review.checks.actionRequired") };
+    case "startup_failure":
+      return { mark: "failed", words: t("review.checks.startupFailure") };
+    case "stale":
+      return { mark: "failed", words: t("review.checks.stale") };
+    case "error":
+      return { mark: "failed", words: t("review.checks.error") };
+    default:
+      return { mark: "failed", words: conclusion.replaceAll("_", " ") };
+  }
+};
+
 /** The review screen's CI row: its mark and its words. `quiet` rows are `--faint`, with no mark. */
 export type PrCiRow = { readonly mark: "passed" | "failed" | "running" | "quiet"; readonly words: string };
 
@@ -108,7 +148,7 @@ export const prCiRow = (ci: ReviewPr["ci"]): PrCiRow => {
     case "passed":
       return { mark: "passed", words: plural(ci.checks.length, "review.panel.ciPassed.one", "review.panel.ciPassed.other") };
     case "failed": {
-      const failing = ci.checks.filter((job) => job.conclusion !== null && !passingConclusions.includes(job.conclusion));
+      const failing = ci.checks.filter((job) => job.conclusion !== null && !passingConclusions.includes(job.conclusion) && !runningWords.includes(job.conclusion));
       return { mark: "failed", words: t("review.panel.ciFailed", { jobs: failing.map((job) => job.name).join(", ") }) };
     }
     case "pending": {
