@@ -513,6 +513,33 @@ An organization's library holds items, each a skill or an MCP server, pinned to 
 
 **An item** is `installed` until an admin removes it (→ `removed`), which detaches it from every profile; tasks lose it at their next session. A removed item is kept for history and never comes back: installing it again makes a new item.
 
+### Connectors, OAuth grants and linked documents
+
+*Added 2026-12-11 for milestone 16 (ADR 0079, F-173 to F-179). The code: `packages/domain/src/connectors/` (`gallery.ts`, `scoping.ts`, `linked-docs.ts`, `tool-hash.ts`).*
+
+**A connector connection** is a team-shared library MCP item (`LibraryItem` with `kind: mcp_server`, `sourceKind: gallery` and a `gallerySlug`, or a custom OAuth-protected MCP server) authorized once by an organization admin for the team — never per member. One organization can hold several named connections of the same gallery connector (such as `notion-acme` and `notion-globex`), each with its own credentials, project scope, write opt-in, and profile attachments. Notion and Google Docs connections start read-only (`writeEnabled: false`); plan mode stays read-only even after write opt-in.
+
+```
+ active ──┬──▶ needs_reauth   (terminal invalid_grant on refresh; raises organization_admins needs-you)
+          ├──▶ tools_changed  (daily/manual check found a different canonical toolListHash)
+          └──▶ disconnected   (admin disconnected; RFC 7009 revoke + secret deletion)
+ needs_reauth  ── admin reconnects ──▶ active
+ tools_changed ── admin accepts or dismisses ──▶ active
+```
+
+| State | Means | Leaves when |
+|---|---|---|
+| **active** | Credentials and accepted `toolListHash` are healthy; tasks on allowed projects receive the connector through the sidecar MCP proxy | Token refresh fails with `invalid_grant` (→ `needs_reauth`), `tools/list` hash changes (→ `tools_changed`), or an admin disconnects it (→ `disconnected`) |
+| **needs_reauth** | Stored tokens are cleared (no retry loop) and an `organization_admins` needs-you item is open. Tasks omit the connector non-blockingly and log its ID only | An organization admin re-authorizes it (→ `active`) or disconnects it (→ `disconnected`) |
+| **tools_changed** | Canonical SHA-256 `toolListHash` over sorted `{ name, description, inputSchema }` descriptors changed; `pendingToolNames` holds the diff (`added`, `removed`, `changed`). Under `librarySourceRule: any`, existing attachments warn and keep running; under `listed`, new dispatches omit the connector until accepted | An organization admin accepts or dismisses the change (→ `active`) or disconnects it (→ `disconnected`) |
+| **disconnected** | Revocation (best-effort RFC 7009) ran and every secret reference was deleted; tasks never receive it | Never (connecting again creates a new connection) |
+
+**A connector project scope** (`projectScope`: `all` or `selected`, matching ADR 0065) decides which projects in the organization may use a connector. `all` (the default) serves every project whose profile attaches it; `selected` serves only the projects listed in `LibraryItemProject` (an empty list allows none). Enforced at three points: dispatch omits disallowed connectors non-blockingly (IDs-only log); core's credentials, MCP refresh and built-in MCP endpoints refuse disallowed connectors with an audit entry (`library.connector_credentials_refused`); and narrowing scope releases idle boxes of removed projects immediately and running turns' boxes after their current turn finishes.
+
+**An OAuth grant** (`OAuthGrant`, branded `OAuthGrantId`) binds one connector `LibraryItem` to its authorization server `issuer`, RFC 8707 `resource`, per-`(organizationId, issuer)` `OAuthClientRegistration` (pre-registered, public HTTPS CIMD, or persisted DCR), granted/needed scopes, and expiry. Access tokens, refresh tokens and client secrets live solely as `SecretRef`s in `SecretStoreAdapter` and never leave core: refreshes serialize under a distributed DB lock so rotating refresh tokens (Notion's 1-step window) are never replayed concurrently, and the runner sidecar requests a single mid-session access-token refresh from core on upstream `401` without ever seeing a refresh token.
+
+**A linked document** is a Notion page (`notion.so`, `*.notion.site`, `app.notion.com/p/...`, preferring `?p=<32-hex>` peek IDs; custom slugs and Unique IDs stay `hint-only`) or Google Doc (`docs.google.com/document/(u/\d+/|a/[^/]+/)?d/<id>` with optional `?tab=`, plus Drive doc links) named in a ticket description, trusted comment, attachment link, issue command, Slack prompt or panel message. Untrusted outside authors on public repos (`author_association: NONE`, not a linked ostra member, ADR 0057/0076) never trigger pre-fetch. Core pre-fetches up to `OSTRA_LINKED_DOCS_MAX` (3) docs capped at `OSTRA_LINKED_DOCS_MAX_KIB` (256 KiB) Markdown each using only active connectors allowed on the task's project, fences each file as untrusted data (`markedBlock`), stores it as a `MessageFile` (`origin: linked_doc`) written to `.ostra/docs/<slug>.md`, and records URL digests in `TaskTicketRead`; inaccessible, over-cap or cross-client links are skipped quietly without blocking task start.
+
 ## The previews' lifecycles
 
 *Added 2026-11-21 for milestone 8 (ADR 0068, F-140 to F-144). The code: `packages/domain/src/lifecycles/m8-previews.ts`; the rules beside it in `packages/domain/src/previews/`.*
@@ -638,7 +665,7 @@ Text the agent is still writing isn't an event. It reaches browsers at most ever
 - **Nothing reaches the tracker or memory from an agent without a person.** Drafts and proposals wait for a member (Q67, Q86).
 - **Nothing automatic runs without a limit.** Every loop has a cap of rounds, a spend cap and a budget above it (Q72, Q105).
 - **The tracker owns the ticket, and the code host owns the PR.** ostra keeps references and caches. Drift is fixed by regular checks (F-044).
-- **Branded IDs.** `OrganizationId`, `ProjectId`, `TaskId`, `SessionId`, `RunnerId`, `PoolId`, `BoxId`, `ProviderId`, `NoteId`, `TicketKey` and the rest are distinct types (`AGENTS.md`).
+- **Branded IDs.** `OrganizationId`, `ProjectId`, `TaskId`, `SessionId`, `RunnerId`, `PoolId`, `BoxId`, `ProviderId`, `NoteId`, `TicketKey`, `OAuthGrantId` and the rest are distinct types (`AGENTS.md`).
 
 ## What changed on 2026-11-18
 

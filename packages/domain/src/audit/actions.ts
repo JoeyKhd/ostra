@@ -296,9 +296,36 @@ export const auditActions = {
   "slack.channel-unbound": "project",
   "slack.command": "project",
   "slack.ignored-external": "connection",
+  // ---- Connectors gallery, MCP OAuth and Docs (milestone 16, F-173..F-179, ADR 0079): IDs and outcomes only, never tokens, secrets or doc text ----
+  "library.connector_connected": "library-item",
+  "library.connector_oauth_granted": "library-item",
+  "library.connector_refresh_failed": "library-item",
+  "library.connector_scope_needed": "library-item",
+  "library.connector_scope_changed": "library-item",
+  "library.connector_write_changed": "library-item",
+  "library.connector_tools_changed": "library-item",
+  "library.connector_tools_accepted": "library-item",
+  "library.connector_tools_dismissed": "library-item",
+  "library.connector_credentials_refused": "library-item",
+  "library.connector_disconnected": "library-item",
 } as const;
 
 export type AuditAction = keyof typeof auditActions;
+
+/** Typed connector audit action constants (milestone 16, F-179/c4, ADR 0079): IDs and outcomes only. */
+export const connectorAuditActions = {
+  connected: "library.connector_connected",
+  oauthGranted: "library.connector_oauth_granted",
+  refreshFailed: "library.connector_refresh_failed",
+  scopeNeeded: "library.connector_scope_needed",
+  scopeChanged: "library.connector_scope_changed",
+  writeChanged: "library.connector_write_changed",
+  toolsChanged: "library.connector_tools_changed",
+  toolsAccepted: "library.connector_tools_accepted",
+  toolsDismissed: "library.connector_tools_dismissed",
+  credentialsRefused: "library.connector_credentials_refused",
+  disconnected: "library.connector_disconnected",
+} as const satisfies Record<string, AuditAction>;
 
 /** The kind of entity an action names. */
 export type AuditEntityKind = (typeof auditActions)[AuditAction];

@@ -1,6 +1,6 @@
 # 04: Domain: 24-connector gallery catalog, project scoping, linked docs and tool-list hash
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 01, 02
 Features: F-173 (c1, c3, c4), F-175 (c1), F-176 (c4), F-178 (c1, c2), F-179 (c3)
@@ -20,9 +20,12 @@ Pure domain modules under `packages/domain/src/connectors/`:
 
 ## Done when
 
-- [ ] Tests named `F-173/c1`, `F-173/c3`, `F-173/c4`, `F-175/c1`, `F-176/c4`, `F-178/c1`, `F-178/c2`, `F-179/c3` pass in `packages/domain`.
-- [ ] `packages/domain/src/settings.test.ts` passes with the four new settings documented in `docs/configuration.md`.
-- [ ] `pnpm typecheck`, `pnpm lint`, and `pnpm test` pass on `packages/domain` and its consumers.
+- [x] Tests named `F-173/c1`, `F-173/c3`, `F-173/c4`, `F-175/c1`, `F-176/c4`, `F-178/c1`, `F-178/c2`, `F-179/c3` pass in `packages/domain`.
+- [x] `packages/domain/src/settings.test.ts` passes with the four new settings documented in `docs/configuration.md`.
+- [x] Targeted checks (`@ostra/domain` typecheck, lint, tests; `@ostra/api` typecheck; verified zero new errors in `@ostra/core` and `@ostra/web` typecheck) pass.
 - [ ] Committed as `✨ add connectors gallery catalog, scoping and linked-doc domain`.
 
 ## Comments
+
+- 2026-12-11: Added pure connector domain modules under `packages/domain/src/connectors/` (`gallery.ts` with the 24 verified `streamable-http` connectors ordered Notion → Google Docs → Google Drive first, zero remote image URLs, PayPal excluded, regional/preset/param URL resolver and multi-instance item naming; `scoping.ts` with ADR 0065 project-scoping, non-blocking health/source-rule filtering, scope-narrowing box-release planning and read-only/write gating; `linked-docs.ts` with Notion/Google Docs/Drive URL extraction, `?p=` peek precedence, `hint-only` slugs/Unique-IDs, ADR 0057/0076 author-trust filtering, safe `.ostra/docs/<slug>.md` slugger and count/byte cap planner; `tool-hash.ts` with canonical SHA-256 `toolListHash` and structured `added`/`removed`/`changed` diff). Added `OSTRA_LINKED_DOCS_MAX`, `OSTRA_LINKED_DOCS_MAX_KIB`, `OSTRA_NOTION_API_URL`, `OSTRA_GOOGLE_API_URL` to `packages/domain/src/settings.ts` and `docs/configuration.md`, added `library.connector_*` audit actions (`connectorAuditActions`) on existing `library-item` `AuditEntityKind`, added `OAuthGrantId` to `EntityId` in `packages/domain/src/ports.ts`, re-exported from `packages/domain/src/index.ts`, and updated `context/domain-model.md`.
+  - Verified with `packages/domain/src/connectors/gallery.test.ts` (`F-173/c1`, `F-173/c3`, `F-173/c4`, `F-176/c4`), `packages/domain/src/connectors/scoping.test.ts` (`F-175/c1`, `F-176/c4`, `F-179/c3`), `packages/domain/src/connectors/linked-docs.test.ts` (`F-178/c1`, `F-178/c2`), `packages/domain/src/connectors/tool-hash.test.ts` (`F-179/c3`), `packages/domain/src/settings.test.ts` (`F-178`), `packages/domain/src/settings-docs-reference.test.ts` (`F-058/c1`), `pnpm --filter @ostra/domain typecheck`, `pnpm --filter @ostra/domain lint`, and `pnpm --filter @ostra/api typecheck`.

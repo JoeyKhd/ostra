@@ -22,6 +22,7 @@ import type {
   MemberId,
   ModelId,
   NoteId,
+  OAuthGrantId,
   OrganizationId,
   PoolId,
   ProjectId,
@@ -132,7 +133,9 @@ export type EntityId =
   | SlackInstallationId
   | SlackLinkId
   | SlackProjectChannelId
-  | SlackTaskThreadId;
+  | SlackTaskThreadId
+  // Milestone 16 (F-173..F-179, ADR 0079): team-shared OAuth grants for remote MCP connectors.
+  | OAuthGrantId;
 
 /** A change to tell the panel's live views about: IDs only (ADR 0035). */
 export type ChangeNoticeInput = {

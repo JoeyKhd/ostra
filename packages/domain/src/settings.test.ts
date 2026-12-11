@@ -95,6 +95,38 @@ describe("the server's settings", () => {
     expect(parseServerSettings({ OSTRA_JIRA_API_URL: "ftp://jira.example" }).ok).toBe(false);
   });
 
+  it("F-178: reads OSTRA_LINKED_DOCS_MAX, OSTRA_LINKED_DOCS_MAX_KIB, OSTRA_NOTION_API_URL and OSTRA_GOOGLE_API_URL with working defaults", () => {
+    const defaults = parseServerSettings({});
+    expect(defaults.ok && defaults.settings.connectors).toEqual({
+      linkedDocsMax: 3,
+      linkedDocsMaxBytes: 256 * 1024,
+      notionApiUrl: null,
+      googleApiUrl: null,
+    });
+
+    const custom = parseServerSettings({
+      OSTRA_LINKED_DOCS_MAX: "5",
+      OSTRA_LINKED_DOCS_MAX_KIB: "512",
+      OSTRA_NOTION_API_URL: "http://127.0.0.1:4401/",
+      OSTRA_GOOGLE_API_URL: "http://127.0.0.1:4402/",
+    });
+    expect(custom.ok && custom.settings.connectors).toEqual({
+      linkedDocsMax: 5,
+      linkedDocsMaxBytes: 512 * 1024,
+      notionApiUrl: "http://127.0.0.1:4401",
+      googleApiUrl: "http://127.0.0.1:4402",
+    });
+
+    const disabled = parseServerSettings({ OSTRA_LINKED_DOCS_MAX: "0" });
+    expect(disabled.ok && disabled.settings.connectors.linkedDocsMax).toBe(0);
+
+    expect(parseServerSettings({ OSTRA_LINKED_DOCS_MAX: "-1" }).ok).toBe(false);
+    expect(parseServerSettings({ OSTRA_LINKED_DOCS_MAX: "21" }).ok).toBe(false);
+    expect(parseServerSettings({ OSTRA_LINKED_DOCS_MAX_KIB: "0" }).ok).toBe(false);
+    expect(parseServerSettings({ OSTRA_NOTION_API_URL: "ftp://notion.example" }).ok).toBe(false);
+    expect(parseServerSettings({ OSTRA_GOOGLE_API_URL: "ftp://google.example" }).ok).toBe(false);
+  });
+
   it("F-115: points Resend at OSTRA_RESEND_API_URL, Resend's own by default, and refuses a URL that isn't http(s)", () => {
     const fallback = parseServerSettings({});
     expect(fallback.ok && fallback.settings.resendApiUrl).toBe("https://api.resend.com");

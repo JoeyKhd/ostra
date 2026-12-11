@@ -164,6 +164,11 @@ export const settingNames = [
   "OSTRA_SLACK_API_URL",
   "OSTRA_SLACK_TOKEN_REFRESH_MINUTES",
   "OSTRA_SLACK_SOCKET_MAX_PER_REPLICA",
+  // Milestone 16 (spec section 5.8, ADR 0079): connectors gallery, linked docs and Notion/Google test overrides.
+  "OSTRA_LINKED_DOCS_MAX",
+  "OSTRA_LINKED_DOCS_MAX_KIB",
+  "OSTRA_NOTION_API_URL",
+  "OSTRA_GOOGLE_API_URL",
 ] as const;
 
 export type SettingName = (typeof settingNames)[number];
@@ -602,6 +607,26 @@ export const settingFields = {
     description:
       "Whether core reads the text out of a .docx, .xlsx, .pptx or .pdf a member attaches or a ticket holds, and writes it beside the file for the agent (F-150). false reads none: each document goes as a file alone, marked so.",
   },
+  OSTRA_LINKED_DOCS_MAX: {
+    default: "3",
+    description:
+      "The most linked Notion pages and Google Docs pre-fetched into .ostra/docs/ per ticket or prompt (F-178). 0 fetches none; live MCP tools still work.",
+  },
+  OSTRA_LINKED_DOCS_MAX_KIB: {
+    default: "256",
+    description:
+      "The largest Markdown snapshot, in KiB, pre-fetched per linked Notion page or Google Doc (F-178). Longer documents are cut with a note.",
+  },
+  OSTRA_NOTION_API_URL: {
+    default: "unset: Notion's own (https://mcp.notion.com/mcp and https://api.notion.com)",
+    description:
+      "Test-only override pointing Notion MCP and Notion REST calls at a fake server. Unset in production: Notion's own endpoints.",
+  },
+  OSTRA_GOOGLE_API_URL: {
+    default: "unset: Google's own (OAuth, Docs v1 and Drive v3)",
+    description:
+      "Test-only override pointing Google OAuth, Docs v1 and Drive v3 calls at a fake server. Unset in production: Google's own endpoints.",
+  },
   OSTRA_PREVIEW_LINK_MAX_DAYS: {
     default: "7",
     description: "The longest an expiring preview link may last, in days (F-142). A new link lasts 24 hours unless its member picks less or more, up to this.",
@@ -882,6 +907,11 @@ const rawSettingsSchema = z.strictObject({
   OSTRA_SLACK_API_URL: url.default("https://slack.com/api").describe(describe("OSTRA_SLACK_API_URL")),
   OSTRA_SLACK_TOKEN_REFRESH_MINUTES: whole(1, 60).default(10).describe(describe("OSTRA_SLACK_TOKEN_REFRESH_MINUTES")),
   OSTRA_SLACK_SOCKET_MAX_PER_REPLICA: whole(1, 10).default(2).describe(describe("OSTRA_SLACK_SOCKET_MAX_PER_REPLICA")),
+  // Milestone 16 (F-176, F-177, F-178, ADR 0079): linked-doc pre-fetch bounds and fake server overrides.
+  OSTRA_LINKED_DOCS_MAX: whole(0, 20).default(3).describe(describe("OSTRA_LINKED_DOCS_MAX")),
+  OSTRA_LINKED_DOCS_MAX_KIB: whole(1, 1024).default(256).describe(describe("OSTRA_LINKED_DOCS_MAX_KIB")),
+  OSTRA_NOTION_API_URL: url.optional().describe(describe("OSTRA_NOTION_API_URL")),
+  OSTRA_GOOGLE_API_URL: url.optional().describe(describe("OSTRA_GOOGLE_API_URL")),
 });
 
 /** The server's settings, resolved: every default filled in. Holds secrets: never logged whole. */
@@ -1017,6 +1047,20 @@ export type ServerSettings = {
   readonly previews: PreviewSettings;
   /** Milestone 9's files for the agent (spec section 5.6, ADR 0070). */
   readonly files: FileSettings;
+  /** Milestone 16's connectors and linked-doc pre-fetch settings (spec section 5.8, ADR 0079). */
+  readonly connectors: ConnectorSettings;
+};
+
+/** Connectors and linked-doc pre-fetch settings, resolved (F-176, F-177, F-178, ADR 0079). */
+export type ConnectorSettings = {
+  /** OSTRA_LINKED_DOCS_MAX. */
+  readonly linkedDocsMax: number;
+  /** OSTRA_LINKED_DOCS_MAX_KIB, in bytes. */
+  readonly linkedDocsMaxBytes: number;
+  /** OSTRA_NOTION_API_URL, without a trailing slash, or `null` for Notion's own endpoints. */
+  readonly notionApiUrl: string | null;
+  /** OSTRA_GOOGLE_API_URL, without a trailing slash, or `null` for Google's own endpoints. */
+  readonly googleApiUrl: string | null;
 };
 
 /** The previews' settings, resolved (F-141, F-142, F-144). */
@@ -1360,6 +1404,12 @@ export const parseServerSettings = (env: Readonly<Record<string, string | undefi
         ticketFileMaxBytes: Math.min(value.OSTRA_TICKET_FILE_MAX_MIB, value.OSTRA_BLOB_MAX_MIB) * MiB,
         ticketFilesTotalBytes: value.OSTRA_TICKET_FILES_TOTAL_MIB * MiB,
         textExtraction: value.OSTRA_FILE_TEXT_EXTRACTION,
+      },
+      connectors: {
+        linkedDocsMax: value.OSTRA_LINKED_DOCS_MAX,
+        linkedDocsMaxBytes: value.OSTRA_LINKED_DOCS_MAX_KIB * 1024,
+        notionApiUrl: value.OSTRA_NOTION_API_URL === undefined ? null : value.OSTRA_NOTION_API_URL.replace(/\/+$/, ""),
+        googleApiUrl: value.OSTRA_GOOGLE_API_URL === undefined ? null : value.OSTRA_GOOGLE_API_URL.replace(/\/+$/, ""),
       },
       previews: {
         domain: previewDomain,
