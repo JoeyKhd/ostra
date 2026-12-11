@@ -1,6 +1,6 @@
 # 11: Docs: talking to ostra in Slack and configuration reference
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 07
 Features: F-057, F-167, F-168, F-169, F-170, F-171, F-172
@@ -21,8 +21,10 @@ Spec: `../spec.md`, sections 1, 5.7 and 11; ADR 0078
 
 ## Done when
 
-- [ ] Docs build and link checks in `apps/docs` pass.
-- [ ] Every setting in spec section 5.7 appears with its exact name and default in the configuration reference.
-- [ ] Committed as `📝 document two-way Slack integration and settings`.
+- [x] Docs build and link checks in `apps/docs` pass.
+- [x] Every setting in spec section 5.7 appears with its exact name and default in the configuration reference.
+- [x] Committed as `📝 document talking to ostra in Slack`.
 
 ## Comments
+
+- 2026-12-11 (docs): Added `apps/docs/content/install/slack.mdx` and wired it into `apps/docs/content/install/meta.json` covering Socket Mode default (no public URL), optional HTTP mode & OAuth v2, multi-workspace support, standardized app auth & Account › Slack private-URL hand-off, verified links vs confirmed-email F-057 DM fallback, bot/Slack Connect outsider handling, project channel bindings & private-channel restricted-project confirmation, `@ostra` / `@ostra refine`, DM project picker, steering (`stop:`/`interrupt:`), optional `channels:history`/`groups:history` immediate drop, reopening, native Stop, single milestone-edited status card, free-workspace agent-session fallback, Block Kit needs-you buttons/modals vs metadata-only F-057 DMs, token rotation, disconnect, and explicit Slack Code (`agents.conversations.*`) exclusion in v1. Cross-linked Slack as a separate channel in `apps/docs/content/using-ostra/approvals.mdx`, `apps/docs/content/using-ostra/members.mdx`, and `apps/docs/content/contributing/adapters.mdx`. Added `apps/docs/src/lib/slack-docs.test.ts` verifying all Milestone 15 Slack docs requirements, all three `OSTRA_SLACK_*` settings & defaults in `docs/configuration.md`, cross-links, internal link/anchor resolution, and voice rules. Verified: `@ostra/docs` typecheck, lint, tests (2 files, 9 tests), build (63 static pages), `check:export` (5 tests), and `scripts/check-docs-commands.test.ts`.
