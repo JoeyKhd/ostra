@@ -23,7 +23,7 @@ import { ConnectionBoards } from "../connection-boards";
 import { ConnectionHeader } from "../connection-header";
 import { PanelLabel, Sep } from "../linear/linear-panel";
 import { agoText, capabilityRows } from "../tracker-words";
-import { accountKindWord, boardsWord, clock, githubIssuesView, shortDay, walkSteps } from "./github-words";
+import { accountKindWord, boardsWord, clock, githubIssuesView, optionalGrantsOf, shortDay, walkSteps } from "./github-words";
 import type { GitHubIssuesDetail } from "./github-words";
 
 // A GitHub Issues connection's page (F-154/c2, c10; targets `connection-github-issues`, `-access`
@@ -337,6 +337,44 @@ const disconnectWords = (detail: GitHubIssuesDetail, withBoards: MessageKey, noB
     ? t(noBoards, { account: detail.githubIssues.account.login })
     : t(withBoards, { account: detail.githubIssues.account.login, boards: boardsWord(detail.boards.length) });
 
+/** Optional organization grant notices on a ready GitHub Issues connection (F-159/c3, F-165/c3; neutral grey, never amber). */
+const OptionalGrantNotices = ({ detail }: { readonly detail: GitHubIssuesDetail }) => {
+  const gh = detail.githubIssues;
+  const grants = optionalGrantsOf(gh.missing);
+  if (grants.length === 0) return null;
+  const account = gh.account.login;
+  const app = gh.appName ?? t("trackers.github.app");
+  const strong = (text: string) => <b className="font-medium text-text">{text}</b>;
+  return (
+    <div className="mt-4 max-w-[720px] rounded-[8px] border border-line-2 px-3.5 py-3 text-ui leading-normal text-muted" data-testid="github-optional-grants">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h3 className="text-body font-medium text-text">{t("trackers.github.optional.title")}</h3>
+        <span className="text-xs text-faint">{t("trackers.github.optional.note")}</span>
+      </div>
+      <ul className="mt-2 divide-y divide-line">
+        {grants.map((grant) => {
+          const path = grant === "issue-fields-read" ? t("trackers.github.optional.pathIssueFields") : t("trackers.github.optional.pathProjects");
+          const body = grant === "issue-fields-read" ? t("trackers.github.optional.issueFields", { account }) : t("trackers.github.optional.projectsRead", { account });
+          return (
+            <li key={grant} data-grant={grant} className="space-y-1 py-2 first:pt-1 last:pb-0">
+              <p className="text-text-2">{body}</p>
+              <p className="text-sm text-muted">
+                {tNodes("trackers.github.optional.walk", {
+                  permissions: <GitHubLink href={gh.links?.appPermissions ?? null}>{t("boards.github.project.permissionsLink", { app })}</GitHubLink>,
+                  path: strong(path),
+                  level: strong(t("trackers.github.optional.readOnly")),
+                  account,
+                  installation: <GitHubLink href={gh.links?.installation ?? null}>{t("boards.github.project.installationLink", { account })}</GitHubLink>,
+                })}
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+};
+
 /** The page's sections under the header: Connection (with the walk while it waits), then Disconnect. */
 export const GitHubIssuesBody = ({ detail, now, canManage, justConnected, ops }: GitHubIssuesBodyProps) => {
   const view = githubIssuesView(detail);
@@ -366,6 +404,7 @@ export const GitHubIssuesBody = ({ detail, now, canManage, justConnected, ops }:
           </p>
         ) : null}
         {view.kind === "ready" ? <ReadyDetails detail={detail} /> : null}
+        {view.kind === "ready" && canManage ? <OptionalGrantNotices detail={detail} /> : null}
         {walks && detail.githubIssues.missing !== null ? <FoundOnGitHub detail={detail} now={now} /> : null}
         {ops.recheck.error !== null && !walks ? (
           <p role="alert" className="mt-2 text-sm text-red">

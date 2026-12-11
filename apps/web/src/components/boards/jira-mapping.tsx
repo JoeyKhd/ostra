@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/messages";
@@ -245,6 +246,19 @@ export const JiraMapping = ({ board, mapping, onChange, canEdit, workflow, workf
           </p>
         ) : null}
       </Step>
+      {board.capabilities.assign ? (
+        <Step name={t("boards.assign.label")} hint={t("boards.assign.hint")}>
+          <label className="flex max-w-[500px] items-center gap-3 text-ui text-muted" data-testid="assign-driver-row">
+            <Switch
+              checked={mapping.assignDriver === true}
+              disabled={!canEdit}
+              aria-label={t("boards.assign.label")}
+              onCheckedChange={(on) => { onChange({ ...mapping, assignDriver: on }); }}
+            />
+            <span>{t(mapping.assignDriver === true ? "boards.assign.on" : "boards.assign.off")}</span>
+          </label>
+        </Step>
+      ) : null}
     </div>
   );
 };

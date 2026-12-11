@@ -34,12 +34,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dot } from "@/components/ui/status";
+import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
 import { tNodes } from "@/lib/message-nodes";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
+
+import { countActiveConditions } from "@/components/tickets/ticket-conditions-editor";
 
 import { AttachPicker, VisibilityIcon } from "./attach-picker";
 import type { PickedBoard } from "./attach-picker";
@@ -60,8 +63,10 @@ import {
 } from "./board-words";
 import type { BoardView, BoardsData, Mapping, NextLine, StatusType, Workflow } from "./board-words";
 import { GitHubAttachPanel, GitHubBoardProperties } from "./github-board-panel";
-import { GitHubMapping, githubNextLines, isGitHub } from "./github-mapping";
-import { GitHubProjectSection, projectNamesOf, useBoardProjects } from "./github-project";
+import { GitHubBoardSettings } from "./github-board-tabs";
+import type { GitHubBoardTab } from "./github-board-tabs";
+import { githubNextLines, hasPlanningStatuses, isGitHub, isGitHubStatusesMode } from "./github-mapping";
+import { projectNamesOf, useBoardProjects } from "./github-project";
 import type { ProjectNames } from "./github-project";
 import { CategorySquare, JiraMapping } from "./jira-mapping";
 import { PromptTickets } from "./prompt-tickets";
@@ -185,6 +190,16 @@ export const AttachedRows = ({ view, selectedId, onSelect, onDetach, detaching, 
                     </>
                   )}
                   {board.mapping?.labelFilter === undefined ? null : <span className="truncate">{` · ${t("boards.github.labelWord", { label: board.mapping.labelFilter })}`}</span>}
+                  {board.mapping === null ? null : (
+                    <span className="truncate">
+                      {` · ${t(isGitHubStatusesMode(board.mapping) ? "boards.github.rowStatuses" : "boards.github.rowLabels")}`}
+                    </span>
+                  )}
+                  {board.mapping?.filter !== undefined && countActiveConditions(board.mapping.filter) > 0 ? (
+                    <span className="truncate">
+                      {` · ${plural(countActiveConditions(board.mapping.filter), "boards.github.rowConditions.one", "boards.github.rowConditions.other")}`}
+                    </span>
+                  ) : null}
                 </span>
               </>
             ) : (
@@ -449,6 +464,19 @@ export const MappingForm = ({ board, mapping, onChange, canEdit }: MappingFormPr
           <span className="font-mono text-ui text-faint">{magicSample(mapping, board.key)}</span>
         </Step>
       ) : null}
+      {board.capabilities.assign ? (
+        <Step name={t("boards.assign.label")} hint={t("boards.assign.hint")}>
+          <label className="flex max-w-[500px] items-center gap-3 text-ui text-muted" data-testid="assign-driver-row">
+            <Switch
+              checked={mapping.assignDriver === true}
+              disabled={!canEdit}
+              aria-label={t("boards.assign.label")}
+              onCheckedChange={(on) => { onChange({ ...mapping, assignDriver: on }); }}
+            />
+            <span>{t(mapping.assignDriver === true ? "boards.assign.on" : "boards.assign.off")}</span>
+          </label>
+        </Step>
+      ) : null}
     </div>
   );
 };
@@ -494,9 +522,9 @@ const Sep = () => <div className="my-3.5 h-px bg-line" />;
 const day = (at: number): string => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(at);
 
 /** The panel: the selected board, its tracker, and its statuses or workflow. */
-export const BoardProperties = ({ view, board, mapping, now, workflow, project = null }: { readonly view: BoardsData; readonly board: BoardView | undefined; readonly mapping: Mapping | null; readonly now: number; readonly workflow?: Workflow; readonly project?: ProjectNames | null }) =>
+export const BoardProperties = ({ view, board, mapping, now, workflow, project = null, activeTab }: { readonly view: BoardsData; readonly board: BoardView | undefined; readonly mapping: Mapping | null; readonly now: number; readonly workflow?: Workflow; readonly project?: ProjectNames | null; readonly activeTab?: GitHubBoardTab }) =>
   board !== undefined && isGitHub(board) ? (
-    <GitHubBoardProperties board={board} mapping={mapping} now={now} project={project} />
+    <GitHubBoardProperties board={board} mapping={mapping} now={now} project={project} {...(activeTab === undefined ? {} : { activeTab })} />
   ) : (
   <div data-testid="board-properties">
     {board === undefined ? null : (
@@ -608,6 +636,7 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
   const attachable = useQuery({ ...trpc.boards.attachable.queryOptions({ projectId }), enabled: canEdit });
   const [mounted] = useState(() => Date.now());
   const [edits, setEdits] = useState<Readonly<Record<string, Mapping>>>({});
+  const [githubTab, setGithubTab] = useState<GitHubBoardTab>("statuses");
   const [justAttached, setJustAttached] = useState(false);
   const [saved, setSaved] = useState(false);
   const refresh = async () => {
@@ -681,7 +710,7 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
             disabled={!dirty || !mappingSavable(board, mapping) || save.isPending}
             onClick={() => { setSaved(false); save.mutate({ boardId: board.id, mapping }); }}
           >
-            {save.isPending ? t("common.saving") : t("boards.save")}
+            {save.isPending ? t("common.saving") : isGitHub(board) ? t("boards.github.saveBoard") : t("boards.save")}
           </Button>
         ) : undefined
       }
@@ -691,7 +720,7 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
         ) : pickedRepo !== undefined ? (
           <GitHubAttachPanel picked={pickedRepo} />
         ) : (
-          <BoardProperties view={view} board={board} mapping={mapping} now={now} project={projectNames} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />
+          <BoardProperties view={view} board={board} mapping={mapping} now={now} project={projectNames} {...(board !== undefined && isGitHub(board) ? { activeTab: githubTab } : {})} {...(workflow.data === undefined ? {} : { workflow: workflow.data })} />
         )
       }
     >
@@ -760,17 +789,19 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
           </Section>
           {board === undefined ? null : (
             <Section
-              title={t("boards.mapping.title")}
+              title={isGitHub(board) ? (board.key ?? board.name) : t("boards.mapping.title")}
               className="mt-7"
               note={
                 isGitHub(board)
-                  ? [board.key ?? board.name, mapping?.labelFilter === undefined ? null : t("boards.github.labelWord", { label: mapping.labelFilter })].filter((part) => part !== null).join(" · ")
+                  ? t("boards.github.selectedNote")
                   : board.key === null
                     ? board.name
                     : `${board.name} · ${board.key}`
               }
             >
-              <p className="mb-3 text-ui text-muted">{isGitHub(board) ? t("boards.github.note") : t(isJira(board) ? "boards.jira.note" : "boards.mapping.note", { key: board.key ?? board.name })}</p>
+              {isGitHub(board) ? null : (
+                <p className="mb-3 text-ui text-muted">{t(isJira(board) ? "boards.jira.note" : "boards.mapping.note", { key: board.key ?? board.name })}</p>
+              )}
               {board.statusesError === null ? null : <p role="alert" className="mb-3 text-ui text-red">{t("boards.mapping.statusesError", { reason: board.statusesError })}</p>}
               {mapping === null ? (
                 <p className="text-body text-muted">{t("boards.mapping.noMapping")}</p>
@@ -787,17 +818,23 @@ export const BoardsView = ({ projectId, admin }: { readonly projectId: ProjectId
                       onChange={(next) => { setSaved(false); setEdits((all) => ({ ...all, [board.id]: next })); }}
                     />
                   ) : isGitHub(board) ? (
-                    <>
-                      <GitHubMapping
-                        board={board}
-                        mapping={mapping}
-                        canEdit={canEdit && board.state.state === "attached"}
-                        onChange={edit}
-                        createLabels={{ run: () => { stepLabels.mutate({ boardId: board.id }); }, pending: stepLabels.isPending, error: errorText(stepLabels.error) }}
-                      />
-                      {/* Ticket 12 (F-154/c11): keyed by board, so its choice starts from that board's mapping. */}
-                      <GitHubProjectSection key={board.id} board={board} mapping={mapping} canEdit={canEdit} onChange={edit} now={now} />
-                    </>
+                    <GitHubBoardSettings
+                      projectId={projectId}
+                      {...(project.data?.name === undefined ? {} : { projectName: project.data.name })}
+                      board={board}
+                      mapping={mapping}
+                      canEdit={canEdit}
+                      activeTab={githubTab}
+                      onTabChange={setGithubTab}
+                      onChange={edit}
+                      createLabels={{ run: () => { stepLabels.mutate({ boardId: board.id }); }, pending: stepLabels.isPending, error: errorText(stepLabels.error) }}
+                      statusesAvailable={
+                        hasPlanningStatuses(board) ||
+                        attachable.data?.connections.some((conn) => conn.id === board.connection.id && conn.items.some((item) => item.externalId === board.externalId && item.statuses)) === true
+                      }
+                      now={now}
+                      projectNames={projectNames}
+                    />
                   ) : (
                     <MappingForm board={board} mapping={mapping} canEdit={canEdit && board.state.state === "attached"} onChange={(next) => { setSaved(false); setEdits((all) => ({ ...all, [board.id]: next })); }} />
                   )}

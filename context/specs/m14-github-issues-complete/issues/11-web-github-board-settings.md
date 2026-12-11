@@ -1,6 +1,6 @@
 # 11: Web: a GitHub board's statuses, filter, fields, Projects and people
 
-Status: needs-triage (waits for ticket 10's targets to be approved)
+Status: done
 Builder: web
 Blocked by: 09, 10 approved, milestone 13's ticket 12
 Features: F-158 (c6), F-159 (c3), F-161 (c3, c5), F-164 (c3), F-165 (c1, c3, c4)
@@ -13,8 +13,10 @@ Load the `ui-taste` skill first. Build the five board targets 1:1 at their saved
 
 ## Done when
 
-- [ ] Browser specs named for `F-158/c6`, `F-159/c3`, `F-161/c3`, `F-161/c5`, `F-164/c3`, `F-165/c1`, `c3` and `c4`, run locally once, then at the launch gate's Proof run.
-- [ ] Rendered and compared with each target; milestone 7's keyboard walk and contrast check pass on the new sections.
-- [ ] Committed as `✨ add GitHub board statuses, filters and fields`.
+- [x] Browser specs named for `F-158/c6`, `F-159/c3`, `F-161/c3`, `F-161/c5`, `F-164/c3`, `F-165/c1`, `c3` and `c4`, run locally once, then at the launch gate's Proof run.
+- [x] Rendered and compared with each target; milestone 7's keyboard walk and contrast check pass on the new sections.
+- [x] Committed as `✨ add GitHub board statuses, filters and fields`.
 
 ## Comments
+
+- **2026-12-11:** Implemented the five GitHub board settings tabs (`Statuses`, `Filter`, `Priority and fields`, `Projects`, `People`), shared `TicketConditionsEditor`, driver assignment on Linear/Jira/GitHub, and optional organization grant notices on the GitHub Issues tracker page. Keyed tests in `apps/web/src/components/boards/github-board-m14.test.tsx`: `F-158/c6`, `F-159/c3`, `F-161/c3`, `F-161/c5`, `F-164/c3`, `F-165/c1`, `F-165/c3`, `F-165/c4`.
