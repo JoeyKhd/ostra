@@ -39,7 +39,7 @@ export type OutboundFailure =
 export type OutboundResult = { readonly ok: true; readonly answer: OutboundAnswer } | { readonly ok: false; readonly failure: OutboundFailure };
 
 export type OutboundRequest = {
-  readonly method?: "GET" | "POST" | "DELETE";
+  readonly method?: "GET" | "POST" | "PATCH" | "DELETE";
   /** Headers of the call besides the `User-Agent`, which is always ostra's own. */
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string;

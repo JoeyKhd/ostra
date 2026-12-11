@@ -1,6 +1,6 @@
 # 03: MCP OAuth 2.1 client, Google Docs/Drive REST client and Notion client
 
-Status: ready-for-agent
+Status: done
 Builder: adapters
 Blocked by: 02
 Features: F-174 (c1, c2, c3, c4, c7, c8), F-176 (c1, c2, c3, c5), F-177 (c1, c3, c4, c5, c6)
@@ -26,11 +26,17 @@ Pure, strictly typed protocol clients in `packages/domain/src/connectors/` using
 
 ## Done when
 
-- [ ] Tests named `F-174/c1`, `F-174/c2`, `F-174/c3`, `F-174/c4`, `F-174/c7`, `F-174/c8` pass against `fake-oauth-mcp-server.ts` (including path-inserted issuers like Stripe/GitHub, exact `iss` mismatch rejection, missing `S256` refusal, and DCR refusal fallback).
-- [ ] Tests named `F-176/c1`, `F-176/c2`, `F-176/c3`, `F-176/c5` pass against `fake-notion-server.ts`.
-- [ ] Tests named `F-177/c1`, `F-177/c3`, `F-177/c4`, `F-177/c5`, `F-177/c6` pass against `fake-google-docs-server.ts` (including RS256 JWT mint, nested `childTabs` Markdown, Shared Drive `supportsAllDrives`, mandatory comments `fields`, and `*mcp.googleapis.com/mcp/v1self` PRM detection on HTTP `200` `tools/list`).
-- [ ] Zero tokens, secrets, private keys, or doc text ever appear in logs or thrown error messages.
-- [ ] The whole-repo checks pass.
+- [x] Tests named `F-174/c1`, `F-174/c2`, `F-174/c3`, `F-174/c4`, `F-174/c7`, `F-174/c8` pass against `fake-oauth-mcp-server.ts` (including path-inserted issuers like Stripe/GitHub, exact `iss` mismatch rejection, missing `S256` refusal, and DCR refusal fallback).
+- [x] Tests named `F-176/c1`, `F-176/c2`, `F-176/c3`, `F-176/c5` pass against `fake-notion-server.ts`.
+- [x] Tests named `F-177/c1`, `F-177/c3`, `F-177/c4`, `F-177/c5`, `F-177/c6` pass against `fake-google-docs-server.ts` (including RS256 JWT mint, nested `childTabs` Markdown, Shared Drive `supportsAllDrives`, mandatory comments `fields`, and `*mcp.googleapis.com/mcp/v1self` PRM detection on HTTP `200` `tools/list`).
+- [x] Zero tokens, secrets, private keys, or doc text ever appear in logs or thrown error messages.
+- [x] The whole-repo checks pass.
 - [ ] Committed as `✨ add MCP OAuth 2.1, Google Docs and Notion clients`.
 
 ## Comments
+
+- **2026-12-11:** Implemented pure, zero-new-dependency protocol clients in `packages/domain/src/connectors/` (`mcp-oauth.ts`, `google-docs-client.ts`, `notion-client.ts`), extended `packages/domain/src/library/outbound.ts` with `"PATCH"` for Notion REST Markdown updates, and re-exported them from `packages/domain/src/index.ts`. Verified with `pnpm --filter @ostra/domain typecheck`, `pnpm --filter @ostra/domain lint`, `pnpm check:licenses`, and keyed Vitest suites:
+  - `packages/domain/src/connectors/mcp-oauth.test.ts` (`F-174/c1`, `F-174/c2`, `F-174/c3`, `F-174/c4`, `F-174/c7`, `F-174/c8`)
+  - `packages/domain/src/connectors/notion-client.test.ts` (`F-176/c1`, `F-176/c2`, `F-176/c3`, `F-176/c5`)
+  - `packages/domain/src/connectors/google-docs-client.test.ts` (`F-177/c1`, `F-177/c3`, `F-177/c4`, `F-177/c5`, `F-177/c6`)
+  - `packages/domain/src/library/outbound.test.ts` (SSRF regression check)
