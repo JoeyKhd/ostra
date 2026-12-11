@@ -757,6 +757,22 @@ _Avoid_: attachment (attachments are uploaded files on a ticket or message)
 The canonical SHA-256 digest of a connector's sorted `tools/list` definitions recorded at connect and verified on daily and manual checks to detect silent tool changes (rug pulls).
 _Avoid_: skill hash (that's the `skills` CLI's `computedHash`)
 
+**Meeting source**:
+A project-scoped Google Meet ingestion link — either a linked Google Drive folder (resolving shortcuts) or a recurring Meet code (`abc-defg-hij`) — polled by core with zero GCP Pub/Sub so meetings never cross between clients' projects (ADR 0065, ADR 0080).
+_Avoid_: Meet subscription (Google Workspace Events subscriptions require Cloud Pub/Sub)
+
+**Meeting note**:
+A project-scoped snapshot of a Google Meet call's Gemini "Take notes for me" two-tab Doc (`Quick notes` and `Full notes`) or standard Meet transcript, stored with snapshotted participants and transcript entries before Google's 30-day API expiry; untrusted data, never an approved `MemoryNote` (ADR 0044, ADR 0080).
+_Avoid_: memory note (those are member-approved facts in F-109)
+
+**Outside attendees**:
+A trust badge recorded on a `MeetingNote` whenever `conferenceRecords.participants` includes an `anonymousUser`, a `phoneUser` or an attendee outside the organization's Workspace domain; visible in the UI and task context, and blocking unattended auto-refine (ADR 0080).
+_Avoid_: outside author (that's for public GitHub repositories in F-154)
+
+**Meeting ticket draft**:
+A typed multi-ticket draft handed in by a meeting-sourced `refine` task (`proposedTickets`), carrying each item's `sourceActionItem` quote and `suggestedAssigneeEmail`, waiting as a `needs you` item for a member to review and create idempotently on Linear, Jira or GitHub Issues (ADR 0028, ADR 0080).
+_Avoid_: action item (that's the raw line in the meeting note before refining)
+
 **Adapter**:
 ostra's connection to one specific tracker, code host, agent, model provider, executor, notification channel, secret store or blob store, behind the interface all of its kind share.
 _Avoid_: plugin, connector, driver
