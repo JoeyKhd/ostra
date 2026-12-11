@@ -169,6 +169,8 @@ export const settingNames = [
   "OSTRA_LINKED_DOCS_MAX_KIB",
   "OSTRA_NOTION_API_URL",
   "OSTRA_GOOGLE_API_URL",
+  // Milestone 17 (spec section 5.7, ADR 0080): Google Meet meeting notes polling interval.
+  "OSTRA_MEETINGS_POLL_MINUTES",
 ] as const;
 
 export type SettingName = (typeof settingNames)[number];
@@ -666,6 +668,11 @@ export const settingFields = {
     default: "2",
     description: "The most Socket Mode WebSocket connections one core replica opens per Slack installation, staying under Slack's 10-connection cap (F-167).",
   },
+  OSTRA_MEETINGS_POLL_MINUTES: {
+    default: "5",
+    description:
+      "How often meetings.poll-sources polls linked Google Drive folders and recurring Meet spaces, in minutes (F-180, ADR 0080; minimum 1, maximum 60).",
+  },
 } as const satisfies Record<SettingName, { readonly default: string; readonly description: string }>;
 
 /**
@@ -912,6 +919,8 @@ const rawSettingsSchema = z.strictObject({
   OSTRA_LINKED_DOCS_MAX_KIB: whole(1, 1024).default(256).describe(describe("OSTRA_LINKED_DOCS_MAX_KIB")),
   OSTRA_NOTION_API_URL: url.optional().describe(describe("OSTRA_NOTION_API_URL")),
   OSTRA_GOOGLE_API_URL: url.optional().describe(describe("OSTRA_GOOGLE_API_URL")),
+  // Milestone 17 (F-180, ADR 0080): zero-Pub/Sub Google Meet source polling interval.
+  OSTRA_MEETINGS_POLL_MINUTES: whole(1, 60).default(5).describe(describe("OSTRA_MEETINGS_POLL_MINUTES")),
 });
 
 /** The server's settings, resolved: every default filled in. Holds secrets: never logged whole. */
@@ -1049,6 +1058,14 @@ export type ServerSettings = {
   readonly files: FileSettings;
   /** Milestone 16's connectors and linked-doc pre-fetch settings (spec section 5.8, ADR 0079). */
   readonly connectors: ConnectorSettings;
+  /** Milestone 17's Google Meet meeting notes settings (spec section 5.7, ADR 0080). */
+  readonly meetings: MeetingSettings;
+};
+
+/** Google Meet meeting notes polling settings, resolved (F-180, ADR 0080). */
+export type MeetingSettings = {
+  /** OSTRA_MEETINGS_POLL_MINUTES (1..60, default 5). */
+  readonly pollMinutes: number;
 };
 
 /** Connectors and linked-doc pre-fetch settings, resolved (F-176, F-177, F-178, ADR 0079). */
@@ -1410,6 +1427,9 @@ export const parseServerSettings = (env: Readonly<Record<string, string | undefi
         linkedDocsMaxBytes: value.OSTRA_LINKED_DOCS_MAX_KIB * 1024,
         notionApiUrl: value.OSTRA_NOTION_API_URL === undefined ? null : value.OSTRA_NOTION_API_URL.replace(/\/+$/, ""),
         googleApiUrl: value.OSTRA_GOOGLE_API_URL === undefined ? null : value.OSTRA_GOOGLE_API_URL.replace(/\/+$/, ""),
+      },
+      meetings: {
+        pollMinutes: value.OSTRA_MEETINGS_POLL_MINUTES,
       },
       previews: {
         domain: previewDomain,

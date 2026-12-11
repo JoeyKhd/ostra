@@ -1,6 +1,6 @@
 # 05: Domain: Gemini notes parser, attendance trust, ticket-key matcher, formatter and draft rules
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 01, 02
 Features: F-180 (c7), F-181 (c1, c2, c3, c5, c6), F-182 (c1, c3), F-183 (c2, c5)
@@ -28,9 +28,11 @@ Pure, strictly typed domain modules under `packages/domain/src/meetings/`:
 
 ## Done when
 
-- [ ] Unit tests prove: two-tab Gemini extraction (`Quick notes`/`Full notes`, `Decisions` statuses, `@Person` emails, `RichLink`) (`F-181/c1`, `F-181/c6`); transcript fallback formatting (`F-181/c2`); `Outside attendees` classification (`F-181/c3`); deterministic ticket-key matching across Linear, Jira and single/multi-repo GitHub (`F-182/c1`); hostile prompt-injection / fence-escape / `<ostra-data>` / shell-metacharacter / `CON` filename neutralization (`F-181/c5`, `F-182/c3`); auto-refine blocking on `Outside attendees` and already-triggered notes (`F-183/c2`); idempotent draft filtering (`F-183/c5`); audit payload sanitization (`F-180/c7`).
-- [ ] `context/domain-model.md` updated.
+- [x] Unit tests prove: two-tab Gemini extraction (`Quick notes`/`Full notes`, `Decisions` statuses, `@Person` emails, `RichLink`) (`F-181/c1`, `F-181/c6`); transcript fallback formatting (`F-181/c2`); `Outside attendees` classification (`F-181/c3`); deterministic ticket-key matching across Linear, Jira and single/multi-repo GitHub (`F-182/c1`); hostile prompt-injection / fence-escape / `<ostra-data>` / shell-metacharacter / `CON` filename neutralization (`F-181/c5`, `F-182/c3`); auto-refine blocking on `Outside attendees` and already-triggered notes (`F-183/c2`); idempotent draft filtering (`F-183/c5`); audit payload sanitization (`F-180/c7`).
+- [x] `context/domain-model.md` updated.
 - [ ] Whole-repo checks pass.
 - [ ] Committed as `✨ add domain parsers, matchers and rules for Meet notes`.
 
 ## Comments
+
+- *2026-12-11:* Implemented `packages/domain/src/meetings/` (`parse.ts`, `attendance.ts`, `ticket-matcher.ts`, `format.ts`, `refine.ts`, `audit.ts`), added `OSTRA_MEETINGS_POLL_MINUTES` to `packages/domain/src/settings.ts` and `docs/configuration.md`, registered `meeting.*` audit actions on existing `AuditEntityKind`s (`packages/domain/src/audit/actions.ts`), added `MeetingNoteId`/`MeetingSourceId` to `EntityId` (`packages/domain/src/ports.ts`), and updated `context/domain-model.md`. Verified with `@ostra/domain` typecheck, lint (`--max-warnings 0`), `@ostra/api` typecheck, `@ostra/core` typecheck, and 8 test files (45 tests: `src/meetings/{parse,attendance,ticket-matcher,format,refine,audit}.test.ts`, `src/settings.test.ts`, `src/settings-docs-reference.test.ts`). Left uncommitted for lead commit/push.

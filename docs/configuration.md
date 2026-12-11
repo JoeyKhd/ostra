@@ -129,6 +129,7 @@ Read by `apps/core` and `apps/web` through `parseServerSettings` (`packages/doma
 | `OSTRA_SLACK_API_URL` | `https://slack.com/api` | Slack's Web API root the panel and core call (F-057, F-167). Set it only to a fake Slack in tests. |
 | `OSTRA_SLACK_TOKEN_REFRESH_MINUTES` | `10` | How early, in minutes before expiry, rotating Slack bot or app-level tokens refresh (F-057, ADR 0078). |
 | `OSTRA_SLACK_SOCKET_MAX_PER_REPLICA` | `2` | Maximum Socket Mode WebSocket connections one core replica opens per Slack installation, staying under Slack's 10-connection cap (F-167). |
+| `OSTRA_MEETINGS_POLL_MINUTES` | `5` | How often `meetings.poll-sources` polls linked Google Drive folders and recurring Meet spaces, in minutes (F-180, ADR 0080; minimum `1`, maximum `60`). |
 
 Booleans take `true`, `false`, `1`, `0`, `on`, `off`, `yes` or `no`.
 

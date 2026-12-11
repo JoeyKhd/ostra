@@ -127,6 +127,20 @@ describe("the server's settings", () => {
     expect(parseServerSettings({ OSTRA_GOOGLE_API_URL: "ftp://google.example" }).ok).toBe(false);
   });
 
+  it("F-180: reads OSTRA_MEETINGS_POLL_MINUTES with default 5 and range 1..60", () => {
+    const defaults = parseServerSettings({});
+    expect(defaults.ok && defaults.settings.meetings).toEqual({ pollMinutes: 5 });
+
+    const custom = parseServerSettings({ OSTRA_MEETINGS_POLL_MINUTES: "15" });
+    expect(custom.ok && custom.settings.meetings).toEqual({ pollMinutes: 15 });
+
+    expect(parseServerSettings({ OSTRA_MEETINGS_POLL_MINUTES: "1" }).ok).toBe(true);
+    expect(parseServerSettings({ OSTRA_MEETINGS_POLL_MINUTES: "60" }).ok).toBe(true);
+    expect(parseServerSettings({ OSTRA_MEETINGS_POLL_MINUTES: "0" }).ok).toBe(false);
+    expect(parseServerSettings({ OSTRA_MEETINGS_POLL_MINUTES: "61" }).ok).toBe(false);
+    expect(parseServerSettings({ OSTRA_MEETINGS_POLL_MINUTES: "abc" }).ok).toBe(false);
+  });
+
   it("F-115: points Resend at OSTRA_RESEND_API_URL, Resend's own by default, and refuses a URL that isn't http(s)", () => {
     const fallback = parseServerSettings({});
     expect(fallback.ok && fallback.settings.resendApiUrl).toBe("https://api.resend.com");

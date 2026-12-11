@@ -19,6 +19,8 @@ import type {
   LibraryItemId,
   LibrarySourceId,
   LibrarySuggestionId,
+  MeetingNoteId,
+  MeetingSourceId,
   MemberId,
   ModelId,
   NoteId,
@@ -135,7 +137,10 @@ export type EntityId =
   | SlackProjectChannelId
   | SlackTaskThreadId
   // Milestone 16 (F-173..F-179, ADR 0079): team-shared OAuth grants for remote MCP connectors.
-  | OAuthGrantId;
+  | OAuthGrantId
+  // Milestone 17 (F-180..F-183, ADR 0080): Google Meet sources and meeting notes.
+  | MeetingNoteId
+  | MeetingSourceId;
 
 /** A change to tell the panel's live views about: IDs only (ADR 0035). */
 export type ChangeNoticeInput = {

@@ -308,6 +308,15 @@ export const auditActions = {
   "library.connector_tools_dismissed": "library-item",
   "library.connector_credentials_refused": "library-item",
   "library.connector_disconnected": "library-item",
+  // ---- Google Meet meeting notes (milestone 17, F-180..F-183, ADR 0080): IDs and counts only, never titles, note text, transcripts or emails ----
+  "meeting.source_added": "project",
+  "meeting.source_removed": "project",
+  "meeting.source_poll_failed": "project",
+  "meeting.note_imported": "project",
+  "meeting.note_linked": "project",
+  "meeting.note_unlinked": "project",
+  "meeting.auto_refine_skipped": "project",
+  "meeting.draft_tickets_created": "task",
 } as const;
 
 export type AuditAction = keyof typeof auditActions;
@@ -325,6 +334,18 @@ export const connectorAuditActions = {
   toolsDismissed: "library.connector_tools_dismissed",
   credentialsRefused: "library.connector_credentials_refused",
   disconnected: "library.connector_disconnected",
+} as const satisfies Record<string, AuditAction>;
+
+/** Typed meeting-notes audit action constants (milestone 17, F-180/c7, ADR 0080): IDs and counts only. */
+export const meetingAuditActions = {
+  sourceAdded: "meeting.source_added",
+  sourceRemoved: "meeting.source_removed",
+  sourcePollFailed: "meeting.source_poll_failed",
+  noteImported: "meeting.note_imported",
+  noteLinked: "meeting.note_linked",
+  noteUnlinked: "meeting.note_unlinked",
+  autoRefineSkipped: "meeting.auto_refine_skipped",
+  draftTicketsCreated: "meeting.draft_tickets_created",
 } as const satisfies Record<string, AuditAction>;
 
 /** The kind of entity an action names. */

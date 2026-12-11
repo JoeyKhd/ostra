@@ -27,7 +27,7 @@ export const MEETING_DECISION_STATUSES = [
   "unspecified",
 ] as const;
 
-export type MeetingDecisionStatus = (typeof MEETING_DECISION_STATUSES)[number];
+export type ParsedMeetingDecisionStatus = (typeof MEETING_DECISION_STATUSES)[number];
 
 export type ParsedPersonMention = {
   readonly name: string | null;
@@ -46,7 +46,7 @@ export type ParsedRichLink = {
 
 export type ParsedMeetingDecision = {
   readonly text: string;
-  readonly status: MeetingDecisionStatus;
+  readonly status: ParsedMeetingDecisionStatus;
   readonly rawText: string;
 };
 
@@ -134,7 +134,7 @@ const classifySectionHeading = (rawText: string): SectionKind => {
 };
 
 const DECISION_STATUS_PATTERNS: readonly {
-  readonly status: Exclude<MeetingDecisionStatus, "unspecified">;
+  readonly status: Exclude<ParsedMeetingDecisionStatus, "unspecified">;
   readonly regex: RegExp;
 }[] = [
   { status: "aligned", regex: /^(?:\[\s*aligned\s*\]|\(\s*aligned\s*\)|aligned\s*:)\s*/i },
