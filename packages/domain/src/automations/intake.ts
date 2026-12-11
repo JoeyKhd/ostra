@@ -10,6 +10,7 @@ import { startTask } from "../starts/start-task-body.ts";
 import type { StartPorts } from "../starts/start-task-body.ts";
 import { startRuleFor } from "../starts/start-task.ts";
 import { isTicketAuthorOutside, linkedMembersByGitHubIdInTx } from "../tickets/authors.ts";
+import { parseCachedAssignees, parseCachedFields, parseCachedProjectFields } from "../tickets/ticket-conditions.ts";
 import { budgetAudienceInTx } from "../use-cases/budget-notices.ts";
 import type { DryRunAutomation, DryRunRow, M6TxDeps, MatchIntakeRules, StartTaskOptions } from "../use-cases/m6-signatures.ts";
 import { activeRulesWhere } from "./intake-enqueue.ts";
@@ -43,25 +44,43 @@ export const filterTicketOf = (
     readonly statusId: string | null;
     readonly statusCategory: FilterTicket["statusCategory"];
     readonly assigneeId: string | null;
+    readonly assignees?: unknown;
+    readonly typeId?: string | null;
+    readonly typeName?: string | null;
+    readonly priority?: number | null;
+    readonly fields?: unknown;
+    readonly projectFields?: unknown;
     readonly trackerProjectId: string | null;
     readonly trackerProjectName: string | null;
     readonly open: boolean;
     readonly removedAt: Date | null;
     readonly authorExternalId: string | null;
+    readonly authorName?: string | null;
     readonly authorOutside: boolean | null;
   },
   linked: ReadonlyMap<string, string>,
-): FilterTicket => ({
-  boardId: boardIdSchema.parse(row.boardId),
-  labels: labelsSchema.parse(row.labels),
-  statusId: row.statusId,
-  statusCategory: row.statusCategory,
-  assigneeId: row.assigneeId,
-  trackerProjectId: row.trackerProjectId,
-  trackerProjectName: row.trackerProjectName,
-  open: row.open && row.removedAt === null,
-  outsideAuthor: isTicketAuthorOutside(row, linked),
-});
+): FilterTicket => {
+  const assignees = row.assignees !== undefined && row.assignees !== null ? parseCachedAssignees(row.assignees) : undefined;
+  return {
+    boardId: boardIdSchema.parse(row.boardId),
+    labels: labelsSchema.parse(row.labels),
+    statusId: row.statusId,
+    statusCategory: row.statusCategory,
+    assigneeId: row.assigneeId,
+    ...(assignees === undefined ? {} : { assignees }),
+    ...(row.typeId === undefined ? {} : { typeId: row.typeId }),
+    ...(row.typeName === undefined ? {} : { typeName: row.typeName }),
+    ...(row.priority === undefined ? {} : { priority: row.priority }),
+    ...(row.fields === undefined || row.fields === null ? {} : { fields: parseCachedFields(row.fields) }),
+    ...(row.projectFields === undefined || row.projectFields === null ? {} : { projectFields: parseCachedProjectFields(row.projectFields) }),
+    trackerProjectId: row.trackerProjectId,
+    trackerProjectName: row.trackerProjectName,
+    open: row.open && row.removedAt === null,
+    authorExternalId: row.authorExternalId,
+    ...(row.authorName === undefined ? {} : { authorName: row.authorName }),
+    outsideAuthor: isTicketAuthorOutside(row, linked),
+  };
+};
 
 /** The rule's limits and the start's options. */
 export type IntakeOptions = StartTaskOptions & {

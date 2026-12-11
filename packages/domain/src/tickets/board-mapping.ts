@@ -1,13 +1,32 @@
 import { reachability } from "@ostra/adapter-sdk";
-import type { CodeHostIntegration, StatusMapping, TrackerStatus, TrackerWorkflow, TransitionTaken } from "@ostra/adapter-sdk";
+import type {
+  CodeHostIntegration,
+  PriorityField,
+  StatusMapping,
+  StatusProbe,
+  TicketField,
+  TicketPriority,
+  TicketType,
+  TrackerFieldDefinition,
+  TrackerStatus,
+  TrackerStatusSource,
+  TrackerWorkflow,
+  TransitionTaken,
+} from "@ostra/adapter-sdk";
 import { z } from "zod";
 
-// A board's status mapping (F-007, F-031, spec section 3, step 2): which tracker statuses count as
-// open for the Inbox, which status each step of ticket sync moves a ticket to, who moves it to
-// done, and the word a PR body links the ticket with. ostra owns this format: strict. It's kept in
+import { ticketConditionsSchema, ticketPrioritySchema } from "./ticket-conditions.ts";
+import type { TicketConditions } from "./ticket-conditions.ts";
+
+// A board's status mapping (F-007, F-031, spec section 3, step 2; grown in milestone 13 F-154 and
+// milestone 14 F-158 to F-165): which tracker statuses count as open for the Inbox, which status
+// each step of ticket sync moves a ticket to, who moves it to done, the word a PR body links the
+// ticket with, and on a GitHub repo board its status source, filter, priority field, child type,
+// Projects to read and driver assignment. ostra owns this format: strict. It's kept in
 // `Board.statusMap`, and the tracker adapter's `moveTicket` takes it as a `StatusMapping`.
 
 const statusIdSchema = z.string().min(1).max(256);
+const fieldNameSchema = z.string().trim().min(1).max(200);
 
 /** Who moves a ticket to done when its PR merges (spec section 11, item 4). */
 export const doneBySchema = z.enum([
@@ -21,6 +40,10 @@ export type DoneBy = z.infer<typeof doneBySchema>;
 /** The word before the ticket's key in a PR's body (spec section 11, item 5). */
 export const magicWordSchema = z.enum(["Closes", "Refs"]);
 export type MagicWord = z.infer<typeof magicWordSchema>;
+
+/** Milestone 14 (F-158, ADR 0077 section 1): where a GitHub board's statuses come from. */
+export const statusSourceSchema = z.enum(["statuses", "labels"]) satisfies z.ZodType<TrackerStatusSource>;
+export type StatusSource = z.infer<typeof statusSourceSchema>;
 
 /** The longest label filter a board takes: a label's name, as GitHub limits it. */
 export const LABEL_FILTER_MAX = 50;
@@ -38,6 +61,24 @@ export const boardProjectSchema = z.strictObject({
 });
 export type BoardProject = z.infer<typeof boardProjectSchema>;
 
+/** Milestone 14 (F-159, ADR 0077 section 2): the single-select field that holds a ticket's priority. */
+export const priorityFieldSchema = z.strictObject({
+  name: fieldNameSchema,
+  options: z.record(fieldNameSchema, ticketPrioritySchema),
+}) satisfies z.ZodType<PriorityField>;
+export type BoardPriorityField = z.infer<typeof priorityFieldSchema>;
+
+/**
+ * Milestone 14 (F-165, ADR 0077 section 8): an organization GitHub Project a repo board reads, and
+ * the IDs of the fields it reads from each item.
+ */
+export const boardProjectReadSchema = z.strictObject({
+  projectNumber: z.number().int().positive(),
+  projectNodeId: z.string().min(1).max(256),
+  fieldIds: z.array(z.string().min(1).max(256)).min(1).max(50),
+});
+export type BoardProjectRead = z.infer<typeof boardProjectReadSchema>;
+
 export const boardMappingSchema = z.strictObject({
   /** The statuses the Inbox lists by default (spec section 11, item 10). */
   open: z.array(statusIdSchema).max(100),
@@ -50,7 +91,9 @@ export const boardMappingSchema = z.strictObject({
   magicWord: magicWordSchema.default("Closes"),
   /**
    * Milestone 13 (F-154): on a GitHub repo board, the label an issue must carry to be the board's,
-   * so two projects can work one repo by label. Absent: every issue of the repo.
+   * so two projects can work one repo by label. Absent: every issue of the repo. Replaced by
+   * `filter` in milestone 14; a stored `labelFilter` still reads as `labels: { mode: "all", names: [labelFilter] }`
+   * through `boardFilterOf` with no DB migration.
    */
   labelFilter: z.string().trim().min(1).max(LABEL_FILTER_MAX).optional(),
   /**
@@ -60,6 +103,21 @@ export const boardMappingSchema = z.strictObject({
   commentsFromAnyone: z.boolean().optional(),
   /** Milestone 13 (ticket 11): the GitHub Project a repo board also moves; absent: none. */
   project: boardProjectSchema.optional(),
+  // ---- milestone 14 (ADR 0077, spec section 5.5) ----
+  /** F-158: where a GitHub board's statuses come from: `statuses` (GitHub's own) or `labels` (step labels). Absent: `labels`. */
+  statusSource: statusSourceSchema.optional(),
+  /** F-161: the board's filter, evaluated by ostra over fetched/polled issues. */
+  filter: ticketConditionsSchema.optional(),
+  /** F-159: the issue field mapped onto ostra's 1..4 priority scale. */
+  priorityField: priorityFieldSchema.optional(),
+  /** F-159: which issue fields the board shows in the Inbox, by field name. */
+  inboxFields: z.array(fieldNameSchema).max(25).optional(),
+  /** F-160: the ticket type name given to a refine draft's sub-issues (e.g. `"Task"`). */
+  childType: fieldNameSchema.optional(),
+  /** F-165: the organization GitHub Projects and their fields the board reads on each poll. */
+  projectsRead: z.array(boardProjectReadSchema).max(20).optional(),
+  /** F-164 (Q390): assign the ticket to whoever drives its task on start and takeover. `true` on newly drafted boards; absent reads as `false`. */
+  assignDriver: z.boolean().optional(),
 });
 export type BoardMapping = z.infer<typeof boardMappingSchema>;
 
@@ -75,6 +133,98 @@ export const parseBoardMapping = (value: unknown): BoardMapping | null => {
   const parsed = boardMappingSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 };
+
+/**
+ * The effective filter of a board's mapping (F-161/c2, ADR 0077 section 4): its `filter` when set,
+ * else a milestone 13 stored `labelFilter` read as `"labels: all of [labelFilter]"` with no DB
+ * migration, else `null` (every issue of the repo).
+ */
+export const boardFilterOf = (mapping: Pick<BoardMapping, "filter" | "labelFilter"> | null): TicketConditions | null => {
+  if (mapping === null) {
+    return null;
+  }
+  if (mapping.filter !== undefined) {
+    return mapping.filter;
+  }
+  if (mapping.labelFilter !== undefined) {
+    return ticketConditionsSchema.parse({ labels: { mode: "all", names: [mapping.labelFilter] } });
+  }
+  return null;
+};
+
+// ---------- priority field & child type defaults (F-159, F-160, ADR 0077 sections 2 and 3) ----------
+
+const PRIORITY_SCALE: readonly TicketPriority[] = [1, 2, 3, 4];
+
+/**
+ * Default option-to-priority map in the options' order (F-159/c2, ADR 0077 section 2): the 1st
+ * option maps to 1 (urgent), 2nd to 2 (high), 3rd to 3 (medium), 4th and beyond to 4 (low).
+ */
+export const defaultPriorityOptions = (options: readonly string[]): Readonly<Record<string, TicketPriority>> => {
+  const mapped: Record<string, TicketPriority> = {};
+  let index = 0;
+  for (const option of options) {
+    const trimmed = option.trim();
+    if (trimmed === "" || Object.hasOwn(mapped, trimmed)) {
+      continue;
+    }
+    const level = PRIORITY_SCALE[Math.min(index, PRIORITY_SCALE.length - 1)] ?? 4;
+    mapped[trimmed] = level;
+    index += 1;
+  }
+  return mapped;
+};
+
+/**
+ * Default priority field for a board (F-159/c2, ADR 0077 section 2): the first `single_select`
+ * field named `"Priority"` (case-insensitive) that has at least one option, with its options
+ * mapped in order; `null` when none exists.
+ */
+export const defaultPriorityField = (
+  fields: readonly Pick<TrackerFieldDefinition, "name" | "type" | "options">[],
+): PriorityField | null => {
+  const field = fields.find((candidate) => candidate.type === "single_select" && candidate.name.trim().toLowerCase() === "priority");
+  if (field === undefined) {
+    return null;
+  }
+  const options = defaultPriorityOptions(field.options);
+  return Object.keys(options).length === 0 ? null : { name: field.name.trim(), options };
+};
+
+/**
+ * Resolves a ticket's priority from its fields and the board's `priorityField` (F-159/c2). A
+ * hidden field (`visible: false`) or an unmapped option answers `null`.
+ */
+export const resolvePriority = (fields: readonly TicketField[], priorityField: PriorityField | null | undefined): TicketPriority | null => {
+  if (priorityField === null || priorityField === undefined) {
+    return null;
+  }
+  const wantedName = priorityField.name.trim().toLowerCase();
+  const found = fields.find((field) => field.name.trim().toLowerCase() === wantedName);
+  if (found === undefined || found.visible === false || found.type !== "single_select" || found.value === null) {
+    return null;
+  }
+  const exact = priorityField.options[found.value];
+  if (exact !== undefined) {
+    return exact;
+  }
+  const folded = found.value.trim().toLowerCase();
+  for (const [option, level] of Object.entries(priorityField.options)) {
+    if (option.trim().toLowerCase() === folded) {
+      return level;
+    }
+  }
+  return null;
+};
+
+/**
+ * Default child type for a refine draft's sub-issues on GitHub (F-160/c3, ADR 0077 section 3):
+ * `"Task"` (case-insensitive) when the repo has it, else `null`.
+ */
+export const defaultChildType = (types: readonly Pick<TicketType, "name">[]): string | null =>
+  types.find((type) => type.name.trim().toLowerCase() === "task")?.name ?? null;
+
+// ---------- drafting a board's mapping ----------
 
 /** The statuses a draft is made from: `listStatuses`'s answer. */
 export type MappableStatus = Pick<TrackerStatus, "id" | "name" | "category" | "vendorType" | "position">;
@@ -95,9 +245,48 @@ export type MappingDraftContext = Pick<CodeHostIntegration, "installed"> & {
    * the step is the open status. Done is ostra's.
    */
   readonly labelSteps?: boolean;
+  /**
+   * Milestone 14 (F-158, ADR 0077 section 1): the result of `probeStatuses` on a GitHub repo.
+   * Available: drafts `statusSource: "statuses"` by category (never by name). Not available:
+   * drafts `statusSource: "labels"` with milestone 13's step labels.
+   */
+  readonly statusProbe?: StatusProbe;
 };
 
 const IN_PROGRESS_NAME = /\b(in[\s_-]*progress|doing|wip)\b/i;
+
+/**
+ * The draft of a GitHub repo board using GitHub's issue statuses (F-158/c1, c2; ADR 0077 section 1):
+ * mapped strictly by category, never by name ("name can change"): `open` is every open status
+ * (`backlog`, `planned`, unknown categories like `Draft`), `started` is the 1st `started` status,
+ * `inReview` is the 2nd `started` status (or the 1st when there is only one), and `done` is the
+ * 1st `done` status (`completed`).
+ */
+const draftGitHubStatusesMapping = (ordered: readonly MappableStatus[]): MappingDraft => {
+  const startedStatuses = ordered.filter((status) => status.category === "started");
+  const firstStarted = startedStatuses[0];
+  if (firstStarted === undefined) {
+    return { ok: false, reason: "no-started-status" };
+  }
+  const secondStarted = startedStatuses[1] ?? firstStarted;
+  const done = ordered.find((status) => status.category === "done");
+  if (done === undefined) {
+    return { ok: false, reason: "no-done-status" };
+  }
+  return {
+    ok: true,
+    mapping: {
+      open: ordered.filter((status) => status.category === "open").map((status) => status.id),
+      started: firstStarted.id,
+      inReview: secondStarted.id,
+      done: done.id,
+      doneBy: "ostra",
+      magicWord: "Closes",
+      statusSource: "statuses",
+      assignDriver: true,
+    },
+  };
+};
 
 /** The draft of a board whose steps are labels (GitHub Issues): step labels only when the repo has some named like steps. */
 const draftLabelMapping = (ordered: readonly MappableStatus[]): MappingDraft => {
@@ -115,7 +304,16 @@ const draftLabelMapping = (ordered: readonly MappableStatus[]): MappingDraft => 
   const review = labels.find((status) => REVIEW_NAME.test(status.name)) ?? started;
   return {
     ok: true,
-    mapping: { open: open.map((status) => status.id), started: started.id, inReview: review.id, done: done.id, doneBy: "ostra", magicWord: "Closes" },
+    mapping: {
+      open: open.map((status) => status.id),
+      started: started.id,
+      inReview: review.id,
+      done: done.id,
+      doneBy: "ostra",
+      magicWord: "Closes",
+      statusSource: "labels",
+      assignDriver: true,
+    },
   };
 };
 
@@ -123,12 +321,20 @@ const draftLabelMapping = (ordered: readonly MappableStatus[]): MappingDraft => 
  * Drafts a board's mapping from its statuses and the integration check (spec section 3, step 2):
  * open is every open status (Linear's triage, backlog and unstarted); started is the first started
  * status not named like review; in review is the started status named like "review", or the
- * started status; done is the first done status. Ticket sync moves to done only when the tracker's
- * own GitHub integration isn't installed, or, on a tracker that moves by transitions (Jira, whose
- * GitHub integration links a PR but moves nothing), always (milestone 11, choice 8). Pure: a
- * project admin edits the draft before it's saved.
+ * started status; done is the first done status. On a GitHub repo with probed statuses (F-158),
+ * drafts `statusSource: "statuses"` strictly by category (first two started statuses, then done).
+ * Newly drafted boards default `assignDriver: true` (Q390). Pure: a project admin edits the draft
+ * before it's saved.
  */
 export const draftBoardMapping = (statuses: readonly MappableStatus[], integration: MappingDraftContext): MappingDraft => {
+  if (integration.statusProbe !== undefined) {
+    if (integration.statusProbe.available) {
+      const probed = [...integration.statusProbe.statuses].sort((a, b) => a.position - b.position);
+      return draftGitHubStatusesMapping(probed);
+    }
+    const ordered = [...statuses].sort((a, b) => a.position - b.position);
+    return draftLabelMapping(ordered);
+  }
   const ordered = [...statuses].sort((a, b) => a.position - b.position);
   if (integration.labelSteps === true) {
     return draftLabelMapping(ordered);
@@ -152,7 +358,48 @@ export const draftBoardMapping = (statuses: readonly MappableStatus[], integrati
       done: done.id,
       doneBy: integration.transitions !== true && integration.installed ? "integration" : "ostra",
       magicWord: "Closes",
+      assignDriver: true,
     },
+  };
+};
+
+/**
+ * Fallback mapping when GitHub's issue statuses stop answering on a `statuses` board (F-158/c5,
+ * ADR 0077 section 1): switches `statusSource` to `"labels"`, drafts step labels if the repo has
+ * them (or Open and Closed otherwise), drops any stale `ready` status ID, and preserves every
+ * other board setting (`filter`, `priorityField`, `childType`, `projectsRead`, `assignDriver`, ...).
+ */
+export const fallbackStatusMapping = (
+  current: BoardMapping,
+  labelStatuses: readonly MappableStatus[],
+): { readonly mapping: BoardMapping; readonly kind: "labels" | "open-closed" } => {
+  const ordered = [...labelStatuses].sort((a, b) => a.position - b.position);
+  const drafted = draftLabelMapping(ordered);
+  const nextSteps = drafted.ok
+    ? { open: drafted.mapping.open, started: drafted.mapping.started, inReview: drafted.mapping.inReview, done: drafted.mapping.done }
+    : { open: ["open"], started: "open", inReview: "open", done: "closed:completed" };
+  const hasStepLabels = nextSteps.started.startsWith("label:") || nextSteps.inReview.startsWith("label:");
+  const next: BoardMapping = {
+    open: nextSteps.open,
+    started: nextSteps.started,
+    inReview: nextSteps.inReview,
+    done: nextSteps.done,
+    doneBy: current.doneBy,
+    magicWord: current.magicWord,
+    statusSource: "labels",
+    ...(current.labelFilter === undefined ? {} : { labelFilter: current.labelFilter }),
+    ...(current.commentsFromAnyone === undefined ? {} : { commentsFromAnyone: current.commentsFromAnyone }),
+    ...(current.project === undefined ? {} : { project: current.project }),
+    ...(current.filter === undefined ? {} : { filter: current.filter }),
+    ...(current.priorityField === undefined ? {} : { priorityField: current.priorityField }),
+    ...(current.inboxFields === undefined ? {} : { inboxFields: current.inboxFields }),
+    ...(current.childType === undefined ? {} : { childType: current.childType }),
+    ...(current.projectsRead === undefined ? {} : { projectsRead: current.projectsRead }),
+    ...(current.assignDriver === undefined ? {} : { assignDriver: current.assignDriver }),
+  };
+  return {
+    mapping: next,
+    kind: hasStepLabels ? "labels" : "open-closed",
   };
 };
 

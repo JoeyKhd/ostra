@@ -293,12 +293,12 @@ describe("a repo's board", () => {
     // No label named like a step: both steps are Open, Done is ostra's.
     expect(draftBoardMapping(repoStatuses(["bug", "docs"]), { installed: false, transitions: false, labelSteps: true })).toEqual({
       ok: true,
-      mapping: { open: ["open"], started: "open", inReview: "open", done: "closed:completed", doneBy: "ostra", magicWord: "Closes" },
+      mapping: { open: ["open"], started: "open", inReview: "open", done: "closed:completed", doneBy: "ostra", magicWord: "Closes", statusSource: "labels", assignDriver: true },
     });
     // Labels named like steps are drafted; any other label isn't.
     expect(draftBoardMapping(repoStatuses(["bug", "status: In Progress", "needs review"]), { installed: true, transitions: false, labelSteps: true })).toEqual({
       ok: true,
-      mapping: { open: ["open"], started: "label:status: In Progress", inReview: "label:needs review", done: "closed:completed", doneBy: "ostra", magicWord: "Closes" },
+      mapping: { open: ["open"], started: "label:status: In Progress", inReview: "label:needs review", done: "closed:completed", doneBy: "ostra", magicWord: "Closes", statusSource: "labels", assignDriver: true },
     });
     // Without `labelSteps`, a label would be a started status like any other: the flag is what keeps "bug" out.
     expect(draftBoardMapping(repoStatuses(["bug"]), { installed: false })).toMatchObject({ ok: true, mapping: { started: "label:bug" } });

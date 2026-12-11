@@ -103,7 +103,16 @@ export const attachBoard: AttachBoard = async (deps, input) => {
   if (team === undefined) {
     return refuseAttach("not-found", "The connection can't see that team");
   }
-  const statuses = await tracker.tracker.listStatuses({ externalId: team.externalId });
+  // A tracker that moves by transitions (Jira) has Done moved by ostra by default (choice 8); a
+  // GitHub repo probes issue statuses first (F-158, ADR 0077 section 1) and falls back to step
+  // labels when statuses aren't available.
+  const labelSteps = connection.kind === "github_issues";
+  const probed = labelSteps ? await tracker.tracker.probeStatuses({ externalId: team.externalId }) : null;
+  const statusProbe = probed === null ? undefined : probed.ok ? probed.value : ({ available: false } as const);
+  const statuses =
+    statusProbe?.available === true
+      ? ({ ok: true as const, value: statusProbe.statuses })
+      : await tracker.tracker.listStatuses({ externalId: team.externalId });
   if (!statuses.ok) {
     return refuseAttach("tracker-failed", trackerWords(statuses.error));
   }
@@ -113,10 +122,12 @@ export const attachBoard: AttachBoard = async (deps, input) => {
   const integration = await tracker.tracker.detectCodeHostIntegration({ externalId: team.externalId });
   const installed = integration.ok && integration.value.installed;
 
-  // A tracker that moves by transitions (Jira) has Done moved by ostra by default (choice 8); a
-  // GitHub repo's steps are labels, drafted only when the repo has some named like steps (ADR 0076).
-  const labelSteps = connection.kind === "github_issues";
-  const draft = draftBoardMapping(statuses.value, { installed, transitions: tracker.tracker.capabilities.transitions, labelSteps });
+  const draft = draftBoardMapping(statuses.value, {
+    installed,
+    transitions: tracker.tracker.capabilities.transitions,
+    labelSteps,
+    ...(statusProbe === undefined ? {} : { statusProbe }),
+  });
   if (!draft.ok) {
     return refuseAttach(draft.reason, draft.reason === "no-started-status" ? "The team has no started status to move tickets to" : "The team has no done status to move tickets to");
   }
@@ -198,7 +209,10 @@ export const saveBoardMapping: SaveBoardMapping = async (deps, input) => {
   if (!trackerServesBoard(tracker, board)) {
     return refuseSave("tracker-failed", "That tracker isn't this board's connection's");
   }
-  const statuses = await tracker.tracker.listStatuses({ externalId: board.externalId });
+  const statuses = await tracker.tracker.listStatuses({
+    externalId: board.externalId,
+    ...(input.mapping.statusSource === undefined ? {} : { statusSource: input.mapping.statusSource }),
+  });
   if (!statuses.ok) {
     return refuseSave("tracker-failed", trackerWords(statuses.error));
   }

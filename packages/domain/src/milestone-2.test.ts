@@ -172,7 +172,7 @@ describe("drafting a board's mapping", () => {
   it("drafts Linear's: open from triage, backlog and unstarted; the review state; ostra moves to done without the integration", () => {
     expect(draftBoardMapping(linearStatuses, { installed: false })).toEqual({
       ok: true,
-      mapping: { open: ["triage", "backlog", "todo"], started: "progress", inReview: "review", done: "done", doneBy: "ostra", magicWord: "Closes" },
+      mapping: { open: ["triage", "backlog", "todo"], started: "progress", inReview: "review", done: "done", doneBy: "ostra", magicWord: "Closes", assignDriver: true },
     });
     const draft = draftBoardMapping(linearStatuses, { installed: true });
     expect(draft.ok && draft.mapping.doneBy).toBe("integration");
@@ -193,7 +193,7 @@ describe("drafting a board's mapping", () => {
     if (!statuses.ok) throw new Error(statuses.error.message);
     expect(draftBoardMapping(statuses.value, { installed: false })).toEqual({
       ok: true,
-      mapping: { open: ["10000"], started: "10001", inReview: "10002", done: "10003", doneBy: "ostra", magicWord: "Closes" },
+      mapping: { open: ["10000"], started: "10001", inReview: "10002", done: "10003", doneBy: "ostra", magicWord: "Closes", assignDriver: true },
     });
   });
 

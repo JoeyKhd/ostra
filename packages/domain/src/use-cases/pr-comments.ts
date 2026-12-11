@@ -11,6 +11,7 @@ import { sendMemberMessageInTx } from "./member-message.ts";
 import type { SendMemberMessageDeps } from "./member-message.ts";
 import { repoAccessFor } from "./repo-access.ts";
 import { appendServerEvent } from "./server-events.ts";
+import { parseIssueCommand } from "./issue-commands.ts";
 
 // `@ostra` on a task's PR (F-053, ADR 0052, ADR 0041; ticket 25). A comment on the PR's
 // conversation, or on a line of its diff, that starts with `@ostra` (or holds it on a line of its
@@ -20,31 +21,13 @@ import { appendServerEvent } from "./server-events.ts";
 // whoever drives, or a reopen with none. Anyone else (unlinked, without access, a bot) is recorded
 // by IDs and dropped, with no reply. Comment text is untrusted: never logged, never in a shell.
 
-const MENTION_AT_START = /^\s*@ostra(?![\w-])[\s:,]*/i;
-/** A line of the comment that starts with `@ostra`, alone or followed by the ask. */
-const MENTION_LINE = /^[ \t]*@ostra(?![\w-])[ \t:,]*(.*)$/i;
-
 /**
- * The text a comment asks ostra, or `null` when it doesn't ask: it starts with `@ostra` (after
- * whitespace, any case), or holds `@ostra` on a line of its own, followed by the ask (or after it,
- * when nothing follows). A mention inside a sentence, or another account such as `@ostra-bot`, isn't
- * an ask. Pure.
+ * The text a comment asks ostra, or `null` when it doesn't ask: it starts with `/ostra` or `@ostra`
+ * (after whitespace, any case), or holds it on a line of its own, outside fenced code blocks,
+ * followed by the ask (or before it, when nothing follows). A mention inside a sentence, or another
+ * account such as `@ostra-bot`, isn't an ask. Shared with issue commands (F-053, F-162/c5). Pure.
  */
-export const ostraMentionText = (body: string): string | null => {
-  const start = MENTION_AT_START.exec(body);
-  if (start !== null) {
-    return body.slice(start[0].length).trim();
-  }
-  const lines = body.split(/\r?\n/);
-  const at = lines.findIndex((line) => MENTION_LINE.test(line));
-  const line = lines[at];
-  if (line === undefined) {
-    return null;
-  }
-  const rest = MENTION_LINE.exec(line)?.[1] ?? "";
-  const after = [rest, ...lines.slice(at + 1)].join("\n").trim();
-  return after === "" ? lines.slice(0, at).join("\n").trim() : after;
-};
+export const ostraMentionText = (body: string): string | null => parseIssueCommand(body)?.rawText ?? null;
 
 /** Why a comment was dropped, by IDs: words for the delivery's record, never its text. */
 export type PrCommentDrop = "no-task" | "unlinked" | "no-access";

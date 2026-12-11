@@ -152,7 +152,7 @@ export const filterOf = (conditions: readonly Condition[], authors: Authors = "w
     const parsed = boardIdSchema.safeParse(id);
     return parsed.success ? [parsed.data] : [];
   });
-  const filter = { labels, excludeLabels, status, assignees, boardIds: boards, trackerProjectIds } satisfies Record<Exclude<keyof IntakeFilter, "authors">, unknown>;
+  const filter = { labels, excludeLabels, status, assignees, boardIds: boards, trackerProjectIds } satisfies IntakeFilter;
   // Authors (a GitHub board's): absent, a filter takes people with access, so only `anyone` is saved.
   return authors === "anyone" ? { ...filter, authors } : filter;
 };

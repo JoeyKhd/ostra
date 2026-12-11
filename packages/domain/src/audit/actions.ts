@@ -167,6 +167,15 @@ export const auditActions = {
   "tracker.step-labels-created": "project",
   /** Ticket 11 (F-154/c11): a move's GitHub Project Status couldn't be set (IDs and the error's code); the move stands. */
   "tracker.project-status-failed": "connection",
+  // Milestone 14 (F-158, F-159, F-162, F-164, ADR 0077): GitHub Issues complete.
+  /** F-158/c5: a statuses board fell back to step labels or Open and Closed after GitHub stopped answering statuses. */
+  "tracker.status-source-fallback": "project",
+  /** F-162: an `/ostra` or `@ostra` command on an issue was decided (outcome and IDs only, never comment text). */
+  "tracker.issue-command": "project",
+  /** F-164/c3: ostra added the task's driver as an assignee on the ticket (IDs and outcome only). */
+  "tracker.assigned": "task",
+  /** F-159/c4: ostra wrote ticket fields (such as Priority on a refine draft's issues; IDs and field names only, never values). */
+  "tracker.fields-written": "task",
   "board.attached": "project",
   "board.mapping-saved": "project",
   "board.detached": "project",

@@ -305,6 +305,12 @@ export * from "./use-cases/github-issues-connection.ts";
 export * from "./tickets/board-ref.ts";
 export * from "./tickets/authors.ts";
 export * from "./tickets/context-comments.ts";
+// Milestone 14 (F-158 to F-166, ADR 0077): shared ticket conditions, GitHub search parser, issue commands, assigning and words.
+export * from "./tickets/ticket-conditions.ts";
+export * from "./tickets/github-search.ts";
+export * from "./tickets/assign.ts";
+export * from "./tickets/github-words.ts";
+export * from "./use-cases/issue-commands.ts";
 // Milestone 12 (F-018, ADR 0062): the agent catalog, members' Claude subscriptions, the choice of
 // which one pays, moving on at a limit, the wait and its continuation, and the lifecycles.
 export * from "./agents/catalog.ts";
