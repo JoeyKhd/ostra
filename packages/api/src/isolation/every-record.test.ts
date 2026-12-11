@@ -249,6 +249,11 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "boards.workflow": { input: (target) => ({ boardId: row(target, "Board") }), about: "project" },
   // Milestone 13 (F-154/c11, ticket 11): a repo board's GitHub Project choice.
   "boards.projects": { input: (target) => ({ boardId: row(target, "Board") }), about: "project" },
+  // Milestone 14 (F-159/c3, F-160/c1, F-161/c3, F-165/c3; ticket 09): board search parser, fields, types and Project fields.
+  "boards.parseGitHubSearch": { input: (target) => ({ projectId: target.projectId, text: "label:bug" }), about: "project" },
+  "boards.fields": { input: (target) => ({ boardId: row(target, "Board") }), about: "project" },
+  "boards.types": { input: (target) => ({ boardId: row(target, "Board") }), about: "project" },
+  "boards.projectFields": { input: (target) => ({ boardId: row(target, "Board") }), about: "project" },
   "diff.comments.list": { input: task, about: "project" },
   // Milestone 6 (ticket 27): the fixture's task is a code task, which has no draft: `NOT_FOUND`. The drafts
   // tests call it on refine tasks of another organization and of a restricted project.
@@ -811,6 +816,11 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "boards.attachable": ["ok", "FORBIDDEN", "ok", "FORBIDDEN", "NOT_FOUND"],
   // Milestone 13 (F-154/c11): a project admin's, as the mapping is; another tracker's board answers why it has none.
   "boards.projects": ["ok", "FORBIDDEN", "ok", "FORBIDDEN", "NOT_FOUND"],
+  // Milestone 14 (ticket 09): parser is project admins'; fields/types/projectFields are every project reader's.
+  "boards.parseGitHubSearch": ["ok", "FORBIDDEN", "ok", "FORBIDDEN", "NOT_FOUND"],
+  "boards.fields": ["PRECONDITION_FAILED", "PRECONDITION_FAILED", "PRECONDITION_FAILED", "PRECONDITION_FAILED", "NOT_FOUND"],
+  "boards.types": ["PRECONDITION_FAILED", "PRECONDITION_FAILED", "PRECONDITION_FAILED", "PRECONDITION_FAILED", "NOT_FOUND"],
+  "boards.projectFields": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "boards.get": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   // Create a project's tracker teams, grouped by connection: an organization admin's alone.
   "boards.teams": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],

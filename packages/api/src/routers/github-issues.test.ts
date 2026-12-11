@@ -52,6 +52,8 @@ beforeAll(async () => {
     otherAccounts: [PERSON],
   });
   fake.issues.addLabels("acme/calculator", ["bug", "ostra"]);
+  // Milestone 13's step-labels tests assume a repo without GitHub's planning statuses (m14 F-158 tests planning statuses).
+  fake.issues.setPlanningStatuses("acme/calculator", null);
   // The kit reads through the App's key from the harness's own secret store, made below.
   harness = await createApiHarness({
     githubIssues: {

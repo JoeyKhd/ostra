@@ -42,6 +42,10 @@ const caps: TrackerCapabilities = {
   magicWords: true,
   richText: "markdown",
   jqlFilter: false,
+  ticketTypes: true,
+  boardFilter: true,
+  assign: true,
+  commentCommands: true,
 };
 const linearCaps: TrackerCapabilities = { ...caps, agentSessions: true, agentSessionLink: true, mentions: true };
 const jiraCaps: TrackerCapabilities = { ...caps, statusGraph: true, transitions: true, magicWords: false, richText: "adf", jqlFilter: true };

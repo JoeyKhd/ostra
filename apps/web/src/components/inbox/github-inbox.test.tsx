@@ -24,7 +24,7 @@ const esc = (text: string): string => text.replaceAll("'", "&#x27;");
 const plain = (html: string): string => html.replace(/<[^>]+>/g, "");
 
 const connection = { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c3"), kind: "github_issues" as const, name: "Acme Issues" };
-const board: InboxTicket["board"] = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b3"), name: "acme/calculator", key: "acme/calculator", connection, paused: false, visibility: "public", labelFilter: "ostra" };
+const board: InboxTicket["board"] = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b3"), name: "acme/calculator", key: "acme/calculator", connection, paused: false, visibility: "public", labelFilter: "ostra", statusSource: null };
 
 const issue = (n: number, over: Partial<InboxTicket> = {}): InboxTicket => ({
   id: ticketIdSchema.parse(`01900000-0000-7000-8000-${String(n).padStart(12, "0")}`),
@@ -34,9 +34,13 @@ const issue = (n: number, over: Partial<InboxTicket> = {}): InboxTicket => ({
   board,
   author: { name: "octo-reader", outside: true },
   status: { id: "open", name: "Open", category: "open" },
+  type: null,
   priority: null,
   labels: ["enhancement"],
   assignee: null,
+  assignees: [],
+  fields: [],
+  projectFields: [],
   updatedAt: now - 5 * 60_000,
   task: null,
   subIssues: 0,
@@ -53,7 +57,7 @@ const source: InboxSource = {
   stale: false,
 };
 
-const detailOf = (ticket: InboxTicket): InboxDetail => ({ ...ticket, description: "Pressing Escape should clear it.", parentKey: null, imageCount: 0, driver: null, source });
+const detailOf = (ticket: InboxTicket): InboxDetail => ({ ...ticket, description: "Pressing Escape should clear it.", parentKey: null, imageCount: 0, driver: null, allFields: [], source });
 const start: StartFormProps = { detail: detailOf(issue(57)), repos: [], profile: "OpenCode", runOn: "alex-mbp", onStart: () => undefined, starting: false, error: null };
 const panel = (detail: InboxDetail) => renderToStaticMarkup(<TicketPanel detail={detail} several={false} now={now} start={{ ...start, detail }} />);
 const row = (ticket: InboxTicket) => renderToStaticMarkup(<TicketRow ticket={ticket} several={false} selected={false} onSelect={() => undefined} now={now} />);

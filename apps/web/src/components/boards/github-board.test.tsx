@@ -41,6 +41,10 @@ const caps = {
   magicWords: true,
   richText: "markdown" as const,
   jqlFilter: false,
+  ticketTypes: true,
+  boardFilter: true,
+  assign: true,
+  commentCommands: true,
 };
 
 const connection = { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c3"), kind: "github_issues" as const, name: "Acme Issues", state: "active" as const, mode: "webhooks" as const, agentMode: false };
@@ -81,6 +85,8 @@ const repoBoard: BoardView = {
   ticketsForPromptTasks: false,
   visibility: "public",
   projectGrant: null,
+  projectsReadGrant: null,
+  issueFieldsGrant: null,
 };
 
 const view: BoardsData = { connections: [{ id: connection.id, kind: "github_issues", name: "Acme Issues", state: "active" }], pollSeconds: 60, canEdit: true, boards: [repoBoard] };
@@ -93,8 +99,8 @@ const attachable: readonly AttachableConnection[] = [
     state: "active",
     error: null,
     items: [
-      { externalId: "2001", key: "acme/calculator", name: "calculator", attachedHere: false, alsoOn: [], visibility: "public" },
-      { externalId: "2002", key: "acme/vault", name: "vault", attachedHere: false, alsoOn: [], visibility: "private" },
+      { externalId: "2001", key: "acme/calculator", name: "calculator", attachedHere: false, alsoOn: [], visibility: "public", statuses: false },
+      { externalId: "2002", key: "acme/vault", name: "vault", attachedHere: false, alsoOn: [], visibility: "private", statuses: false },
     ],
   },
   { id: connectionIdSchema.parse("01900000-0000-7000-8000-0000000000c4"), kind: "github_issues", name: "Globex Issues", state: "pending", error: null, items: [] },

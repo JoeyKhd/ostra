@@ -28,6 +28,10 @@ export const capabilitiesSchema = z.object({
   magicWords: z.boolean(),
   richText: z.enum(["markdown", "adf"]),
   jqlFilter: z.boolean(),
+  ticketTypes: z.boolean(),
+  boardFilter: z.boolean(),
+  assign: z.boolean(),
+  commentCommands: z.boolean(),
 });
 
 /** A ticket's tracker: its board's connection, by ID, kind and name (`Globex Jira`). */

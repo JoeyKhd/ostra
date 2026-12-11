@@ -18,6 +18,7 @@ import {
   jiraWebhookOf,
   jiraWebhookUrl,
   linearAddressProblems,
+  parseBoardMapping,
   recheckJiraToken,
   renameConnection,
   replaceJiraToken,
@@ -37,6 +38,7 @@ import { TRPCError } from "@trpc/server";
 import type { TRPC_ERROR_CODE_KEY } from "@trpc/server";
 import { z } from "zod";
 
+import { boardProjectsReadGrantOf, issueFieldsGrantOf } from "../services/github-grants.ts";
 import { capabilitiesSchema } from "../services/ticket-trackers.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { adminProcedure, memberProcedure, router, unwrap } from "../trpc/init.ts";
@@ -153,6 +155,13 @@ const jiraDetailSchema = z.object({
   startedByName: z.string().nullable(),
 });
 
+/**
+ * Milestone 14 (F-159/c3, F-165/c3): the connection walk's gaps, including optional organization
+ * grants (`issue-fields-read`, `organization-projects-read`) named when a board's settings need them.
+ */
+const githubIssuesWalkGaps = [...githubIssuesAccessGaps, "issue-fields-read", "organization-projects-read"] as const;
+type GitHubIssuesWalkGap = (typeof githubIssuesWalkGaps)[number];
+
 /** GitHub Issues' part of a connection's page (milestone 13, F-154): no token, key or secret. */
 const githubIssuesDetailSchema = z.object({
   /** The account the installation is on. */
@@ -160,8 +169,8 @@ const githubIssuesDetailSchema = z.object({
   /** The App's slug on GitHub; `null` when its connection is gone. */
   appName: z.string().nullable(),
   access: z.enum(githubIssuesAccessStates),
-  /** Admins: what the last read found missing (the walk's steps); `null` for a member. */
-  missing: z.array(z.enum(githubIssuesAccessGaps)).nullable(),
+  /** Admins: what the last read found missing (the walk's steps, plus optional grants boards need); `null` for a member. */
+  missing: z.array(z.enum(githubIssuesWalkGaps)).nullable(),
   /**
    * Admins: the walk's two links on GitHub, `null` for a member. `appPermissions` is the App's
    * Permissions & events page (an organization's App, or a person's), `null` while its owner isn't
@@ -789,8 +798,26 @@ export const trackersRouter = router({
           const admin = isAdmin(ctx.scope);
           const row = await ctx.deps.db.connection.findFirstOrThrow({
             where: { id: view.id, organizationId },
-            select: { externalWorkspaceName: true, appUserName: true, accessCheckedAt: true, activatedAt: true, permissions: true },
+            select: {
+              externalWorkspaceName: true,
+              appUserName: true,
+              accessCheckedAt: true,
+              activatedAt: true,
+              permissions: true,
+              boards: { where: { detachedAt: null }, select: { statusMap: true } },
+            },
           });
+          const missing: GitHubIssuesWalkGap[] = [...view.missing];
+          if (row.boards.some((board) => boardProjectsReadGrantOf(parseBoardMapping(board.statusMap), row.permissions, view.account.kind) !== null)) {
+            if (!missing.includes("organization-projects-read")) {
+              missing.push("organization-projects-read");
+            }
+          }
+          if (row.boards.some((board) => issueFieldsGrantOf(parseBoardMapping(board.statusMap), row.permissions, view.account.kind) !== null)) {
+            if (!missing.includes("issue-fields-read")) {
+              missing.push("issue-fields-read");
+            }
+          }
           return {
             ...item,
             kind: "github_issues" as const,
@@ -798,7 +825,7 @@ export const trackersRouter = router({
               account: view.account,
               appName: view.appName,
               access: view.access,
-              missing: admin ? [...view.missing] : null,
+              missing: admin ? missing : null,
               links: admin ? await githubIssuesLinksOf(ctx.deps, organizationId, view) : null,
               accountName: row.externalWorkspaceName,
               botLogin: row.appUserName,

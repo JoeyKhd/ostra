@@ -36,6 +36,10 @@ const linearCaps = {
   magicWords: true,
   richText: "markdown" as const,
   jqlFilter: false,
+  ticketTypes: false,
+  boardFilter: false,
+  assign: true,
+  commentCommands: false,
 };
 
 const jiraCaps = { ...linearCaps, statusGraph: true, transitions: true, magicWords: false, agentSessions: false, richText: "adf" as const, jqlFilter: true };
@@ -72,6 +76,8 @@ const board: BoardView = {
   ticketsForPromptTasks: false,
   visibility: null,
   projectGrant: null,
+  projectsReadGrant: null,
+  issueFieldsGrant: null,
 };
 
 const view: BoardsData = {

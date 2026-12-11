@@ -1,3 +1,4 @@
+import type { TicketField } from "@ostra/adapter-sdk";
 import {
   boardStateOf,
   boardVisibilities,
@@ -5,22 +6,28 @@ import {
   dispatchWaitForViewer,
   dispatchWaitFromDb,
   dispatchWaitViewSchema,
+  driverIdentity,
   isTicketAuthorOutside,
   linkedMembersByGitHubIdInTx,
   parseBoardMapping,
+  parseCachedAssignees,
+  parseCachedFields,
+  parseCachedProjectFields,
   startMany,
+  statusSourceSchema,
   trackerKinds,
   viewerPays,
 } from "@ostra/domain";
 import type { BoardMapping, DispatchWaitView } from "@ostra/domain";
 import type { DbEnum, Prisma } from "@ostra/db";
 import { agentProfileIdSchema, boardIdSchema, bulkStartIdSchema, connectionIdSchema, memberIdSchema, projectIdSchema, taskIdSchema, ticketIdSchema } from "@ostra/protocol";
-import type { OrganizationId, ProjectId } from "@ostra/protocol";
+import type { ConnectionId, OrganizationId, ProjectId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { ticketConnectionOf, ticketConnectionSchema, ticketConnectionSelect } from "../services/ticket-trackers.ts";
 import type { TicketConnection } from "../services/ticket-trackers.ts";
+import type { TrackerLookup } from "../services/trackers.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { projectProcedure, router, unwrap } from "../trpc/init.ts";
 import { cacheTree, leavesOf } from "./ticket-tree.ts";
@@ -50,6 +57,21 @@ const taskMarkSchema = z.object({
 
 const statusCategorySchema = z.enum(["open", "started", "done", "cancelled"]);
 
+const ticketFieldSchema = z.discriminatedUnion("type", [
+  z.object({ name: z.string(), type: z.literal("text"), value: z.string().nullable(), visible: z.boolean().optional() }),
+  z.object({ name: z.string(), type: z.literal("date"), value: z.string().nullable(), visible: z.boolean().optional() }),
+  z.object({ name: z.string(), type: z.literal("number"), value: z.number().nullable(), visible: z.boolean().optional() }),
+  z.object({ name: z.string(), type: z.literal("single_select"), value: z.string().nullable(), visible: z.boolean().optional() }),
+  z.object({ name: z.string(), type: z.literal("multi_select"), value: z.array(z.string()).nullable(), visible: z.boolean().optional() }),
+]);
+type TicketFieldView = z.infer<typeof ticketFieldSchema>;
+
+const projectFieldValueSchema = z.object({
+  projectNumber: z.number().int().positive(),
+  field: z.string(),
+  value: z.union([z.string(), z.number()]).nullable(),
+});
+
 const ticketRowSchema = z.object({
   id: ticketIdSchema,
   key: z.string(),
@@ -67,6 +89,8 @@ const ticketRowSchema = z.object({
     visibility: z.enum(boardVisibilities).nullable(),
     /** Milestone 13 (F-154/c10): a repo board's label filter, which every one of its issues carries; `null` without one. */
     labelFilter: z.string().nullable(),
+    /** Milestone 14 (F-158): on a GitHub board, whether statuses come from GitHub issue statuses or step labels; `null` elsewhere. */
+    statusSource: statusSourceSchema.nullable(),
   }),
   /**
    * Milestone 13 (F-154/c8): who wrote the ticket, as the tracker named them, and whether they're
@@ -75,10 +99,18 @@ const ticketRowSchema = z.object({
    */
   author: z.object({ name: z.string(), outside: z.boolean() }).nullable(),
   status: z.object({ id: z.string().nullable(), name: z.string().nullable(), category: statusCategorySchema.nullable() }),
+  /** Milestone 14 (F-160): the ticket's type (GitHub issue type or Jira issue type); `null` when absent or unsupported. */
+  type: z.object({ id: z.string(), name: z.string() }).nullable(),
   /** Linear's scale: 1 urgent to 4 low; `null` for none. */
   priority: z.number().int().nullable(),
   labels: z.array(z.string()),
   assignee: z.object({ id: z.string().nullable(), name: z.string() }).nullable(),
+  /** Milestone 14 (F-164): every assignee on the ticket, in the tracker's order (up to 10 on GitHub). */
+  assignees: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** Milestone 14 (F-159): the board's picked issue fields for this ticket. */
+  fields: z.array(ticketFieldSchema),
+  /** Milestone 14 (F-165): the board's picked GitHub Project field values for this ticket. */
+  projectFields: z.array(projectFieldValueSchema),
   /** Epoch ms of the tracker's last change to the ticket, as cached. */
   updatedAt: z.number().int(),
   task: taskMarkSchema.nullable(),
@@ -133,6 +165,8 @@ const listInput = z.strictObject({
   priorities: z.array(z.number().int().min(0).max(4)).max(5).optional(),
   /** The tracker's assignee IDs; `unassigned` for none. */
   assignees: z.array(z.string().min(1).max(256)).max(50).optional(),
+  /** Milestone 14 (F-164/c2): only tickets assigned to the signed-in member's linked account on each tracker. */
+  assignedToMe: z.boolean().optional(),
   /** Matches the title or the key, ignoring case. */
   text: z.string().trim().max(200).optional(),
   /** The previous page's `nextCursor`. */
@@ -156,6 +190,7 @@ const shortIdOf = (id: string): string => id.replaceAll("-", "").slice(-8);
 
 type BoardRow = {
   readonly id: string;
+  readonly externalId: string;
   readonly name: string;
   readonly key: string | null;
   readonly lastPolledAt: Date | null;
@@ -192,7 +227,13 @@ const statusWhere = (mapping: BoardMapping | null, tokens: readonly string[]): P
   });
 
 /** The tickets that match the filter, as a `where` over the project's attached boards. */
-const whereOf = (organizationId: string, projectId: ProjectId, boards: readonly BoardRow[], input: Pick<ListInput, "status" | "labels" | "priorities" | "assignees" | "text">): Prisma.TicketWhereInput => {
+const whereOf = (
+  organizationId: string,
+  projectId: ProjectId,
+  boards: readonly BoardRow[],
+  input: Pick<ListInput, "status" | "labels" | "priorities" | "assignees" | "text">,
+  assignedToMeIds: readonly string[] | null = null,
+): Prisma.TicketWhereInput => {
   const perBoard = boards.map((board): Prisma.TicketWhereInput => ({ boardId: board.id, OR: statusWhere(parseBoardMapping(board.statusMap), input.status) }));
   const and: Prisma.TicketWhereInput[] = [{ OR: perBoard }];
   if (input.labels !== undefined && input.labels.length > 0) {
@@ -204,12 +245,102 @@ const whereOf = (organizationId: string, projectId: ProjectId, boards: readonly 
   }
   if (input.assignees !== undefined && input.assignees.length > 0) {
     const ids = input.assignees.filter((assignee) => assignee !== "unassigned");
-    and.push({ OR: [...(ids.length > 0 ? [{ assigneeId: { in: ids } }] : []), ...(input.assignees.includes("unassigned") ? [{ assigneeId: null }] : [])] });
+    and.push({
+      OR: [
+        ...(ids.length > 0 ? [{ assigneeId: { in: ids } }, ...ids.map((id): Prisma.TicketWhereInput => ({ assignees: { array_contains: [{ id }] } }))] : []),
+        ...(input.assignees.includes("unassigned") ? [{ assigneeId: null }] : []),
+      ],
+    });
+  }
+  if (assignedToMeIds !== null) {
+    and.push({ id: { in: [...assignedToMeIds] } });
   }
   if (input.text !== undefined && input.text !== "") {
     and.push({ OR: [{ title: { contains: input.text, mode: "insensitive" } }, { key: { contains: input.text, mode: "insensitive" } }] });
   }
   return { organizationId, projectId, removedAt: null, AND: and };
+};
+
+const ticketIdRowsSchema = z.array(z.object({ id: z.string() }));
+
+/**
+ * Milestone 14 (F-164/c2, ADR 0077 section 5): ticket IDs in `projectId` assigned to the signed-in
+ * member across each attached board's tracker: verified GitHub link (ID or login) on GitHub boards;
+ * `mentionFor` (verified email match) on Linear and Jira boards. Never logs emails or logins.
+ */
+const assignedToMeTicketIds = async (
+  deps: ApiDeps,
+  organizationId: OrganizationId,
+  projectId: ProjectId,
+  userId: string,
+  boards: readonly BoardRow[],
+): Promise<readonly string[]> => {
+  const user = await deps.db.user.findUnique({
+    where: { id: userId },
+    select: { email: true, githubUserId: true, githubLogin: true },
+  });
+  if (user === null) {
+    return [];
+  }
+  const identities = driverIdentity({ email: user.email, githubUserId: user.githubUserId, githubLogin: user.githubLogin });
+  const lookups = new Map<string, Promise<TrackerLookup>>();
+  const lookupOf = (connectionId: ConnectionId): Promise<TrackerLookup> => {
+    const held = lookups.get(connectionId);
+    if (held !== undefined) return held;
+    const made = deps.trackers.forConnection(organizationId, connectionId);
+    lookups.set(connectionId, made);
+    return made;
+  };
+
+  const matched = new Set<string>();
+  for (const board of boards) {
+    let ids: string[] = [];
+    let logins: string[] = [];
+    if (board.connection.kind === "github_issues") {
+      if (user.githubUserId !== null && user.githubUserId.trim() !== "") {
+        ids.push(user.githubUserId.trim());
+      }
+      if (user.githubLogin !== null && user.githubLogin.trim() !== "") {
+        logins.push(user.githubLogin.trim().toLowerCase());
+      }
+    } else if (!isPaused(board) && identities.emails.length > 0) {
+      const found = await lookupOf(connectionIdSchema.parse(board.connection.id));
+      if (found.ok) {
+        const match = await found.tracker.tracker.mentionFor({ externalId: board.externalId }, identities);
+        if (match.ok && match.value !== null) {
+          ids = [match.value.userId];
+          if (match.value.name !== null && match.value.name.trim() !== "") {
+            logins = [match.value.name.trim().toLowerCase()];
+          }
+        }
+      }
+    }
+    if (ids.length === 0 && logins.length === 0) {
+      continue;
+    }
+    const rows: unknown = await deps.db.$queryRaw`
+      SELECT t."id" FROM "ticket" t
+      WHERE t."organizationId" = ${organizationId}
+        AND t."projectId" = ${projectId}
+        AND t."boardId" = ${board.id}
+        AND t."removedAt" IS NULL
+        AND (
+          t."assigneeId" = ANY(${ids}::text[])
+          OR LOWER(COALESCE(t."assigneeName", '')) = ANY(${logins}::text[])
+          OR (
+            jsonb_typeof(t."assignees") = 'array'
+            AND EXISTS (
+              SELECT 1 FROM jsonb_array_elements(t."assignees") AS a
+              WHERE a->>'id' = ANY(${ids}::text[])
+                 OR LOWER(COALESCE(a->>'name', '')) = ANY(${logins}::text[])
+            )
+          )
+        )`;
+    for (const row of ticketIdRowsSchema.parse(rows)) {
+      matched.add(row.id);
+    }
+  }
+  return [...matched];
 };
 
 /** The project's boards and the connections behind them: what the cache's age and state are read from. */
@@ -244,6 +375,7 @@ const attachedBoards = (deps: ApiDeps, organizationId: string, projectId: Projec
     orderBy: { createdAt: "asc" },
     select: {
       id: true,
+      externalId: true,
       name: true,
       key: true,
       lastPolledAt: true,
@@ -284,14 +416,36 @@ type TicketRecord = {
   readonly statusId: string | null;
   readonly statusName: string | null;
   readonly statusCategory: z.infer<typeof statusCategorySchema> | null;
+  readonly typeId: string | null;
+  readonly typeName: string | null;
   readonly priority: number | null;
   readonly labels: unknown;
   readonly assigneeId: string | null;
   readonly assigneeName: string | null;
+  readonly assignees: unknown;
+  readonly fields: unknown;
+  readonly projectFields: unknown;
   readonly authorExternalId: string | null;
   readonly authorName: string | null;
   readonly authorOutside: boolean | null;
   readonly trackerUpdatedAt: Date;
+};
+
+const ticketFieldViewOf = (field: TicketField): TicketFieldView => {
+  const vis = field.visible === undefined ? {} : { visible: field.visible };
+  switch (field.type) {
+    case "text":
+    case "date":
+      return { name: field.name, type: field.type, value: field.value, ...vis };
+    case "number":
+      return { name: field.name, type: "number", value: field.value, ...vis };
+    case "single_select":
+      return { name: field.name, type: "single_select", value: field.value, ...vis };
+    case "multi_select":
+      return { name: field.name, type: "multi_select", value: field.value === null ? null : [...field.value], ...vis };
+    default:
+      return field satisfies never;
+  }
 };
 
 /**
@@ -350,7 +504,27 @@ const rowOf = (
 ): TicketRow => {
   const board = boards.get(record.boardId);
   const connection: TicketConnection | null = board === undefined ? null : ticketConnectionOf(board.connection);
+  const mapping = parseBoardMapping(board?.statusMap ?? null);
   const labels = z.array(z.string()).safeParse(record.labels);
+  const parsedAssignees = parseCachedAssignees(record.assignees);
+  const assignees =
+    parsedAssignees.length > 0
+      ? parsedAssignees.map((person) => ({ id: person.id, name: person.name }))
+      : record.assigneeId !== null && record.assigneeName !== null
+        ? [{ id: record.assigneeId, name: record.assigneeName }]
+        : [];
+  const allFields = parseCachedFields(record.fields);
+  const pickedNames = mapping?.inboxFields ?? [];
+  const fields = pickedNames.flatMap((wanted) => {
+    const folded = wanted.trim().toLowerCase();
+    const found = allFields.find((field) => field.name.trim().toLowerCase() === folded);
+    return found === undefined ? [] : [ticketFieldViewOf(found)];
+  });
+  const projectFields = parseCachedProjectFields(record.projectFields).map((entry) => ({
+    projectNumber: entry.projectNumber,
+    field: entry.field,
+    value: entry.value,
+  }));
   return {
     id: ticketIdSchema.parse(record.id),
     key: record.key,
@@ -363,13 +537,18 @@ const rowOf = (
       connection,
       paused: board === undefined ? false : isPaused(board),
       visibility: boardVisibilityOf(board?.visibility ?? null),
-      labelFilter: parseBoardMapping(board?.statusMap ?? null)?.labelFilter ?? null,
+      labelFilter: mapping?.labelFilter ?? null,
+      statusSource: mapping?.statusSource ?? null,
     },
     author: record.authorName === null ? null : { name: record.authorName, outside: isTicketAuthorOutside(record, linked) },
     status: { id: record.statusId, name: record.statusName, category: record.statusCategory },
+    type: record.typeId !== null && record.typeName !== null ? { id: record.typeId, name: record.typeName } : null,
     priority: record.priority === null || record.priority === 0 ? null : record.priority,
     labels: labels.success ? labels.data : [],
     assignee: record.assigneeName === null ? null : { id: record.assigneeId, name: record.assigneeName },
+    assignees,
+    fields,
+    projectFields,
     updatedAt: record.trackerUpdatedAt.getTime(),
     task: tasks.get(record.id) ?? null,
     ...(marks.get(record.id) ?? NO_SUB_ISSUES),
@@ -407,7 +586,12 @@ export const inboxRouter = router({
       if (input.cursor !== undefined && cursor === null) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "That page cursor isn't one this Inbox gave" });
       }
-      const where = whereOf(organizationId, input.projectId, boards, input);
+      const assignedIds =
+        input.assignedToMe === true ? await assignedToMeTicketIds(ctx.deps, organizationId, input.projectId, ctx.user.userId, boards) : null;
+      if (assignedIds !== null && assignedIds.length === 0) {
+        return { tickets: [], nextCursor: null, total: 0, source };
+      }
+      const where = whereOf(organizationId, input.projectId, boards, input, assignedIds);
       const [total, records] = await Promise.all([
         db.ticket.count({ where }),
         db.ticket.findMany({
@@ -450,6 +634,8 @@ export const inboxRouter = router({
         imageCount: z.number().int(),
         /** Who drives the ticket's active task. */
         driver: z.object({ memberId: memberIdSchema, name: z.string() }).nullable(),
+        /** Milestone 14 (F-159): every cached field on the ticket (for Details). */
+        allFields: z.array(ticketFieldSchema),
         source: sourceSchema,
       }),
     )
@@ -474,6 +660,7 @@ export const inboxRouter = router({
         parentKey: record.parentExternalId === null ? null : (await db.ticket.findFirst({ where: { organizationId, boardId: record.boardId, externalId: record.parentExternalId }, select: { key: true } }))?.key ?? null,
         imageCount: (record.description?.match(IMAGE_MARKDOWN) ?? []).length,
         driver: driver === null ? null : { memberId: memberIdSchema.parse(driver.id), name: driver.user.name },
+        allFields: parseCachedFields(record.fields).map(ticketFieldViewOf),
         source,
       };
     }),
@@ -495,9 +682,18 @@ export const inboxRouter = router({
       const boards = await attachedBoards(ctx.deps, organizationId, input.projectId);
       const boardIds = boards.map((board) => board.id);
       const where = { organizationId, projectId: input.projectId, boardId: { in: boardIds }, removedAt: null };
-      const [statuses, assignees, labels, trackerProjects] = await Promise.all([
+      const [statuses, assignees, multiAssignees, labels, trackerProjects] = await Promise.all([
         db.ticket.groupBy({ by: ["statusId", "statusName", "statusCategory"], where, orderBy: { statusName: "asc" } }),
         db.ticket.groupBy({ by: ["assigneeId", "assigneeName"], where: { ...where, assigneeName: { not: null } }, orderBy: { assigneeName: "asc" } }),
+        boardIds.length === 0
+          ? Promise.resolve<unknown>([])
+          : db.$queryRaw`
+              SELECT DISTINCT a->>'id' AS id, a->>'name' AS name
+              FROM "ticket", jsonb_array_elements("assignees") AS a
+              WHERE "organizationId" = ${organizationId} AND "projectId" = ${input.projectId} AND "boardId" = ANY(${boardIds}::text[])
+                AND "removedAt" IS NULL AND jsonb_typeof("assignees") = 'array'
+                AND a->>'id' IS NOT NULL AND a->>'name' IS NOT NULL
+              ORDER BY name LIMIT 200`,
         boardIds.length === 0
           ? Promise.resolve<unknown>([])
           : db.$queryRaw`
@@ -506,10 +702,21 @@ export const inboxRouter = router({
               ORDER BY label LIMIT 200`,
         db.ticket.groupBy({ by: ["trackerProjectName"], where: { ...where, trackerProjectName: { not: null } }, orderBy: { trackerProjectName: "asc" }, take: 200 }),
       ]);
+      const assigneeById = new Map<string, string>();
+      for (const row of assignees) {
+        if (row.assigneeId !== null && row.assigneeName !== null) {
+          assigneeById.set(row.assigneeId, row.assigneeName);
+        }
+      }
+      for (const row of z.array(z.object({ id: z.string(), name: z.string() })).parse(multiAssignees)) {
+        if (!assigneeById.has(row.id)) {
+          assigneeById.set(row.id, row.name);
+        }
+      }
       return {
         statuses: statuses.flatMap((row) => (row.statusId === null || row.statusName === null ? [] : [{ id: row.statusId, name: row.statusName, category: row.statusCategory }])),
         labels: z.array(z.object({ label: z.string() })).parse(labels).map((row) => row.label),
-        assignees: assignees.flatMap((row) => (row.assigneeId === null || row.assigneeName === null ? [] : [{ id: row.assigneeId, name: row.assigneeName }])),
+        assignees: [...assigneeById.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
         trackerProjects: trackerProjects.flatMap((row) => (row.trackerProjectName === null ? [] : [row.trackerProjectName])),
       };
     }),

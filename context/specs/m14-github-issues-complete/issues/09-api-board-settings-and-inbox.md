@@ -1,6 +1,6 @@
 # 09: API: a board's settings, the parser, lists, the Inbox's payloads
 
-Status: ready-for-agent
+Status: done
 Builder: api
 Blocked by: 07
 Features: F-158 (c1), F-159 (c3), F-161 (c3), F-164 (c2), F-165 (c3)
@@ -17,7 +17,9 @@ Spec: `../spec.md`, section 5.6
 
 ## Done when
 
-- [ ] Tests named for `F-158/c1` (the attachable repos' `statuses`), `F-159/c3` (fields seen, then defined after the grant), `F-161/c3` (the parser through the API), `F-164/c2` and `F-165/c3` (the read grant, a personal account refused).
+- [x] Tests named for `F-158/c1` (the attachable repos' `statuses`), `F-159/c3` (fields seen, then defined after the grant), `F-161/c3` (the parser through the API), `F-164/c2` and `F-165/c3` (the read grant, a personal account refused).
 - [ ] Committed as `✨ expose GitHub board settings and fields`.
 
 ## Comments
+
+- Built in `packages/api` (plus web test fixture updates for `@ostra/web typecheck` and isolation rows in `every-record.test.ts`): `boards.attachable` `statuses` probe, `boards.saveMapping` validation (`unknown-priority-field`, `unknown-type`, `project-unavailable`, `unknown-project-field`, `unsupported-filter`), `boards.parseGitHubSearch`, `boards.fields`, `boards.types`, `boards.projectFields`, `boards.get` planning statuses + optional grants + M14 capabilities, `inbox.list` / `inbox.get` payloads (`type`, `priority`, `assignees`, picked `fields`, `allFields`, `projectFields`, `board.statusSource`) and `assignedToMe` across GitHub, Linear and Jira, `trackers.get` optional walk grants (`issue-fields-read`, `organization-projects-read`), and keyed tests in `packages/api/src/routers/github-issues-complete.test.ts`. Ready for lead rebase and commit.

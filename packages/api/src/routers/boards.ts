@@ -1,11 +1,13 @@
 import { reachability } from "@ostra/adapter-sdk";
-import type { TrackerBoard, TrackerStatus, TrackerWorkflow } from "@ostra/adapter-sdk";
+import type { AdapterError, TicketField, TrackerBoard, TrackerStatus, TrackerWorkflow } from "@ostra/adapter-sdk";
+import { Prisma } from "@ostra/db";
 import type { DbEnum } from "@ostra/db";
 import {
   attachBoard,
   attachBoardInputSchema,
   boardMappingSchema,
   boardPauseReasons,
+  boardRefOf,
   boardStateOf,
   boardVisibilities,
   boardVisibilityOf,
@@ -17,20 +19,25 @@ import {
   mappingReachability,
   mappingSteps,
   parseBoardMapping,
+  parseCachedFields,
+  parseGitHubSearch,
   projectGrantOf,
   projectUnavailableReasons,
+  refusedGitHubSearchLine,
   saveBoardMapping,
+  ticketConditionsSchema,
   trackerKindNames,
   trackerKinds,
   unknownMappedStatuses,
   visibleProjects,
 } from "@ostra/domain";
-import type { BoardMapping, BoardState, ConnectionTracker, MemberScope, TrackerConnection } from "@ostra/domain";
+import type { BoardMapping, BoardState, ConnectionTracker, MemberScope, ProjectUnavailable, TrackerConnection } from "@ostra/domain";
 import { boardIdSchema, connectionIdSchema, organizationIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { BoardId, ConnectionId, OrganizationId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { boardProjectsReadGrantOf, issueFieldsGrantOf } from "../services/github-grants.ts";
 import { capabilitiesSchema, ticketConnectionOf } from "../services/ticket-trackers.ts";
 import type { TrackerLookup } from "../services/trackers.ts";
 import type { ApiDeps } from "../trpc/context.ts";
@@ -129,6 +136,10 @@ const boardViewSchema = z.object({
    * while the installation doesn't grant it (moves go on, without the Status); `null` otherwise.
    */
   projectGrant: z.enum(["organization-projects"]).nullable(),
+  /** Milestone 14 (F-165/c3): `organization-projects-read` when `projectsRead` waits for Projects read; `null` otherwise. */
+  projectsReadGrant: z.enum(["organization-projects-read"]).nullable(),
+  /** Milestone 14 (F-159/c3): `issue-fields-read` when field settings can optionally use org definitions; `null` otherwise. */
+  issueFieldsGrant: z.enum(["issue-fields-read"]).nullable(),
 });
 
 /** A repo board's GitHub Project choice (F-154/c11): the organization's projects and a project's fields, or why there are none. */
@@ -143,6 +154,54 @@ const boardProjectsSchema = z.union([
   }),
   z.object({ availability: z.enum(projectUnavailableReasons), message: z.string() }),
 ]);
+
+/** Milestone 14 (F-165/c3): a repo board's GitHub Projects and all fields (every dataType), or why none are available. */
+const boardProjectFieldsSchema = z.union([
+  z.object({
+    availability: z.literal("available"),
+    projects: z.array(z.object({ number: z.number().int(), nodeId: z.string(), title: z.string(), closed: z.boolean() })).readonly(),
+    fields: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          dataType: z.string(),
+          options: z.array(z.object({ id: z.string(), name: z.string() })).readonly(),
+        }),
+      )
+      .readonly()
+      .nullable(),
+  }),
+  z.object({ availability: z.enum(projectUnavailableReasons), message: z.string() }),
+]);
+
+/** Milestone 14 (F-161/c3): "Paste a GitHub search" parsed into ticket conditions, or the refused qualifier message. */
+const parsedGitHubSearchSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), conditions: ticketConditionsSchema }),
+  z.object({
+    ok: z.literal(false),
+    reason: z.enum(["too-long", "unclosed-quote", "refused"]),
+    refused: z.array(z.string()),
+    message: z.string(),
+  }),
+]);
+
+/** Milestone 14 (F-159/c3): a board's issue fields (names, types and options only, never internal definitions or tokens). */
+const boardFieldsSchema = z.object({
+  source: z.enum(["defined", "seen"]),
+  fields: z.array(
+    z.object({
+      name: z.string(),
+      type: z.enum(["text", "date", "single_select", "multi_select", "number"]),
+      options: z.array(z.string()),
+    }),
+  ),
+});
+
+/** Milestone 14 (F-160/c1): a board's ticket types (IDs and names only). */
+const boardTypesSchema = z.object({
+  types: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 
 const boardsViewSchema = z.object({
   /**
@@ -183,6 +242,8 @@ const attachableSchema = z.object({
           alsoOn: z.array(z.object({ projectId: projectIdSchema, name: z.string() })),
           /** Milestone 13 (F-154): a GitHub repo's visibility; `null` for a Linear team or a Jira project. */
           visibility: z.enum(boardVisibilities).nullable(),
+          /** Milestone 14 (F-158/c1): whether GitHub's issue statuses are available on this repo (`false` for other trackers). */
+          statuses: z.boolean(),
         }),
       ),
     }),
@@ -242,7 +303,12 @@ const trackerOf = async (deps: ApiDeps, organizationId: OrganizationId, connecti
 const boardsWord = (connection: Pick<TrackerConnection, "kind" | "name">): string =>
   `${connection.name} did not list its ${connection.kind === "jira" ? "projects" : connection.kind === "github_issues" ? "repos" : "teams"}`;
 
-type ListedBoards = { readonly connection: TrackerConnection; readonly boards: readonly TrackerBoard[]; readonly error: string | null };
+type ListedBoards = {
+  readonly connection: TrackerConnection;
+  readonly boards: readonly TrackerBoard[];
+  readonly error: string | null;
+  readonly tracker: ConnectionTracker | null;
+};
 
 /** Every connection that isn't revoked, oldest first, with the teams or projects an active one lists. */
 const listedBoardsOf = async (deps: ApiDeps, organizationId: OrganizationId): Promise<readonly ListedBoards[]> => {
@@ -250,14 +316,16 @@ const listedBoardsOf = async (deps: ApiDeps, organizationId: OrganizationId): Pr
   return Promise.all(
     connections.map(async (connection): Promise<ListedBoards> => {
       if (connection.state !== "active") {
-        return { connection, boards: [], error: null };
+        return { connection, boards: [], error: null, tracker: null };
       }
       const found = await deps.trackers.forConnection(organizationId, connection.id);
       if (!found.ok) {
-        return { connection, boards: [], error: found.message };
+        return { connection, boards: [], error: found.message, tracker: null };
       }
       const listed = await found.tracker.tracker.listBoards();
-      return listed.ok ? { connection, boards: listed.value, error: null } : { connection, boards: [], error: `${boardsWord(connection)}: ${listed.error.message}` };
+      return listed.ok
+        ? { connection, boards: listed.value, error: null, tracker: found.tracker }
+        : { connection, boards: [], error: `${boardsWord(connection)}: ${listed.error.message}`, tracker: found.tracker };
     }),
   );
 };
@@ -326,8 +394,156 @@ const refusePaused = (connection: { readonly name: string | null; readonly kind:
 const boardWithConnection = (deps: ApiDeps, organizationId: OrganizationId, boardId: BoardId) =>
   deps.db.board.findFirstOrThrow({
     where: { id: boardId, organizationId },
-    select: { id: true, externalId: true, statusMap: true, detachedAt: true, connectionId: true, connection: { select: { state: true, name: true, kind: true } } },
+    select: {
+      id: true,
+      externalId: true,
+      statusMap: true,
+      detachedAt: true,
+      connectionId: true,
+      connection: {
+        select: {
+          state: true,
+          name: true,
+          kind: true,
+          codeHostInstallation: { select: { accountKind: true } },
+        },
+      },
+    },
   });
+
+const foldName = (value: string): string => value.trim().toLowerCase();
+
+/** Fields seen on the board's cached tickets, passed to `TrackerAdapter.listFields` as fallback when the org lacks Issue Fields read. */
+const seenFieldsOf = async (deps: ApiDeps, organizationId: OrganizationId, boardId: BoardId): Promise<readonly TicketField[]> => {
+  const rows = await deps.db.ticket.findMany({
+    where: { organizationId, boardId, removedAt: null, fields: { not: Prisma.JsonNull } },
+    select: { fields: true },
+    take: 500,
+  });
+  return rows.flatMap((row) => parseCachedFields(row.fields));
+};
+
+const projectsReadUnavailableWords = (reason: ProjectUnavailable): string => {
+  switch (reason) {
+    case "not-github":
+      return "Only a GitHub repo board reads a GitHub Project";
+    case "personal-account":
+      return "A personal account's GitHub Projects are out of a GitHub App's reach: only an organization's board takes one";
+    case "needs-permission":
+      return "The GitHub App's installation doesn't grant Projects (organization_projects: read): grant it in the App's settings, then have the organization approve it";
+    case "no-projects-api":
+      return "This GitHub server has no Projects REST API (GitHub Enterprise Server 3.20 and later have it)";
+    default:
+      return reason satisfies never;
+  }
+};
+
+const projectUnavailableOfError = (error: AdapterError): ProjectUnavailable | null => {
+  switch (error.code) {
+    case "forbidden":
+      return "needs-permission";
+    case "unsupported":
+      return "no-projects-api";
+    case "not-found":
+    case "unauthorized":
+    case "rate-limited":
+    case "unavailable":
+    case "invalid-input":
+    case "invalid-response":
+    case "conflict":
+    case "aborted":
+      return null;
+    default:
+      return error.code satisfies never;
+  }
+};
+
+type ExtraSettingsError = "unknown-priority-field" | "unknown-type" | "unsupported-filter" | "project-unavailable" | "unknown-project-field" | "tracker-failed";
+type ExtraSettingsCheck = { readonly ok: true } | { readonly ok: false; readonly error: ExtraSettingsError; readonly message: string };
+
+/**
+ * Validates milestone 14's board settings against what the board's tracker lists (spec section 5.6):
+ * `filter` (needs `boardFilter`), `priorityField` (`unknown-priority-field`), `childType`
+ * (`unknown-type`), and `projectsRead` (`project-unavailable` — refusing personal accounts before
+ * GitHub is asked — and `unknown-project-field`).
+ */
+const checkBoardExtraSettings = async (
+  deps: ApiDeps,
+  organizationId: OrganizationId,
+  board: Awaited<ReturnType<typeof boardWithConnection>>,
+  tracker: ConnectionTracker,
+  mapping: BoardMapping,
+): Promise<ExtraSettingsCheck> => {
+  const ref = { externalId: board.externalId };
+  if (mapping.filter !== undefined && !tracker.tracker.capabilities.boardFilter) {
+    return { ok: false, error: "unsupported-filter", message: `${tracker.name} doesn't support board filters.` };
+  }
+  if (mapping.priorityField !== undefined) {
+    const seen = await seenFieldsOf(deps, organizationId, boardIdSchema.parse(board.id));
+    const listed = await tracker.tracker.listFields(ref, seen);
+    if (!listed.ok) {
+      return listed.error.code === "unsupported"
+        ? { ok: false, error: "unknown-priority-field", message: "unknown-priority-field: this tracker doesn't support custom issue fields." }
+        : { ok: false, error: "tracker-failed", message: `The tracker did not list the board's fields (${listed.error.code}): ${listed.error.message}` };
+    }
+    const field = listed.value.fields.find((candidate) => candidate.type === "single_select" && foldName(candidate.name) === foldName(mapping.priorityField?.name ?? ""));
+    if (field === undefined) {
+      return { ok: false, error: "unknown-priority-field", message: "unknown-priority-field: that priority field isn't a single-select field on this board." };
+    }
+    const knownOptions = new Set(field.options.map(foldName));
+    const optionKeys = Object.keys(mapping.priorityField.options);
+    if (optionKeys.length === 0 || optionKeys.some((option) => !knownOptions.has(foldName(option)))) {
+      return { ok: false, error: "unknown-priority-field", message: "unknown-priority-field: one of the priority field's options isn't listed on this board." };
+    }
+  }
+  if (mapping.childType !== undefined) {
+    if (!tracker.tracker.capabilities.ticketTypes) {
+      return { ok: false, error: "unknown-type", message: "unknown-type: this tracker doesn't support ticket types." };
+    }
+    const types = await tracker.tracker.listTicketTypes(ref);
+    if (!types.ok) {
+      return types.error.code === "unsupported"
+        ? { ok: false, error: "unknown-type", message: "unknown-type: this tracker doesn't support ticket types." }
+        : { ok: false, error: "tracker-failed", message: `The tracker did not list the board's ticket types (${types.error.code}): ${types.error.message}` };
+    }
+    if (!types.value.some((type) => foldName(type.name) === foldName(mapping.childType ?? ""))) {
+      return { ok: false, error: "unknown-type", message: "unknown-type: that child type isn't listed on this board." };
+    }
+  }
+  if (mapping.projectsRead !== undefined && mapping.projectsRead.length > 0) {
+    if (board.connection.kind !== "github_issues") {
+      return { ok: false, error: "project-unavailable", message: projectsReadUnavailableWords("not-github") };
+    }
+    if (board.connection.codeHostInstallation?.accountKind === "user") {
+      return { ok: false, error: "project-unavailable", message: projectsReadUnavailableWords("personal-account") };
+    }
+    const mapProjectError = (error: AdapterError): ExtraSettingsCheck => {
+      const reason = projectUnavailableOfError(error);
+      return reason === null
+        ? { ok: false, error: "tracker-failed", message: `GitHub did not list the project (${error.code}): ${error.message}` }
+        : { ok: false, error: "project-unavailable", message: projectsReadUnavailableWords(reason) };
+    };
+    const projects = await tracker.tracker.listProjects(ref);
+    if (!projects.ok) {
+      return mapProjectError(projects.error);
+    }
+    for (const picked of mapping.projectsRead) {
+      const listed = projects.value.find((candidate) => candidate.number === picked.projectNumber && candidate.nodeId === picked.projectNodeId);
+      if (listed === undefined) {
+        return { ok: false, error: "unknown-project-field", message: "That project is gone from the organization. Pick another." };
+      }
+      const fields = await tracker.tracker.listProjectFields(ref, picked.projectNumber);
+      if (!fields.ok) {
+        return mapProjectError(fields.error);
+      }
+      const knownIds = new Set(fields.value.map((field) => field.id));
+      if (picked.fieldIds.some((fieldId) => !knownIds.has(fieldId))) {
+        return { ok: false, error: "unknown-project-field", message: "One of the picked project fields is gone from the organization. Pick them again." };
+      }
+    }
+  }
+  return { ok: true };
+};
 
 /** Saves a mapping through the board's own connection (the domain checks each status against its tracker). A paused board's is refused. */
 const saveThroughBoard = async (deps: ApiDeps, scope: MemberScope, boardId: BoardId, mapping: BoardMapping) => {
@@ -336,6 +552,14 @@ const saveThroughBoard = async (deps: ApiDeps, scope: MemberScope, boardId: Boar
     return refusePaused(board.connection);
   }
   const tracker = await trackerOf(deps, scope.organizationId, connectionIdSchema.parse(board.connectionId));
+  unwrap(await checkBoardExtraSettings(deps, scope.organizationId, board, tracker, mapping), {
+    "unknown-priority-field": "BAD_REQUEST",
+    "unknown-type": "BAD_REQUEST",
+    "unsupported-filter": "BAD_REQUEST",
+    "project-unavailable": "PRECONDITION_FAILED",
+    "unknown-project-field": "BAD_REQUEST",
+    "tracker-failed": "BAD_GATEWAY",
+  });
   const result = await deps.db.$transaction((tx) => saveBoardMapping({ tx, scope, tracker, ...deps.ports }, { boardId, mapping }), { timeout: 30_000, maxWait: 10_000 });
   return unwrap(result, {
     "not-found": "NOT_FOUND",
@@ -402,9 +626,20 @@ export const boardsRouter = router({
         ctx.scope,
         attached.map((board) => ({ id: projectIdSchema.parse(board.project.id), organizationId, access: board.project.access, name: board.project.name })),
       );
-      return {
-        connections: listed.map(({ connection, boards, error }) => {
+      const connections = await Promise.all(
+        listed.map(async ({ connection, boards, error, tracker }) => {
           const ours = attached.filter((board) => board.connectionId === connection.id);
+          // Milestone 14 (F-158/c1): probe each GitHub repo's issue statuses availability.
+          const statusesAvailable = new Map<string, boolean>(
+            connection.kind === "github_issues" && tracker !== null
+              ? await Promise.all(
+                  boards.map(async (board): Promise<readonly [string, boolean]> => {
+                    const probed = await tracker.tracker.probeStatuses({ externalId: board.externalId });
+                    return [board.externalId, probed.ok && probed.value.available];
+                  }),
+                )
+              : [],
+          );
           return {
             ...groupHeadOf(connection, error),
             items: boards.map((board) => ({
@@ -416,10 +651,12 @@ export const boardsRouter = router({
                 .filter((row) => row.externalId === board.externalId && row.projectId !== input.projectId)
                 .flatMap((row) => projects.filter((project) => project.id === row.projectId).map((project) => ({ projectId: project.id, name: project.name }))),
               visibility: board.visibility ?? null,
+              statuses: statusesAvailable.get(board.externalId) ?? false,
             })),
           };
         }),
-      };
+      );
+      return { connections };
     }),
 
   /**
@@ -440,7 +677,20 @@ export const boardsRouter = router({
           where: { organizationId, projectId: input.projectId, detachedAt: null },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
           include: {
-            connection: { select: { id: true, kind: true, name: true, externalWorkspaceName: true, state: true, webhookMode: true, agentModeAt: true, updatedAt: true, permissions: true } },
+            connection: {
+              select: {
+                id: true,
+                kind: true,
+                name: true,
+                externalWorkspaceName: true,
+                state: true,
+                webhookMode: true,
+                agentModeAt: true,
+                updatedAt: true,
+                permissions: true,
+                codeHostInstallation: { select: { accountKind: true } },
+              },
+            },
           },
         }),
         ctx.deps.trackers.connectionsOf(organizationId),
@@ -468,8 +718,10 @@ export const boardsRouter = router({
           const state = boardStateOf(row, row.connection);
           const found = state.state === "attached" ? await lookupOf(named.id) : null;
           const tracker = found?.ok === true ? found.tracker.tracker : null;
+          const mapping = parseBoardMapping(row.statusMap);
+          const ref = boardRefOf(row);
           const [statuses, integration, lastEvent] = await Promise.all([
-            tracker === null ? Promise.resolve(null) : tracker.listStatuses({ externalId: row.externalId }),
+            tracker === null ? Promise.resolve(null) : tracker.listStatuses(ref),
             tracker === null ? Promise.resolve(null) : tracker.detectCodeHostIntegration({ externalId: row.externalId }),
             lastEventOf(db, row),
           ]);
@@ -479,9 +731,9 @@ export const boardsRouter = router({
             detected = integration.value.installed;
             await db.board.update({ where: { id: row.id }, data: { integrationDetected: detected } });
           }
-          const mapping = parseBoardMapping(row.statusMap);
           const statusList = statuses?.ok === true ? statuses.value : null;
           const statusesError = found === null ? null : !found.ok ? found.message : statuses?.ok === false ? `The tracker did not list the board's statuses: ${statuses.error.message}` : null;
+          const accountKind = row.connection.codeHostInstallation?.accountKind ?? null;
           return [
             {
               id: boardIdSchema.parse(row.id),
@@ -504,6 +756,8 @@ export const boardsRouter = router({
               ticketsForPromptTasks: row.ticketsForPromptTasks,
               visibility: boardVisibilityOf(row.visibility),
               projectGrant: projectGrantOf(mapping, row.connection.permissions),
+              projectsReadGrant: boardProjectsReadGrantOf(mapping, row.connection.permissions, accountKind),
+              issueFieldsGrant: issueFieldsGrantOf(mapping, row.connection.permissions, accountKind),
             },
           ];
         }),
@@ -662,7 +916,148 @@ export const boardsRouter = router({
       const reads = board.connection.kind === "github_issues" && boardStateOf(board, board.connection).state === "attached";
       const tracker = reads ? await trackerOf(ctx.deps, organizationId, connectionIdSchema.parse(board.connectionId)) : null;
       const result = await ctx.deps.db.$transaction((tx) => listBoardProjects({ tx, scope: ctx.scope, tracker }, input), { timeout: 30_000, maxWait: 10_000 });
-      return unwrap(result, { "not-found": "NOT_FOUND", forbidden: "FORBIDDEN", "board-paused": "PRECONDITION_FAILED", "tracker-failed": "BAD_GATEWAY" }).projects;
+      const projects = unwrap(result, { "not-found": "NOT_FOUND", forbidden: "FORBIDDEN", "board-paused": "PRECONDITION_FAILED", "tracker-failed": "BAD_GATEWAY" }).projects;
+      if (projects.availability !== "available" || projects.fields === null) {
+        return projects;
+      }
+      // Milestone 13's Status picker takes single-select fields only; `boards.projectFields` returns every dataType.
+      return {
+        ...projects,
+        fields: projects.fields
+          .filter((field) => field.dataType === undefined || field.dataType === "single_select")
+          .map((field) => ({ id: field.id, name: field.name, options: field.options.map((option) => ({ id: option.id, name: option.name })) })),
+      };
+    }),
+
+  /**
+   * Milestone 14 (F-161/c3, ADR 0077 section 4): parses a pasted GitHub issue search into ostra's
+   * structured ticket conditions, or returns the refused qualifier message. Pure; never calls GitHub.
+   * Project admins only.
+   */
+  parseGitHubSearch: projectProcedure("admin", z.strictObject({ projectId: projectIdSchema, text: z.string().max(4096) }))
+    .output(parsedGitHubSearchSchema)
+    .query(({ input }) => {
+      const parsed = parseGitHubSearch(input.text);
+      if (parsed.ok) {
+        return { ok: true as const, conditions: parsed.conditions };
+      }
+      return {
+        ok: false as const,
+        reason: parsed.reason,
+        refused: [...parsed.refused],
+        message: refusedGitHubSearchLine(parsed),
+      };
+    }),
+
+  /**
+   * Milestone 14 (F-159/c3, ADR 0077 section 2): the board's issue fields (names, types and options
+   * only). Answers `source: "defined"` when the organization holds "Issue Fields: read", else
+   * `source: "seen"` from the board's cached tickets. Every member who can open the project reads it.
+   */
+  fields: boardProcedure("read", z.strictObject({ boardId: boardIdSchema }))
+    .output(boardFieldsSchema)
+    .query(async ({ ctx, input }) => {
+      const organizationId = ctx.scope.organizationId;
+      const board = await boardWithConnection(ctx.deps, organizationId, input.boardId);
+      if (boardStateOf(board, board.connection).state !== "attached") {
+        return refusePaused(board.connection);
+      }
+      const tracker = await trackerOf(ctx.deps, organizationId, connectionIdSchema.parse(board.connectionId));
+      const seen = await seenFieldsOf(ctx.deps, organizationId, input.boardId);
+      const listed = await tracker.tracker.listFields({ externalId: board.externalId }, seen);
+      if (!listed.ok) {
+        if (listed.error.code === "unsupported") {
+          return { source: "seen" as const, fields: [] };
+        }
+        throw new TRPCError({ code: "BAD_GATEWAY", message: `The tracker did not list the board's fields (${listed.error.code}): ${listed.error.message}` });
+      }
+      return {
+        source: listed.value.source,
+        fields: listed.value.fields.map((field) => ({
+          name: field.name,
+          type: field.type,
+          options: [...field.options],
+        })),
+      };
+    }),
+
+  /**
+   * Milestone 14 (F-160/c1, ADR 0077 section 3): the board's ticket types (IDs and names only).
+   * Trackers without `ticketTypes` answer an empty list. Every member who can open the project reads it.
+   */
+  types: boardProcedure("read", z.strictObject({ boardId: boardIdSchema }))
+    .output(boardTypesSchema)
+    .query(async ({ ctx, input }) => {
+      const organizationId = ctx.scope.organizationId;
+      const board = await boardWithConnection(ctx.deps, organizationId, input.boardId);
+      if (boardStateOf(board, board.connection).state !== "attached") {
+        return refusePaused(board.connection);
+      }
+      const tracker = await trackerOf(ctx.deps, organizationId, connectionIdSchema.parse(board.connectionId));
+      if (!tracker.tracker.capabilities.ticketTypes) {
+        return { types: [] };
+      }
+      const listed = await tracker.tracker.listTicketTypes({ externalId: board.externalId });
+      if (!listed.ok) {
+        if (listed.error.code === "unsupported") {
+          return { types: [] };
+        }
+        throw new TRPCError({ code: "BAD_GATEWAY", message: `The tracker did not list the board's ticket types (${listed.error.code}): ${listed.error.message}` });
+      }
+      return { types: listed.value.map((type) => ({ id: type.id, name: type.name })) };
+    }),
+
+  /**
+   * Milestone 14 (F-165/c3, ADR 0077 section 8): the organization's Projects and, with `projectNumber`,
+   * every field of that Project with its `dataType` and options (names and options only). Personal
+   * account boards are refused (`personal-account`) before GitHub is asked. Every member who can open
+   * the project reads it.
+   */
+  projectFields: boardProcedure("read", z.strictObject({ boardId: boardIdSchema, projectNumber: z.number().int().positive().optional() }))
+    .output(boardProjectFieldsSchema)
+    .query(async ({ ctx, input }) => {
+      const organizationId = ctx.scope.organizationId;
+      const board = await boardWithConnection(ctx.deps, organizationId, input.boardId);
+      if (board.connection.kind !== "github_issues") {
+        return { availability: "not-github" as const, message: projectsReadUnavailableWords("not-github") };
+      }
+      if (board.connection.codeHostInstallation?.accountKind === "user") {
+        return { availability: "personal-account" as const, message: projectsReadUnavailableWords("personal-account") };
+      }
+      if (boardStateOf(board, board.connection).state !== "attached") {
+        return refusePaused(board.connection);
+      }
+      const tracker = await trackerOf(ctx.deps, organizationId, connectionIdSchema.parse(board.connectionId));
+      const ref = { externalId: board.externalId };
+      const mapFailure = (error: AdapterError) => {
+        const reason = projectUnavailableOfError(error);
+        if (reason !== null) {
+          return { availability: reason, message: projectsReadUnavailableWords(reason) };
+        }
+        throw new TRPCError({ code: "BAD_GATEWAY", message: `GitHub did not list the projects (${error.code}): ${error.message}` });
+      };
+      const projects = await tracker.tracker.listProjects(ref);
+      if (!projects.ok) {
+        return mapFailure(projects.error);
+      }
+      const projectList = projects.value.map((project) => ({ number: project.number, nodeId: project.nodeId, title: project.title, closed: project.closed }));
+      if (input.projectNumber === undefined) {
+        return { availability: "available" as const, projects: projectList, fields: null };
+      }
+      const fields = await tracker.tracker.listProjectFields(ref, input.projectNumber);
+      if (!fields.ok) {
+        return mapFailure(fields.error);
+      }
+      return {
+        availability: "available" as const,
+        projects: projectList,
+        fields: fields.value.map((field) => ({
+          id: field.id,
+          name: field.name,
+          dataType: field.dataType ?? "single_select",
+          options: field.options.map((option) => ({ id: option.id, name: option.name })),
+        })),
+      };
     }),
 
   /**

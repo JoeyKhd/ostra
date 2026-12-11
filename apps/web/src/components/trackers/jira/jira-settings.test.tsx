@@ -41,6 +41,10 @@ const capabilities = {
   magicWords: false,
   richText: "adf" as const,
   jqlFilter: true,
+  ticketTypes: true,
+  boardFilter: false,
+  assign: true,
+  commentCommands: false,
 };
 
 const jira: JiraDetail = {

@@ -17,7 +17,7 @@ import { SafeMarkdown, countImages } from "./safe-markdown";
 const now = Date.UTC(2026, 10, 19, 12);
 const esc = (text: string): string => text.replaceAll("'", "&#x27;");
 const projectId = projectIdSchema.parse("01900000-0000-7000-8000-000000000010");
-const board = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b1"), name: "Calculator", key: "CALC", connection: null, paused: false, visibility: null, labelFilter: null };
+const board = { id: boardIdSchema.parse("01900000-0000-7000-8000-0000000000b1"), name: "Calculator", key: "CALC", connection: null, paused: false, visibility: null, labelFilter: null, statusSource: null };
 
 const ticket: InboxTicket = {
   id: ticketIdSchema.parse("01900000-0000-7000-8000-0000000000d1"),
@@ -27,9 +27,13 @@ const ticket: InboxTicket = {
   board,
   author: null,
   status: { id: "s-todo", name: "Todo", category: "open" },
+  type: null,
   priority: 2,
   labels: ["feature", "ui", "a11y"],
   assignee: { id: "u1", name: "Sam Rivera" },
+  assignees: [{ id: "u1", name: "Sam Rivera" }],
+  fields: [],
+  projectFields: [],
   updatedAt: now - 3 * 60_000,
   task: null,
   subIssues: 0,
@@ -45,7 +49,7 @@ const source: InboxSource = {
   stale: false,
 };
 
-const detail: InboxDetail = { ...ticket, description: "Typing **+** should work. See [the spec](https://example.com/spec).\n\n![shot](https://x/y.png)", parentKey: "CALC-100", imageCount: 1, driver: null, source };
+const detail: InboxDetail = { ...ticket, description: "Typing **+** should work. See [the spec](https://example.com/spec).\n\n![shot](https://x/y.png)", parentKey: "CALC-100", imageCount: 1, driver: null, allFields: [], source };
 
 const start: StartFormProps = { detail, repos: [], profile: "OpenCode", runOn: "alex-mbp", onStart: () => undefined, starting: false, error: null };
 const panel = (data: InboxDetail, form: Partial<StartFormProps> = {}) => renderToStaticMarkup(<TicketPanel detail={data} several={false} now={now} start={{ ...start, ...form }} />);

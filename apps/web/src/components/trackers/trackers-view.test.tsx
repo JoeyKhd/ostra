@@ -49,6 +49,10 @@ const linearCaps: TrackerCapabilities = {
   magicWords: true,
   richText: "markdown",
   jqlFilter: false,
+  ticketTypes: false,
+  boardFilter: false,
+  assign: true,
+  commentCommands: false,
 };
 const jiraCaps: TrackerCapabilities = {
   ...linearCaps,
