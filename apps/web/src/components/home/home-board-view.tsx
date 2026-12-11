@@ -95,6 +95,8 @@ export const reviewStepOf = (subState: SubState): ReviewStep | null => {
       return "fixing-ci";
     case "ai_review":
       return "ai-review";
+    case "awaiting_human":
+      return "awaiting-human";
     case "fixing_findings":
       return "fixing-findings";
     case "waiting_for_reviewer":

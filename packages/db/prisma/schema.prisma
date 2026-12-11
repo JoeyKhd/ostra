@@ -261,6 +261,8 @@ model Member {
   prSummaryOpen           Boolean @default(false)
   /// Whether the properties panel's Details opens for this member: folded until they open it (F-151).
   taskDetailsOpen         Boolean @default(false)
+  // ---- F-184 (ADR 0081): separated review pipeline ----
+  reviewMessages          ReviewMessage[]
 
   // ostra: one membership per account and organization, not just unlikely twice (spike 9).
   @@unique([organizationId, userId])
@@ -915,6 +917,8 @@ model AgentProfile {
   /// Which built-in profile this is: the Refine and Review profiles are found by it and can be
   /// edited, never deleted. `null` for every other profile.
   builtInKind    BuiltInProfileKind?
+  // ---- F-184 (ADR 0081): explicit agent profile role ----
+  role           AgentProfileRole    @default(coding)
   // ---- milestone 12 (F-018, F-021, ADR 0062) ----
   /// What pays for its tasks: a provider's key (`providerId`), or the starting member's own Claude
   /// subscriptions, on an agent with `memberSubscription` only.
@@ -1121,6 +1125,8 @@ model Project {
   meetingNoteTicketLinks     MeetingNoteTicketLink[]
   meetingNoteTaskLinks       MeetingNoteTaskLink[]
   meetingDraftTickets        MeetingDraftTicket[]
+  // ---- F-184 (ADR 0081): separated review pipeline ----
+  reviewMessages             ReviewMessage[]
 
   // The target of every project record's composite foreign key (ADR 0026).
   @@unique([id, organizationId])
@@ -1951,7 +1957,8 @@ model ReviewRun {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
-  findings Finding[]
+  findings       Finding[]
+  reviewMessages ReviewMessage[]
 
   @@unique([codeTaskId, round])
   @@unique([id, projectId])
@@ -1988,9 +1995,45 @@ model Finding {
   /// (`TaskAttachment.attachmentId`): a JSON array of strings, at most 5, each one checked against
   /// the review task's attachments when the review was handed in.
   attachmentIds     Json            @default("[]")
+  // ---- F-184 (ADR 0081): separated review pipeline ----
+  disposition       FindingDisposition @default(open)
+  addressedInRound  Int?
+  updatedAt         DateTime           @default(now()) @updatedAt
 
+  reviewMessages    ReviewMessage[]
+
+  @@unique([id, projectId])
   @@index([reviewRunId])
   @@map("finding")
+}
+
+/// Persisted Review Conversation message belonging to a code task's Review Pipeline (F-184, ADR 0081).
+/// Untrusted user/AI text (`body`): never logged.
+model ReviewMessage {
+  id              String              @id @default(uuid(7))
+  organizationId  String
+  projectId       String
+  project         Project             @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  codeTaskId      String
+  codeTask        Task                @relation("TaskReviewMessages", fields: [codeTaskId, projectId], references: [id, projectId], onDelete: Cascade)
+  reviewRunId     String?
+  reviewRun       ReviewRun?          @relation(fields: [reviewRunId, projectId], references: [id, projectId], onDelete: SetNull)
+  authorKind      ReviewMessageAuthor
+  memberId        String?
+  member          Member?             @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  clientMessageId String?
+  /// Optional finding ID this message specifically discusses or replies to.
+  findingId       String?
+  finding         Finding?            @relation(fields: [findingId, projectId], references: [id, projectId], onDelete: SetNull)
+  /// Untrusted user/AI text: never logged.
+  body            String
+  /// Optional structured metadata (e.g. round number, selected finding IDs sent in fix batch).
+  meta            Json                @default("{}")
+  createdAt       DateTime            @default(now())
+
+  @@unique([codeTaskId, clientMessageId])
+  @@index([codeTaskId, createdAt])
+  @@map("review_message")
 }
 
 /// A reviewer of a task's PR (F-102): a GitHub user or team, matched to a member by the verified link.
@@ -2163,6 +2206,10 @@ model Task {
   /// The source `MeetingNote` when `source === "meeting_note"`.
   meetingNoteId           String?
   meetingNote             MeetingNote?    @relation(fields: [meetingNoteId, projectId], references: [id, projectId], onDelete: SetNull)
+  // ---- F-184 (ADR 0081): separated review pipeline ----
+  reviewPipelineState       ReviewPipelineState @default(none)
+  reviewCompletedAt         DateTime?
+  reviewCompletedByMemberId String?
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
@@ -2216,11 +2263,14 @@ model Task {
   // ---- milestone 17 ----
   meetingNoteLinks     MeetingNoteTaskLink[]
   meetingDraftTickets  MeetingDraftTicket[]
+  // ---- F-184 (ADR 0081) ----
+  reviewMessages       ReviewMessage[]       @relation("TaskReviewMessages")
 
   @@unique([id, projectId])
   /// One active code task per ticket per project (spec section 11, item 12).
   @@unique([projectId, ticketId], where: raw("kind = 'code' AND \"ticketId\" IS NOT NULL AND state NOT IN ('stopped', 'merged', 'done')"), map: "task_one_active_code_task_per_ticket")
   @@index([projectId, state])
+  @@index([projectId, reviewPipelineState])
   @@index([organizationId, state])
   /// Milestone 5: a pool's queue, in its order (ADR 0059).
   @@index([organizationId, state, queuePriority, queuedAt])
@@ -3575,8 +3625,35 @@ enum RoundState {
 enum ReviewRunState {
   running
   submitted
+  ready
   posted
   failed
+}
+
+enum AgentProfileRole {
+  coding
+  review
+  refine
+}
+
+enum ReviewPipelineState {
+  none
+  ai_reviewing
+  awaiting_human
+  fixing
+  completed
+}
+
+enum FindingDisposition {
+  open
+  fix
+  dismissed
+}
+
+enum ReviewMessageAuthor {
+  member
+  review_ai
+  system
 }
 
 /// Why a review run ended without posting (2026-12-09, ADR 0058 amended).
@@ -3660,6 +3737,7 @@ enum TaskSubState {
   fixing_ci
   ai_review
   fixing_findings
+  awaiting_human
   waiting_for_reviewer
 }
 

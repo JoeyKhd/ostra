@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { acceptOffer, dispatchTask, jobPayloadSchemas, postgresAuditLog, postgresChangeNotices, postgresCommandOutbox, reopenTask, submitReview } from "@ostra/domain";
+import { acceptOffer, dispatchTask, jobPayloadSchemas, postgresAuditLog, postgresChangeNotices, postgresCommandOutbox, publishReviewToGithub, reopenTask, submitReview } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import { blobIdSchema, clientMessageIdSchema, memberIdSchema, segmentIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
 import type { Finding, RepoId, SessionId, TaskEventOf, TaskId } from "@ostra/protocol";
@@ -30,7 +30,7 @@ beforeAll(async () => {
   h = await startLoopHarness();
   const model = await h.db.model.create({ data: { organizationId: h.world.organizationId, providerId: h.world.providerId, endpointModelId: "review-model-rests" } });
   const profile = await h.db.agentProfile.create({
-    data: { organizationId: h.world.organizationId, name: "Review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
+    data: { organizationId: h.world.organizationId, name: "Review", role: "review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
   });
   await h.db.project.update({ where: { id: h.world.projectId }, data: { defaultReviewProfileId: profile.id } });
 });
@@ -150,22 +150,32 @@ const openItemsOf = async (taskId: string) => (await h.db.needsYouItem.findMany(
 
 describe("the stuck AI review: a review task never stays running with nothing to hand in", () => {
   it("F-100/c6: a member's message to a review already posted is answered, then the review rests as done, so its code task shows the round's result", async () => {
-    const { task, pr, reviewTaskId, review } = await reviewing();
+    const { task, pr, reviewTaskId } = await reviewing();
     const handedIn = await submit(reviewTaskId, [nit(pr.repoId)]);
     if (!handedIn.ok) throw new Error(handedIn.message);
-    await turnEnds(review, 1);
-    // Handed in, not yet posted: the post is what ends the round.
-    expect(await stateOf(h, reviewTaskId)).toBe("running");
+    // Submitting rests the review task right away while the code task awaits human review.
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect(
+      await publishReviewToGithub(
+        { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } },
+        scope(),
+        { taskId: task.taskId },
+      ),
+    ).toMatchObject({ ok: true, enqueued: 1 });
     await h.drain(["review.post"]);
     expect(await stateOf(h, reviewTaskId)).toBe("done");
-    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
 
     // The member asks the review agent something: the task reopens on a session of its own.
     const sessionId = await reopen(reviewTaskId, "Why is that only a nit?");
     const followUp = await acceptDispatch(reviewTaskId, sessionId);
-    // Its turn answers, and hands in nothing new (a repeat is answered `already`; the round is over).
+    // Its turn answers, and hands in nothing new (`settleReviewTaskInTx` records the reply and rests as done).
     await turnEnds(followUp, 1);
     expect(await stateOf(h, reviewTaskId)).toBe("done");
+    expect(await h.db.reviewMessage.findMany({ where: { codeTaskId: task.taskId, authorKind: "review_ai" }, select: { body: true } })).toEqual(
+      expect.arrayContaining([{ body: "The review I handed in still stands." }]),
+    );
     // The round's review stands as posted, once.
     expect(await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId }, orderBy: { round: "desc" } })).toMatchObject({ state: "posted", nits: 1 });
     expect(h.codeHost.ci.reviews(pr.repo, pr.number)).toHaveLength(1);
@@ -175,7 +185,7 @@ describe("the stuck AI review: a review task never stays running with nothing to
     expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await openItemsOf(reviewTaskId)).toEqual([]);
     expect(await h.db.lease.count({ where: { taskId: reviewTaskId, state: "active" } })).toBe(0);
-    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
   });
 
   it("F-100/c6: a review whose PR's head moved under it rests as done once its turn ends: the void round has nothing left to hand in", async () => {
@@ -194,55 +204,82 @@ describe("the stuck AI review: a review task never stays running with nothing to
     expect(await stateOf(h, reviewTaskId)).toBe("done");
   });
 
-  it("F-100/c6: a round whose session ends without its review needs the driver, and one click carries it on to a hand-in that counts", async () => {
+  it("F-100/c6, F-184: a round whose session ends without its review stalls, recovers codeTask cleanly out of ai_reviewing, and another ask finishes the review", async () => {
     const { task, pr, reviewTaskId, review } = await reviewing();
-    // The agent ends its turn without calling submit_review: its box stays warm, so a message can still reach it.
+    // The agent ends its turn without calling submit_review: its box stays warm while the round still waits.
     await turnEnds(review, 1);
     expect(await stateOf(h, reviewTaskId)).toBe("running");
-    // The idle timer ends the session with the round's review never handed in.
+    // The idle timer ends the session with the round's review never handed in: F-184 recovers codeTask cleanly and rests the review task.
     await sessionEnds(review);
-    expect(await stateOf(h, reviewTaskId)).toBe("needs_you/stalled");
-    expect(await openItemsOf(reviewTaskId)).toEqual(["stalled/driver"]);
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await h.db.lease.count({ where: { taskId: reviewTaskId, state: "active" } })).toBe(0);
-    // Its code task still waits for the round.
-    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId }, orderBy: { round: "desc" } })).toMatchObject({ state: "failed", endReason: "left_review" });
+    expect((await h.db.reviewMessage.findMany({ where: { codeTaskId: task.taskId, authorKind: "system" }, select: { body: true } })).map((m) => m.body)).toContain(
+      "The AI review did not finish (stalled).",
+    );
 
-    // One click: the review carries on in a fresh session, and its hand-in is the round's.
-    const sessionId = await reopen(reviewTaskId);
-    expect(await openItemsOf(reviewTaskId)).toEqual([]);
+    // Asking again (or reopening) runs a fresh round that hands in cleanly.
+    const sessionId = await reopen(reviewTaskId, "Continue the review.");
+    await h.db.task.update({ where: { id: task.taskId }, data: { subState: "ai_review", reviewPipelineState: "ai_reviewing" } });
+    await h.db.reviewRun.create({
+      data: {
+        organizationId: h.world.organizationId,
+        projectId: h.world.projectId,
+        codeTaskId: task.taskId,
+        reviewTaskId,
+        round: 2,
+        state: "running",
+        heads: [{ repoId: pr.repoId, prNumber: pr.number, baseSha: "b".repeat(40), headSha: pr.head }],
+      },
+    });
     const again = await acceptDispatch(reviewTaskId, sessionId);
     await again.send({ kind: "turn.started", turnId: turnIdSchema.parse("turn-carry-on") });
     const handedIn = await submit(reviewTaskId, [nit(pr.repoId)]);
     expect(handedIn).toMatchObject({ ok: true });
-    await h.drain(["review.post"]);
     expect(await stateOf(h, reviewTaskId)).toBe("done");
-    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
   });
 
-  it("F-047/c1: a runner restarting under a running review session marks it crashed for its driver, and one click reopens it to a hand-in that counts", async () => {
-    const { task, pr, reviewTaskId, review } = await reviewing();
-    // The runner's restart: the agent didn't survive, and the runner says so for the session.
+  it("F-047/c1, F-184: a runner restarting under a running review session recovers ai_review cleanly, and under a reply turn marks the review crashed for its driver", async () => {
+    const { task, reviewTaskId, review } = await reviewing();
+    // Runner restarts mid-review: F-184 recovers codeTask out of ai_reviewing and logs a system ReviewMessage.
     await review.send({ kind: "session.crashed", error: "the runner restarted while the session was running" });
-    expect(await stateOf(h, reviewTaskId)).toBe("needs_you/crashed");
-    expect(await openItemsOf(reviewTaskId)).toEqual(["crashed/driver"]);
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await h.db.session.findUniqueOrThrow({ where: { id: review.sessionId } })).toMatchObject({ state: "crashed" });
     expect(await h.db.lease.count({ where: { taskId: reviewTaskId, state: "active" } })).toBe(0);
-    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
-
-    const sessionId = await reopen(reviewTaskId);
-    const again = await acceptDispatch(reviewTaskId, sessionId);
-    await again.send({ kind: "turn.started", turnId: turnIdSchema.parse("turn-after-crash") });
-    expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
-    await h.drain(["review.post"]);
-    expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect((await h.db.reviewMessage.findMany({ where: { codeTaskId: task.taskId, authorKind: "system" }, select: { body: true } })).map((m) => m.body)).toContain(
+      "The AI review did not finish (crashed).",
+    );
+
+    // Now test a completed round in awaiting_human where a follow-up reply turn crashes: review task enters needs_you/crashed cleanly.
+    const next = await reviewing();
+    expect(await submit(next.reviewTaskId, [nit(next.pr.repoId)])).toMatchObject({ ok: true });
+    expect(await stateOf(h, next.task.taskId)).toBe("in_review/awaiting_human");
+    const replySessionId = await reopen(next.reviewTaskId, "Can you expand on this?");
+    const replyTask = await acceptDispatch(next.reviewTaskId, replySessionId);
+    await replyTask.send({ kind: "turn.started", turnId: turnIdSchema.parse("turn-reply-crash") });
+    await replyTask.send({ kind: "session.crashed", error: "the runner restarted during reply" });
+    expect(await stateOf(h, next.reviewTaskId)).toBe("needs_you/crashed");
+    expect(await openItemsOf(next.reviewTaskId)).toEqual(["crashed/driver"]);
+    expect((await h.db.reviewMessage.findMany({ where: { codeTaskId: next.task.taskId, authorKind: "system" }, select: { body: true } })).map((m) => m.body)).toContain(
+      "The review assistant did not finish its reply (crashed).",
+    );
+
+    // One click reopens the crashed reply, and its hand-in rests it done.
+    const carried = await acceptDispatch(next.reviewTaskId, await reopen(next.reviewTaskId));
+    await carried.send({ kind: "turn.started", turnId: turnIdSchema.parse("turn-after-crash") });
+    await turnEnds(carried, 1);
+    expect(await stateOf(h, next.reviewTaskId)).toBe("done");
+    expect(await stateOf(h, next.task.taskId)).toBe("in_review/awaiting_human");
     // A session that dies after the round is done changes nothing.
-    await again.send({ kind: "session.crashed", error: "the runner restarted while the session was running" });
-    expect(await stateOf(h, reviewTaskId)).toBe("done");
-    expect(await openItemsOf(reviewTaskId)).toEqual([]);
+    await carried.send({ kind: "session.crashed", error: "the runner restarted while the session was running" });
+    expect(await stateOf(h, next.reviewTaskId)).toBe("done");
+    expect(await openItemsOf(next.reviewTaskId)).toEqual([]);
   });
 
-  it("F-047/c1, F-100/c6: a runner restarting while the review waits between turns ends its session as an idle stop, and the round it still owes needs its driver as stalled", async () => {
+  it("F-047/c1, F-100/c6: a runner restarting while the review waits between turns ends its session as an idle stop and recovers codeTask cleanly", async () => {
     const { task, reviewTaskId, review } = await reviewing();
     // The agent ends its turn without its review: the session is idle, its box warm.
     await turnEnds(review, 1);
@@ -252,9 +289,8 @@ describe("the stuck AI review: a review task never stays running with nothing to
     expect(await h.db.event.count({ where: { taskId: reviewTaskId, kind: "session.crashed" } })).toBe(0);
     await sessionEndJobRuns(review);
     expect(await h.db.session.findUniqueOrThrow({ where: { id: review.sessionId } })).toMatchObject({ state: "ended" });
-    expect(await stateOf(h, reviewTaskId)).toBe("needs_you/stalled");
-    expect(await openItemsOf(reviewTaskId)).toEqual(["stalled/driver"]);
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await h.db.lease.count({ where: { taskId: reviewTaskId, state: "active" } })).toBe(0);
-    expect(await stateOf(h, task.taskId)).toBe("in_review/ai_review");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
   });
 });

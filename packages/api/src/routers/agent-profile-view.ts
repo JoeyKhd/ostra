@@ -1,6 +1,7 @@
 import { agentDisplayName, modelImageInput, modelImageInputSchema, profileMcpServersSchema } from "@ostra/domain";
+import { agentProfileRoleFromDb } from "@ostra/db";
 import type { Db } from "@ostra/db";
-import { agentProfileIdSchema, modelIdSchema } from "@ostra/protocol";
+import { agentProfileIdSchema, agentProfileRoleSchema, modelIdSchema } from "@ostra/protocol";
 import { z } from "zod";
 
 // An agent profile as the panel shows it: its name, its agent's display name and its model's name
@@ -9,6 +10,7 @@ import { z } from "zod";
 export const agentProfileViewSchema = z.object({
   id: agentProfileIdSchema,
   name: z.string(),
+  role: agentProfileRoleSchema,
   /** The `AgentAdapter`'s registered name, such as `opencode`. */
   adapter: z.string(),
   /** The agent's display name, such as `OpenCode`. */
@@ -39,6 +41,7 @@ export const loadAgentProfileView = async (db: Db, organizationId: string, profi
     select: {
       id: true,
       name: true,
+      role: true,
       adapter: true,
       builtInKind: true,
       mcpServers: true,
@@ -49,6 +52,7 @@ export const loadAgentProfileView = async (db: Db, organizationId: string, profi
   return {
     id: agentProfileIdSchema.parse(profile.id),
     name: profile.name,
+    role: agentProfileRoleFromDb[profile.role],
     adapter: profile.adapter,
     agentName: agentDisplayName(profile.adapter),
     builtInKind: profile.builtInKind === "refine" || profile.builtInKind === "review" ? profile.builtInKind : null,

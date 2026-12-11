@@ -6,6 +6,7 @@ import {
   postgresAuditLog,
   postgresChangeNotices,
   postgresCommandOutbox,
+  publishReviewToGithub,
   releaseHeldTurnsInTx,
   roundCountersInTx,
   sendMemberMessageInTx,
@@ -101,8 +102,21 @@ const reviewRound = async (task: LoopTask, findings: readonly Finding[]): Promis
   );
   if (!submitted.ok) throw new Error(submitted.message);
   h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
+  const published = await publishReviewToGithub(
+    { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } },
+    scopeOf(),
+    { taskId: task.taskId, reviewRunId: submitted.reviewRunId },
+  );
+  if (!published.ok) throw new Error(published.message);
   await h.drain(["review.post"]);
-  await h.drain(["round.start"]);
+  if (findings.some((item) => item.severity === "blocking")) {
+    // `startRoundInTx` expects `subState: "ai_review"` when starting an automatic findings round.
+    await h.db.task.update({ where: { id: task.taskId }, data: { subState: "ai_review" } });
+    await h.db.$transaction((tx) =>
+      h.jobs.enqueueInTx(tx, "round.start", { organizationId: h.world.organizationId, taskId: task.taskId, kind: "findings", causeRef: submitted.reviewRunId }),
+    );
+    await h.drain(["round.start"]);
+  }
 };
 
 const counters = (taskId: TaskId) => h.db.$transaction((tx) => roundCountersInTx(tx, taskId));

@@ -96,7 +96,11 @@ export const handleReviewEndpoint =
       return true;
     }
     const minor = await answerMinorOf(deps.db, request, context.runnerId);
-    const answer: ReviewResponse = reviewAnswerFor(minor, { reviewRunId: result.reviewRunId, ...(result.already === true ? { already: true } : {}) });
+    const answer: ReviewResponse = reviewAnswerFor(minor, {
+      reviewRunId: result.reviewRunId,
+      ...(result.already === true ? { already: true } : {}),
+      ...(result.revised === true ? { revised: true } : {}),
+    });
     sendJson(response, 200, answer);
     return true;
   };

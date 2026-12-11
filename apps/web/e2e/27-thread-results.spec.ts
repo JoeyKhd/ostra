@@ -190,7 +190,7 @@ test("F-151/c7: S3's result lines: the review posted with its verdict and the re
   const reviews = column.locator("[data-part='result'][data-result='review']");
   await expect(reviews).toHaveText(["Review posted on PR #483 · nothing blocking, 1 nitOpen the review", "Review on PR #483 confirmed · already posted this round, unchangedOpen the review"]);
   await expect(reviews.locator(".text-red")).toHaveCount(0);
-  await expect(reviews.first().getByRole("link", { name: "Open the review" })).toHaveAttribute("href", `/tasks/${world.tasks.s2}/review`);
+  await expect(reviews.first().getByRole("link", { name: "Open the review" })).toHaveAttribute("href", `/tasks/${world.tasks.s2}?tab=review`);
   await expect(column.locator("[data-result='push'], [data-part='pr-opened']")).toHaveCount(0);
   // An AI review task has no pull request bar (F-155/c1).
   await expect(page.locator("[data-part='pr-bar']")).toHaveCount(0);

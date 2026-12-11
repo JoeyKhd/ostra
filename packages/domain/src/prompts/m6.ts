@@ -61,12 +61,12 @@ export const refinePrompt = (input: { readonly ticket: TicketForPrompt; readonly
 
 // ---------- review (F-100) ----------
 
-/** A PR the review reads: where it is, its branch, the commits it's compared at, and its compare's size. */
+/** A PR or branch the review reads: where it is, its branch, the commits it's compared at, and its compare's size. */
 export type PullRequestForReview = {
   readonly repo: string;
-  readonly number: number;
-  readonly url: string;
-  /** The PR's head branch, the code task's. */
+  readonly number: number | null;
+  readonly url: string | null;
+  /** The PR's or task's head branch, the code task's. */
   readonly branch: string;
   readonly baseSha: string;
   readonly headSha: string;
@@ -89,20 +89,27 @@ export type ReviewRound = { readonly number: number; readonly of: number | null 
 
 /** A PR's line in the review's prompt: ostra's own facts, which the thread reads back (`readAgentMessage`). */
 const reviewPullRequestLine = (pr: PullRequestForReview): string =>
-  `- ${pr.repo}#${String(pr.number)} (${pr.url}) on ${pr.branch}: base ${pr.baseSha.slice(0, 12)}, head ${pr.headSha.slice(0, 12)}; ${String(pr.files)} ${pr.files === 1 ? "file" : "files"} changed, +${String(pr.additions)} -${String(pr.deletions)}`;
+  pr.number !== null && pr.url !== null
+    ? `- ${pr.repo}#${String(pr.number)} (${pr.url}) on ${pr.branch}: base ${pr.baseSha.slice(0, 12)}, head ${pr.headSha.slice(0, 12)}; ${String(pr.files)} ${pr.files === 1 ? "file" : "files"} changed, +${String(pr.additions)} -${String(pr.deletions)}`
+    : `- ${pr.repo} on ${pr.branch}: base ${pr.baseSha.slice(0, 12)}, head ${pr.headSha.slice(0, 12)}; ${String(pr.files)} ${pr.files === 1 ? "file" : "files"} changed, +${String(pr.additions)} -${String(pr.deletions)}`;
 
-/** A review task's prompt for a round: the ticket, its acceptance criteria, the PRs, and the findings tool's contract. */
+/** A review task's prompt for a round: the ticket, its acceptance criteria, the PRs or branches, and the findings tool's contract. */
 export const reviewPrompt = (input: {
   readonly ticket: TicketForPrompt | null;
   /** The ticket's acceptance criteria, when it has them as a field or a section. Untrusted. */
   readonly acceptanceCriteria: string | null;
   readonly pullRequests: readonly PullRequestForReview[];
   readonly round: ReviewRound;
-}): string =>
-  [
-    `Your task is to review a coding agent's pull request${input.pullRequests.length === 1 ? "" : "s"}, round ${String(input.round.number)}${input.round.of === null ? "" : ` of ${String(input.round.of)}`}: find what's wrong before a person reviews it.`,
-    "Each repository is checked out at its pull request's head, read-only. Read the change against its base, run read-only commands, and don't change any file.",
-    ["The pull requests:", ...input.pullRequests.map(reviewPullRequestLine)].join("\n"),
+}): string => {
+  const allPrBacked = input.pullRequests.every((pr) => pr.number !== null && pr.url !== null);
+  return [
+    allPrBacked
+      ? `Your task is to review a coding agent's pull request${input.pullRequests.length === 1 ? "" : "s"}, round ${String(input.round.number)}${input.round.of === null ? "" : ` of ${String(input.round.of)}`}: find what's wrong before a person reviews it.`
+      : `Your task is to review a coding agent's changes, round ${String(input.round.number)}${input.round.of === null ? "" : ` of ${String(input.round.of)}`}: find what's wrong before a person reviews it.`,
+    allPrBacked
+      ? "Each repository is checked out at its pull request's head, read-only. Read the change against its base, run read-only commands, and don't change any file."
+      : "Each repository is checked out at its branch head, read-only. Read the change against its base, run read-only commands, and don't change any file.",
+    [allPrBacked ? "The pull requests:" : "The branches:", ...input.pullRequests.map(reviewPullRequestLine)].join("\n"),
     DATA_LINE,
     ...(input.ticket === null ? ["The task has no ticket: review the change on its own."] : ticketBlocks(input.ticket)),
     ...(input.acceptanceCriteria === null ? [] : ["The ticket's acceptance criteria are below.", markedBlock("acceptance-criteria", input.acceptanceCriteria)]),
@@ -113,6 +120,7 @@ export const reviewPrompt = (input: {
       "Add a suggestion only when it replaces the whole line. If you find nothing, submit an empty list.",
     ].join("\n"),
   ].join("\n\n");
+};
 
 // ---------- onboarding (F-113) ----------
 
@@ -269,16 +277,56 @@ export type FindingForPrompt = {
 const findingText = (finding: FindingForPrompt): string =>
   `${finding.repo} ${finding.path}:${String(finding.line)} (${finding.side === "new" ? "head" : "base"})\n${finding.title}\n\n${finding.body}`;
 
-/** A findings round's prompt: the blocking findings to fix, each as data, and the nits only listed. */
-export const fixFindingsPrompt = (findings: readonly FindingForPrompt[]): string => {
+/** A human diff comment quoted into a findings fix round. */
+export type FixDiffCommentForPrompt = {
+  readonly repo: string;
+  readonly path: string;
+  readonly line: number;
+  readonly side: DiffSide;
+  readonly body: string;
+};
+
+const diffCommentText = (comment: FixDiffCommentForPrompt): string =>
+  `${comment.repo} ${comment.path}:${String(comment.line)} (${comment.side === "new" ? "head" : "base"})\n\n${comment.body}`;
+
+/** A findings round's prompt: selected findings to fix, optional human diff comments, and optional instructions. */
+export const fixFindingsPrompt = (
+  findings: readonly FindingForPrompt[],
+  options?: {
+    readonly humanInstructions?: string | null;
+    readonly diffComments?: readonly FixDiffCommentForPrompt[];
+  },
+): string => {
   const blocking = findings.filter((finding) => finding.severity === "blocking");
   const nits = findings.filter((finding) => finding.severity === "nit");
+  const diffComments = options?.diffComments ?? [];
+  const instructions = options?.humanInstructions?.trim() ?? "";
+  const quotes: RoundQuote[] = [
+    ...(instructions === "" ? [] : [{ label: "human-instructions", text: instructions }]),
+    ...blocking.map((finding): RoundQuote => ({ label: "finding", text: findingText(finding) })),
+    ...nits.map((finding): RoundQuote => ({ label: "nit", text: findingText(finding) })),
+    ...diffComments.map((comment): RoundQuote => ({ label: "diff-comment", text: diffCommentText(comment) })),
+  ];
+  const parts: string[] = [];
+  if (blocking.length > 0 || nits.length === 0) {
+    parts.push(`${String(blocking.length)} blocking`);
+  }
+  if (nits.length > 0) {
+    parts.push(
+      findings.length === nits.length
+        ? `${String(nits.length)} selected nit${nits.length === 1 ? "" : "s"}`
+        : `${String(nits.length)} nit${nits.length === 1 ? " is" : "s are"} listed after them, and you don't have to act on ${nits.length === 1 ? "it" : "them"}`,
+    );
+  }
+  if (diffComments.length > 0) {
+    parts.push(`${String(diffComments.length)} reviewer comment${diffComments.length === 1 ? "" : "s"}`);
+  }
+  if (instructions !== "") {
+    parts.push("human instructions");
+  }
   return roundPrompt("fix-findings", {
-    opening: `${roundFraming["fix-findings"].opening} ${String(blocking.length)} blocking${nits.length === 0 ? "" : `; ${String(nits.length)} nit${nits.length === 1 ? " is" : "s are"} listed after them, and you don't have to act on ${nits.length === 1 ? "it" : "them"}`}.`,
-    quotes: fitRoundQuotes([
-      ...blocking.map((finding): RoundQuote => ({ label: "finding", text: findingText(finding) })),
-      ...nits.map((finding): RoundQuote => ({ label: "nit", text: findingText(finding) })),
-    ]),
+    opening: `${roundFraming["fix-findings"].opening} ${parts.join("; ")}.`,
+    quotes: fitRoundQuotes(quotes),
   });
 };
 

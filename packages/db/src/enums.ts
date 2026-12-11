@@ -1,5 +1,6 @@
 import type {
   AgentPaidBy,
+  AgentProfileRole,
   ApiFormat,
   ApprovalSubjectKind,
   ApprovalTool,
@@ -25,6 +26,7 @@ import type {
 
 import type {
   AgentPaidBy as DbAgentPaidBy,
+  AgentProfileRole as DbAgentProfileRole,
   ApiFormat as DbApiFormat,
   ApprovalRuleSource as DbApprovalRuleSource,
   ApprovalSubjectKind as DbApprovalSubjectKind,
@@ -350,3 +352,17 @@ export const claudeUsageStatusFromDb = {
   allowed_warning: "allowed_warning",
   rejected: "rejected",
 } as const satisfies Record<DbClaudeUsageStatus, SubscriptionUsageStatus> & Record<SubscriptionUsageStatus, DbClaudeUsageStatus>;
+
+// ---------- F-184 (ADR 0081): explicit agent profile role ----------
+
+/** An agent profile's explicit role (`coding`, `review`, `refine`). Checked both ways. */
+export const agentProfileRoleToDb = {
+  coding: "coding",
+  review: "review",
+  refine: "refine",
+} as const satisfies Record<AgentProfileRole, DbAgentProfileRole>;
+export const agentProfileRoleFromDb = {
+  coding: "coding",
+  review: "review",
+  refine: "refine",
+} as const satisfies Record<DbAgentProfileRole, AgentProfileRole>;

@@ -14,13 +14,15 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 import { Chip } from "@/components/ui/status";
 import { Tooltip } from "@/components/ui/tooltip";
+import { UnderlineTabs } from "@/components/ui/underline-tabs";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
 import type { ProfileRow } from "./profile-types";
-import { dayText, defaultEntry, defaultsLine, kindTasksWord, lastChangeText, membersWord, modelName, narrowFacts, phoneFacts, profileModelText, profileRules, shortMatchText } from "./profile-words";
+import { dayText, defaultEntry, defaultsLine, filterProfilesByRole, kindTasksWord, lastChangeText, membersWord, modelName, narrowFacts, phoneFacts, profileDisplayName, profileModelText, profileRules, ROLE_ORDER, roleLabel, shortMatchText } from "./profile-words";
+import type { RoleFilter } from "./profile-words";
 
 /** The 18px initials of a listed member, overlapping the one before by 4px with a `--bg` ring. */
 export const MemberDot = ({ name, overlap = false, size = 18 }: { readonly name: string; readonly overlap?: boolean; readonly size?: 18 | 20 }) => (
@@ -100,7 +102,7 @@ const ProfileTableRow = ({ profile, modelText, selected, onSelect, onOpen }: {
   const archived = profile.archivedAt !== null;
   return (
     <tr
-      data-profile={profile.name}
+      data-profile={profileDisplayName(profile)}
       onClick={onSelect}
       onDoubleClick={onOpen}
       className={cn("h-[52px] cursor-pointer border-b border-line hover:bg-hover sm:h-10", selected && "bg-sel hover:bg-sel")}
@@ -122,11 +124,16 @@ const ProfileTableRow = ({ profile, modelText, selected, onSelect, onOpen }: {
           className="flex w-full min-w-0 items-center gap-2.5 text-left focus-visible:underline"
         >
           <SlidersHorizontalIcon aria-hidden className="size-[15px] shrink-0 stroke-[1.75] text-faint" />
-          <span className={cn("truncate", archived ? "text-muted" : "text-text")}>{profile.name}</span>
+          <span className={cn("truncate", archived ? "text-muted" : "text-text")}>{profileDisplayName(profile)}</span>
           {profile.builtIn ? <Chip className="shrink-0">{t("agentProfiles.builtIn")}</Chip> : null}
         </button>
         <span className="hidden truncate pl-[25px] text-sm text-faint sm:max-[899px]:block">{narrowFacts(profile)}</span>
         <span className="block truncate pl-[25px] text-sm text-faint sm:hidden" data-testid="phone-facts">{phoneFacts(profile, modelText)}</span>
+      </td>
+      <td className="hidden pr-3 sm:table-cell">
+        <span data-role={profile.role}>
+          <Chip>{roleLabel(profile.role)}</Chip>
+        </span>
       </td>
       <td className="hidden pr-3 sm:table-cell"><AgentModel profile={profile} modelText={modelText} /></td>
       <td className="hidden pr-3 min-[900px]:table-cell">
@@ -141,7 +148,7 @@ const ProfileTableRow = ({ profile, modelText, selected, onSelect, onOpen }: {
   );
 };
 
-const ProfilesTable = ({ profiles, modelTextOf, selectedId, onSelect, onOpen }: {
+export const ProfilesTable = ({ profiles, modelTextOf, selectedId, onSelect, onOpen }: {
   readonly profiles: readonly ProfileRow[];
   readonly modelTextOf: (profile: ProfileRow) => string | null;
   readonly selectedId: string | null;
@@ -151,11 +158,12 @@ const ProfilesTable = ({ profiles, modelTextOf, selectedId, onSelect, onOpen }: 
   <table className="w-full table-fixed border-collapse text-sm">
     <thead>
       <tr className="h-[30px] whitespace-nowrap border-b border-line text-left text-[12.5px] text-faint">
-        <th className="pl-1 pr-3 font-medium min-[900px]:w-[180px]">{t("agentProfiles.column.profile")}</th>
-        <th className="hidden w-[46%] pr-3 font-medium sm:table-cell min-[900px]:w-[206px]">{t("agentProfiles.column.agentModel")}</th>
+        <th className="pl-1 pr-3 font-medium min-[900px]:w-[170px]">{t("agentProfiles.column.profile")}</th>
+        <th className="hidden w-[84px] pr-3 font-medium sm:table-cell">{t("agentProfiles.column.role")}</th>
+        <th className="hidden w-[38%] pr-3 font-medium sm:table-cell min-[900px]:w-[196px]">{t("agentProfiles.column.agentModel")}</th>
         <th className="hidden w-[72px] pr-3 font-medium min-[900px]:table-cell">{t("agentProfiles.column.planFirst")}</th>
         <th className="hidden w-[56px] pr-3 font-medium min-[900px]:table-cell">{t("agentProfiles.column.rules")}</th>
-        <th className="hidden w-[126px] pr-3 font-medium sm:table-cell">{t("agentProfiles.column.who")}</th>
+        <th className="hidden w-[116px] pr-3 font-medium sm:table-cell">{t("agentProfiles.column.who")}</th>
         <th className="hidden pr-1 font-medium min-[900px]:table-cell">{t("agentProfiles.column.defaultFor")}</th>
       </tr>
     </thead>
@@ -193,11 +201,12 @@ export const ProfilePanel = ({ profile, admin, now, modelText = profile.model ==
         <div className="text-xs font-medium text-faint">{t("agentProfiles.panel.eyebrow")}</div>
         <div className="mt-1.5 flex min-w-0 items-center gap-2">
           <SlidersHorizontalIcon aria-hidden className="size-[15px] shrink-0 stroke-[1.75] text-muted" />
-          <h2 className="truncate text-[15px] font-semibold">{profile.name}</h2>
+          <h2 className="truncate text-[15px] font-semibold">{profileDisplayName(profile)}</h2>
           {profile.builtIn ? <Chip className="shrink-0">{t("agentProfiles.builtIn")}</Chip> : null}
         </div>
       </div>
       <PropGroup title={t("agentProfiles.panel.setup")}>
+        <PropRow label={t("agentProfiles.panel.role")}><span data-role={profile.role}><Chip>{roleLabel(profile.role)}</Chip></span></PropRow>
         <PropRow label={t("agentProfiles.panel.agent")}><PanelValue>{profile.agentName}</PanelValue></PropRow>
         <PropRow label={t("agentProfiles.panel.model")}>
           {modelText === null ? <span className="truncate text-red">{t("agentProfiles.noModel")}</span> : <PanelValue>{modelText}</PanelValue>}
@@ -294,6 +303,32 @@ const PanelSkeleton = () => (
   </div>
 );
 
+const ROLE_TABS: readonly RoleFilter[] = ["all", ...ROLE_ORDER];
+
+/** Role filter tabs (`All`, `Coding`, `Review`, `Refine`) in ostra's underline-tab chrome. */
+export const RoleFilterTabs = ({ profiles, selected, loading, onSelect }: {
+  readonly profiles: readonly ProfileRow[];
+  readonly selected: RoleFilter;
+  readonly loading: boolean;
+  readonly onSelect: (filter: RoleFilter) => void;
+}) => (
+  <UnderlineTabs
+    className="mt-4"
+    label={t("agentProfiles.filterLabel")}
+    idPrefix="agent-profiles-role"
+    selected={selected}
+    onSelect={onSelect}
+    tabs={ROLE_TABS.map((tab) => {
+      const count = tab === "all" ? profiles.length : profiles.filter((profile) => profile.role === tab).length;
+      return {
+        id: tab,
+        label: tab === "all" ? t("agentProfiles.role.all") : roleLabel(tab),
+        extra: loading ? undefined : <span className="font-mono text-xs text-faint">{count}</span>,
+      };
+    })}
+  />
+);
+
 /** Organization › Agent profiles (F-021; agent-profiles.md): the list, its panel, and the archived toggle. */
 export const AgentProfilesView = () => {
   const trpc = useTRPC();
@@ -306,11 +341,14 @@ export const AgentProfilesView = () => {
   const agents = useQuery(trpc.agents.list.queryOptions());
   const modelTextOf = (profile: ProfileRow): string | null => profileModelText(profile, agents.data ?? []);
   const [showArchived, setShowArchived] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
 
   const selectedId = params.get("profile");
   const all = profiles.data ?? [];
   const active = all.filter((profile) => profile.archivedAt === null);
   const archived = all.filter((profile) => profile.archivedAt !== null);
+  const filteredActive = filterProfilesByRole(active, roleFilter);
+  const filteredArchived = filterProfilesByRole(archived, roleFilter);
   const selected = all.find((profile) => profile.id === selectedId);
 
   const open = (profile: ProfileRow): void => {
@@ -353,37 +391,42 @@ export const AgentProfilesView = () => {
       />
       {profiles.error === null ? null : <p role="alert" className="mt-3 text-sm text-red">{errorText(profiles.error)}</p>}
       {profiles.error !== null ? null : (
-        <Section title={t("agentProfiles.profiles")} {...(profiles.data === undefined ? {} : { count: active.length })}>
-          {profiles.isPending ? (
-            <SkeletonRows rows={5} height="h-10" bars={["w-[15px]", "w-[140px]", "w-[200px]", "w-[60px]"]} />
-          ) : (
-            <ProfilesTable profiles={active} modelTextOf={modelTextOf} selectedId={selectedId} onSelect={select} onOpen={open} />
-          )}
-          {profiles.data !== undefined && active.length === 1 && active[0]?.builtIn === true ? (
-            <p className="mt-3.5 text-ui text-muted">
-              {t("agentProfiles.onlyBuiltIn")}
-              {admin ? <> <Link href="/organization/agent-profiles/new" className="text-teal hover:underline">{t("agentProfiles.newProfile")}</Link></> : null}
-            </p>
-          ) : null}
-          {archived.length === 0 ? null : (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mt-2.5 -ml-1.5 [&_svg]:size-[13px]"
-              aria-expanded={showArchived}
-              onClick={() => { setShowArchived((value) => !value); }}
-            >
-              {showArchived ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
-              {showArchived
-                ? t("agentProfiles.hideArchived")
-                : plural(archived.length, "agentProfiles.showArchivedOne", "agentProfiles.showArchivedMany")}
-            </Button>
-          )}
-        </Section>
+        <>
+          <RoleFilterTabs profiles={active} selected={roleFilter} loading={profiles.isPending} onSelect={setRoleFilter} />
+          <Section title={t("agentProfiles.profiles")} {...(profiles.data === undefined ? {} : { count: filteredActive.length })}>
+            {profiles.isPending ? (
+              <SkeletonRows rows={5} height="h-10" bars={["w-[15px]", "w-[140px]", "w-[200px]", "w-[60px]"]} />
+            ) : filteredActive.length === 0 && roleFilter !== "all" ? (
+              <p className="py-5 text-ui text-faint" data-testid="empty-role-profiles">{t("agentProfiles.emptyRole", { role: roleLabel(roleFilter) })}</p>
+            ) : (
+              <ProfilesTable profiles={filteredActive} modelTextOf={modelTextOf} selectedId={selectedId} onSelect={select} onOpen={open} />
+            )}
+            {profiles.data !== undefined && roleFilter === "all" && active.length === 1 && active[0]?.builtIn === true ? (
+              <p className="mt-3.5 text-ui text-muted">
+                {t("agentProfiles.onlyBuiltIn")}
+                {admin ? <> <Link href="/organization/agent-profiles/new" className="text-teal hover:underline">{t("agentProfiles.newProfile")}</Link></> : null}
+              </p>
+            ) : null}
+            {filteredArchived.length === 0 ? null : (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-2.5 -ml-1.5 [&_svg]:size-[13px]"
+                aria-expanded={showArchived}
+                onClick={() => { setShowArchived((value) => !value); }}
+              >
+                {showArchived ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
+                {showArchived
+                  ? t("agentProfiles.hideArchived")
+                  : plural(filteredArchived.length, "agentProfiles.showArchivedOne", "agentProfiles.showArchivedMany")}
+              </Button>
+            )}
+          </Section>
+        </>
       )}
-      {showArchived && archived.length > 0 ? (
-        <Section title={t("agentProfiles.archived")} count={archived.length}>
-          <ProfilesTable profiles={archived} modelTextOf={modelTextOf} selectedId={selectedId} onSelect={select} onOpen={select} />
+      {showArchived && filteredArchived.length > 0 ? (
+        <Section title={t("agentProfiles.archived")} count={filteredArchived.length}>
+          <ProfilesTable profiles={filteredArchived} modelTextOf={modelTextOf} selectedId={selectedId} onSelect={select} onOpen={select} />
         </Section>
       ) : null}
     </PageFrame>

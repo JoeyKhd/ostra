@@ -30,6 +30,7 @@ import {
   taskKindSchema,
 } from "../common.ts";
 import { agentOptionsSchema, BUNDLED_AGENT_NAME } from "../agent/agents.ts";
+import { agentProfileRoleSchema, profileRoleOfTaskKind } from "../agent/profile-role.ts";
 import { effortLevelSchema, reasoningControlsSchema } from "../agent/effort.ts";
 import { approvalRulesSchema, taskRulesSchema } from "../agent/rules.ts";
 import { ticketFileNameSchema, turnModeSchema } from "../events/agent-events.ts";
@@ -259,11 +260,11 @@ export const taskSpecAgentSchemaV8 = taskSpecAgentSchemaV6.extend({
 });
 
 /**
- * Minor 11's agent section paid by a model provider's key: minor 8's, with the profile's options.
+ * Minor 11..13's agent section paid by a model provider's key: minor 8's, with the profile's options.
  * `paidBy` is missing or `key`; core leaves it out, and the options too, for an OpenCode task, so a
  * minor-10 runner can still take it (`isTaskOfferable`).
  */
-export const taskSpecAgentKeySchema = taskSpecAgentSchemaV8.extend({
+const taskSpecAgentKeySchemaV13 = taskSpecAgentSchemaV8.extend({
   /** Minor 11: the profile's options for its agent, which the adapter's `optionsSchema` parses. Missing means none. */
   options: agentOptionsSchema.optional(),
   /** Minor 11: who pays. Missing means `key`. */
@@ -271,12 +272,12 @@ export const taskSpecAgentKeySchema = taskSpecAgentSchemaV8.extend({
 });
 
 /**
- * Minor 11's agent section paid by the starting member's own subscription to the agent's vendor
+ * Minor 11..13's agent section paid by the starting member's own subscription to the agent's vendor
  * (F-018, ADR 0062): no provider and no ostra model (`providerId` and `modelId` are `null`);
  * `endpointModelId` is the vendor's own model ID, such as Claude's. The credentials carry the token
  * of the member's subscription in use; the agent gets only the placeholder.
  */
-export const taskSpecAgentSubscriptionSchema = taskSpecAgentSchemaV8.extend({
+const taskSpecAgentSubscriptionSchemaV13 = taskSpecAgentSchemaV8.extend({
   options: agentOptionsSchema.optional(),
   paidBy: z.literal("member-subscription"),
   /** No provider: the member's subscription pays, at the vendor's own endpoint. */
@@ -285,11 +286,28 @@ export const taskSpecAgentSubscriptionSchema = taskSpecAgentSchemaV8.extend({
   modelId: z.null(),
 });
 
+/** Minor 11..13's agent section (no `role`). */
+const taskSpecAgentSchemaV13 = z
+  .discriminatedUnion("paidBy", [taskSpecAgentKeySchemaV13, taskSpecAgentSubscriptionSchemaV13])
+  .describe("The task's agent at protocol minors 11 to 13.");
+
+/** Minor 14's agent section paid by a model provider's key: adds optional explicit profile `role` (F-184). */
+export const taskSpecAgentKeySchema = taskSpecAgentKeySchemaV13.extend({
+  /** Minor 14 (F-184, ADR 0081): explicit agent profile role (`coding`, `review`, `refine`). */
+  role: agentProfileRoleSchema.optional(),
+});
+
+/** Minor 14's agent section paid by the starting member's subscription: adds optional explicit profile `role` (F-184). */
+export const taskSpecAgentSubscriptionSchema = taskSpecAgentSubscriptionSchemaV13.extend({
+  /** Minor 14 (F-184, ADR 0081): explicit agent profile role (`coding`, `review`, `refine`). */
+  role: agentProfileRoleSchema.optional(),
+});
+
 /**
- * The agent section at the current minor (11): paid by a key, with a provider and its model, or by
- * the member's subscription, with neither. Each shape refuses the other's: a `member-subscription`
- * section with a `providerId` is refused, and so is a key's with none. Never a token, an install's
- * path or an agent's environment.
+ * The agent section at the current minor (14): paid by a key, with a provider and its model, or by
+ * the member's subscription, with neither, plus optional `role`. Each shape refuses the other's: a
+ * `member-subscription` section with a `providerId` is refused, and so is a key's with none. Never
+ * a token, an install's path or an agent's environment.
  */
 export const taskSpecAgentSchema = z
   .discriminatedUnion("paidBy", [taskSpecAgentKeySchema, taskSpecAgentSubscriptionSchema])
@@ -764,8 +782,8 @@ export const taskSpecSchemaV3 = z
 
 // ---------- minor 5's additions (milestone 6) ----------
 
-/** One repo of a review task's checkout: its PR, checked out at the PR's head, read-only (F-100, ADR 0058). */
-export const taskSpecReviewRepoSchema = z.strictObject({
+/** One repo of a review task's checkout at minors 5..13: requires a positive `prNumber`. */
+const taskSpecReviewRepoSchemaV13 = z.strictObject({
   repoId: repoIdSchema,
   prNumber: z.number().int().positive(),
   /** The PR's base when the review started: the diff is `baseSha...headSha`. */
@@ -773,9 +791,28 @@ export const taskSpecReviewRepoSchema = z.strictObject({
   /** The head the review reads, and its findings' lines refer to. */
   headSha: gitShaSchema,
 });
+
+/** A review task's checkout at minors 5..13 (every repo requires `prNumber`). */
+const taskSpecReviewSchemaV13 = z.strictObject({
+  codeTaskId: taskIdSchema,
+  /** The review round, from 1: the code task's first review, then one per fixing round's heads. */
+  round: z.number().int().positive(),
+  repos: z.array(taskSpecReviewRepoSchemaV13).min(1).max(runnerLimits.projectReposMax),
+});
+
+/** One repo of a review task's checkout: its PR or pushed branch, checked out at `headSha`, read-only (F-100, F-184). */
+export const taskSpecReviewRepoSchema = z.strictObject({
+  repoId: repoIdSchema,
+  /** Positive PR number when backed by an open PR, or `null`/omitted for a PR-less branch review (minor 14, F-184). */
+  prNumber: z.number().int().positive().nullable().optional(),
+  /** The PR or base branch's SHA when the review started: the diff is `baseSha...headSha`. */
+  baseSha: gitShaSchema,
+  /** The head the review reads, and its findings' lines refer to. */
+  headSha: gitShaSchema,
+});
 export type TaskSpecReviewRepo = z.infer<typeof taskSpecReviewRepoSchema>;
 
-/** A review task's checkout (F-100): the code task it reviews, the round, and each repo at its PR's head. */
+/** A review task's checkout (F-100, F-184): the code task it reviews, the round, and each repo at its target head. */
 export const taskSpecReviewSchema = z.strictObject({
   codeTaskId: taskIdSchema,
   /** The review round, from 1: the code task's first review, then one per fixing round's heads. */
@@ -817,7 +854,7 @@ const taskSpecShapeV5 = {
     .max(runnerLimits.ticketFilesMax + runnerLimits.ciLogChecksMax)
     .optional(),
   /** Minor 5: a review task's checkout, each repo at its PR's head. `null` or missing for every other task. */
-  review: taskSpecReviewSchema.nullable().optional(),
+  review: taskSpecReviewSchemaV13.nullable().optional(),
   /** Minor 5: which of ostra's MCP tools the sidecar serves. Missing means `defaultOstraToolSets`. */
   tools: z
     .array(ostraToolSetSchemaV6)
@@ -892,11 +929,11 @@ const taskSpecShapeV8 = {
 const taskSpecShapeV12 = {
   ...taskSpecShapeV8,
   /** Minor 11: the profile's options and who pays (F-018). */
-  agent: taskSpecAgentSchema,
+  agent: taskSpecAgentSchemaV13,
 };
 
-/** The current spec's fields (minor 13): minor 12's, with `.ostra/meetings/` files, `meetings` tools, and optional `meetingNoteId`. */
-const taskSpecCurrentShape = {
+/** Minor 13's spec fields: minor 12's, with `.ostra/meetings/` files, `meetings` tools, and optional `meetingNoteId`. */
+const taskSpecShapeV13 = {
   ...taskSpecShapeV12,
   /** Minor 13: adds `.ostra/meetings/<safe-name>.md` files (F-182). */
   files: z.array(taskSpecMessageFileSchema).max(runnerLimits.taskFilesMax).optional(),
@@ -908,6 +945,15 @@ const taskSpecCurrentShape = {
     .optional(),
   /** Minor 13: source meeting note for a meeting-sourced refine task (`source: "meeting_note"`, F-183). */
   meetingNoteId: meetingNoteIdSchema.nullable().optional(),
+};
+
+/** The current spec's fields (minor 14): minor 13's, with `agent.role` and nullable `review.repos[].prNumber`. */
+const taskSpecCurrentShape = {
+  ...taskSpecShapeV13,
+  /** Minor 14 (F-184): explicit agent profile role (`coding`, `review`, `refine`). */
+  agent: taskSpecAgentSchema,
+  /** Minor 14 (F-184): allows `prNumber: null` / omitted for PR-less branch reviews. */
+  review: taskSpecReviewSchema.nullable().optional(),
 };
 
 /** The files' rules, which a spec of minor 10 and later holds to: each file once, within the cap, and every prompt's file one of them. */
@@ -971,12 +1017,19 @@ export const taskSpecSchemaV12 = z
   .describe("The task spec a dispatch hands a minor-11 or minor-12 runner. It holds no secret.");
 export type TaskSpecV12 = z.infer<typeof taskSpecSchemaV12>;
 
+export const taskSpecSchemaV13 = z
+  .strictObject(taskSpecShapeV13)
+  .superRefine(checkSpecFiles)
+  .describe("The task spec a dispatch hands a minor-13 runner. It holds no secret.");
+export type TaskSpecV13 = z.infer<typeof taskSpecSchemaV13>;
+
 /**
- * The task spec at the current minor (13). Every field added since minor 0 is optional, so a spec
- * of any earlier minor parses. A minor-12 or minor-11 runner is sent minor 12's shape, a minor-10
- * runner minor 10's, a minor-9 runner minor 9's, a minor-7 runner minor 7's, a minor-6 runner
- * minor 6's, a minor-5 runner minor 5's and a minor-4 runner minor 3's (`encodeTaskSpecForMinor`),
- * and core never offers a runner a task that needs a later minor than its own (`isTaskOfferable`).
+ * The task spec at the current minor (14). Every field added since minor 0 is optional, so a spec
+ * of any earlier minor parses. A minor-13 runner is sent minor 13's shape, a minor-12 or minor-11
+ * runner minor 12's, a minor-10 runner minor 10's, a minor-9 runner minor 9's, a minor-7 runner
+ * minor 7's, a minor-6 runner minor 6's, a minor-5 runner minor 5's and a minor-4 runner minor 3's
+ * (`encodeTaskSpecForMinor`), and core never offers a runner a task that needs a later minor than
+ * its own (`isTaskOfferable`).
  *
  * Minor 8 (ADR 0070): every sent file of the task (`files`), written under the workspace root's
  * `.ostra/` before a session starts and again on every fresh box; the first prompt's files
@@ -991,6 +1044,9 @@ export type TaskSpecV12 = z.infer<typeof taskSpecSchemaV12>;
  *
  * Minor 13 (F-182, F-183, ADR 0080): `.ostra/meetings/<safe-name>.md` files, the `"meetings"` MCP
  * tool set, and `meetingNoteId` for meeting-sourced refine tasks.
+ *
+ * Minor 14 (F-184, ADR 0081): `agent.role` for explicit profile roles and nullable `prNumber` on
+ * `review.repos` for PR-less branch reviews.
  */
 export const taskSpecSchema = z
   .strictObject(taskSpecCurrentShape)
@@ -1041,10 +1097,14 @@ const agentForMinor1 = (agent: z.infer<typeof taskSpecAgentSchemaV1>): z.infer<t
  * (`taskSpecNeedsMinor2`, `taskSpecNeedsMinor3`, `isTaskOfferable`), so nothing it needs is lost.
  */
 export const encodeTaskSpecForMinor = (current: TaskSpec, minor: number): TaskSpec => {
-  if (minor >= 13) {
+  if (minor >= 14) {
     return current;
   }
-  const at12 = specForMinor12(current);
+  const at13 = specForMinor13(current);
+  if (minor >= 13) {
+    return at13;
+  }
+  const at12 = specForMinor12(at13);
   if (minor >= 11) {
     return at12;
   }
@@ -1094,6 +1154,22 @@ export const encodeTaskSpecForMinor = (current: TaskSpec, minor: number): TaskSp
     coAuthors: spec.coAuthors,
     limits: { turnMaxMinutes: spec.limits.turnMaxMinutes },
   };
+};
+
+/**
+ * The spec without minor 14's fields: strips `agent.role` and refuses PR-less review targets
+ * (`prNumber == null`) which require minor 14 (`isTaskOfferable`).
+ */
+const specForMinor13 = (current: TaskSpec): TaskSpec => {
+  if ((current.review?.repos ?? []).some((repo) => repo.prNumber === null || repo.prNumber === undefined)) {
+    throw new Error("a PR-less review task can't be sent below protocol minor 14: check isTaskOfferable first");
+  }
+  if (!("role" in current.agent)) {
+    return current;
+  }
+  const agent: Record<string, unknown> = { ...current.agent };
+  Reflect.deleteProperty(agent, "role");
+  return taskSpecSchemaV13.parse({ ...current, agent });
 };
 
 /**
@@ -1284,6 +1360,10 @@ export const taskSpecNeedsMinor6 = (spec: TaskSpec): boolean => spec.agent.repoS
  * in the dispatch note's words (`taskNotOfferableWords`).
  */
 export const taskNotOfferableReasonSchema = z.enum([
+  /** A branch-only review task without a PR (minor 14, F-184): a minor-13 runner requires a PR number. */
+  "pr-less-review",
+  /** An explicit non-matching profile role override (minor 14, F-184): a minor-13 runner infers role from task kind. */
+  "profile-role",
   /** Attached meeting notes under `.ostra/meetings/` (minor 13, F-182): a minor-12 runner would never write them. */
   "meeting-files",
   /** Project-scoped meeting notes MCP tools (minor 13, F-182): a minor-12 runner does not serve them. */
@@ -1430,8 +1510,25 @@ const taskNeedsMinor13Reason = (spec: TaskSpec): TaskNotOfferableReason | null =
 /** Whether a spec uses anything a runner below minor 13 can't do (milestone 17, F-182, F-183). */
 export const taskSpecNeedsMinor13 = (spec: TaskSpec): boolean => taskNeedsMinor13Reason(spec) !== null;
 
+/** The first reason a spec needs minor 14 (F-184), or `null`. */
+const taskNeedsMinor14Reason = (spec: TaskSpec): TaskNotOfferableReason | null => {
+  if ((spec.review?.repos ?? []).some((repo) => repo.prNumber === null || repo.prNumber === undefined)) {
+    return "pr-less-review";
+  }
+  if (spec.agent.role !== undefined && spec.agent.role !== profileRoleOfTaskKind(spec.kind)) {
+    return "profile-role";
+  }
+  return null;
+};
+
+/** Whether a spec uses anything a runner below minor 14 can't do (F-184, ADR 0081). */
+export const taskSpecNeedsMinor14 = (spec: TaskSpec): boolean => taskNeedsMinor14Reason(spec) !== null;
+
 /** The lowest runner minor a spec needs (ADR 0034). */
 export const taskSpecMinMinor = (spec: TaskSpec): number => {
+  if (taskSpecNeedsMinor14(spec)) {
+    return 14;
+  }
   if (taskSpecNeedsMinor13(spec)) {
     return 13;
   }
@@ -1475,6 +1572,9 @@ export const isTaskOfferable = (spec: TaskSpec, peerMinor: number): TaskOffer =>
   if (peerMinor >= minMinor) {
     return { offerable: true };
   }
+  if (minMinor === 14) {
+    return { offerable: false, reason: taskNeedsMinor14Reason(spec) ?? "pr-less-review", minMinor };
+  }
   if (minMinor === 13) {
     return { offerable: false, reason: taskNeedsMinor13Reason(spec) ?? "meeting-files", minMinor };
   }
@@ -1503,6 +1603,10 @@ export const isTaskOfferable = (spec: TaskSpec, peerMinor: number): TaskOffer =>
 export const taskNotOfferableWords = (reason: TaskNotOfferableReason, minMinor: number): string => {
   const needs = `a runner at protocol 1.${String(minMinor)} or later: update the runner`;
   switch (reason) {
+    case "pr-less-review":
+      return `A branch-only review task without a pull request needs ${needs}.`;
+    case "profile-role":
+      return `A task whose agent profile overrides its role needs ${needs}.`;
     case "meeting-files":
       return `A task with meeting notes needs ${needs}.`;
     case "meeting-tools":
@@ -1548,6 +1652,7 @@ export const taskSpecResponseSchemaFor = (
   minor: number,
 ):
   | typeof taskSpecSchema
+  | typeof taskSpecSchemaV13
   | typeof taskSpecSchemaV12
   | typeof taskSpecSchemaV10
   | typeof taskSpecSchemaV9
@@ -1558,8 +1663,11 @@ export const taskSpecResponseSchemaFor = (
   | typeof taskSpecSchemaV2
   | typeof taskSpecSchemaV1
   | typeof taskSpecSchemaV0 => {
-  if (minor >= 13) {
+  if (minor >= 14) {
     return taskSpecSchema;
+  }
+  if (minor >= 13) {
+    return taskSpecSchemaV13;
   }
   if (minor >= 11) {
     return taskSpecSchemaV12;

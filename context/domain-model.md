@@ -28,7 +28,7 @@ Install ── Organization ─┬─ Member (admin | member)
                                           ├─ Box (through a lease) ── App process in the box, View of a preview
                                           ├─ Attachment (screenshot | recording), Announced preview
                                           ├─ Preview access (level, named people), Preview link, One-time code
-                                          └─ Draft (refine) · Finding (review)
+                                          └─ Draft (refine) · Finding (review) · Review message (review pipeline)
 
 Outside ostra:  Ticket (the tracker) ── source of ──▶ Task ──▶ PR (the code host), one per task repo
 ```
@@ -49,7 +49,7 @@ Outside ostra:  Ticket (the tracker) ── source of ──▶ Task ──▶ P
 | **Runner pool** | an organization | A named set of runners that projects send tasks to (Q9, F-091). Has its join tokens, may require an admin to approve each new runner, and caps its total boxes and each project's share (Q43, Q48). |
 | **Join token** | a runner pool | The key a runner joins the pool with. Shown once, stored hashed, expires after 30 days by default *(working value)*, and can be revoked. Any token of the pool that hasn't expired or been revoked lets a runner join, and every join is an audit entry that names the token (Q48, Q94, Q130). |
 | **Runner** | a runner pool, or one member | ostra's runner program, `ostra runner`. A pool runner gives tasks of any allowed project a place to run. A personal runner belongs to one member and runs only that member's tasks, and their follow-ups (Q32, Q44, F-013, F-014, F-015; ADR 0059 amended 2026-11-21). Each reports its executor (`docker`, `host` or `kubernetes`), capacity, labels and version (F-061, F-067). |
-| **Agent profile** | an organization | Agent, its model provider and one of that provider's models by its model name (Q271, Q272 as changed 2026-11-20), instructions, skills, MCP servers, approval rules and plan-first. Its tasks use that provider's key and base URL alone, so it runs only in projects whose provider list allows it. One saved before 2026-11-20 may name no provider; each project's list then serves its model by name. Can be limited to some members. A project picks a default per task kind, among the profiles it allows (Q28, Q70, F-021, F-026, F-063, F-135). |
+| **Agent profile** | an organization | Agent, its explicit **role** (`coding`, `review`, or `refine`; locked on built-ins), its model provider and one of that provider's models by its model name (Q271, Q272 as changed 2026-11-20), instructions, skills, MCP servers, approval rules and plan-first. Its tasks use that provider's key and base URL alone, so it runs only in projects whose provider list allows it. One saved before 2026-11-20 may name no provider; each project's list then serves its model by name. Can be limited to some members. A project picks a default per task kind among active profiles of the matching role (`coding` for code tasks, `review` for review tasks, `refine` for refine tasks) (Q28, Q70, F-021, F-026, F-063, F-135, F-184, ADR 0081). |
 | **Memory note** | an organization or a project | One fact every task in its scope should know. Written by members, scanned for secrets and model-control tokens (Q84, Q86, Q88, Q91, F-109). Agents get an index and search the rest through ostra's MCP tools; only a read counts as a note's use (Q85, Q91, F-110). Repo and path scopes come later (F-129). |
 | **Budget** | an organization or a project | A monthly spend limit. At 80% admins are told; at 100% new tasks and automatic rounds wait, and running tasks finish their current turn (Q105, F-037). |
 | **Audit entry** | an organization | Who did what, when: task starts, approvals, takeovers, joins, credential use, provider, budget, pool and memory changes, admin changes (F-073). |
@@ -78,7 +78,7 @@ Outside ostra:  Ticket (the tracker) ── source of ──▶ Task ──▶ P
 
 | Thing | Belongs to | Notes |
 |---|---|---|
-| **Task** | a project | ostra's long-lived unit of work in one project (ADR 0006, ADR 0027). Has a kind (refine, code or review) and a source (a ticket, a prompt, a meeting note for refine, or later a PR) (Q64, Q31, F-097, F-183). Holds the driver, its sessions and its task repos. May change any of the project's repos (Q29, F-098). A review task links to the code task it reviews (Q71): it's that task's follow-up, which ostra starts for the code task's member, runs where the code task ran or on the pools, and the panel shows under it (ADR 0059 amended 2026-11-21). |
+| **Task** | a project | ostra's long-lived unit of work in one project (ADR 0006, ADR 0027). Has a kind (refine, code or review) and a source (a ticket, a prompt, a meeting note for refine, or later a PR) (Q64, Q31, F-097, F-183). Holds the driver, its sessions and its task repos. Code tasks also carry `reviewPipelineState` (`none`, `ai_reviewing`, `awaiting_human`, `fixing`, `completed`) and completion metadata (`reviewCompletedAt`, `reviewCompletedByMemberId`) for ostra's in-panel review pipeline (F-184, ADR 0081). May change any of the project's repos (Q29, F-098). A review task links to the code task it reviews (Q71): it's that task's read-only review agent session, which runs on a `review`-role profile, writes structured findings and `Review message` replies inside ostra without touching GitHub, and is displayed in the code task's `Review` tab (ADR 0059 amended 2026-11-21, ADR 0081). |
 | **Task repo** | a task | One per repo the task changed: the branch and the PR. The branch name is the same in every repo, and the PRs link to each other and to the ticket (Q29, F-030, F-031). |
 | **Slack task thread** | a task | The bound channel or DM thread (`(installationId, slackChannelId, threadTs)`) tied to a task started from Slack, holding its single milestone-edited status message (`statusMessageTs`), reconnect catch-up cursor (`lastCaughtUpTs`), optional Slack agent session state, and its needs-you Block Kit thread cards (F-170, F-171, F-172, ADR 0078). |
 | **Workspace** | a task | The checkouts of the project's repos inside the task's box, side by side, on the task's branches (F-016). The agent starts inside the repo when the project has one, and at the workspace root when it has several, with instructions that name each repo's folder. A file left in the root, outside every repo, belongs to no branch: ostra says so and never moves it (Q133). |
@@ -92,7 +92,8 @@ Outside ostra:  Ticket (the tracker) ── source of ──▶ Task ──▶ P
 | **Needs-you item** | a task | Something a person has to act on, shown to its audience (below). Open, answered or dismissed. |
 | **Approval** | a task | The agent's request to do something its profile's rules hold back, such as a new dependency or a migration (F-026). Shown as a needs-you item. Has its own lifecycle (below). |
 | **Draft** | a refine task | What a refine task hands in, as typed fields: description, acceptance criteria, edge cases, open questions, sub-tickets, and — for a meeting-sourced refine task — `proposedTickets` (`draftItemKey`, `sourceActionItem`, `suggestedAssigneeEmail`, optional `priority` and `type`) (Q67, F-099, F-183). |
-| **Finding** | a review task | One point an AI review raises about a PR: blocking or a nit, with a file and a line (Q71, F-100). |
+| **Finding** | a review run (linked to a code task) | One point an AI review raises about a PR or pushed branch: blocking or a nit, with a file, line, severity, `state` (`open`, `resolved`, `outdated`, `superseded`), human curation `disposition` (`open`, `fix`, `dismissed`), and optional `addressedInRound` (Q71, F-100, F-184, ADR 0081). |
+| **Review message** | a code task (and optional review run / finding) | One back-and-forth turn in a code task's `Review` tab thread (`member`, `review_ai`, or `system`), letting a member ask questions, get revised findings (`submit_review(revision: true)`), or read dispatch summaries without changing the coding branch (F-184, ADR 0081). |
 
 ## Task kinds
 
@@ -102,7 +103,7 @@ A task's kind is in the schema from the first migration (Q64, ADR 0028). It fixe
 |---|---|---|---|---|
 | **refine** | a ticket, a prompt, or a meeting note | read the code, answer questions, prototype. Its git proxy accepts fetches only (Q66) | a draft (or multi-ticket `proposedTickets` for a meeting note), through ostra's MCP tools (Q67, F-183) | **done** when a member accepts the draft |
 | **code** | a ticket or a prompt | change any of the project's repos and push the task's branches and its hidden ref (Q29, Q41) | the PR text, through ostra's MCP tools; one PR per changed repo | **merged** when none of its PRs is open and at least one merged (Q107) |
-| **review** | a code task's PR (later, a PR people wrote: F-123) | read the PR's head, read-only (Q71) | findings, through ostra's MCP tools | **done** when its findings are posted |
+| **review** | a code task's PR or pushed branch (`branch_pushed`) (later, a PR people wrote: F-123) | read the head commit vs base branch, read-only (Q71, F-184) | findings (`submit_review`) and conversational replies inside ostra, through ostra's MCP tools | **done** once findings are saved (`ReviewRunState = ready`) and after each `Review message` turn; never posts automatically to GitHub (F-184, ADR 0081) |
 
 The onboarding task is a code task from a built-in template, not a fourth kind (Q49).
 
@@ -163,19 +164,23 @@ While the task is in review, its sub-state says what it's waiting on:
  CI running ── fails ──▶ fixing CI ── pushed ──▶ CI running
      │ passes
      ▼
- AI review ── blocking findings ──▶ fixing findings ── pushed ──▶ CI running
-     │ no blocking findings, or AI review is off for the project
+ AI review (reviewPipelineState = ai_reviewing)
+     │ findings saved (ReviewRunState = ready)
      ▼
- waiting for a reviewer
+ awaiting human (reviewPipelineState = awaiting_human) ◀── fixed branch / next round ── fixing (manual TaskRound)
+     │ member clicks Complete review (reviewPipelineState = completed)
+     ▼
+ optional GitHub reviewer / comment publish ──▶ waiting for a reviewer (only if GitHub reviewers were requested)
 ```
 
 | Sub-state | Means | Leaves when |
 |---|---|---|
-| **CI running** | The code host's CI runs on the task's PRs | It passes (→ AI review) or fails (→ fixing CI) |
+| **CI running** | The code host's CI runs on the task's PRs | It passes (→ AI review if enabled, else awaiting human / ready) or fails (→ fixing CI) |
 | **fixing CI** | The coding agent has the failing checks and their logs, for at most 2 rounds *(working value)* (Q12, F-035) | It pushes (→ CI running), or the cap is reached (→ needs you) |
-| **AI review** | The linked review task reads the PR's head (Q71, F-100) | Its findings are posted: blocking ones (→ fixing findings), none (→ waiting for a reviewer) |
-| **fixing findings** | The coding agent has the blocking findings, for at most 2 rounds *(working value)*. Nits are only listed (Q72, F-101) | It pushes (→ CI running), or the cap is reached (→ needs you) |
-| **waiting for a reviewer** | The PRs are green and reviewed by the agent. A reviewer has it under "needs you" (Q73, F-102) | A "changes requested" review (→ queued, F-105), or the last open PR merges or closes (→ merged, or → stopped when none merged) |
+| **AI review** | The linked review task reads the PR's or pushed branch's head read-only on a `review`-role profile (Q71, F-100, F-184) | Findings are saved inside ostra (`ReviewRunState = ready`, → `awaiting human` with `ReviewPipelineState = awaiting_human`), or review fails/stalls |
+| **awaiting human** | AI-first review finished inside ostra (`reviewPipelineState = awaiting_human`). Shown with Buoy Amber on the task's `Review` tab and panel; no GitHub reviewer is awaited yet | The member chats with the review AI (`Review message`), curates dispositions (`fix` / `dismissed`), dispatches manual fixes (`review.sendFixes` → `fixing`, resetting automatic counters), or marks the review complete (`review.complete` → `completed`, ADR 0081) |
+| **fixing findings** | The coding agent applies automatic or human-curated (`manual`, `automatic: false`) findings and instructions (`review.sendFixes`) | It pushes (→ next CI / AI review round), or an automatic round cap is reached (→ needs you) |
+| **waiting for a reviewer** | Downstream optional GitHub reviewer (`Ask on GitHub`) is requested after ostra's review, and has the PR under "needs you" (Q73, F-102, F-155, F-184) | A "changes requested" review (→ queued, F-105), or the last open PR merges or closes (→ merged, or → stopped when none merged) |
 
 In the two fixing sub-states a session runs in a box, and the task stays in review because its PRs stay open. Together, the CI and AI review rounds give a task at most 4 automatic turns *(working value)* before a person has to act. Every automatic turn also stops at the task's spend cap, and waits while its budget is full (Q72, Q105, ADR 0041, ADR 0042).
 
@@ -188,14 +193,14 @@ In the two fixing sub-states a session runs in a box, and the task stays in revi
 
 ```
  refine:  running ──▶ needs you (the draft is handed in) ── a member accepts it ──▶ done ── reopen ──▶ queued …
- review:  running ──▶ done (the findings are posted) ── the next round ──▶ queued …
+ review:  running ──▶ done (findings saved in ostra, ReviewRunState = ready) ── member message or next round ──▶ queued …
 ```
 
 | State | Means | Leaves when |
 |---|---|---|
-| **done** | Refine: a member accepted the draft, with "Update ticket" or "Mark ready" (Q67). Review: ostra posted the findings to GitHub as a comment-type review with line comments. The review agent never approves and never requests changes (Q71) | Reopening (→ queued). For a review task, the code task's next round of review reopens it on the new head |
+| **done** | Refine: a member accepted the draft, with "Update ticket" or "Mark ready" (Q67). Review: ostra saved findings for the round (`ReviewRunState = ready`) inside the code task's `Review` tab and answered any `Review message` conversation without posting automatically to GitHub (F-184, ADR 0081). Publishing to GitHub and requesting GitHub reviewers happen only if a member explicitly chooses those downstream actions | Reopening (→ queued). For a review task, a member message in the `Review` tab starts a conversational turn (warm box or fresh box via `lastAgentMessageInTx`), or the code task's next review round starts on a new head |
 
-A review task never stays running with nothing to hand in (2026-11-23, the stuck review). A turn that ends after its round's review posted, or after the round ended without it (a head moved under it, its code task left the AI review), rests it as done: a member's message to a posted review is answered in a turn of its own, and the review stands as posted. While its round still waits for the review, a turn's end keeps it running on its warm box, so a message still reaches its agent; once its session ends without the review, it needs its driver as stalled, and one click carries it on. A crash under its turn, such as a runner's restart mid-turn, needs its driver as crashed, as for any task (F-047); a restart while it waits between turns ends its session as its idle stop would ("A session's lifecycle"), and the round it still owes stalls.
+A review task never stays running with nothing to hand in (2026-11-23, the stuck review), and never touches the coding task's branch (read-only box with `review` MCP tools; ADR 0081). A turn that ends after its round's findings are saved (`ready`), after a `Review message` turn, or after the round moved on rests it as `done` immediately so the box/slot frees up right away: a member's message to the review AI in the `Review` tab is answered in a turn of its own (revising findings if `submit_review(revision: true)` is called while preserving human dispositions). While its initial round still waits for findings, a turn's end keeps it running on its warm box so a message still reaches its agent; once its session ends without findings, it needs its driver as stalled, and one click carries it on. A crash under its turn, such as a runner's restart mid-turn, needs its driver as crashed, as for any task (F-047); a restart while it waits between turns ends its session as its idle stop would ("A session's lifecycle"), and the round it still owes stalls.
 
 A refine task never stays running with nothing to hand in either (2026-11-23, the stuck refine). A turn that hands in a draft puts it in front of its owner (needs you, the draft is ready). A turn that hands in none does too while an earlier draft waits for a member: a member's message to a draft that's ready is answered in a turn of its own, and the draft is back in front of them. A turn after its latest draft went to the tracker (Update ticket, Mark ready, Create ticket) rests it as done: a member's message to a done refine task is answered in a turn of its own, and nothing more is owed. Before its first draft, a turn's end keeps it running on its warm box, so a message still reaches its agent; once its session ends without a draft, it needs its driver as stalled, and one click carries it on.
 
@@ -211,7 +216,9 @@ Each case is a needs-you item:
 - the ticket was closed or cancelled while the task ran (F-066)
 - a refine task hands in its draft (Q67)
 - a fixing round reaches its cap (Q12, Q72)
-- a code task's PRs wait for a reviewer (Q73)
+- an AI-first review completes inside ostra (`reviewPipelineState = awaiting_human`, waiting on a member's review & disposition in the `Review` tab; F-184)
+- a review task stops with an approval, question, or hold (surfaced inside the code task's `Review` tab; F-184)
+- a code task's PRs wait for a downstream GitHub reviewer after explicit request (Q73)
 - an onboarding task proposes a corrected environment, for a project admin to accept (Q49)
 
 A turn that waits on a person follows the box's idle timer: after 15 minutes *(working value)* the turn is cancelled and the box stops. The needs-you item stays open, and answering it reopens the task with the decision (Q42).

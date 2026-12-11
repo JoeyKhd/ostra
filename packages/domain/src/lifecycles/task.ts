@@ -50,8 +50,8 @@ export type TaskLifecycle =
 
 export type TaskStateName = CodeTaskState["state"] | RefineTaskState["state"];
 
-/** The review rounds a project runs before a reviewer (ADR 0041). Both are off until milestone 6. */
-export type ReviewRounds = { readonly ci: boolean; readonly aiReview: boolean };
+/** The review rounds a project runs before a reviewer (ADR 0041). */
+export type ReviewRounds = { readonly ci: boolean; readonly aiReview: boolean; readonly awaitingHuman?: boolean };
 
 /** What moves a task. Each names what happened, never the state it should go to. */
 export type TaskInput =
@@ -126,13 +126,23 @@ export type TaskInput =
   | { readonly type: "ci_passed"; readonly rounds: ReviewRounds }
   | { readonly type: "ci_failed"; readonly capReached: boolean }
   /** The agent pushed a fix. */
-  | { readonly type: "pushed" }
+  | { readonly type: "pushed"; readonly rounds?: ReviewRounds }
   /**
    * Milestone 6 (F-100, ADR 0058): a PR's head moved while the AI review read the old one (a person
    * pushed). The review of the old head is void, and the loop starts again on the new head.
    */
   | { readonly type: "head_moved"; readonly rounds: ReviewRounds }
   | { readonly type: "ai_review_done"; readonly blocking: boolean; readonly capReached: boolean }
+  /** F-184: AI review handed in its review run (`state = "ready"`) and now waits for human review/discussion. */
+  | { readonly type: "ai_review_ready" }
+  /** F-184: Review task failed or stopped while `ai_reviewing`, reverting cleanly out of `ai_review`. */
+  | { readonly type: "ai_review_failed"; readonly hasPriorReadyRun: boolean }
+  /** F-184: Human completed ostra's AI review gate -> waiting for optional external/GitHub reviewer. */
+  | { readonly type: "review_completed" }
+  /** F-184: Human reopened ostra's completed AI review pipeline back into human-AI discussion. */
+  | { readonly type: "review_reopened" }
+  /** F-184: Human sent selected findings/comments/instructions back to the coding agent. */
+  | { readonly type: "review_fixes_sent"; readonly boxWarm: boolean }
   /**
    * 2026-12-09 (F-100, the maintainer: "make it optional"): a member who can drive the task asked
    * for an AI review of its open PRs, with Review with AI or Review again. From "waiting for a
@@ -239,6 +249,11 @@ const commonTransition = (status: Common, input: TaskInput): Transition<Common> 
     case "pushed":
     case "head_moved":
     case "ai_review_done":
+    case "ai_review_ready":
+    case "ai_review_failed":
+    case "review_completed":
+    case "review_reopened":
+    case "review_fixes_sent":
     case "review_requested":
     case "changes_requested":
     case "last_pr_merged":
@@ -264,7 +279,9 @@ const firstReviewState = (rounds: ReviewRounds): CodeTaskState =>
     ? { state: "in_review", subState: "ci_running" }
     : rounds.aiReview
       ? { state: "in_review", subState: "ai_review" }
-      : { state: "in_review", subState: "waiting_for_reviewer" };
+      : rounds.awaitingHuman === true
+        ? { state: "in_review", subState: "awaiting_human" }
+        : { state: "in_review", subState: "waiting_for_reviewer" };
 
 const transitionCode = (status: CodeTaskState, input: TaskInput): Transition<CodeTaskState> => {
   const from = status.state === "in_review" ? `in_review/${status.subState}` : status.state;
@@ -287,16 +304,26 @@ const transitionCode = (status: CodeTaskState, input: TaskInput): Transition<Cod
       if (status.state !== "in_review" || status.subState !== "ci_running") {
         return refuse(input, from);
       }
-      return moveTo({ state: "in_review", subState: input.rounds.aiReview ? "ai_review" : "waiting_for_reviewer" });
+      return moveTo({
+        state: "in_review",
+        subState: input.rounds.aiReview ? "ai_review" : input.rounds.awaitingHuman === true ? "awaiting_human" : "waiting_for_reviewer",
+      });
     case "ci_failed":
       if (status.state !== "in_review" || status.subState !== "ci_running") {
         return refuse(input, from);
       }
       return moveTo(input.capReached ? { state: "needs_you", reason: "round_cap" } : { state: "in_review", subState: "fixing_ci" });
     case "pushed":
-      return status.state === "in_review" && (status.subState === "fixing_ci" || status.subState === "fixing_findings")
-        ? moveTo({ state: "in_review", subState: "ci_running" })
-        : refuse(input, from);
+      if (status.state !== "in_review" || (status.subState !== "fixing_ci" && status.subState !== "fixing_findings")) {
+        return refuse(input, from);
+      }
+      if (input.rounds !== undefined && !input.rounds.ci) {
+        return moveTo({
+          state: "in_review",
+          subState: input.rounds.aiReview ? "ai_review" : input.rounds.awaitingHuman === true ? "awaiting_human" : "waiting_for_reviewer",
+        });
+      }
+      return moveTo({ state: "in_review", subState: "ci_running" });
     case "head_moved":
       return status.state === "in_review" && status.subState === "ai_review" ? moveTo(firstReviewState(input.rounds)) : refuse(input, from);
     case "ai_review_done":
@@ -309,8 +336,32 @@ const transitionCode = (status: CodeTaskState, input: TaskInput): Transition<Cod
       return moveTo(
         input.capReached ? { state: "needs_you", reason: "round_cap" } : { state: "in_review", subState: "fixing_findings" },
       );
+    case "ai_review_ready":
+      return status.state === "in_review" && (status.subState === "ai_review" || status.subState === "awaiting_human")
+        ? moveTo({ state: "in_review", subState: "awaiting_human" })
+        : refuse(input, from);
+    case "ai_review_failed":
+      return status.state === "in_review" && status.subState === "ai_review"
+        ? moveTo({ state: "in_review", subState: input.hasPriorReadyRun ? "awaiting_human" : "waiting_for_reviewer" })
+        : refuse(input, from);
+    case "review_completed":
+      return status.state === "in_review" &&
+        (status.subState === "awaiting_human" || status.subState === "ai_review" || status.subState === "waiting_for_reviewer" || status.subState === "fixing_findings")
+        ? moveTo({ state: "in_review", subState: "waiting_for_reviewer" })
+        : refuse(input, from);
+    case "review_reopened":
+      return status.state === "in_review" &&
+        (status.subState === "waiting_for_reviewer" || status.subState === "ai_review" || status.subState === "awaiting_human")
+        ? moveTo({ state: "in_review", subState: "awaiting_human" })
+        : refuse(input, from);
+    case "review_fixes_sent":
+      if (status.state === "in_review" || status.state === "needs_you" || status.state === "stopped" || status.state === "merged") {
+        return moveTo(input.boxWarm && status.state === "in_review" ? { state: "in_review", subState: "fixing_findings" } : { state: "queued" });
+      }
+      return refuse(input, from);
     case "review_requested":
-      return (status.state === "in_review" && status.subState === "waiting_for_reviewer") || (status.state === "needs_you" && status.reason === "round_cap")
+      return (status.state === "in_review" && (status.subState === "waiting_for_reviewer" || status.subState === "awaiting_human")) ||
+        (status.state === "needs_you" && status.reason === "round_cap")
         ? moveTo({ state: "in_review", subState: "ai_review" })
         : refuse(input, from);
     case "changes_requested":
@@ -406,6 +457,11 @@ const transitionRefine = (status: RefineTaskState, input: TaskInput): Transition
     case "pushed":
     case "head_moved":
     case "ai_review_done":
+    case "ai_review_ready":
+    case "ai_review_failed":
+    case "review_completed":
+    case "review_reopened":
+    case "review_fixes_sent":
     case "changes_requested":
     case "last_pr_merged":
     case "all_prs_closed":
@@ -456,6 +512,11 @@ const transitionReview = (status: ReviewTaskState, input: TaskInput): Transition
     case "pushed":
     case "head_moved":
     case "ai_review_done":
+    case "ai_review_ready":
+    case "ai_review_failed":
+    case "review_completed":
+    case "review_reopened":
+    case "review_fixes_sent":
     case "changes_requested":
     case "last_pr_merged":
     case "all_prs_closed":

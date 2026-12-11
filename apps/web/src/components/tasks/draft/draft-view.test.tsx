@@ -112,7 +112,7 @@ describe("a refine draft names its ticket's tracker (F-152/c4)", () => {
   it("F-152/c4: once applied, a Jira ticket is updated on Jira and its edits happen in Jira", () => {
     const tab = draftTab(appliedDraft, jira);
     expect(tab).toContain("OJ-7 is updated on Jira.");
-    expect(tab).toContain("Edits now happen in Jira. To refine again,");
+    expect(tab).toContain("Edits now happen in Jira. To draft another revision,");
     expect(tab).not.toContain("Linear");
     // A Linear ticket keeps Linear's words.
     expect(draftTab({ ...appliedDraft, ticket: { key: ticketKeySchema.parse("CALC-180"), title: "Show the version", url: "https://linear.app/acme/issue/CALC-180" }, written: { ticketKey: ticketKeySchema.parse("CALC-180"), subTickets: [] } }, linear)).toContain(

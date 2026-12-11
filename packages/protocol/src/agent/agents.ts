@@ -36,3 +36,6 @@ export const agentOptionsSchema = z
   .record(z.string().min(1).max(64), z.json())
   .refine((options) => Object.keys(options).length <= AGENT_OPTIONS_MAX, `at most ${String(AGENT_OPTIONS_MAX)} options`);
 export type AgentOptions = z.infer<typeof agentOptionsSchema>;
+
+/** The valid roles an agent profile can hold (F-184, ADR 0081). */
+export const AGENT_PROFILE_ROLES = ["coding", "review", "refine"] as const;

@@ -469,3 +469,9 @@ export type MeetingNoteId = z.infer<typeof meetingNoteIdSchema>;
 /** The ID of a project-scoped Google Meet source: a Drive folder or recurring Meet space (`MeetingSource`, F-180). */
 export const meetingSourceIdSchema = idBase.brand<"MeetingSourceId">();
 export type MeetingSourceId = z.infer<typeof meetingSourceIdSchema>;
+
+// ---- F-184 (ADR 0081): separated review pipeline ----
+
+/** The ID of a review conversation message (`ReviewMessage`, F-184). */
+export const reviewMessageIdSchema = idBase.brand<"ReviewMessageId">();
+export type ReviewMessageId = z.infer<typeof reviewMessageIdSchema>;

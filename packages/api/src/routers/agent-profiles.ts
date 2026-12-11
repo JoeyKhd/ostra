@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { SecretRef } from "@ostra/adapter-sdk";
-import { agentPaidByFromDb, apiFormatFromDb, effortLevelFromDb } from "@ostra/db";
+import { agentPaidByFromDb, agentProfileRoleFromDb, agentProfileRoleToDb, apiFormatFromDb, effortLevelFromDb } from "@ostra/db";
 import type { Db } from "@ostra/db";
 import {
   agentDisplayName,
@@ -35,6 +35,7 @@ import type { MemberScope, ModelName, ProfileMcpServer } from "@ostra/domain";
 import {
   agentPaidBySchema,
   agentProfileIdSchema,
+  agentProfileRoleSchema,
   apiFormatSchema,
   approvalRuleMatchSchema,
   approvalRulePresetSchema,
@@ -111,6 +112,7 @@ const lastEditSchema = z.object({
 const profileRowSchema = z.object({
   id: agentProfileIdSchema,
   name: z.string(),
+  role: agentProfileRoleSchema,
   adapter: z.string(),
   agentName: z.string(),
   builtIn: z.boolean(),
@@ -337,6 +339,7 @@ const toRow = async (
     return {
       id: agentProfileIdSchema.parse(row.id),
       name: row.name,
+      role: agentProfileRoleFromDb[row.role],
       adapter: row.adapter,
       agentName: agentDisplayName(row.adapter),
       builtIn: row.builtIn,
@@ -418,6 +421,7 @@ const saveInput = z.strictObject({
   /** Absent creates a profile. */
   profileId: agentProfileIdSchema.optional(),
   name: z.string().max(profileLimits.nameMax),
+  role: agentProfileRoleSchema.optional(),
   adapter: z.string().max(100),
   modelId: modelIdSchema.nullable(),
   /**
@@ -572,14 +576,24 @@ export const agentProfilesRouter = router({
    * and panel show. Archived ones come only to an admin who asks (`includeArchived`).
    */
   list: memberProcedure
-    .input(z.strictObject({ includeArchived: z.boolean().optional() }).optional())
+    .input(z.strictObject({ includeArchived: z.boolean().optional(), role: agentProfileRoleSchema.optional() }).optional())
     .output(z.array(profileRowSchema))
     .query(async ({ ctx, input }) => {
       const { db } = ctx.deps;
-      const usable = await profilesForMember(db, ctx.scope, { projectId: null });
+      const usable = await profilesForMember(db, ctx.scope, {
+        projectId: null,
+        ...(input?.role === undefined ? {} : { role: input.role }),
+      });
       const ids: string[] = usable.map((profile) => profile.profileId);
       if (ctx.scope.role === "admin" && input?.includeArchived === true) {
-        const archived = await db.agentProfile.findMany({ where: { organizationId: ctx.scope.organizationId, archivedAt: { not: null } }, select: { id: true } });
+        const archived = await db.agentProfile.findMany({
+          where: {
+            organizationId: ctx.scope.organizationId,
+            archivedAt: { not: null },
+            ...(input.role === undefined ? {} : { role: agentProfileRoleToDb[input.role] }),
+          },
+          select: { id: true },
+        });
         ids.push(...archived.map((row) => row.id));
       }
       return toRow(db, ctx.scope, await loadRows(db, ctx.scope.organizationId, ids));
@@ -651,12 +665,13 @@ export const agentProfilesRouter = router({
    * start without one.
    */
   forStart: memberProcedure
-    .input(z.strictObject({ projectId: projectIdSchema, kind: taskKindSchema }))
+    .input(z.strictObject({ projectId: projectIdSchema.nullable(), kind: taskKindSchema.optional(), role: agentProfileRoleSchema.optional() }))
     .output(
       z.array(
         z.object({
           profileId: agentProfileIdSchema,
           name: z.string(),
+          role: agentProfileRoleSchema,
           builtIn: z.boolean(),
           planFirst: z.boolean(),
           /** How many approval rules it has as the editor shows them, for the picker's small facts (ticket 42). */
@@ -681,20 +696,30 @@ export const agentProfilesRouter = router({
     )
     .query(async ({ ctx, input }) => {
       const { db } = ctx.deps;
-      await loadProjectAccess(db, ctx.scope, input.projectId, "read");
-      const project = await db.project.findFirstOrThrow({
-        where: { id: input.projectId, organizationId: ctx.scope.organizationId },
-        select: { defaultRefineProfileId: true, defaultCodeProfileId: true, defaultReviewProfileId: true },
+      const roleFilter = input.role;
+      const kind =
+        input.kind ??
+        (roleFilter === undefined ? ("code" as const) : ({ coding: "code", refine: "refine", review: "review" } as const)[roleFilter]);
+      let defaultId: string | null = null;
+      let list: Awaited<ReturnType<typeof loadProviderList>> = null;
+      if (input.projectId !== null) {
+        await loadProjectAccess(db, ctx.scope, input.projectId, "read");
+        const project = await db.project.findFirstOrThrow({
+          where: { id: input.projectId, organizationId: ctx.scope.organizationId },
+          select: { defaultRefineProfileId: true, defaultCodeProfileId: true, defaultReviewProfileId: true },
+        });
+        defaultId = { refine: project.defaultRefineProfileId, code: project.defaultCodeProfileId, review: project.defaultReviewProfileId }[kind];
+        list = await loadProviderList(db, ctx.scope.organizationId, input.projectId);
+      }
+      const usable = await profilesForMember(db, ctx.scope, {
+        projectId: input.projectId,
+        ...(roleFilter === undefined ? { kind } : { role: roleFilter }),
       });
-      const defaultId = { refine: project.defaultRefineProfileId, code: project.defaultCodeProfileId, review: project.defaultReviewProfileId }[input.kind];
-      const [usable, list] = await Promise.all([
-        profilesForMember(db, ctx.scope, { projectId: input.projectId }),
-        loadProviderList(db, ctx.scope.organizationId, input.projectId),
-      ]);
       const rows = await db.agentProfile.findMany({
         where: { organizationId: ctx.scope.organizationId, id: { in: usable.map((profile) => profile.profileId) } },
         select: {
           id: true,
+          role: true,
           adapter: true,
           approvalRules: true,
           providerId: true,
@@ -708,8 +733,9 @@ export const agentProfilesRouter = router({
       const byId = new Map(rows.map((row) => [row.id, row] as const));
       // F-135 (ADR 0065 amended 2026-11-20): the project's list decides which profiles run here, so
       // a profile on a provider it doesn't allow isn't offered.
-      const allowed = new Set<string>(list?.list ?? []);
+      const allowed = list === null ? null : new Set<string>(list.list);
       const offered = usable.filter((profile) => {
+        if (allowed === null) return true;
         const providerId = byId.get(profile.profileId)?.providerId ?? null;
         return providerId === null || allowed.has(providerId);
       }).map((profile) => {
@@ -717,6 +743,7 @@ export const agentProfilesRouter = router({
         return {
           profileId: profile.profileId,
           name: profile.name,
+          role: profile.role,
           builtIn: profile.builtIn,
           planFirst: profile.planFirst,
           ruleCount: shownRuleCount(approvalRulesSchema.catch([]).parse(row?.approvalRules ?? [])),
@@ -852,6 +879,7 @@ export const agentProfilesRouter = router({
       const result = await saveAgentProfile({ db, ...ports }, ctx.scope, {
         profileId: input.profileId ?? null,
         name: input.name,
+        ...(input.role === undefined ? {} : { role: input.role }),
         adapter: input.adapter,
         modelId: input.modelId,
         ...(input.modelName === undefined ? {} : { modelName: input.modelName }),

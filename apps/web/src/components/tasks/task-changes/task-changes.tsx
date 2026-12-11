@@ -137,7 +137,7 @@ export const FilesColumn = ({
     });
   };
   return (
-  <nav aria-label={t("changes.files")} className="h-full max-h-[220px] min-h-0 overflow-y-auto pr-2 md:max-h-[calc(100dvh-54px)]">
+  <nav aria-label={t("changes.files")} className="h-full max-h-[160px] min-h-0 overflow-y-auto pr-2 @[720px]:max-h-[calc(100dvh-54px)]">
     {repos.map((repo, index) => {
       const files = repo.state.kind === "ready" ? repo.state.files : [];
       const names = shortNames(files.map((file) => file.path));
@@ -305,6 +305,31 @@ export type ChangesLoad =
   | { readonly kind: "failed"; readonly error: string; readonly retry: () => void }
   | { readonly kind: "ready"; readonly repos: readonly DiffRepoView[]; readonly lastPushAt: number | null };
 
+export type DiffBrowserProps = {
+  readonly load: ChangesLoad;
+  readonly comments: readonly DiffCommentView[];
+  /** The viewer may write comments (they can open the task; drafts are theirs). */
+  readonly canComment: boolean;
+  readonly onSave: (target: CommentTarget, body: string, editing: DiffCommentView | null) => Promise<SaveResult>;
+  readonly onDelete: (comment: DiffCommentView) => void;
+  readonly onUndoDelete: (comment: DiffCommentView) => void;
+  /** F-111: "Remember this" on a sent comment. */
+  readonly onRemember?: (comment: DiffCommentView) => Promise<RememberResult>;
+  /** The list's size before it's measured (the tests). */
+  readonly initialHeight?: number;
+  /** The review tab's findings, drawn on their lines by `renderFinding`. */
+  readonly findings?: readonly DiffFindingView[];
+  readonly renderFinding?: (finding: DiffFindingView) => ReactNode;
+  /** Tree mode for the files column (folders grouped), used in the Review tab. */
+  readonly tree?: boolean;
+  /** Optional header slot rendered above the two-column diff browser (e.g. BehindLine in Changes). */
+  readonly header?: ReactNode;
+  /** Optional footer slot rendered below the diff browser (e.g. ReviewBar in Changes). */
+  readonly footer?: (drafts: readonly DiffCommentView[]) => ReactNode;
+  /** Optional text when no repos have pushed changes yet. */
+  readonly emptyText?: string;
+};
+
 export type ChangesBodyProps = {
   readonly load: ChangesLoad;
   readonly comments: readonly DiffCommentView[];
@@ -319,10 +344,10 @@ export type ChangesBodyProps = {
   readonly onRemember?: (comment: DiffCommentView) => Promise<RememberResult>;
   /** The list's size before it's measured (the tests). */
   readonly initialHeight?: number;
-  /** Milestone 6 (ticket 35): the review screen's findings, drawn on their lines by `renderFinding`. */
+  /** Findings drawn on their lines by `renderFinding`. */
   readonly findings?: readonly DiffFindingView[];
   readonly renderFinding?: (finding: DiffFindingView) => ReactNode;
-  /** The review screen leaves the behind line and "Update branch" to the task's Changes tab. */
+  /** Leaves the behind line and "Update branch" out. */
   readonly hideBehind?: boolean;
 };
 
@@ -337,7 +362,23 @@ const LoadingBody = () => (
   </div>
 );
 
-export const ChangesBody = ({ load, comments, canComment, update, review, onSave, onDelete, onUndoDelete, onRemember, initialHeight, findings, renderFinding, hideBehind = false }: ChangesBodyProps) => {
+/** Pure diff browser primitive (files column + virtualized diff + inline comment/finding slots), with zero action bars. */
+export const DiffBrowser = ({
+  load,
+  comments,
+  canComment,
+  onSave,
+  onDelete,
+  onUndoDelete,
+  onRemember,
+  initialHeight,
+  findings,
+  renderFinding,
+  tree = false,
+  header,
+  footer,
+  emptyText,
+}: DiffBrowserProps) => {
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<OpenField>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -396,22 +437,20 @@ export const ChangesBody = ({ load, comments, canComment, update, review, onSave
       return load satisfies never;
   }
 
-  if (repos.every((repo) => repo.state.kind === "not-pushed"))
-    return <p className="grid min-h-[240px] flex-1 place-items-center text-center text-sm text-muted">{t("changes.nothingPushed")}</p>;
+  if (repos.every((repo) => repo.state.kind === "not-pushed") && (findings === undefined || findings.length === 0))
+    return <p className="grid min-h-[240px] flex-1 place-items-center text-center text-sm text-muted">{emptyText ?? t("changes.nothingPushed")}</p>;
+
+  const footerNode = footer === undefined ? null : footer(drafts);
 
   return (
     // `h-full`: the tab's box is a block, so the two columns fill the height under the tabs only
     // through it; where that height isn't set (the page scrolls), each column caps its own.
-    <div className="flex h-full min-h-0 flex-1 flex-col" data-changes>
-      {hideBehind ? null : (
-        <div className="mt-3">
-          <BehindLine repos={repos} lastPushAt={load.lastPushAt} update={update} />
-        </div>
-      )}
-      <div className="mt-3 flex min-h-[320px] flex-1 flex-col gap-3 md:flex-row md:gap-0">
-        <div className="shrink-0 md:w-[220px]">
+    <div className="@container flex h-full min-h-0 flex-1 flex-col" data-changes>
+      {header ?? null}
+      <div className="mt-3 flex min-h-[320px] flex-1 flex-col gap-3 @[720px]:flex-row @[720px]:gap-0">
+        <div className="shrink-0 @[720px]:w-[220px]">
           <FilesColumn
-            tree={hideBehind}
+            tree={tree}
             repos={repos}
             comments={comments}
             selected={selected}
@@ -421,7 +460,7 @@ export const ChangesBody = ({ load, comments, canComment, update, review, onSave
             }}
           />
         </div>
-        <div className="min-h-[320px] min-w-0 flex-1 md:border-l md:border-line">
+        <div className="min-h-[320px] min-w-0 flex-1 @[720px]:border-l @[720px]:border-line">
           <DiffView
             rows={rows}
             canComment={canComment}
@@ -432,20 +471,46 @@ export const ChangesBody = ({ load, comments, canComment, update, review, onSave
           />
         </div>
       </div>
-      <div className="mt-3 shrink-0">
-        {deleted === null ? null : (
-          <p className="mb-2 flex items-center gap-1 text-xs text-muted" role="status">
-            {t("changes.deleted")}
-            <Button variant="link" className="text-xs font-normal" onClick={() => { onUndoDelete(deleted); setDeleted(null); }}>
-              {t("changes.undo")}
-            </Button>
-          </p>
-        )}
-        <ReviewBar drafts={drafts} review={review} />
-      </div>
+      {deleted === null && footerNode === null ? null : (
+        <div className="mt-3 shrink-0">
+          {deleted === null ? null : (
+            <p className="mb-2 flex items-center gap-1 text-xs text-muted" role="status">
+              {t("changes.deleted")}
+              <Button variant="link" className="text-xs font-normal" onClick={() => { onUndoDelete(deleted); setDeleted(null); }}>
+                {t("changes.undo")}
+              </Button>
+            </p>
+          )}
+          {footerNode}
+        </div>
+      )}
     </div>
   );
 };
+
+export const ChangesBody = ({ load, comments, canComment, update, review, onSave, onDelete, onUndoDelete, onRemember, initialHeight, findings, renderFinding, hideBehind = false }: ChangesBodyProps) => (
+  <DiffBrowser
+    load={load}
+    comments={comments}
+    canComment={canComment}
+    onSave={onSave}
+    onDelete={onDelete}
+    onUndoDelete={onUndoDelete}
+    {...(onRemember === undefined ? {} : { onRemember })}
+    {...(initialHeight === undefined ? {} : { initialHeight })}
+    {...(findings === undefined ? {} : { findings })}
+    {...(renderFinding === undefined ? {} : { renderFinding })}
+    tree={hideBehind}
+    header={
+      hideBehind || load.kind !== "ready" ? null : (
+        <div className="mt-3">
+          <BehindLine repos={load.repos} lastPushAt={load.lastPushAt} update={update} />
+        </div>
+      )
+    }
+    footer={(drafts) => <ReviewBar drafts={drafts} review={review} />}
+  />
+);
 
 /** The tab's count after `Changes`: the changed files across the task's repos, or none. */
 export const ChangesTabCount = ({ count }: { readonly count: number | null }) =>

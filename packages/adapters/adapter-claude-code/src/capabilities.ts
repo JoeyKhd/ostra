@@ -74,6 +74,8 @@ export const claudeCodeCapabilities = (verified: ReadonlySet<ClaudeCodeCase>): A
   questionFreeText: verified.has("question-free-text"),
   // `CLAUDE_CODE_OAUTH_TOKEN` holds the placeholder, and the key proxy swaps in the member's token.
   memberSubscription: true,
+  // Milestone 14 (ADR 0081, F-184): supports coding, review, and refine profile roles.
+  roles: ["coding", "review", "refine"],
 });
 
 /** What the adapter declares at the pins today. */

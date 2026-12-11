@@ -7,18 +7,16 @@ import { ciEvaluateSingletonSeconds } from "../jobs.ts";
 import type { ReviewRounds } from "../lifecycles/task.ts";
 import type { JobQueue } from "../ports.ts";
 
-// Where a code task's review loop starts (F-035, F-100, ADR 0041, ADR 0058): the rounds a task in
-// review runs before a reviewer. CI is read when the code host can read it (`ciResults`), and the
-// AI review runs when the project has it on and the host can post a comment-type review
-// (`reviewComments`): an optional capability each adapter declares (ADR 0025), so a host without
-// one goes straight to "waiting for a reviewer", as milestone 5 did.
+// Where a code task's review loop starts (F-035, F-100, F-184, ADR 0041, ADR 0058): CI runs when
+// the code host reads it (`ciResults`) and the task has an open PR; the AI review runs whenever
+// the project has it on (`aiReview`), even when the host lacks `reviewComments` or no PR is open yet.
 
-export type ReviewLoopCapabilities = Pick<CodeHostCapabilities, "ciResults" | "reviewComments">;
+export type ReviewLoopCapabilities = Pick<CodeHostCapabilities, "ciResults"> & { readonly reviewComments?: boolean };
 
-/** The rounds a project's code tasks run, from the project's switch and the code host's capabilities. */
+/** The rounds a project's code tasks run, from the project's switch and the code host's CI capability. */
 export const reviewRoundsInTx = async (tx: Pick<Tx, "project">, projectId: string, capabilities: ReviewLoopCapabilities): Promise<ReviewRounds> => {
   const project = await tx.project.findUnique({ where: { id: projectId }, select: { aiReview: true } });
-  return { ci: capabilities.ciResults, aiReview: capabilities.reviewComments && (project?.aiReview ?? false) };
+  return { ci: capabilities.ciResults, aiReview: project?.aiReview ?? false };
 };
 
 /** The rounds off: milestone 5's path, for a caller with no code host to ask. */
@@ -26,6 +24,54 @@ export const NO_REVIEW_ROUNDS: ReviewRounds = { ci: false, aiReview: false };
 
 /** A task repo with a PR open, at its current head: what the loop reads. */
 export type OpenTaskPr = { readonly taskRepoId: string; readonly repoId: string; readonly prNumber: number; readonly headSha: string; readonly connectionId: string };
+
+/** A task repo eligible for AI review: either an open PR, or a pushed/ahead branch with a recorded head SHA. */
+export type ReviewableTaskRepo = {
+  readonly taskRepoId: string;
+  readonly repoId: string;
+  readonly prNumber: number | null;
+  readonly headSha: string;
+  readonly connectionId: string;
+  readonly baseBranch: string;
+  readonly branch: string;
+};
+
+/** The task's repos eligible for AI review (`pr_open` or pushed/ahead branch with `headSha`). */
+export const reviewableTaskReposInTx = async (tx: Pick<Tx, "taskRepo">, taskId: string): Promise<readonly ReviewableTaskRepo[]> => {
+  const rows = await tx.taskRepo.findMany({
+    where: {
+      taskId,
+      headSha: { not: null },
+      OR: [{ state: "pr_open", prNumber: { not: null } }, { state: "branch_pushed" }, { ahead: true }],
+    },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      repoId: true,
+      state: true,
+      prNumber: true,
+      headSha: true,
+      baseBranch: true,
+      branchName: true,
+      repo: { select: { connectionId: true } },
+    },
+  });
+  return rows.flatMap((row) =>
+    row.headSha === null
+      ? []
+      : [
+          {
+            taskRepoId: row.id,
+            repoId: row.repoId,
+            prNumber: row.state === "pr_open" ? row.prNumber : null,
+            headSha: row.headSha,
+            connectionId: row.repo.connectionId,
+            baseBranch: row.baseBranch,
+            branch: row.branchName,
+          },
+        ],
+  );
+};
 
 /** The task's repos with a PR open and a head. */
 export const openTaskPrsInTx = async (tx: Pick<Tx, "taskRepo">, taskId: string): Promise<readonly OpenTaskPr[]> => {
@@ -67,19 +113,31 @@ export const nextReviewRoundInTx = async (tx: Pick<Tx, "reviewRun">, codeTaskId:
  * Anything else (waiting for a reviewer, a fixing round) needs nothing here.
  */
 export const enterReviewLoopInTx = async (deps: { readonly jobs: JobQueue }, tx: Tx, organizationId: OrganizationId, taskId: TaskId | string): Promise<"ci" | "review" | "none"> => {
-  const task = await tx.task.findUnique({ where: { id: taskId }, select: { id: true, kind: true, state: true, subState: true } });
+  const task = await tx.task.findUnique({
+    where: { id: taskId },
+    select: { id: true, kind: true, state: true, subState: true, reviewPipelineState: true },
+  });
   if (task?.kind !== "code" || task.state !== "in_review") {
     return "none";
   }
   if (task.subState === "ci_running") {
+    if (task.reviewPipelineState === "fixing") {
+      await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "awaiting_human" } });
+    }
     for (const pr of await openTaskPrsInTx(tx, task.id)) {
       await enqueueCiEvaluationInTx(deps.jobs, tx, { organizationId, taskRepoId: pr.taskRepoId, headSha: pr.headSha, connectionId: pr.connectionId });
     }
     return "ci";
   }
   if (task.subState === "ai_review") {
+    if (task.reviewPipelineState !== "ai_reviewing") {
+      await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "ai_reviewing" } });
+    }
     await deps.jobs.enqueueInTx(tx, "review.start", { organizationId, codeTaskId: taskIdSchema.parse(task.id), round: await nextReviewRoundInTx(tx, task.id) });
     return "review";
+  }
+  if (task.subState === "awaiting_human" && task.reviewPipelineState !== "awaiting_human") {
+    await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "awaiting_human" } });
   }
   return "none";
 };

@@ -14,6 +14,8 @@ import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import { profileDisplayName } from "./profile-words";
+
 // The profile picker at a task's start (F-021, ticket 42), shared by New task and the Inbox's Start
 // task: the member's profiles (`agentProfiles.forStart`), the project's default first, each with its
 // model, plan first and its rules as small facts under the name.
@@ -58,7 +60,7 @@ export const useStartProfile = (projectId: ProjectId | undefined, kind: "code" |
 const OptionText = ({ profile }: { readonly profile: StartProfile }) => (
   <span className="flex min-w-0 flex-1 flex-col">
     <span className="flex min-w-0 items-center gap-2">
-      <span className="truncate text-text">{profile.name}</span>
+      <span className="truncate text-text">{profileDisplayName(profile)}</span>
       {profile.isDefault ? <Chip className="h-5 shrink-0 px-1.5 text-xs">{t("agentProfiles.picker.default")}</Chip> : null}
     </span>
     <span className={profile.modelName === null ? "truncate text-sm text-red" : "truncate text-sm text-faint"}>{startFacts(profile)}</span>
@@ -80,7 +82,7 @@ export const ProfilePicker = ({ options, chosen, onPick, disabled, className }: 
         {options === undefined ? (
           <Skeleton className="w-[120px]" />
         ) : (
-          <span className="truncate" data-testid="agent-profile-name">{chosen?.name ?? t("newTask.noModel")}</span>
+          <span className="truncate" data-testid="agent-profile-name">{chosen === null ? t("newTask.noModel") : profileDisplayName(chosen)}</span>
         )}
       </Trigger>
     </DropdownMenuTrigger>
@@ -89,7 +91,7 @@ export const ProfilePicker = ({ options, chosen, onPick, disabled, className }: 
         <DropdownMenuItem
           key={profile.profileId}
           onSelect={() => { onPick(profile.profileId); }}
-          data-profile={profile.name}
+          data-profile={profileDisplayName(profile)}
           aria-current={profile.profileId === chosen?.profileId ? true : undefined}
           className="h-auto items-start py-1.5 data-[current]:bg-sel"
           {...(profile.profileId === chosen?.profileId ? { "data-current": "" } : {})}

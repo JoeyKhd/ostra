@@ -202,8 +202,20 @@ describe("the review screen (F-102, ticket 28)", () => {
       ["https://github.com/ostra-test/test/pull/7", 7],
       ["https://github.com/ostra-test/test/pull/8", 8],
     ]);
-    // Nothing in the panel approves or merges: the router's only actions are the screen, Fix this and Remember this.
-    expect(Object.keys(reviewRouter._def.procedures).sort()).toEqual(["fixThis", "rememberFinding", "screen"]);
+    // Nothing in the panel approves or merges: all review pipeline procedures work through read-only review + explicit fixes/publish.
+    expect(Object.keys(reviewRouter._def.procedures).sort()).toEqual([
+      "complete",
+      "fixThis",
+      "pipeline",
+      "publishToGithub",
+      "rememberFinding",
+      "reopenPipeline",
+      "screen",
+      "sendFixes",
+      "sendMessage",
+      "setFindingDisposition",
+      "startRun",
+    ]);
   });
 
   it("F-102/c1: a resolved finding names the round that resolved it, and a review running on a newer head says which head", async () => {
@@ -227,41 +239,46 @@ describe("the review screen (F-102, ticket 28)", () => {
     ]);
   });
 
-  it("F-102/c1: Fix this puts the finding on its line as the member's draft comment, once, on the head it was found on; a finding off the diff has no line", async () => {
+  it("F-102/c1, F-184/c4: Fix this marks both inline and off-diff open findings with disposition = fix without creating draft diff comments", async () => {
     const task = await reviewedTask("fix-this");
     const member = await harness.as(harness.fixture.a.member);
-    const fixed = await member.review.fixThis({ findingId: task.blocking });
-    expect(fixed.taskId).toBe(task.taskId);
+    const fixedInline = await member.review.fixThis({ findingId: task.blocking });
+    expect(fixedInline).toEqual({ findingId: task.blocking, taskId: task.taskId, disposition: "fix" });
     const again = await member.review.fixThis({ findingId: task.blocking });
-    expect(again.commentId).toBe(fixed.commentId);
-    const drafts = await harness.test.db.diffComment.findMany({ where: { taskId: task.taskId } });
-    expect(drafts).toHaveLength(1);
-    expect(drafts[0]).toMatchObject({ taskRepoId: task.pr1, path: "README.md", line: 2, side: "new", headSha: task.head1, state: "draft", memberId: harness.fixture.a.member.id });
-    expect(drafts[0]?.body).toContain("Name the constant");
-    expect(drafts[0]?.body).toContain("Suggested:\nnew MAX");
-    // It's with the member's other drafts, which "Send to agent" sends as one prompt.
-    const listed = await member.diff.comments.list({ taskId: task.taskId });
-    expect(listed.comments).toMatchObject([{ commentId: fixed.commentId, state: "draft", mine: true, line: 2, path: "README.md" }]);
+    expect(again).toEqual({ findingId: task.blocking, taskId: task.taskId, disposition: "fix" });
+    // Off-diff findings can also be selected for fix cleanly.
+    const fixedOffDiff = await member.review.fixThis({ findingId: task.nit });
+    expect(fixedOffDiff).toEqual({ findingId: task.nit, taskId: task.taskId, disposition: "fix" });
+    expect(await harness.test.db.diffComment.count({ where: { taskId: task.taskId } })).toBe(0);
+    expect(await harness.test.db.finding.findUniqueOrThrow({ where: { id: task.blocking } })).toMatchObject({ disposition: "fix" });
+    expect(await harness.test.db.finding.findUniqueOrThrow({ where: { id: task.nit } })).toMatchObject({ disposition: "fix" });
     // A person acted: the automatic turns count again from here.
     expect(await harness.test.db.task.findUniqueOrThrow({ where: { id: task.taskId } })).toMatchObject({ automaticTurns: 0 });
-    expect(await codeOf(member.review.fixThis({ findingId: task.nit }))).toBe("PRECONDITION_FAILED");
     expect(await codeOf((await harness.as(harness.fixture.b.admin)).review.fixThis({ findingId: task.blocking }))).toBe("NOT_FOUND");
-    expect(await harness.test.db.diffComment.count({ where: { taskId: task.taskId } })).toBe(1);
   });
 
-  it("F-102/c2: line comments go to the agent as one prompt: a finding sent with Fix this and the driver's own comment, in one message", async () => {
+  it("F-102/c2, F-184/c4: sendFixes batches selected findings, draft line comments, and instructions into one fix-findings prompt", async () => {
     const task = await reviewedTask("one-prompt");
+    await harness.test.db.taskRound.deleteMany({ where: { taskId: task.taskId, kind: "findings" } });
+    await harness.test.db.task.update({ where: { id: task.taskId }, data: { subState: "awaiting_human", reviewPipelineState: "awaiting_human" } });
     const driver = await harness.as(harness.fixture.a.admin);
     await driver.review.fixThis({ findingId: task.blocking });
     await driver.diff.comments.save({ taskId: task.taskId, taskRepoId: task.pr1, path: "a/z.ts", side: "new", line: 1, headSha: task.head1, body: "And rename this file." });
     harness.fakes.outbox.clear();
-    await driver.diff.comments.send({ taskId: task.taskId });
+    const sentFix = await driver.review.sendFixes({
+      taskId: task.taskId,
+      instructions: "Please fix both carefully.",
+      includeDraftDiffComments: true,
+    });
+    expect(sentFix.round).toBeGreaterThanOrEqual(1);
     const messages = (await harness.test.db.event.findMany({ where: { taskId: task.taskId, kind: "user.message" }, orderBy: { seq: "asc" } })).map((row) => taskEventSchema.parse(row.payload));
-    const sent = messages.flatMap((event) => (event.kind === "user.message" && event.intent === "diff-comments" ? [event] : []));
+    const sent = messages.flatMap((event) => (event.kind === "user.message" && event.intent === "fix-findings" ? [event] : []));
     expect(sent).toHaveLength(1);
     expect(sent[0]?.text).toContain("Name the constant");
     expect(sent[0]?.text).toContain("And rename this file.");
+    expect(sent[0]?.text).toContain("Please fix both carefully.");
     expect(await harness.test.db.diffComment.count({ where: { taskId: task.taskId, state: "draft" } })).toBe(0);
+    expect(await harness.test.db.task.findUniqueOrThrow({ where: { id: task.taskId } })).toMatchObject({ reviewPipelineState: "fixing" });
   });
 
   it("F-111: Remember this on a finding makes one memory proposal, sourced by the finding", async () => {
@@ -317,6 +334,8 @@ describe("the task's rounds (F-035, F-101, ticket 28)", () => {
       hold: { heldAt: minutes(29).getTime(), releasedAt: minutes(20).getTime(), scope: "project", releasedByName: adminName },
     });
     expect(view.rounds.find((round) => round.kind === "findings")).toMatchObject({ outcome: { headSha: head4, ci: "failed", failing: "lint" }, hold: null });
+    await db.heldTurn.deleteMany({ where: { budgetId: budget.id } });
+    await db.budget.delete({ where: { id: budget.id } });
   });
 });
 
@@ -405,5 +424,221 @@ describe("Review settings (F-100, ticket 28)", () => {
     const admin = await harness.as(harness.fixture.a.admin);
     expect(await admin.projects.setAiReview({ projectId, on: false })).toEqual({ aiReview: false });
     expect(await codeOf((await harness.as(harness.fixture.b.admin)).projects.setAiReview({ projectId, on: true }))).toBe("NOT_FOUND");
+  });
+});
+
+describe("F-184: separated review pipeline router", () => {
+  it("F-184/c1: PR-less branch reviews surface diffs, findings, review-task interventions, and tasks.get reviewPipeline badge", async () => {
+    const { db } = harness.test;
+    const head1 = sha("prless-pipeline");
+    const task = await seedTask(harness, {
+      organizationId: orgA,
+      projectId,
+      title: "PR-less review pipeline",
+      state: "in_review",
+      driverMemberId: harness.fixture.a.admin.id,
+      creatorMemberId: harness.fixture.a.member.id,
+      sessionState: "idle",
+    });
+    await db.task.update({ where: { id: task.taskId }, data: { subState: "awaiting_human", reviewPipelineState: "awaiting_human" } });
+    const branchRepo = await db.taskRepo.create({
+      data: {
+        organizationId: orgA,
+        projectId,
+        taskId: task.taskId,
+        repoId: repo1,
+        branchName: "ostra/prless",
+        baseBranch: "main",
+        headSha: head1,
+        ahead: true,
+        state: "branch_pushed",
+      },
+      select: { id: true },
+    });
+    const stored = toStoredDiff(compareOf("README.md", "MAX"), { headSha: head1, hostUrl: "https://github.com/ostra-test/test/tree/ostra/prless", limits });
+    await db.diffCache.create({ data: { organizationId: orgA, projectId, repoId: repo1, baseSha: "e".repeat(40), headSha: head1, result: stored } });
+    const reviewTask = await db.task.create({
+      data: {
+        organizationId: orgA,
+        projectId,
+        kind: "review",
+        source: "prompt",
+        prompt: "Review PR-less",
+        reviewOfTaskId: task.taskId,
+        title: "Review PR-less",
+        branchName: "ostra/review-prless",
+        state: "needs_you",
+        needsYouReason: "approval",
+        driverMemberId: harness.fixture.a.admin.id,
+        creatorMemberId: harness.fixture.a.member.id,
+      },
+      select: { id: true },
+    });
+    const reviewSession = await db.session.create({
+      data: { organizationId: orgA, projectId, taskId: reviewTask.id, origin: "new", state: "waiting" },
+      select: { id: true },
+    });
+    await db.approval.create({
+      data: {
+        organizationId: orgA,
+        projectId,
+        taskId: reviewTask.id,
+        sessionId: reviewSession.id,
+        toolCallId: "tool-call-1",
+        options: [{ optionId: "allow_once", label: "Allow once", decision: "allow_once" }],
+        state: "open",
+      },
+    });
+    const run = await db.reviewRun.create({
+      data: {
+        organizationId: orgA,
+        projectId,
+        codeTaskId: task.taskId,
+        reviewTaskId: reviewTask.id,
+        round: 1,
+        state: "ready",
+        summary: "Found 1 blocking issue on branch.",
+        blocking: 1,
+        nits: 0,
+        heads: [{ repoId: repo1, prNumber: null, baseSha: "e".repeat(40), headSha: head1 }],
+      },
+      select: { id: true },
+    });
+    await db.finding.create({
+      data: {
+        organizationId: orgA,
+        projectId,
+        reviewRunId: run.id,
+        taskRepoId: branchRepo.id,
+        path: "README.md",
+        line: 2,
+        side: "new",
+        severity: "blocking",
+        title: "Avoid magic value",
+        body: "Use named constant.",
+        postedAs: "line_comment",
+      },
+    });
+    await db.reviewMessage.create({
+      data: {
+        organizationId: orgA,
+        projectId,
+        codeTaskId: task.taskId,
+        reviewRunId: run.id,
+        authorKind: "review_ai",
+        body: "Found 1 blocking issue on branch.",
+      },
+    });
+
+    const member = await harness.as(harness.fixture.a.member);
+    const pipeline = await member.review.pipeline({ taskId: task.taskId });
+    expect(pipeline.pipelineState).toBe("awaiting_human");
+    expect(pipeline.canPublishToGithub).toBe(false);
+    expect(pipeline.headsStale).toBe(false);
+    expect(pipeline.reviewTaskId).toBe(reviewTask.id);
+    expect(pipeline.reviewTaskInterventions?.approvals).toHaveLength(1);
+    expect(pipeline.prs).toHaveLength(1);
+    expect(pipeline.prs[0]).toMatchObject({ prNumber: null, state: "branch_pushed", diffState: "ready" });
+    expect(pipeline.prs[0]?.findings).toHaveLength(1);
+    expect(pipeline.messages).toHaveLength(1);
+    expect(pipeline.counts).toMatchObject({ openBlocking: 1, openNits: 0, selectedToFix: 0, dismissed: 0, resolved: 0 });
+
+    const taskView = await member.tasks.get({ taskId: task.taskId });
+    expect(taskView.reviewPipeline).toEqual({
+      state: "awaiting_human",
+      activeRunId: null,
+      latestRound: 1,
+      openBlocking: 1,
+      openNits: 0,
+      unreadOrPending: true,
+      reviewTaskId: reviewTask.id,
+      pendingInterventionsCount: 1,
+    });
+    expect(await codeOf(member.review.publishToGithub({ taskId: task.taskId }))).toBe("PRECONDITION_FAILED");
+    // PR-less task (0 GitHub reviewers): complete marks pipeline completed while leaving subState in awaiting_human.
+    await member.review.complete({ taskId: task.taskId });
+    const completedPrLess = await member.review.pipeline({ taskId: task.taskId });
+    expect(completedPrLess.pipelineState).toBe("completed");
+    expect(completedPrLess.subState).toBe("awaiting_human");
+  });
+
+  it("F-184/c3,c4,c5: pipeline lifecycle (startRun -> sendMessage -> disposition -> sendFixes -> complete -> reopenPipeline -> publishToGithub)", async () => {
+    const { db } = harness.test;
+    const task = await reviewedTask("pipeline-flow");
+    const member = await harness.as(harness.fixture.a.member);
+    // Move existing posted run -> awaiting_human ready pipeline for discussion tests.
+    await db.task.update({ where: { id: task.taskId }, data: { reviewPipelineState: "awaiting_human", subState: "awaiting_human" } });
+    await db.reviewRun.update({ where: { id: task.runId }, data: { state: "ready" } });
+    const reviewTask = await db.task.create({
+      data: {
+        organizationId: orgA,
+        projectId,
+        kind: "review",
+        source: "prompt",
+        prompt: "Review pipeline-flow",
+        reviewOfTaskId: task.taskId,
+        title: "Review pipeline-flow",
+        branchName: "ostra/review-pipeline-flow",
+        state: "done",
+        driverMemberId: harness.fixture.a.member.id,
+        creatorMemberId: harness.fixture.a.member.id,
+      },
+      select: { id: true },
+    });
+    await db.session.create({ data: { organizationId: orgA, projectId, taskId: reviewTask.id, origin: "new", state: "ended", outcome: "without_changes" } });
+    await db.reviewRun.update({ where: { id: task.runId }, data: { reviewTaskId: reviewTask.id } });
+
+    // Send conversational reply scoped to the blocking finding.
+    const sentMsg = await member.review.sendMessage({
+      taskId: task.taskId,
+      text: "Is this constant actually needed?",
+      findingId: task.blocking,
+    });
+    expect(sentMsg.already).toBe(false);
+    const updatedPipeline = await member.review.pipeline({ taskId: task.taskId });
+    expect(updatedPipeline.messages.at(-1)).toMatchObject({
+      authorKind: "member",
+      findingId: task.blocking,
+      body: "Is this constant actually needed?",
+    });
+
+    // Curate dispositions: dismiss nit, select blocking for fix.
+    expect(await member.review.setFindingDisposition({ findingId: task.nit, disposition: "dismissed" })).toEqual({ findingId: task.nit, disposition: "dismissed" });
+    expect(await member.review.setFindingDisposition({ findingId: task.blocking, disposition: "fix" })).toEqual({ findingId: task.blocking, disposition: "fix" });
+
+    // Explicit publish to GitHub enqueues review.post when PR is open and host supports reviewComments.
+    const previousCaps = harness.fakes.codeHost.capabilities;
+    harness.fakes.codeHost.capabilities = { ...previousCaps, reviewComments: true };
+    try {
+      expect((await member.review.pipeline({ taskId: task.taskId })).canPublishToGithub).toBe(true);
+      const published = await member.review.publishToGithub({ taskId: task.taskId });
+      expect(published.reviewRunId).toBe(task.runId);
+      expect(published.enqueued).toBe(2);
+    } finally {
+      harness.fakes.codeHost.capabilities = previousCaps;
+    }
+
+    // Complete -> reopenPipeline -> startRun (with seeded TaskReviewers, complete moves subState to waiting_for_reviewer).
+    const completed = await member.review.complete({ taskId: task.taskId });
+    expect(completed.completedAt).toBeGreaterThan(0);
+    const afterComplete = await member.review.pipeline({ taskId: task.taskId });
+    expect(afterComplete.pipelineState).toBe("completed");
+    expect(afterComplete.subState).toBe("waiting_for_reviewer");
+    expect(await member.review.reopenPipeline({ taskId: task.taskId })).toEqual({ reopened: true });
+    const afterReopen = await member.review.pipeline({ taskId: task.taskId });
+    expect(afterReopen.pipelineState).toBe("awaiting_human");
+    expect(afterReopen.subState).toBe("awaiting_human");
+
+    const started = await member.review.startRun({ taskId: task.taskId });
+    expect(started.round).toBe(2);
+    expect((await member.review.pipeline({ taskId: task.taskId })).pipelineState).toBe("ai_reviewing");
+    // While AI review is running, sendMessage returns CONFLICT ("not-ready").
+    expect(await codeOf(member.review.sendMessage({ taskId: task.taskId, text: "Hold on" }))).toBe("CONFLICT");
+
+    // Cross-org access refused with NOT_FOUND.
+    const outsider = await harness.as(harness.fixture.b.admin);
+    expect(await codeOf(outsider.review.pipeline({ taskId: task.taskId }))).toBe("NOT_FOUND");
+    expect(await codeOf(outsider.review.startRun({ taskId: task.taskId }))).toBe("NOT_FOUND");
+    expect(await codeOf(outsider.review.complete({ taskId: task.taskId }))).toBe("NOT_FOUND");
   });
 });

@@ -245,4 +245,26 @@ describe("ostra's tools per task kind (tickets 22 and 23)", () => {
     expect(review.isError).toBe(true);
     expect(core.team.calls).toEqual([]);
   });
+
+  it("F-184/c2: submit_review supports revision: true, forwards to core, and returns Updated the review findings.", async () => {
+    const { core, client, logs } = await start(toolSetsByKind.review);
+    const initial = await client.callTool({ name: SUBMIT_REVIEW_TOOL, arguments: sampleReview(repo) });
+    expect(initial.isError).not.toBe(true);
+    expect(textOf(initial)).toBe(reviewResultText({ reviewRunId: reviewRunIdSchema.parse("review-run-1") }));
+    expect(textOf(initial)).toContain("The review is saved.");
+
+    const revised = await client.callTool({
+      name: SUBMIT_REVIEW_TOOL,
+      arguments: { ...sampleReview(repo), revision: true },
+    });
+    expect(revised.isError).not.toBe(true);
+    expect(textOf(revised)).toBe(reviewResultText({ reviewRunId: reviewRunIdSchema.parse("review-run-1"), revised: true }));
+    expect(textOf(revised)).toBe("Updated the review findings. A member reads every finding in the Review tab.");
+    expect(core.team.reviews).toHaveLength(2);
+    expect(core.team.reviews[0]?.body.revision).toBeUndefined();
+    expect(core.team.reviews[1]?.body.revision).toBe(true);
+    const submitted = logs.filter((record) => record.message === "review submitted");
+    expect(submitted.map((record) => record.fields["revised"])).toEqual([undefined, true]);
+    expect(JSON.stringify(logs)).not.toContain("whoami");
+  });
 });

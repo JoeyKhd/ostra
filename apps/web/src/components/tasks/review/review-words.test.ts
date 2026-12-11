@@ -1,7 +1,7 @@
 import { gitShaSchema, memberIdSchema, repoIdSchema } from "@ostra/protocol";
 import { describe, expect, it } from "vitest";
 
-import { aiReviewWords, capBody, capOf, ciCheckRow, findingStateWords, findingsSentWords, findingsSummary, prCiRow, reviewRunningText, viewerReview } from "./review-words";
+import { aiReviewWords, capBody, capOf, ciCheckRow, findingStateWords, findingsSentWords, findingsSummary, pipelineStageWords, prCiRow, reviewRunningText, viewerReview } from "./review-words";
 
 // F-035, F-101, F-102 (ticket 35): the review loop's words, each on its own. Milestone 10 (ticket 17)
 // dropped the stage strip: the loop's stage is the status line's sub-state and the Checks tab's
@@ -100,5 +100,14 @@ describe("the review loop's words (ticket 35)", () => {
       { mark: "failed", words: "stale" },
       { mark: "failed", words: "error" },
     ]);
+  });
+
+  it("F-184/c6: pipelineStageWords covers all separated review pipeline states", () => {
+    expect(pipelineStageWords("none", null)).toBe("Not reviewed");
+    expect(pipelineStageWords("ai_reviewing", "queued")).toBe("Starting AI review…");
+    expect(pipelineStageWords("ai_reviewing", "running")).toBe("AI reviewing");
+    expect(pipelineStageWords("awaiting_human", "done")).toBe("Needs your review");
+    expect(pipelineStageWords("fixing", null)).toBe("Sending fixes");
+    expect(pipelineStageWords("completed", null)).toBe("Review complete");
   });
 });

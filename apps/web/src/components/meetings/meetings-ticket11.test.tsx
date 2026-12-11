@@ -474,7 +474,7 @@ describe("Project › Meetings list, detail, import modal & Meet sources (M17 ti
     expect(sidebarHtml).toContain("PROJ-19");
     expect(sidebarHtml).toContain("jordan@globex.io");
     expect(sidebarHtml).toContain("+1 (415) •••-0192");
-    expect(sidebarHtml).toContain("Refine draft waiting");
+    expect(sidebarHtml).toContain("Ticket draft waiting");
     expect(sidebarHtml).toContain(t("meetings.detail.detailsSummary"));
 
     const transcriptHtml = renderToStaticMarkup(

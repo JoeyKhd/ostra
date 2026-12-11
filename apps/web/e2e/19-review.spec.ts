@@ -76,35 +76,44 @@ test("F-102/c1,c4, F-111/c1, F-035/c1: a reviewer reads the PR with its findings
   await page.goto(`/tasks/${world.taskId}?tab=checks`);
   await expect(page.getByTestId("code-host-ci").locator('[data-check="build"]')).toHaveAttribute("data-conclusion", "success");
 
-  // The review screen: the reviewer's own wait in amber words, the findings on their lines, the
-  // criteria panel. Milestone 10 (ticket 17) took the top bar's Review button: the screen is the
-  // task's own route, linked from a review's result line.
+  // The dedicated Review tab (F-184): `/tasks/[task-id]/review` redirects to `/tasks/[task-id]?tab=review`.
   await page.goto(`/tasks/${world.taskId}/review`);
-  await expect(page.getByTestId("review-screen")).toBeVisible();
-  await expect(page.getByTestId("review-round-line")).toContainText("Waiting for your review");
-  await expect(page.getByTestId("review-round-line")).toContainText("CI passed");
-  await expect(page.getByTestId("review-round-line")).toContainText("AI review round 2: nothing blocking");
+  await page.waitForURL(new RegExp(`/tasks/${world.taskId}\\?tab=review$`));
+  await expect(page.getByTestId("review-tab")).toBeVisible();
+  await expect(page.getByTestId("review-stage")).toContainText("Review complete");
   const open = page.locator(`[data-finding="${world.findingId}"]`);
   await expect(open).toContainText("An unused import");
   await expect(open).toHaveAttribute("data-state", "open");
   await expect(page.locator('[data-finding][data-state="resolved"]')).toContainText("Read the version at build time");
-  await expect(page.getByTestId("review-reviewers")).toContainText("Requested");
-  await expect(page.getByTestId("review-reviewers")).toContainText("Team · CODEOWNERS");
-  await expect(page.locator('[data-action="open-on-github"]')).toHaveAttribute("href", /\/pull\/12\/files$/);
+  const phone = (page.viewportSize()?.width ?? 1440) < 640;
+  if (phone) {
+    await page.locator('[data-action="task-details"]').click();
+    await expect(page.getByTestId("task-details-sheet")).toBeVisible();
+  }
+  const propScope = phone ? page.getByTestId("task-details-sheet") : page.getByTestId("review-properties");
+  await expect(propScope.getByTestId("review-reviewers")).toContainText("Requested");
+  await expect(propScope.getByTestId("review-reviewers")).toContainText("Team · CODEOWNERS");
+  await expect(propScope.locator('a[href*="/pull/12"]')).toBeVisible();
+  if (phone) {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("task-details-sheet")).toHaveCount(0);
+  }
   await shoot(page, "review-screen");
 
-  // Fix this: the finding joins the reviewer's drafts on its line; Send to agent sends them as one message.
+  // Fix this queues the finding; Remember this proposes it to project memory.
   await open.locator('[data-action="fix-this"]').click();
-  await expect(open.getByTestId("finding-fixed")).toHaveText("Added to your drafts");
-  await expect(page.getByText("1 draft comment")).toBeVisible();
-  await page.getByRole("button", { name: /^Send/ }).click();
-  await expect(page.getByText(/Sent 1 comment/)).toBeVisible();
-
-  // Remember this: one proposal, sourced by the finding.
+  await expect(open.getByTestId("finding-queued")).toHaveText("Queued for fix");
   await open.locator('[data-action="remember-finding"]').click();
-  await expect(open.getByTestId("finding-proposed")).toContainText("memory");
-  await open.getByRole("link", { name: "See it" }).click();
-  await page.waitForURL(/\/memory\/proposals/);
+  await expect(page.getByTestId("review-status-notice")).toContainText("memory");
+
+  // Send fixes dispatches queued findings to the coding agent in ReviewThread.
+  if ((page.viewportSize()?.width ?? 1440) < 1280) {
+    await page.getByRole("radio", { name: /AI discussion/ }).click();
+  }
+  await page.locator('[data-action="send-fixes"]').click();
+  await expect(page.getByTestId("review-stage")).toContainText("Sending fixes");
+
+  await page.goto(`/projects/${world.projectId}/memory/proposals`);
   await expect(page.getByText("An unused import").first()).toBeVisible();
   await expectNoHorizontalScroll(page);
 });

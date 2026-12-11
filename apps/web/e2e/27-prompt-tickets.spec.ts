@@ -106,7 +106,7 @@ test("F-097/c2: an admin turns on a ticket for every prompt task on Boards, pick
   await settingSwitch(page).click();
   await expect(section(page)).toHaveAttribute("data-state", "on");
   await expect(settingSwitch(page)).toBeChecked();
-  await expect(section(page)).toContainText("Each task a member starts from a prompt gets a ticket on Calculator as it starts. Refine tasks make theirs from their draft.");
+  await expect(section(page)).toContainText("Each coding task a member starts from a prompt gets a ticket on Calculator as it starts. Ticket-drafting tasks create theirs from their draft.");
   await expect(picker(page)).toContainText("Calculator");
   await expect(picker(page)).toContainText("· CALC");
   await expect(page.getByTestId("board-properties")).toContainText("Get their tickets here");
@@ -135,10 +135,10 @@ test("F-097/c2: an admin turns on a ticket for every prompt task on Boards, pick
   await page.goto(`/tasks/new?project=${world.projectId}`);
   await expect(page.getByTestId("next-ticket")).toHaveText("It gets a ticket on Calculator as it starts, linked to the task both ways.");
   await expect(page.getByTestId("new-task-properties")).toContainText(/Ticket\s*made on\s*CALC\s*when it starts/);
-  // A refine task makes its ticket from its draft: New task says nothing of one.
+  // A ticket-drafting task makes its ticket from its draft: New task says nothing of one.
   const kinds = page.getByTestId("pick-kind");
   await hydrated(kinds);
-  await kinds.getByRole("radio", { name: "Refine" }).click();
+  await kinds.getByRole("radio", { name: "Draft ticket" }).click();
   await expect(page.getByTestId("next-ticket")).toHaveCount(0);
   await expect(page.getByTestId("ticket-board-key")).toHaveCount(0);
   await kinds.getByRole("radio", { name: "Code" }).click();

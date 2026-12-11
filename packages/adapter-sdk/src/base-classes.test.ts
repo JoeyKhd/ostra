@@ -157,6 +157,7 @@ describe("a missing operation", () => {
         promptImages: false,
         questionFreeText: false,
         memberSubscription: false,
+        roles: ["coding", "review", "refine"] as const,
       };
       health(): Promise<HealthReport> {
         return ok();

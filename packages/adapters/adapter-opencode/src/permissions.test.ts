@@ -120,14 +120,16 @@ describe("the profile's rules as OpenCode's permissions", () => {
     );
     // A read-only server's tools ask nothing.
     expect(permissions.some((permission) => permission.action.startsWith("docs_"))).toBe(false);
-    // Every effect is the base's or "ask": a rule never allows more than OpenCode's base does.
-    expect(permissions.slice(1, -1).every((permission) => permission.effect === "ask")).toBe(true);
+    // Every effect is the base's or "ask", before the role's tool denies and external_directory deny.
+    expect(permissions.slice(1, -3).every((permission) => permission.effect === "ask")).toBe(true);
   });
 
   it("F-026/c2: without a rule, the agent works freely inside its box, and never outside it", () => {
     const permissions = buildPermissions({ approvalRules: [], mcpServers: servers });
     expect(permissions).toEqual([
       { action: "*", resource: "*", effect: "allow" },
+      { action: "ostra_submit_draft", resource: "*", effect: "deny" },
+      { action: "ostra_submit_review", resource: "*", effect: "deny" },
       { action: "external_directory", resource: "*", effect: "deny" },
     ]);
     expect(decide(permissions, "edit", "src/index.ts")).toBe("allow");
@@ -490,8 +492,8 @@ describe("milestone 6: the read-only kinds and ostra's tools on OpenCode (ticket
     expect(await offered({ kind: "code", tools: ["pr-text", "memory", "environment"] })).toEqual(["propose_environment"]);
     // The memory tools and the PR's text stay offered to every kind.
     expect(decide(await permissionsOf({ kind: "review", tools: ["memory", "review"] }), "ostra_memory_search", "{}")).toBe("allow");
-    // Without the task's sets (a runner before milestone 6), the config filters nothing: the sidecar serves the defaults.
-    expect(await offered({})).toEqual(["submit_draft", "submit_review", "propose_environment"]);
+    // Without the task's sets, a default coding role still strictly denies submit_draft and submit_review.
+    expect(await offered({})).toEqual(["propose_environment"]);
   });
 });
 

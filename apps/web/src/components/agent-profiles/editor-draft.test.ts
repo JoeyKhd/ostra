@@ -93,6 +93,7 @@ describe("the start picker and the project's defaults", () => {
   const offered = (over: Partial<StartProfile>): StartProfile => ({
     profileId: agentProfileIdSchema.parse("01900000-0000-7000-8000-0000000000cc"),
     name: "Careful",
+    role: "coding",
     builtIn: false,
     planFirst: false,
     ruleCount: 0,
@@ -121,6 +122,27 @@ describe("the start picker and the project's defaults", () => {
     const ids = (current: string | null) => defaultChoices(profiles, current).map((profile) => profile.id.slice(-1));
     expect(ids(null)).toEqual(["1"]);
     expect(ids(profiles[3]?.id ?? null)).toEqual(["1", "4"]);
+  });
+  it("F-184/c1: profile role defaults to coding, detects dirty changes, persists on save, and filters project defaults", () => {
+    const base = filled();
+    expect(base.role).toBe("coding");
+    expect(saveInputOf(base, null, newId).role).toBe("coding");
+    const asReview: ProfileDraft = { ...base, role: "review" };
+    expect(isDirty(asReview, base)).toBe(true);
+    expect(saveInputOf(asReview, null, newId).role).toBe("review");
+
+    const row = (id: string, role: "coding" | "review" | "refine") => ({
+      id: agentProfileIdSchema.parse(`01900000-0000-7000-8000-${id.padStart(12, "0")}`),
+      role,
+      access: { kind: "everyone" } as const,
+      archivedAt: null,
+    });
+    const profiles = [row("1", "coding"), row("2", "review"), row("3", "refine")];
+    expect(defaultChoices(profiles, null, null, "coding").map((p) => p.role)).toEqual(["coding"]);
+    expect(defaultChoices(profiles, null, null, "review").map((p) => p.role)).toEqual(["review"]);
+    expect(defaultChoices(profiles, null, null, "refine").map((p) => p.role)).toEqual(["refine"]);
+    // Even a mismatched `current` ID is never offered as a candidate for another role.
+    expect(defaultChoices(profiles, profiles[0]?.id ?? null, null, "review").map((p) => p.id)).toEqual([profiles[1]?.id]);
   });
 });
 

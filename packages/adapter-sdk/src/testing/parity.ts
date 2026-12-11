@@ -69,6 +69,8 @@ export const parityFeatures = [
   // Milestone 12 (F-018, its spec's section 7): a member's own subscription pays the model calls, where
   // the agent declares `memberSubscription`; elsewhere a subscription's launch is refused.
   "F-018 A member's subscription",
+  // Milestone 14 (ADR 0081, F-184/c2): profile roles (`coding`, `review`, `refine`) and strict role isolation.
+  "F-184 Agent profile roles",
 ] as const;
 export type ParityFeature = (typeof parityFeatures)[number];
 
@@ -159,6 +161,8 @@ export const suiteCases = {
   planOperations: suite("agent-subscription-cases.ts", "F-018/c2: plan operations reach plan.updated per planId, a markdown plan the turn's message, and none lands as agent.unknown"),
   authStatus: suite("agent-subscription-cases.ts", "F-018/c2: the agent's auth status after initialize reaches no event, and its session starts and runs"),
   otherAgent: suite("agent-subscription-cases.ts", "F-018/c17: a task reopened on another agent starts a fresh session there from the rebuild template, never the first agent's"),
+  // Milestone 14 (F-184/c2).
+  roleIsolation: suite("agent-role-cases.ts", "F-184/c2: enforces profileRole isolation across coding, review, and refine launches"),
 } as const satisfies Record<string, ParityCase>;
 
 /**
@@ -272,6 +276,7 @@ export const capabilityCases: Readonly<Record<keyof AgentCapabilities, { readonl
   questionFreeText: { on: [suiteCases.freeText], off: [suiteCases.question] },
   // Without it, a launch paid by a member's subscription is refused, and the panel offers no Paid by.
   memberSubscription: { on: [suiteCases.subscriptionLaunch, suiteCases.replyReadings, suiteCases.limited], off: [suiteCases.subscriptionRefused] },
+  roles: { on: [suiteCases.roleIsolation], off: [] },
 };
 
 /** Whether an adapter declares a capability, read the way `capabilityCases` splits it. */
@@ -289,6 +294,8 @@ export const declares = (capabilities: AgentCapabilities, capability: keyof Agen
       return capabilities.reasoningEffort !== "none";
     case "subagents":
       return capabilities.subagents !== "none";
+    case "roles":
+      return capabilities.roles.length > 0;
     case "steerMidTurn":
     case "sessionLoad":
     case "nativePlan":
@@ -396,6 +403,8 @@ const common = {
   "F-116 Egress baseline": cases(sharedCases.egressPlan, suiteCases.everyCall),
   // Milestone 12: every agent but one that declares `memberSubscription` refuses a subscription's launch.
   "F-018 A member's subscription": fallback("memberSubscription", suiteCases.subscriptionRefused),
+  // Milestone 14: every adapter declares supported roles and enforces strict role isolation.
+  "F-184 Agent profile roles": cases(suiteCases.roleIsolation),
 } as const;
 
 /**

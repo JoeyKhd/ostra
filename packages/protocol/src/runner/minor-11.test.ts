@@ -101,7 +101,7 @@ describe("the version", () => {
   it("F-018/c4: a minor-11 server took minors 10 to 12, and minor 11 stays in the codecs after minor 12", () => {
     // Milestone 16 (F-174) moved the build to minor 12 (`minor-12.test.ts`) and milestone 17 (F-182)
     // to minor 13 (`minor-13.test.ts`); a minor-11 build's window is as it was.
-    expect(PROTOCOL_MINOR).toBe(13);
+    expect(PROTOCOL_MINOR).toBe(14);
     expect(minorWindow(11)).toEqual({ min: 10, max: 12 });
     expect(negotiate(11, PROTOCOL_MAJOR, 10)).toEqual({ ok: true, minor: 10 });
     expect(negotiate(11, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 11 });
@@ -109,10 +109,10 @@ describe("the version", () => {
     expect(negotiate(11, PROTOCOL_MAJOR, 9)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
     expect(negotiate(11, PROTOCOL_MAJOR, 13)).toEqual({ ok: false, reason: "minor", window: { min: 10, max: 12 } });
     // A minor-11 runner against a minor-10 server speaks minor 10, against a minor-12 server speaks
-    // minor 11, and today's minor-13 server refuses it.
+    // minor 11, and today's minor-14 server refuses it.
     expect(negotiate(10, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 10 });
     expect(negotiate(12, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 11 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 11)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
+    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 11)).toEqual({ ok: false, reason: "minor", window: { min: 13, max: 15 } });
     expect(upFrameCodec.minors).toContain(11);
     expect(downFrameCodec.minors).toContain(11);
     expect(httpDownFrameCodec.minors).toContain(11);

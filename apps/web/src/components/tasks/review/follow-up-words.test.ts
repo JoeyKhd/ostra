@@ -100,7 +100,7 @@ describe("a follow-up's words (F-100/c6)", () => {
     expect(aiReviewLine(posted)).toEqual({ state: "result", text: "AI review round 1: 1 blocking" });
     expect(aiReviewTip(posted, "OpenCode")).toEqual({
       before: "Starts a read-only review of PR #483 on the ",
-      profile: "Review",
+      profile: "Code review",
       after: " profile, Claude Sonnet 5.5. It posts its findings on GitHub, and the blocking ones go to OpenCode.",
     });
     expect(aiReviewTip({ ...posted, prs: [483, 12], profile: null }, "OpenCode")).toEqual({ before: "Starts a read-only review of 2 PRs. It posts its findings on GitHub, and the blocking ones go to OpenCode.", profile: null, after: "" });

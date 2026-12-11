@@ -50,6 +50,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { platformPackages, resolveOpenCodeBinary } from "./binary.ts";
+import { taskDirs } from "./config.ts";
 import { OpenCodeAdapter } from "./opencode-adapter.ts";
 import { isSubagentCall, scenarios } from "./stub-scenarios.ts";
 
@@ -349,6 +350,28 @@ const fixtureFor = async (format: ApiFormat): Promise<AgentFixture> => {
       list: `${stubMarker("ostra-tools")} list them`,
       takeScreenshot: (shot) => `${stubMarker("ostra-call", `${TAKE_SCREENSHOT_TOOL} ${toolArgsOf(shot)}`)} take it`,
       instructions: `${stubMarker("instructions")} say them`,
+    },
+    // Milestone 14 (ADR 0081, F-184/c2): role isolation inspection on prepared OpenCode configs.
+    roles: {
+      inspectLaunch: (launched, input) => {
+        const file = launched.files.find((entry) => entry.path === taskDirs(input.agentDir).config);
+        const parsed = z
+          .looseObject({
+            permissions: z.array(z.strictObject({ action: z.string(), resource: z.string(), effect: z.string() })),
+          })
+          .parse(JSON.parse(file?.content ?? "{}"));
+        const allowed = (action: string): boolean =>
+          parsed.permissions.findLast((rule) => (rule.action === "*" || rule.action === action) && rule.resource === "*")
+            ?.effect !== "deny";
+        return {
+          editsAllowed: allowed("edit"),
+          tools: {
+            submitDraft: allowed(`ostra_${SUBMIT_DRAFT_TOOL}`),
+            submitReview: allowed(`ostra_${SUBMIT_REVIEW_TOOL}`),
+            proposeEnvironment: allowed(`ostra_${PROPOSE_ENVIRONMENT_TOOL}`),
+          },
+        };
+      },
     },
   };
 };

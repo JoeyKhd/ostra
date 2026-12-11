@@ -2,7 +2,7 @@ import { ClaudeCodeAdapter } from "@ostra/adapter-claude-code";
 import { OpenCodeAdapter } from "@ostra/adapter-opencode";
 import { acceptsModel } from "@ostra/adapter-sdk";
 import type { AgentAdapter, AgentCapabilities, AgentInstall, AgentRequirements, EffortModel, SubscriptionModel } from "@ostra/adapter-sdk";
-import type { ApiFormat, EffortLevel } from "@ostra/protocol";
+import type { AgentProfileRole, ApiFormat, EffortLevel } from "@ostra/protocol";
 import type { z } from "zod";
 
 import type { ModelName } from "../providers/model-name.ts";
@@ -97,6 +97,24 @@ export const agentTakesMemberSubscription = (adapter: string, catalog: AgentCata
 export const agentAcceptsFormat = (adapter: string, apiFormat: ApiFormat, catalog: AgentCatalog = shippedAgentCatalog): boolean => {
   const entry = catalogEntry(adapter, catalog);
   return entry !== null && acceptsModel(entry, apiFormat);
+};
+
+/** Whether an agent supports `role`. Until an adapter restricts roles explicitly, all built-in roles are supported. */
+export const agentSupportsRole = (
+  adapter: string,
+  role: AgentProfileRole,
+  catalog: AgentCatalog = shippedAgentCatalog,
+): boolean => {
+  const entry = catalogEntry(adapter, catalog);
+  if (entry === null) {
+    return false;
+  }
+  const caps: Readonly<Record<string, unknown>> = entry.capabilities;
+  const roles = caps["roles"];
+  if (!Array.isArray(roles)) {
+    return true;
+  }
+  return roles.some((item): item is AgentProfileRole => item === role);
 };
 
 /** The agent's pin: the version its npm install names, or `null` for one bundled with the runner. */

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { CreateReviewError, DiffFileLines, Logger, ReviewLineComment } from "@ostra/adapter-sdk";
-import { mapTask } from "@ostra/db";
+import { agentProfileRoleToDb, mapTask } from "@ostra/db";
 import type { Db, DbEnum, Tx } from "@ostra/db";
 import {
   clientMessageIdSchema,
@@ -22,6 +22,7 @@ import type { Finding, FindingId, MemberId, MemoryKind, OrganizationId, RepoId, 
 import { z } from "zod";
 
 import type { MemberScope } from "../access.ts";
+import { subscriptionStartInTx } from "../claude/start.ts";
 import { proposeRememberThis } from "../memory/notes.ts";
 import type { NotesDeps } from "../memory/notes.ts";
 import { rememberThis } from "../memory/remember-this.ts";
@@ -31,12 +32,13 @@ import type { PullRequestForReview } from "../prompts/m6.ts";
 import { checkBudget, holdTurnInTx, sessionModelIdInTx } from "../use-cases/budgets.ts";
 import type { UseCaseResult } from "../use-cases/common.ts";
 import { moveSessionInTx, moveTaskInTx } from "../use-cases/moves.ts";
+import { ensureBuiltInKindProfilesInTx } from "../use-cases/refine-drafts.ts";
 import { repoAccessFor } from "../use-cases/repo-access.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
 import { closeItemsOfEndedTaskInTx, setNeedsYouSummaryInTx } from "../use-cases/needs-you-items.ts";
 import { endSessionTimersInTx } from "../use-cases/sessions-m2.ts";
 import type { SessionTimers } from "../use-cases/sessions-m2.ts";
-import { enterReviewLoopInTx, openTaskPrsInTx, reviewRoundsInTx } from "./loop.ts";
+import { enterReviewLoopInTx, reviewRoundsInTx, reviewableTaskReposInTx } from "./loop.ts";
 import { placeFindings, REVIEW_FINDINGS_MAX, reviewBody } from "./place-findings.ts";
 import { releaseRestedReviewInTx, restReviewTaskInTx, stopReviewSessionsInTx } from "./review-over.ts";
 import { acceptedCriteriaOfTicketInTx } from "./review-settings.ts";
@@ -59,8 +61,13 @@ export const REVIEW_TASK_TOOLS = ["review", "memory"] as const;
 /** A review task's branch name: its code task's, with a suffix, as two tasks never share one. */
 export const reviewBranchName = (codeBranch: string): string => `${codeBranch}--review`.slice(0, 240);
 
-/** A review run's heads, as `ReviewRun.heads` keeps them. */
-export const reviewHeadSchema = z.object({ repoId: repoIdSchema, prNumber: z.number().int().positive(), baseSha: gitShaSchema, headSha: gitShaSchema });
+/** A review run's heads, as `ReviewRun.heads` keeps them (`prNumber` is null/absent on PR-less branch reviews). */
+export const reviewHeadSchema = z.object({
+  repoId: repoIdSchema,
+  prNumber: z.number().int().positive().nullable().optional(),
+  baseSha: gitShaSchema,
+  headSha: gitShaSchema,
+});
 export const reviewHeadsSchema = z.array(reviewHeadSchema);
 export type ReviewHead = z.infer<typeof reviewHeadSchema>;
 
@@ -121,33 +128,73 @@ const refusalLasts = (code: CreateReviewError["code"]): boolean => {
 };
 
 /**
- * The code task, still in its AI review, goes on to its reviewers without it, their item saying
- * why: what a round that can't start or can't post leaves it (bug 2). In the code task's lock.
+ * The code task, still in its AI review, leaves `ai_review` cleanly when a review cannot start or
+ * post: back to `awaiting_human` if an earlier ready/posted run stands, else on to `waiting_for_reviewer`.
+ * In the code task's lock.
  */
 const onWithoutReviewInTx = async (deps: ReviewDeps, tx: Tx, codeTaskId: string, summary: string): Promise<boolean> => {
   const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: codeTaskId } }));
   if (code.kind !== "code" || code.state !== "in_review" || code.subState !== "ai_review") {
     return false;
   }
+  const hasPriorReadyRun = (await tx.reviewRun.count({ where: { codeTaskId: code.id, state: { in: ["ready", "posted"] } } })) > 0;
   const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
-  await moveTaskInTx(moveDeps, code, { type: "ai_review_done", blocking: false, capReached: false });
-  const item = await tx.needsYouItem.findFirst({ where: { taskId: code.id, reason: "waiting_for_reviewer", state: "open" }, orderBy: { createdAt: "desc" }, select: { id: true } });
-  if (item !== null) {
-    await setNeedsYouSummaryInTx(tx, item.id, summary);
+  await moveTaskInTx(moveDeps, code, { type: "ai_review_failed", hasPriorReadyRun });
+  await tx.task.update({
+    where: { id: code.id },
+    data: { reviewPipelineState: hasPriorReadyRun ? "awaiting_human" : "none" },
+  });
+  await tx.reviewMessage.create({
+    data: {
+      organizationId: code.organizationId,
+      projectId: code.projectId,
+      codeTaskId: code.id,
+      reviewRunId: null,
+      authorKind: "system",
+      memberId: null,
+      body: summary,
+    },
+  });
+  if (!hasPriorReadyRun) {
+    const item = await tx.needsYouItem.findFirst({ where: { taskId: code.id, reason: "waiting_for_reviewer", state: "open" }, orderBy: { createdAt: "desc" }, select: { id: true } });
+    if (item !== null) {
+      await setNeedsYouSummaryInTx(tx, item.id, summary);
+    }
   }
   return true;
 };
 
-/** The profile a review runs on: the project's default for reviews, the built-in Review profile, else the code task's. */
-export const reviewProfileInTx = async (tx: Pick<Tx, "agentProfile">, project: { readonly organizationId: string; readonly defaultReviewProfileId: string | null }, codeProfileId: string | null): Promise<string | null> => {
+/** The profile a review runs on: the project's default for reviews (role `"review"`), or the built-in Review profile. Never falls back to a coding profile. */
+export const reviewProfileInTx: (
+  tx: Pick<Tx, "agentProfile">,
+  project: { readonly organizationId: string; readonly defaultReviewProfileId: string | null },
+  codeProfileId?: string | null,
+) => Promise<string | null> = async (tx, project) => {
   if (project.defaultReviewProfileId !== null) {
-    const chosen = await tx.agentProfile.findFirst({ where: { id: project.defaultReviewProfileId, organizationId: project.organizationId, archivedAt: null }, select: { id: true } });
+    const chosen = await tx.agentProfile.findFirst({
+      where: {
+        id: project.defaultReviewProfileId,
+        organizationId: project.organizationId,
+        archivedAt: null,
+        role: agentProfileRoleToDb.review,
+      },
+      select: { id: true },
+    });
     if (chosen !== null) {
       return chosen.id;
     }
   }
-  const builtIn = await tx.agentProfile.findFirst({ where: { organizationId: project.organizationId, builtInKind: "review", archivedAt: null }, orderBy: { createdAt: "asc" }, select: { id: true } });
-  return builtIn?.id ?? codeProfileId;
+  const builtIn = await tx.agentProfile.findFirst({
+    where: {
+      organizationId: project.organizationId,
+      builtInKind: "review",
+      role: agentProfileRoleToDb.review,
+      archivedAt: null,
+    },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  return builtIn?.id ?? null;
 };
 
 /**
@@ -213,7 +260,7 @@ export const startReview = async (deps: ReviewDeps, input: StartReviewInput, opt
 /** How many times `review.start` reads PRs whose heads move under it before the queue retries it. */
 const HEAD_READS = 3;
 
-/** Each open PR of the code task at its head, with the base it's compared to, read on the code host. */
+/** Each reviewable repo (open PR or pushed/ahead branch) of the code task at its head, compared to base on the code host. */
 const readReviewHeads = async (
   deps: ReviewDeps,
   organizationId: OrganizationId,
@@ -225,28 +272,28 @@ const readReviewHeads = async (
   const { db } = deps;
   const heads: ReviewHead[] = [];
   const pullRequests: PullRequestForReview[] = [];
-  for (const pr of await openTaskPrsInTx(db, codeTaskId)) {
-    const repoId = repoIdSchema.parse(pr.repoId);
-    const taskRepo = await db.taskRepo.findUniqueOrThrow({ where: { id: pr.taskRepoId }, select: { branchName: true, baseBranch: true, prUrl: true, repo: { select: { fullName: true } } } });
+  for (const repo of await reviewableTaskReposInTx(db, codeTaskId)) {
+    const repoId = repoIdSchema.parse(repo.repoId);
+    const taskRepo = await db.taskRepo.findUniqueOrThrow({ where: { id: repo.taskRepoId }, select: { branchName: true, baseBranch: true, prUrl: true, repo: { select: { fullName: true } } } });
     const access = await repoAccessFor(db, deps.adapters.secretStore, organizationId, repoId);
     if (!access.ok) {
       return { ok: false, why: access.reason, lasting: false };
     }
-    const compared = await deps.adapters.codeHost.compare(access.access, taskRepo.baseBranch, pr.headSha);
+    const compared = await deps.adapters.codeHost.compare(access.access, taskRepo.baseBranch, repo.headSha);
     if (!compared.ok) {
-      return { ok: false, why: `the code host couldn't compare the PR (${compared.error.code})`, lasting: refusalLasts(compared.error.code) };
+      return { ok: false, why: `the code host couldn't compare the change (${compared.error.code})`, lasting: refusalLasts(compared.error.code) };
     }
     const baseSha = gitShaSchema.safeParse(compared.value.mergeBase);
     if (!baseSha.success) {
-      return { ok: false, why: "the code host gave no merge base for the PR", lasting: false };
+      return { ok: false, why: "the code host gave no merge base for the change", lasting: false };
     }
-    const headSha = gitShaSchema.parse(pr.headSha);
-    heads.push({ repoId, prNumber: pr.prNumber, baseSha: baseSha.data, headSha });
+    const headSha = gitShaSchema.parse(repo.headSha);
+    heads.push({ repoId, prNumber: repo.prNumber, baseSha: baseSha.data, headSha });
     const files = compared.value.files;
     pullRequests.push({
       repo: taskRepo.repo.fullName,
-      number: pr.prNumber,
-      url: httpUrlSchema.safeParse(taskRepo.prUrl).success ? (taskRepo.prUrl ?? "") : "",
+      number: repo.prNumber,
+      url: repo.prNumber !== null && httpUrlSchema.safeParse(taskRepo.prUrl).success ? (taskRepo.prUrl ?? "") : null,
       branch: taskRepo.branchName,
       baseSha: baseSha.data,
       headSha,
@@ -258,9 +305,13 @@ const readReviewHeads = async (
   return { ok: true, heads, pullRequests };
 };
 
-/** Whether the heads read are the code task's open PRs at their heads now. */
-const sameHeads = (read: readonly ReviewHead[], now: readonly { readonly repoId: string; readonly prNumber: number; readonly headSha: string }[]): boolean =>
-  read.length === now.length && now.every((pr) => read.some((head) => head.repoId === pr.repoId && head.prNumber === pr.prNumber && head.headSha === pr.headSha));
+/** Whether the heads read are the code task's reviewable repos at their heads now. */
+const sameHeads = (
+  read: readonly ReviewHead[],
+  now: readonly { readonly repoId: string; readonly prNumber: number | null; readonly headSha: string }[],
+): boolean =>
+  read.length === now.length &&
+  now.every((repo) => read.some((head) => head.repoId === repo.repoId && (head.prNumber ?? null) === repo.prNumber && head.headSha === repo.headSha));
 
 const startReviewInTx = async (
   deps: ReviewDeps,
@@ -278,22 +329,23 @@ const startReviewInTx = async (
   const projectId = projectIdSchema.parse(code.projectId);
   const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
   const rounds = await reviewRoundsInTx(tx, projectId, deps.adapters.codeHost.capabilities);
-  // A member's ask runs with the project's automatic review off; a code host that can't take a
-  // review stops both.
+  // A member's ask runs even when the project's automatic AI review switch is off.
   const asked = input.askedBy !== undefined;
-  if (!(asked ? deps.adapters.codeHost.capabilities.reviewComments : rounds.aiReview)) {
-    // Switched off since: the task goes on to its reviewer.
-    await moveTaskInTx(moveDeps, code, { type: "ai_review_done", blocking: false, capReached: false });
+  if (!(asked || rounds.aiReview)) {
+    // Switched off since: the task goes on cleanly.
+    const priorReady = (await tx.reviewRun.count({ where: { codeTaskId: code.id, state: { in: ["ready", "posted"] } } })) > 0;
+    await moveTaskInTx(moveDeps, code, { type: "ai_review_failed", hasPriorReadyRun: priorReady });
+    await tx.task.update({ where: { id: code.id }, data: { reviewPipelineState: priorReady ? "awaiting_human" : "none" } });
     return { ok: false, error: "ai-review-off", message: "the project's AI review is off" };
   }
   if ((await tx.reviewRun.findUnique({ where: { codeTaskId_round: { codeTaskId: code.id, round: input.round } }, select: { id: true } })) !== null) {
     return { ok: false, error: "already-started", message: "this review round was started already" };
   }
-  if (!sameHeads(heads, await openTaskPrsInTx(tx, code.id))) {
-    return { ok: false, error: "head-moved", message: "a PR's head moved while the review read it" };
+  if (!sameHeads(heads, await reviewableTaskReposInTx(tx, code.id))) {
+    return { ok: false, error: "head-moved", message: "a branch or PR head moved while the review read it" };
   }
   if (heads.length === 0) {
-    return { ok: false, error: "not-in-review", message: "the code task has no open PR" };
+    return { ok: false, error: "not-in-review", message: "the code task has no reviewable branch or PR" };
   }
   // ADR 0058 as amended 2026-11-21 (the maintainer's "all yes"): a review run again because the last
   // run never posted (a head moved under it) is one of the task's review rounds. Past their cap, the
@@ -327,7 +379,26 @@ const startReviewInTx = async (
   // project's review profile as it is then (the review loop's 2026-12-09 bug 8).
   let review = await tx.task.findFirst({ where: { reviewOfTaskId: code.id, kind: "review" }, orderBy: { createdAt: "asc" } });
   const created = review === null;
-  const profileId = await reviewProfileInTx(tx, project, code.agentProfileId);
+  const profileId = (await reviewProfileInTx(tx, project, code.agentProfileId)) ?? (await ensureBuiltInKindProfilesInTx(tx, organizationId)).review;
+  const payer =
+    input.askedBy ??
+    (code.driverMemberId !== null
+      ? memberIdSchema.parse(code.driverMemberId)
+      : code.creatorMemberId !== null
+        ? memberIdSchema.parse(code.creatorMemberId)
+        : null);
+  const subscription = await subscriptionStartInTx(tx, {
+    organizationId,
+    projectId,
+    profileId,
+    payer,
+    pinId: null,
+    now,
+  });
+  if (!subscription.ok) {
+    await onWithoutReviewInTx(deps, tx, code.id, `ostra couldn't start the AI review: ${subscription.message}`);
+    return { ok: false, error: "not-in-review", message: subscription.message };
+  }
   if (review === null) {
     review = await tx.task.create({
       data: {
@@ -342,12 +413,14 @@ const startReviewInTx = async (
         reviewOfTaskId: code.id,
         origin: "pr_review",
         driverMemberId: code.driverMemberId,
-        creatorMemberId: code.creatorMemberId,
+        creatorMemberId: code.creatorMemberId ?? subscription.paid?.payer ?? null,
         agentProfileId: profileId,
         effort: code.effort,
       },
     });
   } else {
+    // Void earlier running/submitted runs first so reopening reviewTask never looks like a failure.
+    await tx.reviewRun.updateMany({ where: { reviewTaskId: review.id, state: { in: ["running", "submitted"] } }, data: { state: "failed", endReason: "superseded" } });
     // Reopened: the old session and its grant end, so the round runs in a box of its own again. The
     // runner holding the old box is told to stop it (suspicion S3), not left to its lease's fence.
     const reviewTask = mapTask(review);
@@ -366,11 +439,20 @@ const startReviewInTx = async (
       await moveTaskInTx(moveDeps, reviewTask, { type: "stop", reason: "requested" });
       await moveTaskInTx(moveDeps, mapTask(await tx.task.findUniqueOrThrow({ where: { id: review.id } })), { type: "reopen" });
     }
-    await tx.reviewRun.updateMany({ where: { reviewTaskId: review.id, state: { in: ["running", "submitted"] } }, data: { state: "failed", endReason: "superseded" } });
-    review = await tx.task.update({ where: { id: review.id }, data: { prompt, queuedAt: null, agentProfileId: profileId, effort: code.effort } });
+    review = await tx.task.update({
+      where: { id: review.id },
+      data: {
+        prompt,
+        queuedAt: null,
+        agentProfileId: profileId,
+        effort: code.effort,
+        creatorMemberId: review.creatorMemberId ?? code.creatorMemberId ?? subscription.paid?.payer ?? null,
+      },
+    });
   }
+  await tx.task.update({ where: { id: code.id }, data: { reviewPipelineState: "ai_reviewing" } });
   const reviewTaskId = taskIdSchema.parse(review.id);
-  // The review task's repos: the code task's PR repos, each at its head.
+  // The review task's repos: the code task's reviewable repos, each at its head.
   for (const head of heads) {
     const codeRepo = await tx.taskRepo.findFirstOrThrow({ where: { taskId: code.id, repoId: head.repoId }, select: { baseBranch: true } });
     await tx.taskRepo.upsert({
@@ -380,7 +462,21 @@ const startReviewInTx = async (
     });
   }
   const session = await tx.session.create({
-    data: { organizationId, projectId, taskId: reviewTaskId, agentProfileId: review.agentProfileId, origin: "new", state: "starting" },
+    data: {
+      organizationId,
+      projectId,
+      taskId: reviewTaskId,
+      agentProfileId: review.agentProfileId,
+      origin: "new",
+      state: "starting",
+      ...(subscription.paid === null
+        ? {}
+        : {
+            paidByMemberId: subscription.paid.payer,
+            claudeSubscriptionId: subscription.paid.subscriptionId,
+            subscriptionModel: subscription.paid.model,
+          }),
+    },
     select: { id: true },
   });
   const sessionId = sessionIdSchema.parse(session.id);
@@ -437,55 +533,78 @@ export type SubmitReviewResult = UseCaseResult<
      * the run's heads, so this hand-in changed nothing and the first one stands.
      */
     readonly already?: true;
+    /** F-184: `submit_review` updated the active review run during human-AI discussion (`revision: true`). */
+    readonly revised?: true;
   },
   "wrong-kind" | "invalid" | "limit-reached" | "not-in-review"
 >;
 
 const NOT_IN_REVIEW = { ok: false, error: "not-in-review", message: "This review round is over: nothing waits for a review now." } as const;
 
-/** Whether each of the run's PRs is still the code task's, at the head the run reviewed. */
+/** Whether each of the run's repos is still the code task's, at the head the run reviewed. */
 const atRunHeadsInTx = async (tx: Tx, codeTaskId: string, heads: readonly ReviewHead[]): Promise<boolean> => {
   if (heads.length === 0) {
     return false;
   }
-  const rows = await tx.taskRepo.findMany({ where: { taskId: codeTaskId, repoId: { in: heads.map((head) => head.repoId) } }, select: { repoId: true, headSha: true, prNumber: true } });
-  return heads.every((head) => rows.some((row) => row.repoId === head.repoId && row.headSha === head.headSha && row.prNumber === head.prNumber));
+  const rows = await tx.taskRepo.findMany({
+    where: { taskId: codeTaskId, repoId: { in: heads.map((head) => head.repoId) } },
+    select: { repoId: true, state: true, headSha: true, prNumber: true },
+  });
+  return heads.every((head) =>
+    rows.some(
+      (row) =>
+        row.repoId === head.repoId &&
+        row.headSha === head.headSha &&
+        (row.state === "pr_open" ? row.prNumber : null) === (head.prNumber ?? null),
+    ),
+  );
 };
 
 /**
- * The `submit_review` tool's endpoint (F-100): a review task's findings, in the review task's
- * lock. A review task only, with a run that's running; the findings checked and capped
- * (`OSTRA_REVIEW_FINDINGS_MAX`), each on one of the run's repos; stored as `Finding` rows, with
- * `review.submitted` in both threads, and one `review.post` per repo.
- *
- * Milestone 10 (F-151, the targets' content fix 6): a hand-in for a round whose review is in (its
- * run `submitted` or `posted`), while the code task is in review at the run's heads, is a repeat.
- * Its findings are checked as a first hand-in's, then it changes nothing (no finding, no
- * `review.post`, the run as it was) and answers `already`; the review task's own log says so
- * (`review.submitted` with the round's figures and `repeat`), and the code task's doesn't. A head
- * that moved on, or a code task out of review, is still `not-in-review`.
+ * The `submit_review` tool's endpoint (F-100, F-184): a review task's findings, in the review
+ * task's lock.
+ * - Initial round (`run.state === "running"` and `code.subState === "ai_review"`): writes findings
+ *   (`blocking` default `disposition = "fix"`, `nit` default `"open"`), moves `ReviewRun.state =
+ *   "ready"`, appends a `review_ai` `ReviewMessage`, moves `codeTask` to `in_review/awaiting_human`
+ *   with `reviewPipelineState = "awaiting_human"`, and rests `reviewTask` (`done` + immediate box
+ *   release). Never auto-posts to GitHub or auto-enqueues `round.start`.
+ * - Conversational revision (`run.state === "ready" | "posted" | "submitted"` with `revision: true`):
+ *   reconciles findings in place while preserving human dispositions on matching findings (within
+ *   `FOUND_AGAIN_LINES`), marks omitted earlier open findings `resolved`, adds newly reported ones,
+ *   updates summary/counts, appends a `review_ai` `ReviewMessage`, and settles cleanly.
+ * - Repeat hand-in without `revision: true` returns `already: true` idempotently.
  */
 export const submitReview = async (
   deps: Pick<Ports, "jobs" | "notices" | "clock"> & { readonly tx: Tx; readonly findingsMax?: number; readonly logger?: Logger | undefined },
   input: { readonly organizationId: OrganizationId; readonly reviewTaskId: TaskId; readonly review: ReviewRequestBody },
 ): Promise<SubmitReviewResult> => {
   const { tx } = deps;
-  await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${input.reviewTaskId} FOR UPDATE`;
-  const task = await tx.task.findFirst({ where: { id: input.reviewTaskId, organizationId: input.organizationId }, select: { id: true, kind: true, projectId: true, reviewOfTaskId: true } });
-  if (task?.kind !== "review" || task.reviewOfTaskId === null) {
+  const peek = await tx.task.findFirst({
+    where: { id: input.reviewTaskId, organizationId: input.organizationId },
+    select: { id: true, kind: true, reviewOfTaskId: true },
+  });
+  if (peek?.kind !== "review" || peek.reviewOfTaskId === null) {
+    return { ok: false, error: "wrong-kind", message: "Only a review task hands in a review." };
+  }
+  // Always lock codeTask BEFORE reviewTask to match replyToReview / sendReviewFixes / completeReview and avoid deadlocks.
+  await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${peek.reviewOfTaskId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${peek.id} FOR UPDATE`;
+  const taskRow = await tx.task.findFirst({ where: { id: input.reviewTaskId, organizationId: input.organizationId } });
+  if (taskRow?.kind !== "review" || taskRow.reviewOfTaskId === null) {
     return { ok: false, error: "wrong-kind", message: "Only a review task hands in a review." };
   }
   const run = await tx.reviewRun.findFirst({
-    where: { reviewTaskId: task.id },
+    where: { reviewTaskId: taskRow.id },
     orderBy: { round: "desc" },
-    select: { id: true, state: true, heads: true, codeTaskId: true, blocking: true, nits: true },
+    select: { id: true, round: true, state: true, heads: true, codeTaskId: true, blocking: true, nits: true, askedByMemberId: true },
   });
-  const code = run === null ? null : await tx.task.findUnique({ where: { id: run.codeTaskId }, select: { state: true, subState: true } });
-  if (run === null || code?.state !== "in_review") {
+  const codeRow = run === null ? null : await tx.task.findUnique({ where: { id: run.codeTaskId } });
+  if (run === null || codeRow?.state !== "in_review") {
     return NOT_IN_REVIEW;
   }
-  const handedIn = run.state === "submitted" || run.state === "posted";
-  if (!handedIn && (run.state !== "running" || code.subState !== "ai_review")) {
+  const handedIn = run.state === "ready" || run.state === "submitted" || run.state === "posted";
+  const revision = input.review.revision === true;
+  if (!handedIn && (run.state !== "running" || codeRow.subState !== "ai_review")) {
     return NOT_IN_REVIEW;
   }
   const heads = reviewHeadsSchema.safeParse(run.heads);
@@ -501,19 +620,22 @@ export const submitReview = async (
     return { ok: false, error: "invalid", message: "Each finding names one of the reviewed repositories." };
   }
   const organizationId = organizationIdSchema.parse(input.organizationId);
-  const projectId = projectIdSchema.parse(task.projectId);
-  if (handedIn) {
+  const projectId = projectIdSchema.parse(taskRow.projectId);
+  const reviewRunId = reviewRunIdSchema.parse(run.id);
+  const reviewTaskId = taskIdSchema.parse(taskRow.id);
+  const codeTaskId = taskIdSchema.parse(run.codeTaskId);
+  const now = deps.clock.now();
+
+  if (handedIn && !revision) {
     // A repeat: the round's review stands as first handed in, and only the review task's log hears of it.
-    const reviewRunId = reviewRunIdSchema.parse(run.id);
-    const reviewTaskId = taskIdSchema.parse(task.id);
-    const session = await tx.session.findFirst({ where: { taskId: task.id }, orderBy: { startedAt: "desc" }, select: { id: true } });
+    const session = await tx.session.findFirst({ where: { taskId: taskRow.id }, orderBy: { startedAt: "desc" }, select: { id: true } });
     if (session !== null) {
       await appendServerEvent(tx, {
         organizationId,
         projectId,
         taskId: reviewTaskId,
         sessionId: sessionIdSchema.parse(session.id),
-        at: deps.clock.now(),
+        at: now,
         event: { kind: "review.submitted", reviewRunId, blocking: run.blocking, nits: run.nits, repeat: true },
       });
     }
@@ -521,7 +643,7 @@ export const submitReview = async (
     deps.logger?.info("review.submitted", { reviewTaskId, reviewRunId, blocking: run.blocking, nits: run.nits, repeat: true });
     return { ok: true, reviewRunId, already: true };
   }
-  const codeTaskId = taskIdSchema.parse(run.codeTaskId);
+
   const taskRepos = await tx.taskRepo.findMany({ where: { taskId: codeTaskId, repoId: { in: [...repos] } }, select: { id: true, repoId: true } });
   const repoOf = new Map(taskRepos.map((row) => [row.repoId, row.id]));
   const blocking = input.review.findings.filter((finding) => finding.severity === "blocking").length;
@@ -532,8 +654,182 @@ export const submitReview = async (
   const known =
     named.length === 0
       ? new Set<string>()
-      : new Set((await tx.taskAttachment.findMany({ where: { taskId: task.id, organizationId, attachmentId: { in: named } }, select: { attachmentId: true } })).map((row) => row.attachmentId));
+      : new Set((await tx.taskAttachment.findMany({ where: { taskId: taskRow.id, organizationId, attachmentId: { in: named } }, select: { attachmentId: true } })).map((row) => row.attachmentId));
   const attachmentsOf = (ids: readonly string[] | undefined): string[] => [...new Set(ids ?? [])].filter((id) => known.has(id)).slice(0, runnerLimits.findingAttachmentsMax);
+  const dropped = named.filter((id) => !known.has(id)).length;
+  if (dropped > 0) {
+    deps.logger?.info("review.attachments-dropped", { reviewTaskId: taskRow.id, dropped });
+  }
+
+  const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
+
+  if (handedIn && revision) {
+    const existing = await tx.finding.findMany({
+      where: { reviewRunId: run.id, state: "open" },
+      select: { id: true, taskRepoId: true, path: true, line: true, side: true, title: true, disposition: true, addressedInRound: true },
+    });
+    const matchedIds = new Set<string>();
+
+    let targetReviewRunId = reviewRunId;
+    if (run.state === "posted") {
+      // Preserve the posted ReviewRun intact on GitHub and create a fresh ready ReviewRun for the revised round.
+      const maxRound = (await tx.reviewRun.aggregate({ where: { codeTaskId }, _max: { round: true } }))._max.round ?? run.round;
+      const createdRun = await tx.reviewRun.create({
+        data: {
+          organizationId,
+          projectId,
+          codeTaskId,
+          reviewTaskId,
+          round: maxRound + 1,
+          heads: heads.success ? heads.data.map((head) => ({ ...head })) : [],
+          state: "ready",
+          askedByMemberId: run.askedByMemberId,
+          summary: input.review.summary,
+          blocking,
+          nits,
+        },
+        select: { id: true },
+      });
+      targetReviewRunId = reviewRunIdSchema.parse(createdRun.id);
+      for (const finding of input.review.findings) {
+        const taskRepoId = repoOf.get(finding.repoId);
+        if (taskRepoId === undefined) continue;
+        const match = existing.find(
+          (one) =>
+            !matchedIds.has(one.id) &&
+            one.taskRepoId === taskRepoId &&
+            one.path === finding.path &&
+            one.side === finding.side &&
+            titleKey(one.title) === titleKey(finding.title) &&
+            Math.abs(one.line - finding.line) <= FOUND_AGAIN_LINES,
+        );
+        if (match !== undefined) {
+          matchedIds.add(match.id);
+          await tx.finding.update({
+            where: { id: match.id },
+            data: { state: "superseded", resolvedInRunId: targetReviewRunId },
+          });
+        }
+        await tx.finding.create({
+          data: {
+            organizationId,
+            projectId,
+            reviewRunId: targetReviewRunId,
+            taskRepoId,
+            path: finding.path,
+            line: finding.line,
+            side: finding.side,
+            severity: finding.severity,
+            disposition: match !== undefined ? match.disposition : finding.severity === "blocking" ? "fix" : "open",
+            addressedInRound: match?.addressedInRound ?? null,
+            title: finding.title,
+            body: finding.body,
+            suggestion: finding.suggestion,
+            attachmentIds: attachmentsOf(finding.attachmentIds),
+          },
+        });
+      }
+      const omittedIds = existing.filter((one) => !matchedIds.has(one.id)).map((one) => one.id);
+      if (omittedIds.length > 0) {
+        await tx.finding.updateMany({ where: { id: { in: omittedIds } }, data: { state: "resolved", resolvedInRunId: targetReviewRunId } });
+      }
+    } else {
+      for (const finding of input.review.findings) {
+        const taskRepoId = repoOf.get(finding.repoId);
+        if (taskRepoId === undefined) continue;
+        const match = existing.find(
+          (one) =>
+            !matchedIds.has(one.id) &&
+            one.taskRepoId === taskRepoId &&
+            one.path === finding.path &&
+            one.side === finding.side &&
+            titleKey(one.title) === titleKey(finding.title) &&
+            Math.abs(one.line - finding.line) <= FOUND_AGAIN_LINES,
+        );
+        if (match !== undefined) {
+          matchedIds.add(match.id);
+          await tx.finding.update({
+            where: { id: match.id },
+            data: {
+              line: finding.line,
+              severity: finding.severity,
+              title: finding.title,
+              body: finding.body,
+              suggestion: finding.suggestion,
+              attachmentIds: attachmentsOf(finding.attachmentIds),
+            },
+          });
+        } else {
+          await tx.finding.create({
+            data: {
+              organizationId,
+              projectId,
+              reviewRunId: run.id,
+              taskRepoId,
+              path: finding.path,
+              line: finding.line,
+              side: finding.side,
+              severity: finding.severity,
+              disposition: finding.severity === "blocking" ? "fix" : "open",
+              title: finding.title,
+              body: finding.body,
+              suggestion: finding.suggestion,
+              attachmentIds: attachmentsOf(finding.attachmentIds),
+            },
+          });
+        }
+      }
+      const omittedIds = existing.filter((one) => !matchedIds.has(one.id)).map((one) => one.id);
+      if (omittedIds.length > 0) {
+        await tx.finding.updateMany({ where: { id: { in: omittedIds } }, data: { state: "resolved", resolvedInRunId: run.id } });
+      }
+      await tx.reviewRun.update({ where: { id: run.id }, data: { state: "ready", summary: input.review.summary, blocking, nits } });
+    }
+
+    await tx.reviewMessage.create({
+      data: {
+        organizationId,
+        projectId,
+        codeTaskId,
+        reviewRunId: targetReviewRunId,
+        authorKind: "review_ai",
+        memberId: null,
+        body: input.review.summary,
+        clientMessageId: `revision:${targetReviewRunId}:${randomUUID()}`,
+      },
+    });
+    if (codeRow.subState !== "awaiting_human") {
+      const moved = await moveTaskInTx(moveDeps, mapTask(codeRow), { type: codeRow.subState === "ai_review" ? "ai_review_ready" : "review_reopened" });
+      if (!moved && codeRow.reviewPipelineState === "completed") {
+        await moveTaskInTx(moveDeps, mapTask(codeRow), { type: "review_reopened" });
+      }
+    }
+    await tx.task.update({
+      where: { id: codeTaskId },
+      data: { reviewPipelineState: "awaiting_human", reviewCompletedAt: null, reviewCompletedByMemberId: null },
+    });
+    if (taskRow.state === "running") {
+      await moveTaskInTx(moveDeps, mapTask(taskRow), { type: "findings_posted" });
+      await releaseRestedReviewInTx(deps, tx, taskRow.id, now);
+    }
+    for (const tid of [taskRow.id, codeTaskId]) {
+      const session = await tx.session.findFirst({ where: { taskId: tid }, orderBy: { startedAt: "desc" }, select: { id: true } });
+      if (session !== null) {
+        await appendServerEvent(tx, {
+          organizationId,
+          projectId,
+          taskId: taskIdSchema.parse(tid),
+          sessionId: sessionIdSchema.parse(session.id),
+          at: now,
+          event: { kind: "review.submitted", reviewRunId: targetReviewRunId, blocking, nits },
+        });
+      }
+      await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: taskIdSchema.parse(tid) });
+    }
+    deps.logger?.info("review.revised", { reviewTaskId: taskRow.id, reviewRunId: targetReviewRunId, blocking, nits });
+    return { ok: true, reviewRunId: targetReviewRunId, revised: true };
+  }
+
   await tx.finding.createMany({
     data: input.review.findings.flatMap((finding) => {
       const taskRepoId = repoOf.get(finding.repoId);
@@ -549,6 +845,7 @@ export const submitReview = async (
               line: finding.line,
               side: finding.side,
               severity: finding.severity,
+              disposition: finding.severity === "blocking" ? ("fix" as const) : ("open" as const),
               title: finding.title,
               body: finding.body,
               suggestion: finding.suggestion,
@@ -557,24 +854,63 @@ export const submitReview = async (
           ];
     }),
   });
-  const dropped = named.filter((id) => !known.has(id)).length;
-  if (dropped > 0) {
-    deps.logger?.info("review.attachments-dropped", { reviewTaskId: task.id, dropped });
+  // Settle earlier rounds' open findings against this new run.
+  const earlierOpen = await tx.finding.findMany({
+    where: { state: "open", reviewRun: { codeTaskId, round: { lt: run.round } } },
+    select: { id: true, taskRepoId: true, path: true, line: true, side: true, title: true },
+  });
+  for (const earlier of earlierOpen) {
+    const again = input.review.findings.some((incoming) => {
+      const taskRepoId = repoOf.get(incoming.repoId);
+      return (
+        taskRepoId === earlier.taskRepoId &&
+        incoming.path === earlier.path &&
+        incoming.side === earlier.side &&
+        titleKey(incoming.title) === titleKey(earlier.title) &&
+        Math.abs(incoming.line - earlier.line) <= FOUND_AGAIN_LINES
+      );
+    });
+    await tx.finding.update({
+      where: { id: earlier.id },
+      data: { state: again ? "superseded" : "resolved", resolvedInRunId: run.id },
+    });
   }
-  await tx.reviewRun.update({ where: { id: run.id }, data: { state: "submitted", summary: input.review.summary, blocking, nits } });
-  const reviewRunId = reviewRunIdSchema.parse(run.id);
-  const now = deps.clock.now();
-  for (const taskId of [task.id, codeTaskId]) {
-    const session = await tx.session.findFirst({ where: { taskId }, orderBy: { startedAt: "desc" }, select: { id: true } });
+
+  await tx.reviewRun.update({ where: { id: run.id }, data: { state: "ready", summary: input.review.summary, blocking, nits } });
+  await tx.reviewMessage.create({
+    data: {
+      organizationId,
+      projectId,
+      codeTaskId,
+      reviewRunId: run.id,
+      authorKind: "review_ai",
+      memberId: null,
+      body: input.review.summary,
+      clientMessageId: `submit:${reviewRunId}`,
+    },
+  });
+  await moveTaskInTx(moveDeps, mapTask(codeRow), { type: "ai_review_ready" });
+  await tx.task.update({
+    where: { id: codeTaskId },
+    data: { reviewPipelineState: "awaiting_human", reviewCompletedAt: null, reviewCompletedByMemberId: null },
+  });
+  for (const tid of [taskRow.id, codeTaskId]) {
+    const session = await tx.session.findFirst({ where: { taskId: tid }, orderBy: { startedAt: "desc" }, select: { id: true } });
     if (session !== null) {
-      await appendServerEvent(tx, { organizationId, projectId, taskId: taskIdSchema.parse(taskId), sessionId: sessionIdSchema.parse(session.id), at: now, event: { kind: "review.submitted", reviewRunId, blocking, nits } });
+      await appendServerEvent(tx, {
+        organizationId,
+        projectId,
+        taskId: taskIdSchema.parse(tid),
+        sessionId: sessionIdSchema.parse(session.id),
+        at: now,
+        event: { kind: "review.submitted", reviewRunId, blocking, nits },
+      });
     }
-    await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: taskIdSchema.parse(taskId) });
+    await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: taskIdSchema.parse(tid) });
   }
-  for (const repoId of repos) {
-    await deps.jobs.enqueueInTx(tx, "review.post", { organizationId, reviewRunId, repoId });
-  }
-  deps.logger?.info("review.submitted", { reviewTaskId: task.id, reviewRunId, blocking, nits });
+  await moveTaskInTx(moveDeps, mapTask(taskRow), { type: "findings_posted" });
+  await releaseRestedReviewInTx(deps, tx, taskRow.id, now);
+  deps.logger?.info("review.submitted", { reviewTaskId: taskRow.id, reviewRunId, blocking, nits });
   return { ok: true, reviewRunId };
 };
 
@@ -611,14 +947,15 @@ export const postReview = async (
 ): Promise<PostReviewResult> => {
   const { db } = deps;
   const run = await db.reviewRun.findFirst({ where: { id: input.reviewRunId, organizationId: input.organizationId } });
-  if (run === null || (run.state !== "submitted" && run.state !== "posted")) {
-    return { ok: false, error: "not-found", message: "no submitted review run" };
+  if (run === null || (run.state !== "ready" && run.state !== "submitted" && run.state !== "posted")) {
+    return { ok: false, error: "not-found", message: "no ready or submitted review run" };
   }
   const head = reviewHeadsSchema.safeParse(run.heads).data?.find((one) => one.repoId === input.repoId);
   const taskRepo = await db.taskRepo.findFirst({ where: { taskId: run.codeTaskId, repoId: input.repoId }, select: { id: true, headSha: true, prNumber: true } });
-  if (head === undefined || taskRepo === null) {
-    return { ok: false, error: "not-found", message: "the run has no such repo" };
+  if (head === undefined || taskRepo === null || head.prNumber === null || head.prNumber === undefined) {
+    return { ok: false, error: "not-found", message: "the run has no open PR for this repo" };
   }
+  const prNumber = head.prNumber;
   const rows = await db.finding.findMany({ where: { reviewRunId: run.id, taskRepoId: taskRepo.id }, orderBy: { createdAt: "asc" } });
   const postedBefore = await db.event.count({
     where: { taskId: run.codeTaskId, kind: "review.posted", AND: [{ payload: { path: ["reviewRunId"], equals: run.id } }, { payload: { path: ["repoId"], equals: input.repoId } }] },
@@ -646,7 +983,7 @@ export const postReview = async (
     return cantPost(access.reason, false);
   }
   const { codeHost } = deps.adapters;
-  const lines = await codeHost.diffLines(access.access, head.prNumber);
+  const lines = await codeHost.diffLines(access.access, prNumber);
   if (!lines.ok) {
     return cantPost(`the code host couldn't read the PR's diff (${lines.error.code})`, refusalLasts(lines.error.code));
   }
@@ -655,7 +992,7 @@ export const postReview = async (
   let comments: (ReviewLineComment & { readonly findingIndex: number })[] = [...placed.lineComments];
   let inBody = [...placed.inBody];
   const post = () =>
-    codeHost.createReview(access.access, head.prNumber, {
+    codeHost.createReview(access.access, prNumber, {
       commitId: head.headSha,
       body: reviewBody({ summary: run.summary ?? "", findings, inBody }),
       event: "COMMENT",
@@ -707,11 +1044,11 @@ export const postReview = async (
           taskId: taskIdSchema.parse(taskId),
           sessionId: sessionIdSchema.parse(session.id),
           at: deps.clock.now(),
-          event: { kind: "review.posted", reviewRunId, repoId: input.repoId, prNumber: head.prNumber, url: prUrl.data },
+          event: { kind: "review.posted", reviewRunId, repoId: input.repoId, prNumber, url: prUrl.data },
         });
       }
     }
-    if (current.state !== "submitted") {
+    if (current.state !== "submitted" && current.state !== "ready") {
       // On the PR, as the events say; the run, its review task and its code task stay as they are.
       deps.logger?.info("review.posted-after-void", { reviewRunId: run.id, repoId: input.repoId, state: current.state });
       return false;
@@ -719,7 +1056,7 @@ export const postReview = async (
     await settleEarlierFindingsInTx(tx, { id: run.id, codeTaskId: run.codeTaskId, round: run.round }, taskRepo.id, lines.value);
     return finishRunIfPostedInTx(deps, tx, run.id, input.repoId);
   });
-  deps.logger?.info("review.posted", { reviewRunId: run.id, repoId: input.repoId, prNumber: head.prNumber, lineComments: comments.length, inBody: inBody.length, done });
+  deps.logger?.info("review.posted", { reviewRunId: run.id, repoId: input.repoId, prNumber, lineComments: comments.length, inBody: inBody.length, done });
   return { ok: true, url, lineComments: comments.length, inBody: inBody.length, done };
 };
 
@@ -792,17 +1129,30 @@ const finishRunIfPostedInTx = async (deps: ReviewDeps, tx: Tx, reviewRunId: stri
     return parsed.success ? [parsed.data.repoId] : [];
   }));
   postedRepos.add(repoId);
-  if (!heads.every((head) => postedRepos.has(head.repoId)) || run.state !== "submitted") {
+  const prHeads = heads.filter((head) => head.prNumber !== null && head.prNumber !== undefined);
+  if (!prHeads.every((head) => postedRepos.has(head.repoId)) || (run.state !== "submitted" && run.state !== "ready")) {
     return false;
   }
+  const wasSubmitted = run.state === "submitted";
   const now = deps.clock.now();
   await tx.reviewRun.update({ where: { id: run.id }, data: { state: "posted", postedAt: new Date(now) } });
   const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
   if (run.reviewTaskId !== null) {
     const reviewTask = await tx.task.findUniqueOrThrow({ where: { id: run.reviewTaskId } });
-    await moveTaskInTx(moveDeps, mapTask(reviewTask), { type: "findings_posted" });
-    // Suspicion S2: rested, with no turn of it left running, it lets its box go now.
-    await releaseRestedReviewInTx(deps, tx, run.reviewTaskId, now);
+    if (reviewTask.state === "running") {
+      await moveTaskInTx(moveDeps, mapTask(reviewTask), { type: "findings_posted" });
+      await releaseRestedReviewInTx(deps, tx, run.reviewTaskId, now);
+    }
+  }
+  if (!wasSubmitted) {
+    // Explicit publish from "ready" leaves codeTask's separated review pipeline state intact.
+    await deps.notices.emitInTx(tx, {
+      organizationId: organizationIdSchema.parse(run.organizationId),
+      projectId: projectIdSchema.parse(run.projectId),
+      entity: "task",
+      entityId: taskIdSchema.parse(run.codeTaskId),
+    });
+    return true;
   }
   await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${run.codeTaskId} FOR UPDATE`;
   const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: run.codeTaskId } }));

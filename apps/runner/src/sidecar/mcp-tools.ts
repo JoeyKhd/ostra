@@ -787,12 +787,13 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
     const response = result.value;
     if ("reviewRunId" in response) {
       const blocking = input.findings.filter((finding) => finding.severity === "blocking").length;
-      // Minor 9 (F-151): a repeat hand-in, for a round already in, is a success too; it changed nothing.
+      // Minor 9 (F-151) & Minor 14 (F-184): a repeat hand-in (`already`) or revision (`revised`) is a success too.
       log.info("review submitted", {
         reviewRunId: response.reviewRunId,
         findings: input.findings.length,
         blocking,
         ...(response.already === true ? { already: true } : {}),
+        ...(response.revised === true ? { revised: true } : {}),
       });
       return answer(reviewResultText(response));
     }

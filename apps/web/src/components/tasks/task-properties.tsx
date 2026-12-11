@@ -21,6 +21,7 @@ import { safeHref } from "@/task/renderers";
 import { checksRow, ciRow } from "@/task/thread/words";
 
 import { TaskAttachmentsGroup } from "./attachments/attachments-group";
+import { profileDisplayName } from "../agent-profiles/profile-words";
 import { TaskConnectorsGroup } from "./attachments/linked-docs-section";
 import type { ActiveTaskConnector } from "./attachments/linked-docs-section";
 import { KeyRow } from "./no-key";
@@ -284,7 +285,7 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
   // A released box's runner is the one the task last ran on (`s3.md`); a reopen picks one again, so its kinds go with the box.
   const released = task.box?.state === "released";
   const review = task.kind === "review" ? task.review : null;
-  const handedIn = review !== null && (review.state === "submitted" || review.state === "posted");
+  const handedIn = review !== null && (review.state === "ready" || review.state === "submitted" || review.state === "posted");
   // The Checks tab's count of the newest turn (it knows a run in progress), else what the newest save counted.
   const boxChecks = checks ?? (turns.savedChecks === null ? null : { failing: turns.savedChecks.failed, passed: turns.savedChecks.passed, running: false });
   const checksRow = boxChecks === null ? null : <ChecksRow checks={boxChecks} />;
@@ -400,7 +401,7 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
           ) : null}
           {review === null ? null : (
             <PropRow label="" labelWidth={96} className="min-h-[30px]">
-              <Link href={`/tasks/${review.codeTask.id}/review`} className="truncate text-teal hover:underline" data-testid="task-open-review">{t("taskPage.panel.openReview")}</Link>
+              <Link href={`/tasks/${review.codeTask.id}?tab=review`} className="truncate text-teal hover:underline" data-testid="task-open-review">{t("taskPage.panel.openReview")}</Link>
             </PropRow>
           )}
           {task.slackThread === null ? null : (
@@ -440,7 +441,7 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
             {noKey ? <KeyRow providerName={null} projectName={projectName} /> : null}
             {effort}
             <PropRow label={t("taskAnswers.usage.profile")}>
-              {task.agent === null ? <span className="text-faint">{t("taskAnswers.usage.none")}</span> : <span className="truncate" data-testid="task-profile">{task.agent.name}</span>}
+              {task.agent === null ? <span className="text-faint">{t("taskAnswers.usage.none")}</span> : <span className="truncate" data-testid="task-profile">{profileDisplayName(task.agent)}</span>}
               {task.agent?.builtInKind === null || task.agent?.builtInKind === undefined ? null : <Chip className="h-[19px] shrink-0 px-[5px] text-[11px]">{t("draft.builtIn")}</Chip>}
             </PropRow>
             {task.plan === null ? null : <PropRow label={t("taskAnswers.usage.plan")}><span className="truncate" data-testid="task-plan-row">{planRowText(task.plan)}</span></PropRow>}

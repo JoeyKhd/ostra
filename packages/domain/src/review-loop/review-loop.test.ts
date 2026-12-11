@@ -215,8 +215,9 @@ describe("asking for an AI review (2026-12-09, app-targets/ai-review-optional ru
 
   it.each([
     ["waiting for a reviewer, CI done, nothing running", ready, null],
+    ["awaiting human review discussion, CI done, nothing running", { ...ready, subState: "awaiting_human" }, null],
     ["past a round cap", { ...ready, state: "needs_you", subState: null, needsYouReason: "round_cap" }, null],
-    ["a code host without comment-type reviews", { ...ready, reviewComments: false }, "unsupported"],
+    ["a code host without comment-type reviews still runs AI-first review", { ...ready, reviewComments: false }, null],
     ["CI running on the head", { ...ready, subState: "ci_running" }, "ci-running"],
     ["CI not read yet on a pushed head", { ...ready, ciDone: false }, "ci-running"],
     ["in its AI review", { ...ready, subState: "ai_review" }, "already-reviewing"],

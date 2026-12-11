@@ -301,21 +301,27 @@ describe("who may use a profile (F-021)", () => {
 });
 
 describe("a project's default profile (F-021)", () => {
-  it("F-021/c3: a default must be open to the project's members, and only a project admin sets it", async () => {
+  it("F-021/c3, F-184/c2: a default must match the kind's role and be open to the project's members, and only a project admin sets it", async () => {
     const a = await admin();
     const open = await a.agentProfiles.save(base({ name: "Open default" }));
+    const reviewProfile = await a.agentProfiles.save({ ...base({ name: "Review default" }), role: "review" });
     const listed = await a.agentProfiles.save(base({ name: "Listed", access: { kind: "listed", members: [harness.fixture.a.insider.id] } }));
     await expect(a.projects.setDefaultProfile({ projectId, kind: "code", profileId: listed.profileId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // Role mismatch refuses cleanly (coding profile cannot be set as default review profile).
+    await expect(a.projects.setDefaultProfile({ projectId, kind: "review", profileId: open.profileId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect((await member()).projects.setDefaultProfile({ projectId, kind: "code", profileId: open.profileId })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await a.projects.setDefaultProfile({ projectId, kind: "code", profileId: open.profileId });
-    await a.projects.setDefaultProfile({ projectId, kind: "review", profileId: open.profileId });
+    await a.projects.setDefaultProfile({ projectId, kind: "review", profileId: reviewProfile.profileId });
     const project = await a.projects.get({ projectId });
     expect(project.defaultCodeProfile).toMatchObject({ id: open.profileId, name: "Open default" });
-    expect(project.defaultProfiles).toMatchObject({ refine: { name: "OpenCode" }, review: { id: open.profileId } });
+    expect(project.defaultProfiles).toMatchObject({ refine: { name: "Refine" }, review: { id: reviewProfile.profileId } });
 
-    // The list says where it defaults, only to projects the viewer can open.
+    // The list says where it defaults, only to projects the viewer can open; role filter narrows cleanly.
     const row = (await a.agentProfiles.list()).find((profile) => profile.id === open.profileId);
-    expect(row?.defaults).toEqual(expect.arrayContaining([{ projectId, projectName: "calc", kind: "code" }, { projectId, projectName: "calc", kind: "review" }]));
+    expect(row?.defaults).toEqual([{ projectId, projectName: "calc", kind: "code" }]);
+    const reviewList = await a.agentProfiles.list({ role: "review" });
+    expect(reviewList.every((profile) => profile.role === "review")).toBe(true);
+    expect(reviewList.some((profile) => profile.id === reviewProfile.profileId)).toBe(true);
     // A profile that a project defaults to can't be narrowed to a list.
     await expect(a.agentProfiles.save({ ...base({ name: "Open default", access: { kind: "listed", members: [harness.fixture.a.insider.id] } }), profileId: open.profileId })).rejects.toMatchObject({
       code: "BAD_REQUEST",
@@ -323,27 +329,35 @@ describe("a project's default profile (F-021)", () => {
     // A task started with no profile takes the default and records it.
     const started = await (await member()).tasks.create({ projectId, prompt: "Default please" });
     expect((await harness.test.db.task.findUniqueOrThrow({ where: { id: started.taskId } })).agentProfileId).toBe(open.profileId);
-    // forStart puts the default first.
+    // forStart puts the default first and supports role filtering.
     const offered = await (await member()).agentProfiles.forStart({ projectId, kind: "code" });
-    expect(offered[0]).toMatchObject({ profileId: open.profileId, isDefault: true });
+    expect(offered[0]).toMatchObject({ profileId: open.profileId, isDefault: true, role: "coding" });
     expect(offered.filter((profile) => profile.isDefault)).toHaveLength(1);
+    const offeredReview = await (await member()).agentProfiles.forStart({ projectId, role: "review" });
+    expect(offeredReview[0]).toMatchObject({ profileId: reviewProfile.profileId, isDefault: true, role: "review" });
+    expect(offeredReview.every((profile) => profile.role === "review")).toBe(true);
     // Another organization's project can't be touched.
     await expect((await harness.as(harness.fixture.b.admin)).projects.setDefaultProfile({ projectId, kind: "code", profileId: open.profileId })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("F-021/c3, Q189: archiving a profile moves the defaults on it to the built-in profile, and tasks keep the profile they started with", async () => {
+  it("F-021/c3, Q189: archiving a profile moves the defaults on it to the built-in profile of that role, and tasks keep the profile they started with", async () => {
     const a = await admin();
     const mine = await a.agentProfiles.save(base({ name: "Soon archived" }));
-    await a.projects.setDefaultProfile({ projectId, kind: "refine", profileId: mine.profileId });
+    const refineMine = await a.agentProfiles.save({ ...base({ name: "Soon archived refine" }), role: "refine" });
+    await a.projects.setDefaultProfile({ projectId, kind: "refine", profileId: refineMine.profileId });
     await a.projects.setDefaultProfile({ projectId, kind: "code", profileId: mine.profileId });
     const started = await (await member()).tasks.create({ projectId, prompt: "Started before the archive" });
-    const builtIn = (await a.agentProfiles.list()).find((row) => row.builtIn);
 
     const archived = await a.agentProfiles.archive({ profileId: mine.profileId });
+    const archivedRefine = await a.agentProfiles.archive({ profileId: refineMine.profileId });
     expect(archived.movedDefaults).toEqual([projectId]);
+    expect(archivedRefine.movedDefaults).toEqual([projectId]);
+    const rows = await a.agentProfiles.list();
+    const builtInCode = rows.find((row) => row.builtIn && row.role === "coding");
+    const builtInRefine = rows.find((row) => row.role === "refine" && row.name === "Refine");
     const project = await a.projects.get({ projectId });
-    expect(project.defaultProfiles.refine?.id).toBe(builtIn?.id);
-    expect(project.defaultCodeProfile?.id).toBe(builtIn?.id);
+    expect(project.defaultProfiles.refine?.id).toBe(builtInRefine?.id);
+    expect(project.defaultCodeProfile?.id).toBe(builtInCode?.id);
     // The task keeps the archived profile it started with.
     expect((await harness.test.db.task.findUniqueOrThrow({ where: { id: started.taskId } })).agentProfileId).toBe(mine.profileId);
     expect((await a.agentProfiles.get({ profileId: mine.profileId })).archivedBy).not.toBeNull();

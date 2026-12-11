@@ -17,17 +17,17 @@ import { trackerName } from "./task-ticket";
 type Task = RouterOutputs["tasks"]["get"];
 
 /** The task page's tabs. */
-export type TaskTab = "activity" | "changes" | "checks" | "events" | "draft";
+export type TaskTab = "activity" | "changes" | "review" | "checks" | "events" | "draft";
 
 /**
- * The tabs a task's kind has (parts.md part 15): a code task `Activity`, `Changes`, `Checks`,
- * `Event log`; a refine task `Activity`, `Draft`, `Event log` (milestone 6); a review task
- * `Activity` and `Event log` only.
+ * The tabs a task's kind has (parts.md part 15, F-184/c6): a code task `Activity`, `Changes`,
+ * `Review`, `Checks`, `Event log`; a refine task `Activity`, `Draft`, `Event log` (milestone 6);
+ * a review task `Activity` and `Event log` only.
  */
 export const tabsOf = (kind: TaskKind): readonly TaskTab[] => {
   switch (kind) {
     case "code":
-      return ["activity", "changes", "checks", "events"];
+      return ["activity", "changes", "review", "checks", "events"];
     case "refine":
       return ["activity", "draft", "events"];
     case "review":

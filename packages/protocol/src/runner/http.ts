@@ -739,9 +739,14 @@ export type AgentImagePushRefusal = z.infer<typeof agentImagePushRefusalSchema>;
 export const draftRequestSchema = refineDraftSchema;
 export type DraftRequestBody = z.infer<typeof draftRequestSchema>;
 
-/** `POST /runner/v1/tasks/:taskId/review`'s body: the summary and the findings, by repo ID. */
-export const reviewRequestSchema = z
+/** `POST /runner/v1/tasks/:taskId/review`'s body as minor 13 and below read it (no `revision`). */
+export const reviewRequestSchemaV13 = z
   .strictObject({ summary: reviewSummarySchema, findings: z.array(findingSchema).max(runnerLimits.reviewFindingsMax) })
+  .describe("A review. Its text is never logged.");
+
+/** `POST /runner/v1/tasks/:taskId/review`'s body: the summary, the findings by repo ID, and optional `revision` (minor 14). */
+export const reviewRequestSchema = reviewRequestSchemaV13
+  .extend({ revision: z.boolean().optional() })
   .describe("A review. Its text is never logged.");
 export type ReviewRequestBody = z.infer<typeof reviewRequestSchema>;
 
@@ -770,27 +775,50 @@ export type ReviewRefusal = z.infer<typeof reviewRefusalSchema>;
 export const reviewSavedSchemaV8 = z.strictObject({ reviewRunId: reviewRunIdSchema });
 
 /**
- * A saved review: its run's ID, and from minor 9 (F-151) `already` when the round's review was
- * handed in before and stands as it was. A repeat `submit_review` changed nothing, and it's a
- * success, not a refusal.
+ * A saved review as minor 9..13 read it: its run's ID, and from minor 9 (F-151) `already` when the
+ * round's review was handed in before and stands as it was.
  */
-export const reviewSavedSchema = reviewSavedSchemaV8.extend({ already: z.literal(true).optional() });
+export const reviewSavedSchemaV13 = reviewSavedSchemaV8.extend({ already: z.literal(true).optional() });
+
+/**
+ * A saved review: its run's ID, optional `already` (minor 9+), and optional `revised` (minor 14,
+ * F-184) when `submit_review(revision: true)` updated an active review run's findings.
+ */
+export const reviewSavedSchema = reviewSavedSchemaV13.extend({ revised: z.literal(true).optional() });
 export type ReviewSaved = z.infer<typeof reviewSavedSchema>;
 export const reviewResponseSchema = z.union([reviewSavedSchema, reviewRefusalSchema]);
 export type ReviewResponse = z.infer<typeof reviewResponseSchema>;
+/** Minor 9..13's answer to a review. */
+export const reviewResponseSchemaV13 = z.union([reviewSavedSchemaV13, reviewRefusalSchema]);
 /** Minor 8's answer to a review, as a minor-8 sidecar reads it. */
 export const reviewResponseSchemaV8 = z.union([reviewSavedSchemaV8, reviewRefusalSchema]);
 
 /** The lowest minor whose sidecar reads a saved review's `already` (F-151). */
 export const REVIEW_ALREADY_MINOR = 9;
+/** The lowest minor whose sidecar sends `revision` and reads `revised` on a saved review (F-184). */
+export const REVIEW_REVISION_MINOR = 14;
 
 /**
- * A saved review as core answers it to a runner at `peerMinor`: below minor 9, without `already`,
- * so a minor-8 sidecar is never sent a field its strict schema refuses, and reads the answer as
- * saved, as it always did.
+ * A saved review as core answers it to a runner at `peerMinor`:
+ * - `>= 14`: keeps `already` and `revised`
+ * - `9..13`: keeps `already`, strips `revised`
+ * - `<= 8`: strips `already` and `revised`
  */
-export const reviewAnswerFor = (peerMinor: number, saved: ReviewSaved): ReviewSaved =>
-  peerMinor >= REVIEW_ALREADY_MINOR || saved.already === undefined ? saved : { reviewRunId: saved.reviewRunId };
+export const reviewAnswerFor = (peerMinor: number, saved: ReviewSaved): ReviewSaved => {
+  if (peerMinor >= REVIEW_REVISION_MINOR) {
+    return saved;
+  }
+  if (peerMinor >= REVIEW_ALREADY_MINOR) {
+    if (saved.revised === undefined) {
+      return saved;
+    }
+    return {
+      reviewRunId: saved.reviewRunId,
+      ...(saved.already === undefined ? {} : { already: saved.already }),
+    };
+  }
+  return saved.already === undefined && saved.revised === undefined ? saved : { reviewRunId: saved.reviewRunId };
+};
 
 /**
  * Why core refused a proposal: a secret's value was found (`found` names each kind, never the

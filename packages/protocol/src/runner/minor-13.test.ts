@@ -50,6 +50,7 @@ import {
   taskSpecResponseSchemaFor,
   taskSpecSchema,
   taskSpecSchemaV12,
+  taskSpecSchemaV13,
 } from "../task/spec.ts";
 import {
   commandFixtures,
@@ -82,16 +83,18 @@ import { minorWindow, negotiate, PROTOCOL_MAJOR, PROTOCOL_MINOR } from "./versio
 const roundTrip = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe("the version (minor 13)", () => {
-  it("F-182/c3: is minor 13; a minor-12 peer is inside the window and a minor-11 peer is outside it", () => {
-    expect(PROTOCOL_MINOR).toBe(13);
-    expect(minorWindow(PROTOCOL_MINOR)).toEqual({ min: 12, max: 14 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 12)).toEqual({ ok: true, minor: 12 });
+  it("F-182/c3: a minor-13 server took minors 12 to 14, and minor 13 stays in the codecs after minor 14", () => {
+    expect(PROTOCOL_MINOR).toBe(14);
+    expect(minorWindow(13)).toEqual({ min: 12, max: 14 });
+    expect(negotiate(13, PROTOCOL_MAJOR, 12)).toEqual({ ok: true, minor: 12 });
+    expect(negotiate(13, PROTOCOL_MAJOR, 13)).toEqual({ ok: true, minor: 13 });
+    expect(negotiate(13, PROTOCOL_MAJOR, 14)).toEqual({ ok: true, minor: 13 });
+    expect(negotiate(13, PROTOCOL_MAJOR, 11)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
+    expect(negotiate(13, PROTOCOL_MAJOR, 15)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
+    // A minor-13 runner against a minor-12 server speaks minor 12, and against today's minor-14 server speaks minor 13.
+    expect(negotiate(12, PROTOCOL_MAJOR, 13)).toEqual({ ok: true, minor: 12 });
     expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 13)).toEqual({ ok: true, minor: 13 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 14)).toEqual({ ok: true, minor: 13 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 11)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 15)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
-    // A minor-13 runner against a minor-12 server speaks minor 12.
-    expect(negotiate(12, PROTOCOL_MAJOR, PROTOCOL_MINOR)).toEqual({ ok: true, minor: 12 });
+    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 12)).toEqual({ ok: false, reason: "minor", window: { min: 13, max: 15 } });
     expect(upFrameCodec.minors).toContain(13);
     expect(downFrameCodec.minors).toContain(13);
     expect(httpDownFrameCodec.minors).toContain(13);
@@ -213,7 +216,7 @@ describe("meeting files workspace paths and origin (F-182/c3)", () => {
 
     // Minor-12 strict spec refuses meeting files and `"meetings"` tool set.
     expect(taskSpecSchemaV12.safeParse(roundTrip(taskSpecMeetingFilesFixture)).success).toBe(false);
-    expect(taskSpecResponseSchemaFor(13)).toBe(taskSpecSchema);
+    expect(taskSpecResponseSchemaFor(13)).toBe(taskSpecSchemaV13);
     expect(taskSpecResponseSchemaFor(12)).toBe(taskSpecSchemaV12);
 
     // Down-encoding omits meeting files (keeping ticket files) and drops `"meetings"` from `tools`.

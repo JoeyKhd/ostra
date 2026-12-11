@@ -18,6 +18,7 @@ describe("the task page in review (task-rounds.md)", () => {
   it("F-101/c3: the status names the stage the review loop is at", () => {
     expect(statusWithSubState({ state: "in_review", reason: null, subState: "ci_running" })).toBe("In review · CI running");
     expect(statusWithSubState({ state: "in_review", reason: null, subState: "fixing_ci" })).toBe("In review · fixing CI");
+    expect(statusWithSubState({ state: "in_review", reason: null, subState: "awaiting_human" })).toBe("In review · awaiting your review");
     expect(statusWithSubState({ state: "in_review", reason: null, subState: "waiting_for_reviewer" })).toBe("In review · waiting for a reviewer");
     expect(statusWithSubState({ state: "running", reason: null, subState: null })).toBe("Running");
   });

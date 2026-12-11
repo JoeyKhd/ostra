@@ -75,6 +75,8 @@ import { MeetingRefineDraftView, MeetingRefineProperties } from "./draft/meeting
 import { TaskMeetingNotesGroup } from "./attachments/linked-meetings-section";
 import { draftTracker } from "./draft/draft-words";
 import { capOf } from "./review/review-words";
+import { ReviewProperties } from "./review/review-properties";
+import { ReviewTab } from "./review/review-tab";
 import { RoundsGroup, RoundsInThread, statusWithSubState } from "./review/task-rounds";
 import { FollowUpWaiting } from "./review/follow-up";
 import { followUpWaitWords } from "./review/follow-up-words";
@@ -296,7 +298,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             headOf: (repoId: string) => repos?.find((repo) => repo.repoId === repoId)?.headSha ?? null,
             prsOf: (repoId: string) =>
               (repos?.find((repo) => repo.repoId === repoId)?.pullRequests ?? []).map((pr) => ({ number: pr.number, state: pr.state, draft: pr.draft, openedAt: pr.openedAt })),
-            reviewHref: threadReviewOf === null ? null : `/tasks/${threadReviewOf}/review`,
+            reviewHref: threadReviewOf === null ? null : `/tasks/${threadReviewOf}?tab=review`,
             aiReviewHref: threadAiReviewTask === null ? null : `/tasks/${threadAiReviewTask}`,
           },
     [threadProjectId, threadAiReview, threadReviewOf, threadAiReviewTask, repos],
@@ -593,7 +595,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
 
   const previewing = side === "preview";
   // The thread shows on every tab but these (a refine task's Draft is its own).
-  const threadTab = tab !== "changes" && tab !== "events" && tab !== "checks" && !(tab === "draft" && isRefine);
+  const threadTab = tab !== "changes" && tab !== "review" && tab !== "events" && tab !== "checks" && !(tab === "draft" && isRefine);
   // From 768px until the column fills the page beside its panel (`xl`, or `lg` beside the preview), the
   // page and the properties under it scroll as one: the thread's column takes at least the window under
   // the top bar, so its docked composer starts on the window's bottom and the properties follow below.
@@ -662,7 +664,32 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       builtin: item.authMode === "google_service_account" || item.authMode === "notion_rest_token" || (item.remoteUrl?.includes("mcp-builtin") ?? false),
     }));
 
-  const properties = (
+  const rawRound = params.get("round");
+  const parsedRound = rawRound === null ? Number.NaN : Number.parseInt(rawRound, 10);
+  const selectedRound = Number.isFinite(parsedRound) && parsedRound > 0 ? parsedRound : null;
+  const reviewOpenCount = (data.reviewPipeline?.openBlocking ?? 0) + (data.reviewPipeline?.openNits ?? 0);
+  const reviewAmber =
+    data.reviewPipeline !== null &&
+    (data.reviewPipeline.state === "awaiting_human" || data.reviewPipeline.pendingInterventionsCount > 0);
+  const reviewMarker =
+    !reviewAmber && reviewOpenCount === 0 ? null : (
+      <span className="inline-flex items-center gap-1.5">
+        {reviewAmber ? <span aria-hidden className="size-2 rounded-full bg-amber" data-testid="review-tab-amber-dot" /> : null}
+        {reviewOpenCount > 0 ? <span className="font-mono text-xs text-faint" data-testid="review-tab-count">{reviewOpenCount}</span> : null}
+      </span>
+    );
+
+  const properties = tab === "review" && codeTask ? (
+    <ReviewProperties
+      taskId={taskId}
+      selectedPrId={params.get("pr")}
+      selectedRound={selectedRound}
+      meId={me.data?.memberId ?? null}
+      driverName={driverName}
+      isDriver={isDriver}
+      canAskGithub={data.capabilities.askForReview}
+    />
+  ) : (
     <Properties
       task={data}
       meId={me.data?.memberId ?? null}
@@ -766,7 +793,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       phoneProperties="sheet"
     >
       {/* Milestone 9 (ticket 15): the chat column is where files dropped on the page go (`data-chat-column`). */}
-      <div data-chat-column className={cn("relative flex min-h-full flex-col", previewing ? "px-4 pb-4 pt-6 sm:px-7 sm:pt-[22px] lg:h-full" : "px-4 pb-5 pt-6 sm:px-9 sm:pb-4 sm:pt-[26px] xl:h-full", stackedChat)}>
+      <div data-chat-column className={cn("relative flex min-h-full flex-col", previewing ? "px-4 pb-4 pt-6 sm:px-7 sm:pt-[22px] lg:h-full" : tab === "review" ? "px-4 pb-5 pt-6 sm:px-5 lg:px-6 sm:pb-4 sm:pt-[26px] xl:h-full" : "px-4 pb-5 pt-6 sm:px-9 sm:pb-4 sm:pt-[26px] xl:h-full", stackedChat)}>
         <div className="shrink-0">
           <div className="flex items-center gap-2.5 font-mono text-sm leading-[17px] text-faint" data-testid="task-key-line">
             {/* Milestone 11 (ticket-chips.md, "A task's header"): its tracker's mark, brand colour, then `PROJ-12 · from Jira`. */}
@@ -865,6 +892,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
                   return { id, label: t("taskAnswers.tabs.activity") };
                 case "changes":
                   return { id, label: t("taskAnswers.tabs.changes"), extra: changedFiles === 0 ? null : <span className="font-mono text-xs text-faint">{changedFiles}</span> };
+                case "review":
+                  return { id, label: t("taskAnswers.tabs.review"), extra: reviewMarker };
                 case "checks":
                   // Milestone 10 (F-151/c6): the marker follows ostra's checks and the code host's CI alike.
                   return { id, label: t("taskAnswers.tabs.checks"), extra: <ChecksTabMarker marker={markerWithCi(checksMarkerOf(checksMarker.data), data.repos.flatMap((repo) => (repo.ci === null ? [] : [repo.ci])))} /> };
@@ -899,6 +928,19 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
         ) : tab === "changes" ? (
           <div className="min-h-0 flex-1" id="task-tab-changes">
             <ChangesTab taskId={taskId} agent={agentName} driver={driverName} isDriver={isDriver} running={running} steersMidTurn={data.capabilities.steersMidTurn} sessionGoing={sessionGoing} onTakeOver={takeOverNow} onSeeActivity={() => { selectTab("activity"); }} />
+          </div>
+        ) : tab === "review" && codeTask ? (
+          <div className="flex min-h-0 flex-1 flex-col" id="task-tab-review">
+            <ReviewTab
+              taskId={taskId}
+              projectName={projectName}
+              taskKey={data.key}
+              prId={params.get("pr")}
+              round={selectedRound}
+              meId={me.data?.memberId ?? null}
+              onSelectPr={(nextPr) => { setQuery({ pr: nextPr }); }}
+              onSelectRound={(nextRound) => { setQuery({ round: nextRound === null ? null : String(nextRound) }); }}
+            />
           </div>
         ) : tab === "events" ? (
           <div className="flex min-h-0 flex-1 flex-col" id="task-tab-events">

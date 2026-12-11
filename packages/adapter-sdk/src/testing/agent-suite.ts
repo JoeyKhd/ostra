@@ -30,6 +30,8 @@ import type { AgentCanaryProbe, AgentMemoryProbes } from "./agent-memory-cases.t
 import { defineAgentProfileCases } from "./agent-profile-cases.ts";
 import { defineAgentSubscriptionCases } from "./agent-subscription-cases.ts";
 import type { AgentSubscriptionProbes } from "./agent-subscription-cases.ts";
+import { defineAgentRoleCases } from "./agent-role-cases.ts";
+import type { AgentRoleProbes } from "./agent-role-cases.ts";
 import type { AgentProfileProbes } from "./agent-profile-cases.ts";
 import { defineCommonCases, useSubject } from "./common-cases.ts";
 import type { ContractSuiteOptions } from "./common-cases.ts";
@@ -168,6 +170,8 @@ export type AgentFixture = {
    * but the refusal of a subscription's launch on an adapter without `memberSubscription`.
    */
   readonly subscription?: AgentSubscriptionProbes;
+  /** Milestone 14 (ADR 0081, F-184/c2): role-isolation inspection across coding, review, and refine launches. */
+  readonly roles?: AgentRoleProbes;
 };
 
 const turn = (n: number) => turnIdSchema.parse(`contract-turn-${String(n)}`);
@@ -206,6 +210,7 @@ export const defineAgentContractSuite = (options: ContractSuiteOptions<AgentAdap
       promptImages: "boolean",
       questionFreeText: "boolean",
       memberSubscription: "boolean",
+      roles: "array",
     });
 
     const launch = async (): Promise<AgentLaunch> => {
@@ -753,6 +758,8 @@ export const defineAgentContractSuite = (options: ContractSuiteOptions<AgentAdap
     defineAgentQuestionCases(subject);
     // Milestone 12 (F-018): a member's subscription, inline subagents, plan operations, the limit, another agent.
     defineAgentSubscriptionCases(subject);
+    // Milestone 14 (ADR 0081, F-184/c2): role isolation across coding, review, and refine launches.
+    defineAgentRoleCases(subject);
   });
 };
 

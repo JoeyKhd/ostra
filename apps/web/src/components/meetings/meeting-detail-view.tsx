@@ -27,6 +27,7 @@ import { useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
 import { useState } from "react";
 
+import { profileDisplayName } from "@/components/agent-profiles/profile-words";
 import { SafeMarkdown } from "@/components/inbox/safe-markdown";
 import { PageFrame, PropGroup, PropRow, Section } from "@/components/shell/page-frame";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -956,7 +957,7 @@ export const MeetingDetailView = ({
                         <SelectItem value="__default__">{t("meetings.sources.projectDefaultProfile")}</SelectItem>
                         {profileOptions.map((profile) => (
                           <SelectItem key={profile.profileId} value={profile.profileId}>
-                            {profile.name}
+                            {profileDisplayName(profile)}
                           </SelectItem>
                         ))}
                       </SelectContent>

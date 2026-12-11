@@ -117,8 +117,17 @@ export const PROTOCOL_MAJOR = 1;
  * (`meeting-tools`) or meeting refine drafts (`meeting-refine`), and down-encoding omits
  * `meetings/` files, strips `"meetings"` from `tools`, strips `meetingNoteId`, and drops
  * `proposedTickets` (`encodeDraftRequestForMinor`). A minor-11 peer is outside the window.
+ * Minor 14 (F-184, ADR 0081): explicit agent profile roles and separated review pipeline.
+ * `TaskSpec.agent.role`, nullable `TaskSpecReviewRepo.prNumber` for PR-less branch reviews,
+ * `revision` on `submit_review` / `POST /runner/v1/tasks/:taskId/review`, `revised` on
+ * `reviewSavedSchema` (`REVIEW_REVISION_MINOR = 14`), `ReviewMessageId`, and `AgentProfileRole`.
+ * A minor-13 peer still works inside the window: specs needing `prNumber: null` (`pr-less-review`)
+ * or a non-matching role override (`profile-role`) are not offered below minor 14 (`isTaskOfferable`),
+ * `agent.role` is stripped on minor 13 down-encode, `revision` is stripped below minor 14
+ * (`encodeReviewRequestForMinor`), and `revised` is stripped below minor 14 (`reviewAnswerFor`).
+ * A minor-12 peer is outside the window.
  */
-export const PROTOCOL_MINOR = 13;
+export const PROTOCOL_MINOR = 14;
 
 /** The URL prefix of every runner endpoint. */
 export const RUNNER_PATH_PREFIX = `/runner/v${String(PROTOCOL_MAJOR)}`;

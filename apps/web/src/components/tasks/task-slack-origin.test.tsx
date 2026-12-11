@@ -51,6 +51,7 @@ const baseTask = (slackThread: Task["slackThread"]): Task => ({
   subState: null,
   reviewOf: null,
   aiReview: null,
+  reviewPipeline: null,
   prBar: null,
   prefs: { prSummaryOpen: false, taskDetailsOpen: false },
   review: null,

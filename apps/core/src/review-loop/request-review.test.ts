@@ -1,4 +1,4 @@
-import { postgresChangeNotices, requestAiReview, submitReview, utcDayOf } from "@ostra/domain";
+import { postgresChangeNotices, postgresCommandOutbox, publishReviewToGithub, requestAiReview, sendReviewFixes, submitReview, utcDayOf } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import { readAgentMessage } from "@ostra/domain/agent-message";
 import { memberIdSchema, taskEventSchema, taskIdSchema } from "@ostra/protocol";
@@ -21,7 +21,7 @@ beforeAll(async () => {
   h = await startLoopHarness();
   const model = await h.db.model.create({ data: { organizationId: h.world.organizationId, providerId: h.world.providerId, endpointModelId: "review-model-asked" } });
   const profile = await h.db.agentProfile.create({
-    data: { organizationId: h.world.organizationId, name: "Review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
+    data: { organizationId: h.world.organizationId, name: "Review", role: "review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
   });
   reviewProfileId = profile.id;
 });
@@ -114,25 +114,42 @@ describe("F-100/c7: a member asks for an AI review (2026-12-09)", () => {
     await h.drain(["review.start"]);
     const reviewTaskId = taskIdSchema.parse((await h.db.task.findFirstOrThrow({ where: { reviewOfTaskId: task.taskId, kind: "review" } })).id);
     await h.db.task.update({ where: { id: reviewTaskId }, data: { state: "running" } });
-    expect((await submit(reviewTaskId, [blocking(pr.repoId)])).ok).toBe(true);
+    const handedIn = await submit(reviewTaskId, [blocking(pr.repoId)]);
+    expect(handedIn.ok).toBe(true);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect(await stateOf(h, reviewTaskId)).toBe("done");
+    expect(await h.db.reviewRun.findFirstOrThrow({ where: { codeTaskId: task.taskId } })).toMatchObject({ state: "ready", blocking: 1 });
+
+    // Optional explicit GitHub publish posts the review without starting a coding turn automatically.
     h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
+    const published = await publishReviewToGithub(
+      { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost }, logger: h.logger },
+      asker(),
+      { taskId: task.taskId },
+    );
+    expect(published).toMatchObject({ ok: true, enqueued: 1 });
     await h.drain(["review.post"]);
     expect(await h.db.reviewRun.findFirstOrThrow({ where: { codeTaskId: task.taskId } })).toMatchObject({ state: "posted", blocking: 1 });
 
-    // One findings round, the round limit's first.
-    await h.drain(["round.start"]);
+    // Member sends selected fixes to the coding agent (automatic: false, manual review-pipeline handoff).
+    const sentFix = await sendReviewFixes(
+      { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, logger: h.logger },
+      asker(),
+      { taskId: task.taskId },
+    );
+    expect(sentFix).toMatchObject({ ok: true, round: 1 });
     expect(await stateOf(h, task.taskId)).toBe("in_review/fixing_findings");
     expect(await h.db.taskRound.findMany({ where: { taskId: task.taskId }, select: { kind: true, number: true } })).toEqual([{ kind: "findings", number: 1 }]);
     // The agent works on it: nothing to ask for meanwhile.
     expect(await ask(task.taskId)).toMatchObject({ ok: false, error: "agent-working" });
 
-    // The fix is pushed and CI passes: it waits for its reviewer, and no review starts by itself.
+    // The fix is pushed and CI passes: returns to awaiting_human without starting an unrequested AI review.
     await agentPushes(h, task);
     expect(await ask(task.taskId)).toMatchObject({ ok: false, error: "ci-running" });
     checkRun(h, pr, "test", "success");
     await h.drain(["ci.evaluate"]);
     await h.drain(["review.start"]);
-    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
     expect(await h.db.reviewRun.count({ where: { codeTaskId: task.taskId } })).toBe(1);
 
     // Review again: the member asks for the next one, on the new head.
@@ -170,13 +187,18 @@ describe("F-100/c7: a member asks for an AI review (2026-12-09)", () => {
     }
   });
 
-  it("F-100/c7: a code host that can't take a review refuses the ask", async () => {
+  it("F-100/c7, F-184/c1: a code host without reviewComments still allows an in-app AI review ask, while publishToGithub refuses unsupported", async () => {
     const { task } = await waitingForReviewer();
-    // The fake's review loop off: no comment-type reviews, as a host without them.
     h.codeHost.reviewLoop = false;
     try {
-      const ask2 = requestAiReview({ db: h.db, jobs: h.jobs, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } }, asker(), { taskId: task.taskId });
-      expect(await ask2).toMatchObject({ ok: false, error: "unsupported" });
+      const ask2 = await requestAiReview({ db: h.db, jobs: h.jobs, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } }, asker(), { taskId: task.taskId });
+      expect(ask2).toEqual({ ok: true, round: 1 });
+      const pub = await publishReviewToGithub(
+        { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } },
+        asker(),
+        { taskId: task.taskId },
+      );
+      expect(pub).toMatchObject({ ok: false, error: "unsupported" });
     } finally {
       h.codeHost.reviewLoop = true;
     }

@@ -452,7 +452,10 @@ describe("Reopen on a profile paid by a key, as one call (F-018/c15, Q366)", () 
     const call = (caller: AppCaller, agentProfileId: AgentProfileId) => caller.tasks.reopenOnProfile({ taskId: task.taskId, clientMessageId: clientMessageIdSchema.parse(randomUUID()), agentProfileId });
 
     // Refused: the task is as it was, still running on Sam's profile, never stopped, its item open.
-    expect(await trpcFailure(call(asLee, archived.profileId))).toEqual({ code: "FORBIDDEN", message: "You may not use that agent profile, or it's archived: pick another" });
+    expect(await trpcFailure(call(asLee, archived.profileId))).toEqual({
+      code: "FORBIDDEN",
+      message: "You may not use that agent profile, its role doesn't match the task, or it's archived: pick another",
+    });
     expect(await stateOf()).toEqual({ state: "running", agentProfileId: subscriptionProfile, driverMemberId: sam.id });
     expect(await stops()).toBe(0);
     expect(await db.session.findUniqueOrThrow({ where: { id: task.sessionId }, select: { state: true } })).toEqual({ state: "idle" });

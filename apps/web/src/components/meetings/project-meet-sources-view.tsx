@@ -1,6 +1,6 @@
 "use client";
 
-import type { AgentProfileId, BoardId, LibraryItemId, MeetingSourceId, ProjectId } from "@ostra/protocol";
+import type { AgentProfileId, AgentProfileRole, BoardId, LibraryItemId, MeetingSourceId, ProjectId } from "@ostra/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRightIcon,
@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
+import { profileDisplayName } from "@/components/agent-profiles/profile-words";
 import { ProjectSettingsTabs } from "@/components/projects/settings-tabs";
 import { PageFrame, PageHeading, PropGroup, PropRow, Section } from "@/components/shell/page-frame";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,7 @@ export type MeetBoardOption = {
 export type MeetProfileOption = {
   readonly profileId: AgentProfileId;
   readonly name: string;
+  readonly role?: AgentProfileRole;
   readonly builtIn: boolean;
 };
 
@@ -511,7 +513,7 @@ export const AutoDraftSettingsSection = ({
               <SelectItem value="__default__">{t("meetings.sources.projectDefaultProfile")}</SelectItem>
               {profiles.map((profile) => (
                 <SelectItem key={profile.profileId} value={profile.profileId}>
-                  {profile.name}
+                  {profileDisplayName(profile)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -684,6 +686,7 @@ export const ProjectMeetSourcesView = ({ projectId }: { readonly projectId: Proj
   const profileOptions: readonly MeetProfileOption[] = (profiles.data ?? []).map((p) => ({
     profileId: p.profileId,
     name: p.name,
+    role: p.role,
     builtIn: p.builtIn,
   }));
 

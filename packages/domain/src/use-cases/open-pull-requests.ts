@@ -366,19 +366,29 @@ export const openPullRequests: OpenPullRequests = async (deps, input) => {
     (await db.event.findUnique({ where: { taskId_seq: { taskId: task.id, seq: input.eventSeq } }, select: { kind: true } }))?.kind === "session.saved";
   await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${task.id} FOR UPDATE`;
-    const fresh = mapTask(await tx.task.findUniqueOrThrow({ where: { id: task.id } }));
+    const freshRow = await tx.task.findUniqueOrThrow({ where: { id: task.id } });
+    const fresh = mapTask(freshRow);
     const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
     // Milestone 6 (F-035, F-100): the rounds the project and the code host have, then the loop's first step.
     const rounds = await reviewRoundsInTx(tx, fresh.projectId, deps.adapters.codeHost.capabilities);
-    const fixing = fresh.state === "in_review" && (fresh.subState === "fixing_ci" || fresh.subState === "fixing_findings");
+    const fixing =
+      (fresh.state === "in_review" && (fresh.subState === "fixing_ci" || fresh.subState === "fixing_findings")) ||
+      freshRow.reviewPipelineState === "fixing";
+    const prOpenNow = openBefore.length > 0 || opened.length > 0;
+    const effectiveRounds = { ...rounds, ci: prOpenNow ? rounds.ci : false, awaitingHuman: fixing && !rounds.aiReview };
     const moved =
       fresh.state === "running"
-        ? !editsOnly && (await moveTaskInTx(moveDeps, fresh, { type: "session_ended", withChanges: true, rounds }))
-        : fixing && opened.length > 0
-          ? await moveTaskInTx(moveDeps, fresh, { type: "pushed" })
+        ? !editsOnly && (await moveTaskInTx(moveDeps, fresh, { type: "session_ended", withChanges: true, rounds: effectiveRounds }))
+        : fresh.state === "in_review" && (fresh.subState === "fixing_ci" || fresh.subState === "fixing_findings") && (opened.length > 0 || fixing)
+          ? await moveTaskInTx(moveDeps, fresh, { type: "pushed", rounds: effectiveRounds })
           : false;
     if (moved) {
       await enterReviewLoopInTx(deps, tx, organizationId, task.id);
+    } else if (freshRow.reviewPipelineState === "fixing" && fresh.state === "in_review") {
+      await tx.task.update({
+        where: { id: task.id },
+        data: { reviewPipelineState: effectiveRounds.aiReview ? "ai_reviewing" : "awaiting_human" },
+      });
     }
   });
   return { ok: true, opened };

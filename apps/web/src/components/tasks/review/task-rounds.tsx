@@ -33,7 +33,7 @@ export const RoundsInThread = ({ taskId, limits, cap, capInput, isDriver, driver
   readonly keep: { readonly run: () => void; readonly pending: boolean; readonly error: string | null };
   readonly onTakeOver: () => void;
 }) => {
-  const reviewHref = `/tasks/${taskId}/review`;
+  const reviewHref = `/tasks/${taskId}?tab=review`;
   // Milestone 10 (F-151, tickets 12 and 14): each round is its message's outlined bubble in the thread
   // (what it sent, its round of its limit, its hold), and its outcome is its turn's push line, with
   // CI's verdict once it says (`Pushed 9a03d1e · CI passed`). A round the cap stopped never ran: the
@@ -82,6 +82,8 @@ export const statusWithSubState = (task: { readonly state: TaskState; readonly r
       return t("review.statusSub.fixingCi", { state: line });
     case "ai_review":
       return t("review.statusSub.aiReview", { state: line });
+    case "awaiting_human":
+      return t("review.statusSub.awaitingHuman", { state: line });
     case "fixing_findings":
       return t("review.statusSub.fixingFindings", { state: line });
     case "waiting_for_reviewer":

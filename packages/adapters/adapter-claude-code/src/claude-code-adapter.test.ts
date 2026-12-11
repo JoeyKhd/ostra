@@ -7,6 +7,7 @@ import type { AgentLaunch, PrepareLaunchInput } from "@ostra/adapter-sdk";
 import { approvalRuleIdSchema } from "@ostra/protocol";
 import { fixtureIds } from "@ostra/protocol/testing";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { ClaudeCodeAdapter } from "./claude-code-adapter.ts";
 import { allowedEnvNames, KEY_ENV, SUBSCRIPTION_TOKEN_ENV } from "./config.ts";
@@ -321,6 +322,28 @@ describe("the Claude Code adapter's launch (F-018)", () => {
       expect(await adapter.launch({ ...input, mcpServers })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
     }
     expect(await adapter.launch({ ...input, skills: [{ name: "x", dir: path.join(root, "elsewhere") }] })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+
+  it("F-184/c2: declares coding, review, and refine roles and enforces strict role isolation in settings.json", async () => {
+    const root = await tempRoot();
+    const adapter = claudeCodeOnFake(await install());
+    expect(adapter.capabilities.roles).toEqual(["coding", "review", "refine"]);
+
+    const reviewLaunch = await launched(adapter, await launchInputFor(root, { profileRole: "review", kind: "code", allowPrototyping: true }));
+    const reviewDeny = z.looseObject({ permissions: z.looseObject({ deny: z.array(z.string()) }) }).parse(JSON.parse(fileOf(reviewLaunch, "settings.json"))).permissions.deny;
+    expect(reviewDeny).toEqual(expect.arrayContaining(["Edit", "Write", "MultiEdit", "NotebookEdit", "mcp__ostra__submit_draft", "mcp__ostra__propose_environment"]));
+    expect(reviewDeny).not.toContain("mcp__ostra__submit_review");
+
+    const codingLaunch = await launched(adapter, await launchInputFor(root, { profileRole: "coding", kind: "code", tools: ["review", "draft", "memory"] }));
+    const codingDeny = z.looseObject({ permissions: z.looseObject({ deny: z.array(z.string()) }) }).parse(JSON.parse(fileOf(codingLaunch, "settings.json"))).permissions.deny;
+    expect(codingDeny).not.toContain("Edit");
+    expect(codingDeny).toEqual(expect.arrayContaining(["mcp__ostra__submit_review", "mcp__ostra__submit_draft"]));
+
+    const refineLaunch = await launched(adapter, await launchInputFor(root, { profileRole: "refine", kind: "refine", allowPrototyping: true, tools: ["draft", "review", "memory"] }));
+    const refineDeny = z.looseObject({ permissions: z.looseObject({ deny: z.array(z.string()) }) }).parse(JSON.parse(fileOf(refineLaunch, "settings.json"))).permissions.deny;
+    expect(refineDeny).not.toContain("Edit");
+    expect(refineDeny).toContain("mcp__ostra__submit_review");
+    expect(refineDeny).not.toContain("mcp__ostra__submit_draft");
   });
 });
 

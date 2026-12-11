@@ -1,6 +1,7 @@
+import { agentProfileRoleToDb } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import { agentProfileIdSchema } from "@ostra/protocol";
-import type { AgentProfileId, OrganizationId } from "@ostra/protocol";
+import type { AgentProfileId, AgentProfileRole, OrganizationId } from "@ostra/protocol";
 
 import { catalogEntry, shippedAgentCatalog } from "../agents/catalog.ts";
 import type { AgentCatalog } from "../agents/catalog.ts";
@@ -23,17 +24,33 @@ export const agentDisplayName = (adapter: string, catalog: AgentCatalog = shippe
 export const agentSteersMidTurn = (adapter: string, catalog: AgentCatalog = shippedAgentCatalog): boolean =>
   catalogEntry(adapter, catalog)?.capabilities.steerMidTurn === true;
 
-/** The organization's built-in OpenCode profile, created on first use. Idempotent. */
+/** The role a built-in profile is locked to: `"refine"`, `"review"`, or `"coding"`. */
+export const builtInRoleFor = (builtInKind: string | null): AgentProfileRole =>
+  builtInKind === "refine" || builtInKind === "review" ? builtInKind : "coding";
+
+/** The organization's built-in OpenCode coding profile, created on first use. Idempotent. */
 export const ensureBuiltInAgentProfile = async (tx: Tx, organizationId: OrganizationId): Promise<AgentProfileId> => {
   const existing = await tx.agentProfile.findFirst({
-    where: { organizationId, builtIn: true, adapter: BUILT_IN_PROFILE_ADAPTER },
-    select: { id: true },
+    where: { organizationId, builtIn: true, builtInKind: null, adapter: BUILT_IN_PROFILE_ADAPTER },
+    select: { id: true, role: true },
   });
   if (existing !== null) {
+    if (existing.role !== agentProfileRoleToDb.coding) {
+      await tx.agentProfile.update({
+        where: { id: existing.id },
+        data: { role: agentProfileRoleToDb.coding },
+      });
+    }
     return agentProfileIdSchema.parse(existing.id);
   }
   const created = await tx.agentProfile.create({
-    data: { organizationId, name: BUILT_IN_PROFILE_NAME, adapter: BUILT_IN_PROFILE_ADAPTER, builtIn: true },
+    data: {
+      organizationId,
+      name: BUILT_IN_PROFILE_NAME,
+      adapter: BUILT_IN_PROFILE_ADAPTER,
+      builtIn: true,
+      role: agentProfileRoleToDb.coding,
+    },
     select: { id: true },
   });
   return agentProfileIdSchema.parse(created.id);

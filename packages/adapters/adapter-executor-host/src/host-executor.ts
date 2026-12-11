@@ -1221,7 +1221,7 @@ export class HostExecutor extends ExecutorAdapter {
         // Milestone 6 (F-100): a review task reopened for its next round moves to the round's heads.
         const reviewed = reviewRepoOf(record.spec, repo.repoId);
         if (reviewed !== null) {
-          const atHead = await this.#checkoutReviewHead(record, checkout, reviewed);
+          const atHead = await this.#checkoutReviewHead(record, checkout, repo, reviewed);
           if (!atHead.ok) {
             return atHead;
           }
@@ -1980,7 +1980,7 @@ export class HostExecutor extends ExecutorAdapter {
     // Milestone 6 (F-100, ticket 22): a review task's repo sits at its PR's head, detached, with the base fetched too.
     const reviewed = reviewRepoOf(record.spec, repo.repoId);
     if (reviewed !== null) {
-      const atHead = await this.#checkoutReviewHead(record, checkout, reviewed);
+      const atHead = await this.#checkoutReviewHead(record, checkout, repo, reviewed);
       if (!atHead.ok) {
         return atHead;
       }
@@ -2011,31 +2011,43 @@ export class HostExecutor extends ExecutorAdapter {
   }
 
   /**
-   * Milestone 6 (F-100, ADR 0058): a review task's checkout of one repo. The PR's head and its base
-   * are fetched by SHA through the git proxy (read-only, as for any fetch), and the head is checked
-   * out detached, so the agent can diff `baseSha...headSha` and has no branch to commit on. A head
-   * the remote doesn't give by SHA comes from the PR's own ref, `refs/pull/<number>/head`.
+   * Milestone 6 (F-100, ADR 0058) & Milestone 14 (ADR 0081, F-184): a review task's checkout of one repo.
+   * The review target's head and base are fetched by SHA through the git proxy (read-only, as for any
+   * fetch), and the head is checked out detached, so the agent can diff `baseSha...headSha` and has no
+   * branch to commit on. A SHA the remote doesn't give directly falls back to `refs/pull/<number>/head`
+   * for PR-backed reviews, or `+refs/heads/<branch>` / `defaultBranch` for PR-less reviews.
    */
-  async #checkoutReviewHead(record: BoxRecord, checkout: string, reviewed: TaskSpecReviewRepo): Promise<AdapterResult<void>> {
+  async #checkoutReviewHead(record: BoxRecord, checkout: string, repo: TaskSpec["repos"][number], reviewed: TaskSpecReviewRepo): Promise<AdapterResult<void>> {
     const has = async (sha: string): Promise<boolean> => (await this.#git(record, ["cat-file", "-e", `${sha}^{commit}`], checkout)).code === 0;
+    const prNumber = reviewed.prNumber ?? null;
+    const branch = repoBranchName(record.spec, repo);
+    const targetLabel = prNumber !== null ? `pull request #${String(prNumber)}` : `branch ${branch}`;
     for (const sha of [reviewed.headSha, reviewed.baseSha]) {
       if (await has(sha)) {
         continue;
       }
       const bySha = await this.#git(record, ["fetch", "--quiet", "--no-tags", "origin", sha], checkout);
       if (bySha.code !== 0 || !(await has(sha))) {
-        await this.#git(record, ["fetch", "--quiet", "--no-tags", "origin", `+refs/pull/${String(reviewed.prNumber)}/head:refs/remotes/origin/pull/${String(reviewed.prNumber)}`], checkout);
+        if (prNumber !== null) {
+          await this.#git(record, ["fetch", "--quiet", "--no-tags", "origin", `+refs/pull/${String(prNumber)}/head:refs/remotes/origin/pull/${String(prNumber)}`], checkout);
+        } else {
+          const fallbackBranch = sha === reviewed.headSha ? branch : repo.defaultBranch;
+          await this.#git(record, ["fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${fallbackBranch}:refs/remotes/origin/${fallbackBranch}`], checkout);
+          if (sha === reviewed.baseSha && !(await has(sha))) {
+            await this.#git(record, ["fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], checkout);
+          }
+        }
       }
       if (!(await has(sha))) {
-        this.plumbing.logger.warn("a review head couldn't be fetched", { taskId: record.ref.taskId, repoId: reviewed.repoId, prNumber: reviewed.prNumber });
-        return adapterError("unavailable", `fetching pull request #${String(reviewed.prNumber)}'s ${sha === reviewed.headSha ? "head" : "base"} through the git proxy failed`);
+        this.plumbing.logger.warn("a review head couldn't be fetched", { taskId: record.ref.taskId, repoId: reviewed.repoId, ...(prNumber === null ? {} : { prNumber }) });
+        return adapterError("unavailable", `fetching ${targetLabel}'s ${sha === reviewed.headSha ? "head" : "base"} through the git proxy failed`);
       }
     }
     const detached = await this.#git(record, ["checkout", "--quiet", "--force", "--detach", reviewed.headSha], checkout);
     if (detached.code !== 0) {
-      return adapterError("unavailable", `checking out pull request #${String(reviewed.prNumber)}'s head failed`);
+      return adapterError("unavailable", `checking out ${targetLabel}'s head failed`);
     }
-    // The base as a ref of its own, so `git diff ostra/base...HEAD` reads it by name.
+    // The base as a ref of its own, so `git diff refs/ostra/review-base...HEAD` reads it by name.
     await this.#git(record, ["update-ref", "refs/ostra/review-base", reviewed.baseSha], checkout);
     return ok(undefined);
   }

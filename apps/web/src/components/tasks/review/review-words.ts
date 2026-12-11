@@ -6,8 +6,16 @@ import type { RouterOutputs } from "@/lib/trpc";
 // needs-you and a reviewer's state. Pure, so each is tested on its own.
 
 export type ReviewScreen = RouterOutputs["review"]["screen"];
+export type ReviewPipeline = RouterOutputs["review"]["pipeline"];
+export type ReviewPipelineState = ReviewPipeline["pipelineState"];
+export type ReviewPipelinePr = ReviewPipeline["prs"][number];
+export type ReviewPipelineFinding = ReviewPipelinePr["findings"][number];
+export type ReviewMessageView = ReviewPipeline["messages"][number];
 export type ReviewPr = ReviewScreen["prs"][number];
-export type ReviewFinding = ReviewPr["findings"][number];
+export type ReviewFinding = ReviewPr["findings"][number] & {
+  readonly disposition?: "open" | "fix" | "dismissed";
+  readonly addressedInRound?: number | null;
+};
 export type ReviewRun = ReviewScreen["reviewRuns"][number];
 export type TaskRounds = RouterOutputs["tasks"]["rounds"];
 export type TaskRound = TaskRounds["rounds"][number];
@@ -37,6 +45,8 @@ export const subStateWords = (subState: SubState, rounds: { readonly ci: Count; 
       return t("review.stage.fixingCi", { n: Math.max(1, rounds.ci.used), limit: rounds.ci.limit });
     case "ai_review":
       return t("review.stage.aiReview");
+    case "awaiting_human":
+      return t("review.stage.awaitingHuman");
     case "fixing_findings":
       return t("review.stage.fixingFindings", { n: Math.max(1, rounds.review.used), limit: rounds.review.limit });
     case "waiting_for_reviewer":
@@ -243,6 +253,26 @@ export const findingsSummary = (aiReview: boolean, findings: readonly Pick<Revie
     ...(resolved === 0 ? [] : [t("review.panel.resolved", { n: resolved })]),
   ];
   return parts.length === 0 ? t("review.panel.nothingOpen") : parts.join(" · ");
+};
+
+/** Human-readable label for the separated Review Pipeline stage. */
+export const pipelineStageWords = (state: ReviewPipelineState, reviewTaskState: ReviewPipeline["reviewTaskState"]): string => {
+  switch (state) {
+    case "none":
+      return t("review.pipeline.stage.none");
+    case "ai_reviewing":
+      return reviewTaskState === "queued" || reviewTaskState === "preparing"
+        ? t("review.pipeline.stage.starting")
+        : t("review.pipeline.stage.aiReviewing");
+    case "awaiting_human":
+      return t("review.pipeline.stage.awaitingHuman");
+    case "fixing":
+      return t("review.pipeline.stage.fixing");
+    case "completed":
+      return t("review.pipeline.stage.completed");
+    default:
+      return state satisfies never;
+  }
 };
 
 // ---------- the task page: rounds and the cap ----------

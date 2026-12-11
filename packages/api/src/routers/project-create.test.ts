@@ -52,8 +52,15 @@ const expectProjectBasics = async (projectId: ProjectId) => {
   const organizationId = harness.fixture.a.organization.id;
   const project = await harness.test.db.project.findUniqueOrThrow({ where: { id: projectId }, include: { pools: { include: { pool: true } } } });
   expect(await harness.test.db.environment.count({ where: { projectId } })).toBe(1);
-  const builtIn = await harness.test.db.agentProfile.findFirstOrThrow({ where: { organizationId, builtIn: true } });
-  expect([project.defaultRefineProfileId, project.defaultCodeProfileId, project.defaultReviewProfileId]).toEqual([builtIn.id, builtIn.id, builtIn.id]);
+  const profiles = await harness.test.db.agentProfile.findMany({
+    where: { organizationId, OR: [{ builtIn: true }, { builtInKind: { not: null } }] },
+  });
+  const byRole = new Map(profiles.map((profile) => [profile.role, profile.id] as const));
+  expect([project.defaultRefineProfileId, project.defaultCodeProfileId, project.defaultReviewProfileId]).toEqual([
+    byRole.get("refine"),
+    byRole.get("coding"),
+    byRole.get("review"),
+  ]);
   expect(project.pools.map((link) => [link.pool.isDefault, link.pool.organizationId])).toEqual([[true, organizationId]]);
 };
 

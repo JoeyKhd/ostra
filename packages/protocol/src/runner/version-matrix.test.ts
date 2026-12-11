@@ -16,7 +16,8 @@ import { minorWindow, negotiate, PROTOCOL_MINOR, versionRefusalMessage } from ".
 // 10, and refuses 2 to 7 and 11. Post-v1 (F-052) moved it to minor 10: it read 9, 10 and 11, and
 // refused 2 to 8. Milestone 12 (F-018) moved it to minor 11: it read 10, 11 and 12, and refused 2
 // to 9. Milestone 16 (F-174) moved it to minor 12: it read 11, 12 and 13, and refused 2 to 10.
-// Milestone 17 (F-182, F-183) moved it to minor 13: it reads 12, 13 and 14, and refuses 2 to 11.
+// Milestone 17 (F-182, F-183) moved it to minor 13: it read 12, 13 and 14, and refused 2 to 11.
+// F-184 (ADR 0081) moved it to minor 14: it reads 13, 14 and 15, and refuses 2 to 12.
 // The carriers' half, against core's gateway, is
 // `apps/core/src/gateway/version-matrix.test.ts`.
 
@@ -54,6 +55,7 @@ describe("the compatibility matrix (F-061)", () => {
       [12, "refused"],
       [13, "refused"],
       [14, "refused"],
+      [15, "refused"],
     ]);
     // The window is one minor either way, and no wider.
     expect(minorWindow(RECORDED_SERVER_MINOR)).toEqual({ min: 3, max: 5 });
@@ -74,6 +76,7 @@ describe("the compatibility matrix (F-061)", () => {
       [12, "refused"],
       [13, "refused"],
       [14, "refused"],
+      [15, "refused"],
     ]);
     expect(minorWindow(5)).toEqual({ min: 4, max: 6 });
   });
@@ -93,6 +96,7 @@ describe("the compatibility matrix (F-061)", () => {
       [12, "refused"],
       [13, "refused"],
       [14, "refused"],
+      [15, "refused"],
     ]);
     expect(minorWindow(6)).toEqual({ min: 5, max: 7 });
   });
@@ -112,6 +116,7 @@ describe("the compatibility matrix (F-061)", () => {
       [12, "refused"],
       [13, "refused"],
       [14, "refused"],
+      [15, "refused"],
     ]);
     expect(minorWindow(7)).toEqual({ min: 6, max: 8 });
   });
@@ -131,6 +136,7 @@ describe("the compatibility matrix (F-061)", () => {
       [12, "refused"],
       [13, "refused"],
       [14, "refused"],
+      [15, "refused"],
     ]);
     expect(minorWindow(8)).toEqual({ min: 7, max: 9 });
   });
@@ -150,6 +156,7 @@ describe("the compatibility matrix (F-061)", () => {
       [12, "refused"],
       [13, "refused"],
       [14, "refused"],
+      [15, "refused"],
     ]);
     expect(minorWindow(10)).toEqual({ min: 9, max: 11 });
   });
@@ -169,6 +176,7 @@ describe("the compatibility matrix (F-061)", () => {
       [12, 11],
       [13, "refused"],
       [14, "refused"],
+      [15, "refused"],
     ]);
     expect(minorWindow(11)).toEqual({ min: 10, max: 12 });
   });
@@ -188,13 +196,13 @@ describe("the compatibility matrix (F-061)", () => {
       [12, 12],
       [13, 12],
       [14, "refused"],
+      [15, "refused"],
     ]);
     expect(minorWindow(12)).toEqual({ min: 11, max: 13 });
   });
 
-  it("F-182/c3, F-183/c3: the matrix at minor 13: today's server accepts the recorded builds of minors 12, 13 and 14 and refuses 2 to 11", async () => {
-    expect(PROTOCOL_MINOR).toBe(13);
-    expect(await outcomesAt(PROTOCOL_MINOR)).toEqual([
+  it("F-182/c3, F-183/c3: the matrix at minor 13: a minor-13 server accepted the recorded builds of minors 12, 13 and 14 and refused 2 to 11 and 15", async () => {
+    expect(await outcomesAt(13)).toEqual([
       [2, "refused"],
       [3, "refused"],
       [4, "refused"],
@@ -208,8 +216,30 @@ describe("the compatibility matrix (F-061)", () => {
       [12, 12],
       [13, 13],
       [14, 13],
+      [15, "refused"],
     ]);
-    expect(minorWindow(PROTOCOL_MINOR)).toEqual({ min: 12, max: 14 });
+    expect(minorWindow(13)).toEqual({ min: 12, max: 14 });
+  });
+
+  it("F-184: the matrix at minor 14: today's server accepts the recorded builds of minors 13, 14 and 15 and refuses 2 to 12", async () => {
+    expect(PROTOCOL_MINOR).toBe(14);
+    expect(await outcomesAt(PROTOCOL_MINOR)).toEqual([
+      [2, "refused"],
+      [3, "refused"],
+      [4, "refused"],
+      [5, "refused"],
+      [6, "refused"],
+      [7, "refused"],
+      [8, "refused"],
+      [9, "refused"],
+      [10, "refused"],
+      [11, "refused"],
+      [12, "refused"],
+      [13, 13],
+      [14, 14],
+      [15, 14],
+    ]);
+    expect(minorWindow(PROTOCOL_MINOR)).toEqual({ min: 13, max: 15 });
   });
 
   it("F-061/c1: each accepted build's frames are read at its minor, and the server writes down to exactly what that build reads", async () => {
@@ -273,6 +303,8 @@ describe("the compatibility matrix (F-061)", () => {
     const minor10 = helloSchema.parse((await readRecordedBuild(10)).hello);
     expect(negotiate(12, minor10.protocolMajor, minor10.protocolMinor)).toEqual({ ok: false, reason: "minor", window: { min: 11, max: 13 } });
     const minor11 = helloSchema.parse((await readRecordedBuild(11)).hello);
-    expect(negotiate(PROTOCOL_MINOR, minor11.protocolMajor, minor11.protocolMinor)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
+    expect(negotiate(13, minor11.protocolMajor, minor11.protocolMinor)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
+    const minor12 = helloSchema.parse((await readRecordedBuild(12)).hello);
+    expect(negotiate(PROTOCOL_MINOR, minor12.protocolMajor, minor12.protocolMinor)).toEqual({ ok: false, reason: "minor", window: { min: 13, max: 15 } });
   });
 });

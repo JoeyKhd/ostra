@@ -1,5 +1,6 @@
 import type { Logger } from "@ostra/adapter-sdk";
-import type { mapTask, Session, Tx } from "@ostra/db";
+import { mapTask } from "@ostra/db";
+import type { Session, Tx } from "@ostra/db";
 
 import { sessionFromColumns, sessionToColumns, taskFromColumns, taskToColumns } from "../lifecycles/mapping.ts";
 import { transitionSession } from "../lifecycles/session.ts";
@@ -72,6 +73,11 @@ export const moveTaskInTx = async (deps: TaskMoveDeps, task: TaskRow, input: Tas
   if (leavesAiReview(task, columns)) {
     await endReviewRoundInTx(deps, task.id, roundEndOf(input), Date.now());
   }
+  // F-184: if a review task stops or hits a failure needs_you while its code task is `ai_reviewing`,
+  // revert the code task cleanly out of `ai_reviewing`, fail running ReviewRun rows, and append a system message.
+  if (task.kind === "review" && isReviewFailureOutcome(input, columns)) {
+    await recoverReviewTaskFailureInTx(deps, task, columns);
+  }
   // Milestone 6 (F-012, ticket 13): a task Linear started tells its agent session, in this move's transaction.
   await tellAgentSessionOfMoveInTx(deps, task, columns);
   await deps.notices.emitInTx(deps.tx, {
@@ -100,6 +106,91 @@ const followReviewerWaitInTx = async (deps: TaskMoveDeps, task: TaskRow, columns
     return;
   }
   await resolveNeedsYouItemsInTx(deps, deps.tx, { taskId: task.id, reason: "waiting_for_reviewer" }, { state: "dismissed", at: new Date(), byMemberId: null });
+};
+
+const isReviewFailureOutcome = (input: TaskInput, columns: ReturnType<typeof taskToColumns>): boolean => {
+  if (input.type === "stop" && input.reason === "requested") {
+    return false;
+  }
+  if (columns.state === "stopped") {
+    return true;
+  }
+  return (
+    columns.state === "needs_you" &&
+    (columns.needsYouReason === "crashed" ||
+      columns.needsYouReason === "stalled" ||
+      columns.needsYouReason === "spend_cap" ||
+      columns.needsYouReason === "setup_failed")
+  );
+};
+
+const recoverReviewTaskFailureInTx = async (
+  deps: TaskMoveDeps,
+  reviewTask: TaskRow,
+  columns: ReturnType<typeof taskToColumns>,
+): Promise<void> => {
+  const reviewRow = await deps.tx.task.findUnique({ where: { id: reviewTask.id }, select: { reviewOfTaskId: true } });
+  if (!reviewRow?.reviewOfTaskId) {
+    return;
+  }
+  const failedRuns = await deps.tx.reviewRun.updateMany({
+    where: { reviewTaskId: reviewTask.id, state: "running" },
+    data: { state: "failed", endReason: "left_review" },
+  });
+  const codeRow = await deps.tx.task.findUnique({ where: { id: reviewRow.reviewOfTaskId } });
+  if (codeRow === null) {
+    return;
+  }
+  const reasonLabel = columns.state === "stopped" ? `stopped (${columns.stoppedReason ?? "stopped"})` : (columns.needsYouReason ?? "failed");
+  const codeNeedsRecovery =
+    codeRow.reviewPipelineState === "ai_reviewing" ||
+    (codeRow.state === "in_review" && codeRow.subState === "ai_review");
+  if (codeNeedsRecovery) {
+    const hasPriorReadyRun = (await deps.tx.reviewRun.count({ where: { codeTaskId: codeRow.id, state: { in: ["ready", "posted"] } } })) > 0;
+    const mappedCode = mapTask(codeRow);
+    if (mappedCode.state === "in_review" && mappedCode.subState === "ai_review") {
+      await moveTaskInTx(deps, mappedCode, { type: "ai_review_failed", hasPriorReadyRun });
+    }
+    await deps.tx.task.update({
+      where: { id: codeRow.id },
+      data: { reviewPipelineState: hasPriorReadyRun ? "awaiting_human" : "none" },
+    });
+    await deps.tx.reviewMessage.create({
+      data: {
+        organizationId: codeRow.organizationId,
+        projectId: codeRow.projectId,
+        codeTaskId: codeRow.id,
+        reviewRunId: null,
+        authorKind: "system",
+        memberId: null,
+        body: `The AI review did not finish (${reasonLabel}).`,
+      },
+    });
+    await deps.notices.emitInTx(deps.tx, {
+      organizationId: mappedCode.organizationId,
+      projectId: mappedCode.projectId,
+      entity: "task",
+      entityId: mappedCode.id,
+    });
+  } else if (failedRuns.count > 0 || columns.needsYouReason === "crashed" || columns.needsYouReason === "spend_cap" || columns.needsYouReason === "setup_failed") {
+    await deps.tx.reviewMessage.create({
+      data: {
+        organizationId: codeRow.organizationId,
+        projectId: codeRow.projectId,
+        codeTaskId: codeRow.id,
+        reviewRunId: null,
+        authorKind: "system",
+        memberId: null,
+        body: `The review assistant did not finish its reply (${reasonLabel}).`,
+      },
+    });
+    await deps.notices.emitInTx(deps.tx, {
+      organizationId: reviewTask.organizationId,
+      projectId: reviewTask.projectId,
+      entity: "task",
+      entityId: mapTask(codeRow).id,
+    });
+  }
 };
 
 /** The move's moment in the task's open Linear agent session, if it has one (ADR 0057). */

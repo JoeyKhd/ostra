@@ -186,6 +186,20 @@ describe("refine and review", () => {
     expect(step(review({ state: "running" }), { type: "needs_you", reason: "stalled" })).toEqual(review({ state: "needs_you", reason: "stalled" }));
   });
 
+  it("F-184/c4: separated review pipeline moves code tasks through awaiting_human, fixing_findings/queued, and waiting_for_reviewer", () => {
+    const inAi = code({ state: "in_review", subState: "ai_review" });
+    const awaiting = step(inAi, { type: "ai_review_ready" });
+    expect(awaiting).toEqual(code({ state: "in_review", subState: "awaiting_human" }));
+    expect(step(awaiting, { type: "review_fixes_sent", boxWarm: true })).toEqual(code({ state: "in_review", subState: "fixing_findings" }));
+    expect(step(awaiting, { type: "review_fixes_sent", boxWarm: false })).toEqual(code({ state: "queued" }));
+    const waiting = step(awaiting, { type: "review_completed" });
+    expect(waiting).toEqual(code({ state: "in_review", subState: "waiting_for_reviewer" }));
+    expect(step(waiting, { type: "review_reopened" })).toEqual(awaiting);
+    expect(step(awaiting, { type: "review_requested" })).toEqual(inAi);
+    expect(step(inAi, { type: "ai_review_failed", hasPriorReadyRun: true })).toEqual(awaiting);
+    expect(step(inAi, { type: "ai_review_failed", hasPriorReadyRun: false })).toEqual(waiting);
+  });
+
   it("F-099/c6: refine: a turn after its draft was taken rests it as done, and an earlier draft still untaken goes back in front of its owner", () => {
     // A member's message to a done refine task reopens it; its turn hands in nothing new.
     const done = step(refine({ state: "running" }), { type: "nothing_to_hand_in" });

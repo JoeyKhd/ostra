@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { agentProfileRoleFromDb } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import {
   agentProfileIdSchema,
@@ -7,6 +8,7 @@ import {
   leaseEpochSchema,
   memberIdSchema,
   organizationIdSchema,
+  profileRoleOfTaskKind,
   projectIdSchema,
   sessionIdSchema,
   taskIdSchema,
@@ -33,7 +35,7 @@ import { createNeedsYouItemInTx } from "../use-cases/needs-you-items.ts";
 import { signedCommitRefusal, unsupportedRepos } from "../use-cases/repo-checks.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
 import { appendMemberMessageInTx, defaultMessageFilesDeps, filesToBindInTx } from "../files/message-files.ts";
-import { resolveStartProfileInTx } from "../use-cases/task-profile.ts";
+import { builtInProfileForRoleInTx, resolveStartProfileInTx } from "../use-cases/task-profile.ts";
 import type { ResolveProfileResult, StartProfile } from "../use-cases/task-profile.ts";
 import { noProviderStartFor, oneActiveTaskError, oneActiveTaskWords, startingMemberOf, startRuleFor, taskOriginOf } from "./start-task.ts";
 import type { StartOrigin, StartRule } from "./start-task.ts";
@@ -92,25 +94,30 @@ export const resolveOriginProfileInTx = async (
     readonly chosen: AgentProfileId | null;
   },
 ): Promise<ResolveProfileResult> => {
+  const expectedRole = profileRoleOfTaskKind(input.kind);
   const find = (id: string) => tx.agentProfile.findFirst({ where: { id, organizationId: input.organizationId, archivedAt: null }, include: profileInclude });
   if (input.chosen !== null) {
     const chosen = await find(input.chosen);
     if (chosen !== null) {
+      const chosenRole = agentProfileRoleFromDb[chosen.role];
+      if (chosenRole !== expectedRole) {
+        return {
+          ok: false,
+          error: "profile-role-mismatch",
+          message: `This profile's role is ${chosenRole}, which can't run a ${input.kind} task`,
+        };
+      }
       return withModel(chosen);
     }
   }
   const defaultId = projectDefaultFor(input.project, input.kind);
   if (defaultId !== null) {
     const fallback = await find(defaultId);
-    if (fallback !== null) {
+    if (fallback !== null && agentProfileRoleFromDb[fallback.role] === expectedRole) {
       return withModel(fallback);
     }
   }
-  const builtIn = await tx.agentProfile.findFirst({
-    where: { organizationId: input.organizationId, builtIn: true, archivedAt: null },
-    include: profileInclude,
-    orderBy: { createdAt: "asc" },
-  });
+  const builtIn = await builtInProfileForRoleInTx(tx, input.organizationId, expectedRole);
   return builtIn === null ? { ok: false, error: "no-agent-profile", message: NO_MODEL } : withModel(builtIn);
 };
 
@@ -278,7 +285,7 @@ export const startTask: StartTask = async (deps, input: StartTaskInput) => {
       ? await resolveStartProfileInTx(tx, scope, { project, kind: input.kind, chosen: chosen ?? undefined })
       : await resolveOriginProfileInTx(tx, { organizationId, project, kind: input.kind, chosen });
   if (!resolved.ok) {
-    return refuse(resolved.error, resolved.message);
+    return refuse(resolved.error === "profile-role-mismatch" ? "no-agent-profile" : resolved.error, resolved.message);
   }
   const { profile } = resolved;
   // Milestone 12 (F-018, spec section 5.6): a profile paid by members' Claude subscriptions. The

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 
+import { agentProfileRoleFromDb } from "@ostra/db";
 import type { Db } from "@ostra/db";
 import type { Logger } from "@ostra/adapter-sdk";
 import { mcpProxyPathFor, profileLibraryOf, storedMcpServersSchema, storedSkillFilesSchema } from "@ostra/domain";
 import { agentProfileIdSchema, approvalRulesSchema, blobIdSchema, organizationIdSchema, projectIdSchema, runnerLimits, taskIdSchema, taskRuleSchema } from "@ostra/protocol";
-import type { ApprovalRule, BlobId, TaskRule, TaskSpecMcpServer, TaskSpecSkill, TurnMode } from "@ostra/protocol";
+import type { AgentProfileRole, ApprovalRule, BlobId, TaskRule, TaskSpecMcpServer, TaskSpecSkill, TurnMode } from "@ostra/protocol";
 
 import type { BlobService } from "../blobs/blob-service.ts";
 
@@ -31,6 +32,7 @@ export const SKILL_BODY_PURPOSE = "agent-skill";
 export const SKILL_FILE_PURPOSE = "agent-skill-file";
 
 export type ProfileSpecParts = {
+  readonly role: AgentProfileRole;
   readonly skills: readonly TaskSpecSkill[];
   readonly mcpServers: readonly TaskSpecMcpServer[];
   readonly approvalRules: readonly ApprovalRule[];
@@ -51,7 +53,7 @@ type Task = {
   readonly planState: "none" | "proposed" | "approved";
   readonly kind?: "code" | "refine" | "review";
 };
-type Profile = { readonly id: string; readonly approvalRules: unknown; readonly planFirst: boolean; readonly mcpServers: unknown };
+type Profile = { readonly id: string; readonly role?: keyof typeof agentProfileRoleFromDb; readonly approvalRules: unknown; readonly planFirst: boolean; readonly mcpServers: unknown };
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -212,8 +214,9 @@ export const profileSpecParts = async (
         })
       : null;
   const firstTurnMode: TurnMode = profile.planFirst && ((task.planState === "none" && earlier === 0) || revision !== null) ? "plan" : "build";
+  const role: AgentProfileRole = profile.role === undefined ? "coding" : agentProfileRoleFromDb[profile.role];
   return {
     ok: true,
-    parts: { skills, mcpServers, approvalRules: rules.data, taskRules, planFirst: profile.planFirst, firstTurnMode },
+    parts: { role, skills, mcpServers, approvalRules: rules.data, taskRules, planFirst: profile.planFirst, firstTurnMode },
   };
 };

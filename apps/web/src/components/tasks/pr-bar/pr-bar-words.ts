@@ -65,6 +65,8 @@ export const headlineOf = (pr: PrBarPr, context: PrBarContext, aiBlocking: numbe
       return t("task.prBar.head.aiReviewWaiting");
     case "ai-review-running":
       return t("task.prBar.head.aiReviewRunning");
+    case "ai-review-needs-you":
+      return t("task.prBar.head.aiReviewNeedsYou");
     case "ai-review-fixing":
       return plural(Math.max(1, aiBlocking), "task.prBar.head.aiReviewFixing.one", "task.prBar.head.aiReviewFixing.other");
     case "nobody-asked":
@@ -110,6 +112,7 @@ export const shortHeadlineOf = (pr: PrBarPr, context: PrBarContext, aiBlocking: 
     case "changes-asked":
     case "ai-review-waiting":
     case "ai-review-running":
+    case "ai-review-needs-you":
     case "ai-review-fixing":
     case "nobody-asked":
     case "driver-only":
@@ -175,6 +178,8 @@ export const sentenceOf = (bar: PrBarView, context: PrBarContext): Sentence => {
       const people = pr.reviewers.filter((reviewer) => reviewer.state !== "approved").map(reviewerName);
       return plain(people.length === 0 ? t("task.prBar.say.aiReviewRunning") : t("task.prBar.say.aiReviewRunningThen", { names: namesWords(people) }));
     }
+    case "ai-review-needs-you":
+      return plain(t("task.prBar.say.aiReviewNeedsYou"));
     case "ai-review-fixing":
       return plain(t("task.prBar.say.aiReviewFixing", { agent }));
     case "nobody-asked":
@@ -282,6 +287,7 @@ export const markOf = (step: PrBarStep): PrBarMark => {
     case "changes-asked":
     case "ai-review-waiting":
     case "ai-review-running":
+    case "ai-review-needs-you":
     case "ai-review-fixing":
       return "run";
     case "checks-fixing":
@@ -296,6 +302,7 @@ export const markOf = (step: PrBarStep): PrBarMark => {
     case "driver-only":
       return "wait";
     case "waiting-you":
+    case "ai-review-needs-you":
       return "you";
     case "approved":
       return "done";
@@ -378,7 +385,11 @@ export const aiRowWords = (ai: AiReview | null, agent: string): { readonly state
       return { state: "running", words: t("task.prBar.ai.running"), tail: null };
     case "result": {
       const run = ai.run;
-      if (run?.state !== "posted") return { state: "done", words: t("task.prBar.ai.stopped"), tail: null };
+      if (run?.state !== "posted" && run?.state !== "ready") return { state: "done", words: t("task.prBar.ai.stopped"), tail: null };
+      if (run.state === "ready") {
+        if (run.blocking > 0) return { state: "done", words: t("task.prBar.ai.toFix", { n: run.blocking }), tail: t("task.prBar.ai.ready") };
+        return { state: "done", words: t("task.prBar.ai.clean"), tail: run.nits === 0 ? t("task.prBar.ai.ready") : plural(run.nits, "task.prBar.ai.suggestions.one", "task.prBar.ai.suggestions.other") };
+      }
       if (run.blocking > 0) return { state: "done", words: t("task.prBar.ai.toFix", { n: run.blocking }), tail: t("task.prBar.ai.sentTo", { agent }) };
       return { state: "done", words: t("task.prBar.ai.clean"), tail: run.nits === 0 ? null : plural(run.nits, "task.prBar.ai.suggestions.one", "task.prBar.ai.suggestions.other") };
     }
@@ -432,12 +443,15 @@ export const statusOf = (bar: PrBarView, taskState: Task["state"]): string | nul
       return t("task.prBar.status.approved");
     case "blocked":
       return t("task.prBar.status.blocked");
+    case "ai-review-needs-you":
+      return t("task.prBar.status.aiReviewNeedsYou");
     case "checks-fixing":
     case "checks-stuck":
     case "checks-failed":
     case "changes-asked":
     case "ai-review-waiting":
     case "ai-review-running":
+    case "ai-review-needs-you":
     case "ai-review-fixing":
     case "merged":
     case "closed":

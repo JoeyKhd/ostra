@@ -381,6 +381,7 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "tasks.memory": { input: task, about: "project" },
   "tasks.rounds": { input: task, about: "project" },
   "review.screen": { input: task, about: "project" },
+  "review.pipeline": { input: task, about: "project" },
   "tasks.startCheck": { input: project, about: "project" },
   "tasks.runnerChoices": { input: project, about: "project" },
   // F-156 (2026-12-10): who Ask for a review lists, for one of the task's repos.
@@ -500,11 +501,11 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   AgentActivity: [],
   RefineDraft: ["drafts.get"],
   RefineDraftImage: ["drafts.get"],
-  CiRun: ["review.screen", "tasks.rounds"],
+  CiRun: ["review.screen", "review.pipeline", "tasks.rounds"],
   TaskRound: ["tasks.rounds"],
-  ReviewRun: ["review.screen"],
-  Finding: ["review.screen", "tasks.rounds"],
-  TaskReviewer: ["review.screen"],
+  ReviewRun: ["review.screen", "review.pipeline"],
+  Finding: ["review.screen", "review.pipeline", "tasks.rounds"],
+  TaskReviewer: ["review.screen", "review.pipeline"],
   EnvironmentProposal: ["environments.proposal", "environments.appProcesses.list"],
   EnvironmentRepoDraft: ["environments.repoDrafts"],
   // Post-v1 (F-052): the Network tab's readers are ticket 04's; until then no procedure reads them.
@@ -563,6 +564,8 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   MeetingNoteTicketLink: ["meetings.notes.get", "inbox.get", "tickets.parent", "tasks.get", "tasks.ticketContext"],
   MeetingNoteTaskLink: ["meetings.notes.get", "tasks.get", "tasks.ticketContext"],
   MeetingDraftTicket: ["refine.meetingDraft", "drafts.get"],
+  // F-184 (ADR 0081): separated review pipeline messages reader.
+  ReviewMessage: ["review.pipeline"],
 };
 
 /** Calls a procedure by its dotted path, as the panel does. */
@@ -982,6 +985,7 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "tasks.memory": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "tasks.rounds": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "review.screen": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
+  "review.pipeline": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "previews.list": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "tasks.startCheck": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "tasks.runnerChoices": ["ok", "ok", "ok", "ok", "NOT_FOUND"],

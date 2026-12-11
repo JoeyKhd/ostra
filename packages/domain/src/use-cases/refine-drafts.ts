@@ -1,6 +1,5 @@
-import { Prisma } from "@ostra/db";
+import { Prisma, agentProfileRoleToDb, mapTask } from "@ostra/db";
 import type { DbEnum, Tx } from "@ostra/db";
-import { mapTask } from "@ostra/db";
 import {
   agentProfileIdSchema,
   connectionIdSchema,
@@ -102,15 +101,11 @@ export const ensureBuiltInKindProfilesInTx = async (
   });
   let created = 0;
   const ensure = async (kind: "refine" | "review"): Promise<AgentProfileId> => {
-    const existing = await tx.agentProfile.findFirst({
-      where: { organizationId, builtInKind: kind },
-      orderBy: { createdAt: "asc" },
-      select: { id: true },
-    });
-    if (existing !== null) {
-      // Seeded before the admin picked the default model: it takes the model now.
+    const dbRole = agentProfileRoleToDb[kind];
+    const targetName = kind === "refine" ? BUILT_IN_REFINE_NAME : BUILT_IN_REVIEW_NAME;
+    const backfillModel = async (id: string): Promise<void> => {
       await tx.agentProfile.updateMany({
-        where: { id: existing.id, modelId: null, modelCatalogId: null, modelCustomName: null },
+        where: { id, modelId: null, modelCatalogId: null, modelCustomName: null },
         data: {
           modelId: base.modelId,
           modelCatalogId: base.modelCatalogId,
@@ -118,14 +113,61 @@ export const ensureBuiltInKindProfilesInTx = async (
           providerId: base.providerId,
         },
       });
+    };
+    const existing = await tx.agentProfile.findFirst({
+      where: { organizationId, builtInKind: kind },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, role: true },
+    });
+    if (existing !== null) {
+      if (existing.role !== dbRole) {
+        await tx.agentProfile.update({ where: { id: existing.id }, data: { role: dbRole } });
+      }
+      // Seeded before the admin picked the default model: it takes the model now.
+      await backfillModel(existing.id);
       return agentProfileIdSchema.parse(existing.id);
+    }
+    const byName = await tx.agentProfile.findFirst({
+      where: { organizationId, name: targetName },
+      select: { id: true, builtIn: true, builtInKind: true },
+    });
+    if (byName !== null && byName.builtIn && byName.builtInKind === null) {
+      await tx.agentProfile.update({
+        where: { id: byName.id },
+        data: { builtInKind: kind, role: dbRole },
+      });
+      await backfillModel(byName.id);
+      return agentProfileIdSchema.parse(byName.id);
+    }
+    let uniqueName = targetName;
+    if (byName !== null) {
+      const candidates = [`${targetName} (built-in)`, `${targetName} (${kind})`];
+      let chosen: string | null = null;
+      for (const candidate of candidates) {
+        const clash = await tx.agentProfile.findFirst({ where: { organizationId, name: candidate }, select: { id: true } });
+        if (clash === null) {
+          chosen = candidate;
+          break;
+        }
+      }
+      let suffix = 2;
+      while (chosen === null) {
+        const candidate = `${targetName} (built-in ${String(suffix)})`;
+        const clash = await tx.agentProfile.findFirst({ where: { organizationId, name: candidate }, select: { id: true } });
+        if (clash === null) {
+          chosen = candidate;
+        }
+        suffix += 1;
+      }
+      uniqueName = chosen;
     }
     const row = await tx.agentProfile.create({
       data: {
         organizationId,
-        name: kind === "refine" ? BUILT_IN_REFINE_NAME : BUILT_IN_REVIEW_NAME,
+        name: uniqueName,
         adapter: BUILT_IN_PROFILE_ADAPTER,
         builtInKind: kind,
+        role: dbRole,
         instructions: BUILT_IN_INSTRUCTIONS[kind],
         modelId: base.modelId,
         modelCatalogId: base.modelCatalogId,
@@ -164,7 +206,7 @@ export const builtInProfileOfKindInTx = async (
   kind: "refine" | "review",
 ): Promise<AgentProfileId | null> => {
   const row = await tx.agentProfile.findFirst({
-    where: { organizationId, builtInKind: kind, archivedAt: null },
+    where: { organizationId, builtInKind: kind, role: agentProfileRoleToDb[kind], archivedAt: null },
     orderBy: { createdAt: "asc" },
     select: { id: true },
   });

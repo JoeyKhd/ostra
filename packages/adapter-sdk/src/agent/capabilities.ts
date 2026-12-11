@@ -1,3 +1,5 @@
+import type { AgentProfileRole } from "@ostra/protocol";
+
 /** What an agent adapter can do (ADR 0025, ADR 0032). Optional abilities are declared, never assumed. */
 export type AgentCapabilities = {
   /** A member's message can reach the agent mid-turn, without cancelling it (OpenCode can, ADR 0032). */
@@ -98,4 +100,11 @@ export type AgentCapabilities = {
    * no Paid by for the agent's profiles.
    */
   readonly memberSubscription: boolean;
+
+  // ---- milestone 14 (ADR 0081, F-184) ----
+  /**
+   * The agent profile roles this adapter supports (`"coding" | "review" | "refine"`). A launch
+   * requesting an unsupported role is refused before anything starts (`AgentAdapter.launch`).
+   */
+  readonly roles: readonly AgentProfileRole[];
 };

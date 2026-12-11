@@ -67,6 +67,7 @@ describe("the profile editor's provider", () => {
     const detail: ProfileDetail = {
       id: agentProfileIdSchema.parse("01900000-0000-7000-8000-0000000000a1"),
       name: "Old",
+      role: "coding",
       adapter: "opencode",
       agentName: "OpenCode",
       builtIn: false,

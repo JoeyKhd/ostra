@@ -1033,6 +1033,7 @@ export const upFrameCodec = createVersionedCodec<UpFrame>([
   { minor: 11, decode: upFrameV11, encode: (frame) => frame },
   { minor: 12, decode: upFrameV11, encode: (frame) => frame },
   { minor: 13, decode: upFrameV11, encode: (frame) => frame },
+  { minor: 14, decode: upFrameV11, encode: (frame) => frame },
 ]);
 
 /**
@@ -1066,6 +1067,7 @@ export const downFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 11, decode: downFrameV11, encode: encodeDownFrameFor(11) },
   { minor: 12, decode: downFrameV11, encode: encodeDownFrameFor(12) },
   { minor: 13, decode: downFrameV13, encode: (frame) => frame },
+  { minor: 14, decode: downFrameV13, encode: (frame) => frame },
 ]);
 
 /**
@@ -1087,6 +1089,7 @@ export const httpDownFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 11, decode: downFrameV11Http, encode: encodeDownFrameFor(11) },
   { minor: 12, decode: downFrameV11Http, encode: encodeDownFrameFor(12) },
   { minor: 13, decode: downFrameV13Http, encode: (frame) => frame },
+  { minor: 14, decode: downFrameV13Http, encode: (frame) => frame },
 ]);
 
 /** Parse a frame a peer sent at `minor`. Never throws; the error names paths, never values. */

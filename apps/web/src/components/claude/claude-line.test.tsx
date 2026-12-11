@@ -213,6 +213,7 @@ describe("Paid by (F-018/c13)", () => {
     const profile = (overrides: Partial<StartProfile>): StartProfile => ({
       profileId: agentProfileIdSchema.parse(randomUUID()),
       name: "Claude Code",
+      role: "coding",
       builtIn: true,
       planFirst: false,
       ruleCount: 3,

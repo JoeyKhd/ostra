@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { AgentLaunch, BoxRef, TaskProxies } from "@ostra/adapter-sdk";
 import { startGitUpstream, trackedPids } from "@ostra/adapter-sdk/testing";
 import type { GitUpstream } from "@ostra/adapter-sdk/testing";
-import { boxIdSchema, repoIdSchema, taskIdSchema } from "@ostra/protocol";
+import { boxIdSchema, gitShaSchema, repoIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { RepoSecret, TaskSpec } from "@ostra/protocol";
 import { taskSpecFixture } from "@ostra/protocol/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -678,5 +678,116 @@ describe("a push the code host refuses", () => {
       "the code host refused the push (protected branch hook declined)",
     );
     expect(codeHostRefusal("fatal: unable to access the proxy")).toBeNull();
+  });
+});
+
+describe("review checkouts (F-184/c2)", () => {
+  const pushReviewRef = async (fullName: string, targetRef: string, file: string, content: string): Promise<{ readonly baseSha: string; readonly headSha: string }> => {
+    const work = await mkdtemp(path.join(os.tmpdir(), "ostra-host-review-"));
+    try {
+      await run("git", ["clone", "--quiet", upstream.cloneUrl(fullName), work]);
+      const baseSha = (await run("git", ["rev-parse", "HEAD"], { cwd: work })).stdout.trim();
+      const fetched = await run("git", ["fetch", "--quiet", "origin", targetRef], { cwd: work }).then(
+        () => true,
+        () => false,
+      );
+      if (fetched) {
+        await run("git", ["checkout", "--quiet", "FETCH_HEAD"], { cwd: work });
+      }
+      await writeFile(path.join(work, file), content);
+      await run("git", ["add", "-A"], { cwd: work });
+      await run("git", ["-c", "user.email=ostra@example.test", "-c", "user.name=ostra", "commit", "-q", "-m", `add ${file}`], { cwd: work });
+      const headSha = (await run("git", ["rev-parse", "HEAD"], { cwd: work })).stdout.trim();
+      await run("git", ["push", "--quiet", "origin", `HEAD:${targetRef}`], { cwd: work });
+      return { baseSha, headSha };
+    } finally {
+      await rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  };
+
+  it("F-184/c2: checks out both PR-backed and PR-less review targets detached at headSha with refs/ostra/review-base at baseSha", async () => {
+    const repoName = "ostra-test/review-targets";
+    await upstream.createRepo(repoName, { "README.md": "# review\n" });
+    const prCommits = await pushReviewRef(repoName, "refs/pull/42/head", "PR_BACKED.md", "pr backed\n");
+    const branchCommits = await pushReviewRef(repoName, "refs/heads/feature/pr-less-review", "PR_LESS.md", "pr less\n");
+
+    const prBox = newBox();
+    const prSpec: TaskSpec = {
+      ...twoRepoSpec(prBox, null),
+      kind: "review",
+      repos: [{ ...baseRepo, repoId: repoA, fullName: "ostra-test/review-targets", cloneUrl: "https://github.com/ostra-test/review-targets.git", checkoutDir: "review-targets" }],
+      review: {
+        codeTaskId: taskIdSchema.parse("code-task-pr-backed"),
+        round: 1,
+        repos: [{ repoId: repoA, prNumber: 42, baseSha: gitShaSchema.parse(prCommits.baseSha), headSha: gitShaSchema.parse(prCommits.headSha) }],
+      },
+      environment: { setupScript: null, baseImage: null, repos: [] },
+    };
+    const prCreated = await executor.create({ ...prBox, spec: prSpec, proxies });
+    expect(prCreated.ok).toBe(true);
+    const prPrep = await executor.prepare({ box: prBox, spec: prSpec, secrets: [], onSetupOutput: () => undefined });
+    expect(prPrep.ok).toBe(true);
+    if (prCreated.ok && prPrep.ok) {
+      const checkout = path.join(prCreated.value.workspaceDir, "review-targets");
+      expect((await run("git", ["rev-parse", "HEAD"], { cwd: checkout })).stdout.trim()).toBe(prCommits.headSha);
+      expect((await run("git", ["rev-parse", "refs/ostra/review-base"], { cwd: checkout })).stdout.trim()).toBe(prCommits.baseSha);
+      await expect(run("git", ["symbolic-ref", "-q", "HEAD"], { cwd: checkout })).rejects.toThrow();
+      expect((await readFile(path.join(checkout, "PR_BACKED.md"), "utf8"))).toBe("pr backed\n");
+    }
+    await executor.release(prBox);
+
+    // PR-less review (`prNumber: null`): resolves branch name from spec.repos and checks out detached at headSha.
+    const prLessBox = newBox();
+    const prLessSpec: TaskSpec = {
+      ...twoRepoSpec(prLessBox, null),
+      kind: "review",
+      branchName: "ostra/task-fallback-branch",
+      repos: [
+        {
+          ...baseRepo,
+          repoId: repoA,
+          fullName: "ostra-test/review-targets",
+          cloneUrl: "https://github.com/ostra-test/review-targets.git",
+          checkoutDir: "review-targets",
+          branchName: "feature/pr-less-review",
+        },
+      ],
+      review: {
+        codeTaskId: taskIdSchema.parse("code-task-pr-less"),
+        round: 1,
+        repos: [{ repoId: repoA, prNumber: null, baseSha: gitShaSchema.parse(branchCommits.baseSha), headSha: gitShaSchema.parse(branchCommits.headSha) }],
+      },
+      environment: { setupScript: null, baseImage: null, repos: [] },
+    };
+    const prLessCreated = await executor.create({ ...prLessBox, spec: prLessSpec, proxies });
+    expect(prLessCreated.ok).toBe(true);
+    const prLessPrep = await executor.prepare({ box: prLessBox, spec: prLessSpec, secrets: [], onSetupOutput: () => undefined });
+    expect(prLessPrep.ok).toBe(true);
+    if (prLessCreated.ok && prLessPrep.ok) {
+      const checkout = path.join(prLessCreated.value.workspaceDir, "review-targets");
+      expect((await run("git", ["rev-parse", "HEAD"], { cwd: checkout })).stdout.trim()).toBe(branchCommits.headSha);
+      expect((await run("git", ["rev-parse", "refs/ostra/review-base"], { cwd: checkout })).stdout.trim()).toBe(branchCommits.baseSha);
+      await expect(run("git", ["symbolic-ref", "-q", "HEAD"], { cwd: checkout })).rejects.toThrow();
+      expect((await readFile(path.join(checkout, "PR_LESS.md"), "utf8"))).toBe("pr less\n");
+
+      // Reopen on a later commit on the same PR-less branch: `resumeBox` fetches and checks out the new headSha cleanly.
+      const nextCommits = await pushReviewRef(repoName, "refs/heads/feature/pr-less-review", "PR_LESS_ROUND2.md", "round 2\n");
+      const resumed = await executor.resumeBox({
+        ...prLessBox,
+        spec: {
+          ...prLessSpec,
+          review: {
+            codeTaskId: taskIdSchema.parse("code-task-pr-less"),
+            round: 2,
+            repos: [{ repoId: repoA, prNumber: null, baseSha: gitShaSchema.parse(branchCommits.baseSha), headSha: gitShaSchema.parse(nextCommits.headSha) }],
+          },
+        },
+        proxies,
+      });
+      expect(resumed.ok).toBe(true);
+      expect((await run("git", ["rev-parse", "HEAD"], { cwd: checkout })).stdout.trim()).toBe(nextCommits.headSha);
+      expect((await readFile(path.join(checkout, "PR_LESS_ROUND2.md"), "utf8"))).toBe("round 2\n");
+    }
+    await executor.release(prLessBox);
   });
 });

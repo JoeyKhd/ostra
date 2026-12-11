@@ -1509,6 +1509,7 @@ export class TinyAgent extends AgentAdapter {
     // Milestone 10 (F-151): no words for an enum field: its questions offer only their options.
     questionFreeText: false,
     memberSubscription: false,
+    roles: ["coding", "review", "refine"],
   };
   effortLevels(): readonly EffortLevel[] {
     return ["default"];

@@ -1,4 +1,4 @@
-import type { TaskKind } from "@ostra/protocol";
+import type { AgentProfileRole, TaskKind } from "@ostra/protocol";
 
 import { formatAge } from "@/lib/format";
 import { plural, t } from "@/lib/messages";
@@ -11,6 +11,40 @@ import type { MatchWords, RuleDraft } from "./rule-drafts";
 import type { ProfileDefault, ProfileRow } from "./profile-types";
 
 // The words of the agent profile screens (agent-profiles.md, agent-profile.md). Pure, so tested alone.
+
+export const ROLE_ORDER: readonly AgentProfileRole[] = ["coding", "review", "refine"];
+
+export type RoleFilter = "all" | AgentProfileRole;
+
+const roleKeys: Readonly<Record<AgentProfileRole, MessageKey>> = {
+  coding: "agentProfiles.role.coding",
+  review: "agentProfiles.role.review",
+  refine: "agentProfiles.role.refine",
+};
+
+/** `Coding`, `Code review`, or `Ticket drafting`, as the list, panel, and editor show a profile's role. */
+export const roleLabel = (role: AgentProfileRole): string => t(roleKeys[role]);
+
+/**
+ * Plain-English display name for an agent profile: maps legacy built-in `"Refine"` -> `"Ticket drafting"`
+ * and `"Review"` -> `"Code review"` while preserving any custom admin-chosen profile name.
+ */
+export const profileDisplayName = (profile: {
+  readonly name: string;
+  readonly role?: AgentProfileRole;
+  readonly builtIn?: boolean;
+  readonly builtInKind?: "refine" | "review" | null;
+}): string => {
+  const isBuiltInRefine = profile.builtInKind === "refine" || (profile.builtIn === true && profile.role === "refine");
+  if (isBuiltInRefine && profile.name === "Refine") return t("agentProfiles.builtInName.refine");
+  const isBuiltInReview = profile.builtInKind === "review" || (profile.builtIn === true && profile.role === "review");
+  if (isBuiltInReview && profile.name === "Review") return t("agentProfiles.builtInName.review");
+  return profile.name;
+};
+
+/** Filters profiles by role tab (`All` keeps every profile). */
+export const filterProfilesByRole = <T extends { readonly role: AgentProfileRole },>(profiles: readonly T[], filter: RoleFilter): readonly T[] =>
+  filter === "all" ? profiles : profiles.filter((profile) => profile.role === filter);
 
 const kindKeys: Readonly<Record<TaskKind, MessageKey>> = {
   refine: "agentProfiles.kind.refine",
@@ -62,10 +96,11 @@ export const shortMatchText = (draft: RuleDraft): string => matchText(shortMatch
 /** `2 members`, `1 member`. */
 export const membersWord = (n: number): string => plural(n, "agentProfiles.membersOne", "agentProfiles.membersMany");
 
-/** `plan first · 3 rules · calculator · code`: the narrow row's second line. */
+/** `Review · plan first · 3 rules · calculator · code`: the narrow row's second line. */
 export const narrowFacts = (profile: ProfileRow): string => {
   const rules = profileRules(profile).length;
   const facts = [
+    roleLabel(profile.role),
     ...(profile.planFirst ? [t("agentProfiles.narrowFacts.planFirst")] : []),
     ...(rules === 0 ? [] : [plural(rules, "agentProfiles.narrowFacts.rulesOne", "agentProfiles.narrowFacts.rulesMany")]),
     ...profile.defaults.map(defaultEntry),
@@ -73,10 +108,11 @@ export const narrowFacts = (profile: ProfileRow): string => {
   return facts.join(" · ");
 };
 
-/** `Claude Opus 5.5 · plan first · 3 rules`: the phone row's second line (agent-profiles.md, "Phone"). */
+/** `Coding · Claude Opus 5.5 · plan first · 3 rules`: the phone row's second line (agent-profiles.md, "Phone"). */
 export const phoneFacts = (profile: ProfileRow, modelText: string | null = profile.model === null ? null : modelName(profile.model)): string => {
   const rules = profileRules(profile).length;
   return [
+    roleLabel(profile.role),
     modelText ?? t("agentProfiles.noModel"),
     ...(profile.planFirst ? [t("agentProfiles.narrowFacts.planFirst")] : []),
     ...(rules === 0 ? [] : [plural(rules, "agentProfiles.narrowFacts.rulesOne", "agentProfiles.narrowFacts.rulesMany")]),

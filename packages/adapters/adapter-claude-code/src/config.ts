@@ -1,9 +1,9 @@
 import path from "node:path";
 
-import { composeLaunchInstructions, GIT_GUARD_ENV_NAMES } from "@ostra/adapter-sdk";
+import { composeLaunchInstructions, deniedOstraToolSets, GIT_GUARD_ENV_NAMES, roleAllowsEdits } from "@ostra/adapter-sdk";
 import type { LaunchFile, LaunchMcpServer, PrepareLaunchInput } from "@ostra/adapter-sdk";
 import { appToolNames, PROPOSE_ENVIRONMENT_TOOL, SUBMIT_DRAFT_TOOL, SUBMIT_REVIEW_TOOL } from "@ostra/protocol";
-import type { ApprovalRule, OstraToolSet, TaskKind } from "@ostra/protocol";
+import type { AgentProfileRole, ApprovalRule, OstraToolSet, TaskKind } from "@ostra/protocol";
 
 import { claudeCodeModelCapabilities } from "./effort.ts";
 
@@ -228,19 +228,11 @@ const SET_TOOLS: readonly { readonly set: OstraToolSet; readonly tool: string }[
   ...appToolNames.map((tool) => ({ set: "app" as const, tool })),
 ];
 
-/** Whether a task's agent may edit files (ADR 0028): a review task's never does, a refine task's only when prototyping. */
-export const editsAllowed = (kind: TaskKind, allowPrototyping: boolean): boolean => {
-  switch (kind) {
-    case "code":
-      return true;
-    case "refine":
-      return allowPrototyping;
-    case "review":
-      return false;
-    default:
-      return kind satisfies never;
-  }
-};
+const ALL_SET_TOOL_SETS: readonly OstraToolSet[] = ["draft", "review", "environment", "app"];
+
+/** Whether a task's agent may edit files (ADR 0028, ADR 0081): a review role/kind never does, refine only when prototyping. */
+export const editsAllowed = (kind: TaskKind, allowPrototyping: boolean, profileRole?: AgentProfileRole): boolean =>
+  roleAllowsEdits({ kind, allowPrototyping, ...(profileRole === undefined ? {} : { profileRole }) });
 
 /** An MCP server's tools, as a Claude Code permission rule names them. */
 const mcpRule = (server: string): string => `mcp__${server}`;
@@ -283,14 +275,16 @@ export const askRules = (rules: readonly ApprovalRule[], servers: readonly Launc
 };
 
 /**
- * The `deny` rules: a read-only kind's edits (ADR 0028), and each of ostra's tools the task's tool
- * sets don't name, so a code task never sees `submit_review` (milestone 6, 8). Deny outranks every
- * other source of an allow, the repo's settings included.
+ * The `deny` rules: role-isolated edits (ADR 0028, ADR 0081), and each of ostra's tools forbidden
+ * for the role or omitted from the task's tool sets. Deny outranks every other source of an allow.
  */
-export const denyRules = (input: Pick<PrepareLaunchInput, "kind" | "allowPrototyping" | "tools">): readonly string[] => [
-  ...(editsAllowed(input.kind ?? "code", input.allowPrototyping ?? false) ? [] : EDIT_TOOLS),
-  ...(input.tools === undefined ? [] : SET_TOOLS.filter((entry) => !(input.tools ?? []).includes(entry.set)).map((entry) => `mcp__${OSTRA_MCP_SERVER}__${entry.tool}`)),
-];
+export const denyRules = (input: Pick<PrepareLaunchInput, "kind" | "profileRole" | "allowPrototyping" | "tools">): readonly string[] => {
+  const deniedSets = new Set(deniedOstraToolSets(input, ALL_SET_TOOL_SETS));
+  return [
+    ...(roleAllowsEdits(input) ? [] : EDIT_TOOLS),
+    ...SET_TOOLS.filter((entry) => deniedSets.has(entry.set)).map((entry) => `mcp__${OSTRA_MCP_SERVER}__${entry.tool}`),
+  ];
+};
 
 /**
  * An MCP server of the profile as Claude Code's settings name it, beside ostra's own.

@@ -1,12 +1,14 @@
+import { agentProfileRoleFromDb, agentProfileRoleToDb } from "@ostra/db";
 import type { Tx } from "@ostra/db";
-import { agentItemNameSchema, agentProfileIdSchema, blobIdSchema, envNameSchema, repoRelativePathSchema, runnerLimits } from "@ostra/protocol";
-import type { AgentProfileId, TaskKind } from "@ostra/protocol";
+import { agentItemNameSchema, agentProfileIdSchema, blobIdSchema, envNameSchema, organizationIdSchema, profileRoleOfTaskKind, repoRelativePathSchema, runnerLimits } from "@ostra/protocol";
+import type { AgentProfileId, AgentProfileRole, TaskKind } from "@ostra/protocol";
 import { z } from "zod";
 
 import type { MemberScope } from "../access.ts";
 import { modelNameOfColumns } from "../providers/model-name.ts";
 import { checkProfileUse } from "./agent-profile-setup.ts";
 import { BUILT_IN_PROFILE_ADAPTER } from "./agent-profiles.ts";
+import { ensureBuiltInKindProfilesInTx } from "./refine-drafts.ts";
 import type { ProfileMcpServer } from "./m3-signatures.ts";
 
 // The profile a task starts with (F-021, ADR 0049, milestone 3's ticket 16). A task records it in
@@ -69,18 +71,49 @@ export type ResolveProfileResult =
   | { readonly ok: true; readonly profile: StartProfile; readonly profileId: AgentProfileId }
   | {
       readonly ok: false;
-      /** `forbidden`: the member may not use the profile they chose; `no-agent-profile`: it's archived, not in the organization, or has no model. */
-      readonly error: "forbidden" | "no-agent-profile";
+      /** `forbidden`: the member may not use the profile they chose; `profile-role-mismatch`: its role doesn't fit the task kind; `no-agent-profile`: archived, missing, or has no model. */
+      readonly error: "forbidden" | "no-agent-profile" | "profile-role-mismatch";
       readonly message: string;
     };
 
 const NO_MODEL = "The task's agent profile has no model yet: an admin picks one under Models";
 
+/** Built-in profile matching `role` (`coding`, `refine`, or `review`). Creates `refine`/`review` built-ins when an org already has its base built-in profile. */
+export const builtInProfileForRoleInTx = async (
+  tx: Tx,
+  organizationId: string,
+  role: AgentProfileRole,
+): Promise<StartProfile | null> => {
+  if (role === "coding") {
+    return tx.agentProfile.findFirst({
+      where: { organizationId, builtIn: true, builtInKind: null, role: agentProfileRoleToDb.coding, adapter: BUILT_IN_PROFILE_ADAPTER, archivedAt: null },
+      include: profileInclude,
+      orderBy: { createdAt: "asc" },
+    });
+  }
+  const existing = await tx.agentProfile.findFirst({
+    where: { organizationId, builtInKind: role, role: agentProfileRoleToDb[role], archivedAt: null },
+    include: profileInclude,
+    orderBy: { createdAt: "asc" },
+  });
+  if (existing !== null) {
+    return existing;
+  }
+  const hasBase = await tx.agentProfile.findFirst({
+    where: { organizationId, builtIn: true, adapter: BUILT_IN_PROFILE_ADAPTER },
+    select: { organizationId: true },
+  });
+  if (hasBase === null) {
+    return null;
+  }
+  const kindProfiles = await ensureBuiltInKindProfilesInTx(tx, organizationIdSchema.parse(hasBase.organizationId));
+  return findProfile(tx, organizationId, kindProfiles[role]);
+};
+
 /**
  * The profile a new task starts with: the member's choice, which they must be allowed to use and
- * which mustn't be archived; else the project's default for the kind; else the organization's
- * built-in profile. A default the member may not use, or one archived since, is passed over for the
- * built-in profile, which is always everyone's.
+ * whose role matches the task kind; else the project's default for the kind (when role-matched);
+ * else the organization's built-in profile for that role.
  */
 export const resolveStartProfileInTx = async (
   tx: Tx,
@@ -92,6 +125,7 @@ export const resolveStartProfileInTx = async (
   },
 ): Promise<ResolveProfileResult> => {
   const organizationId = scope.organizationId;
+  const expectedRole = profileRoleOfTaskKind(input.kind);
   // Milestone 4 (F-135, ADR 0065): a profile has a model when it names one, by name or by its
   // row; which provider serves it is the project's list's to say, and the caller checks that next.
   const withModel = (profile: StartProfile): ResolveProfileResult =>
@@ -110,20 +144,29 @@ export const resolveStartProfileInTx = async (
     if (chosen === null) {
       return { ok: false, error: "no-agent-profile", message: "No such agent profile" };
     }
+    const chosenRole = agentProfileRoleFromDb[chosen.role];
+    if (chosenRole !== expectedRole) {
+      return {
+        ok: false,
+        error: "profile-role-mismatch",
+        message: `This profile's role is ${chosenRole}, which can't run a ${input.kind} task`,
+      };
+    }
     return withModel(chosen);
   }
   const defaultId = defaultFor(input.project, input.kind);
   if (defaultId !== null) {
     const fallback = await findProfile(tx, organizationId, defaultId);
-    if (fallback !== null && fallback.archivedAt === null && (await memberMayUseProfileInTx(tx, scope, fallback))) {
+    if (
+      fallback !== null &&
+      fallback.archivedAt === null &&
+      agentProfileRoleFromDb[fallback.role] === expectedRole &&
+      (await memberMayUseProfileInTx(tx, scope, fallback))
+    ) {
       return withModel(fallback);
     }
   }
-  const builtIn = await tx.agentProfile.findFirst({
-    where: { organizationId, builtIn: true, adapter: BUILT_IN_PROFILE_ADAPTER },
-    include: profileInclude,
-    orderBy: { createdAt: "asc" },
-  });
+  const builtIn = await builtInProfileForRoleInTx(tx, organizationId, expectedRole);
   if (builtIn === null) {
     return { ok: false, error: "no-agent-profile", message: NO_MODEL };
   }
@@ -132,28 +175,41 @@ export const resolveStartProfileInTx = async (
 
 /**
  * The profile a reopen runs with: the one the task started with, kept even when it's archived
- * since (Q189), for tasks from before milestone 3 the newest session's, else the project's default.
- * The member must be allowed to use it.
+ * since (Q189), for tasks from before milestone 3 the newest session's, else the project's default
+ * (role-matched, falling back to the built-in profile of that role on legacy mismatch).
  */
 export const resolveReopenProfileInTx = async (
-  tx: Pick<Tx, "agentProfile" | "agentProfileMember" | "project">,
+  tx: Tx,
   scope: MemberScope,
   input: { readonly task: { readonly agentProfileId: string | null; readonly projectId: string; readonly kind: TaskKind }; readonly previousSessionProfileId: string | null },
 ): Promise<{ readonly ok: true; readonly profileId: AgentProfileId | null } | { readonly ok: false; readonly error: "profile-not-allowed"; readonly message: string }> => {
+  const expectedRole = profileRoleOfTaskKind(input.task.kind);
   let profileId = input.task.agentProfileId ?? input.previousSessionProfileId;
   if (profileId === null) {
     const project = await tx.project.findUniqueOrThrow({
       where: { id: input.task.projectId },
       select: { defaultRefineProfileId: true, defaultCodeProfileId: true, defaultReviewProfileId: true },
     });
-    profileId = defaultFor(project, input.task.kind);
+    const candidateId = defaultFor(project, input.task.kind);
+    if (candidateId !== null) {
+      const candidate = await tx.agentProfile.findFirst({
+        where: { id: candidateId, organizationId: scope.organizationId },
+        select: { id: true, role: true },
+      });
+      if (candidate !== null && agentProfileRoleFromDb[candidate.role] === expectedRole) {
+        profileId = candidate.id;
+      } else {
+        const builtIn = await builtInProfileForRoleInTx(tx, scope.organizationId, expectedRole);
+        profileId = builtIn?.id ?? null;
+      }
+    }
   }
   if (profileId === null) {
     return { ok: true, profileId: null };
   }
   const profile = await tx.agentProfile.findFirst({
     where: { id: profileId, organizationId: scope.organizationId },
-    select: { id: true, organizationId: true, builtIn: true, access: true, archivedAt: true, name: true },
+    select: { id: true, organizationId: true, builtIn: true, access: true, archivedAt: true, name: true, role: true },
   });
   // A profile the organization doesn't hold is never used: the dispatch would find no model.
   if (profile === null) {
@@ -161,6 +217,10 @@ export const resolveReopenProfileInTx = async (
   }
   if (!(await memberMayUseProfileInTx(tx, scope, profile))) {
     return { ok: false, error: "profile-not-allowed", message: `You may not use this task's agent profile, "${profile.name}": ask someone who may to reopen it` };
+  }
+  if (input.task.agentProfileId === null && agentProfileRoleFromDb[profile.role] !== expectedRole) {
+    const builtIn = await builtInProfileForRoleInTx(tx, scope.organizationId, expectedRole);
+    return { ok: true, profileId: builtIn === null ? null : agentProfileIdSchema.parse(builtIn.id) };
   }
   return { ok: true, profileId: agentProfileIdSchema.parse(profile.id) };
 };

@@ -383,6 +383,14 @@ export const startFakeServer = async (options: FakeServerOptions = {}): Promise<
           answer = { code: "invalid" };
         } else if (team.refusals.review !== null) {
           answer = team.refusals.review;
+        } else if (parsed.data.revision === true) {
+          const existingIndex = team.reviews.findIndex((entry) => entry.taskId === taskId);
+          team.reviews.push({ taskId, bearer, body: parsed.data });
+          const runNumber = existingIndex === -1 ? team.reviews.length : existingIndex + 1;
+          answer = reviewAnswerFor(minorFromHeader(minor), {
+            reviewRunId: reviewRunIdSchema.parse(`review-run-${String(runNumber)}`),
+            revised: true,
+          });
         } else if (team.reviewIn) {
           answer = reviewAnswerFor(minorFromHeader(minor), { reviewRunId: reviewRunIdSchema.parse(`review-run-${String(Math.max(1, team.reviews.length))}`), already: true });
         } else {

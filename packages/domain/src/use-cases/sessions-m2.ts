@@ -267,15 +267,23 @@ export const recordWorkSaved: RecordWorkSaved = async (deps, input) => {
     return { ok: true, outcome: "in-review" };
   }
   if (withChanges || prOpen) {
-    // The push already updated the open PRs: the task is (still) in review. Milestone 6: a fixing
-    // round's turn pushed, so CI runs again on the new heads (ADR 0058).
-    const fixing = task.state === "in_review" && (task.subState === "fixing_ci" || task.subState === "fixing_findings");
+    // The push already updated the open PRs or pushed branch: the task is (still) in review.
+    const fixing =
+      (task.state === "in_review" && (task.subState === "fixing_ci" || task.subState === "fixing_findings")) ||
+      row.reviewPipelineState === "fixing";
     const rounds = deps.reviewLoop === undefined ? M2_ROUNDS : await reviewRoundsInTx(tx, task.projectId, deps.reviewLoop);
-    const moved = fixing
-      ? await moveTaskInTx(moveDeps, task, { type: "pushed" })
-      : await moveTaskInTx(moveDeps, task, { type: "work_saved", withChanges, prOpen, rounds });
+    const effectiveRounds = { ...rounds, ci: prOpen ? rounds.ci : false, awaitingHuman: fixing && !rounds.aiReview };
+    const moved =
+      task.state === "in_review" && (task.subState === "fixing_ci" || task.subState === "fixing_findings")
+        ? await moveTaskInTx(moveDeps, task, { type: "pushed", rounds: effectiveRounds })
+        : await moveTaskInTx(moveDeps, task, { type: "work_saved", withChanges, prOpen, rounds: effectiveRounds });
     if (moved && deps.reviewLoop !== undefined) {
       await enterReviewLoopInTx(deps, tx, organizationId, task.id);
+    } else if (moved && fixing) {
+      await tx.task.update({
+        where: { id: task.id },
+        data: { reviewPipelineState: effectiveRounds.aiReview ? "ai_reviewing" : "awaiting_human" },
+      });
     }
     // F-054 (ticket 23): the turn's checks go into each changed PR's body and draft state. F-030/c2:
     // a new title the agent set in the turn renames its open PR.
@@ -286,9 +294,28 @@ export const recordWorkSaved: RecordWorkSaved = async (deps, input) => {
     return { ok: true, outcome: moved || task.state === "in_review" ? "in-review" : "unchanged" };
   }
   // F-065: nothing changed and no PR. The driver hears it, with what the agent said.
+  if (task.state === "in_review" && (task.subState === "fixing_findings" || task.subState === "fixing_ci")) {
+    const settled = await moveTaskInTx(moveDeps, task, { type: "pushed", rounds: { ci: false, aiReview: false, awaitingHuman: true } });
+    if (row.reviewPipelineState === "fixing") {
+      const hasReadyRun = (await tx.reviewRun.count({ where: { codeTaskId: task.id, state: { in: ["ready", "posted"] } } })) > 0;
+      await tx.task.update({
+        where: { id: task.id },
+        data: { reviewPipelineState: hasReadyRun ? "awaiting_human" : "none" },
+      });
+    }
+    await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: task.id });
+    return { ok: true, outcome: settled ? "in-review" : "unchanged" };
+  }
   const moved = await moveTaskInTx(moveDeps, task, { type: "work_saved", withChanges: false, prOpen: false, rounds: M2_ROUNDS });
   if (!moved) {
     return { ok: true, outcome: "unchanged" };
+  }
+  if (row.reviewPipelineState === "fixing") {
+    const hasReadyRun = (await tx.reviewRun.count({ where: { codeTaskId: task.id, state: { in: ["ready", "posted"] } } })) > 0;
+    await tx.task.update({
+      where: { id: task.id },
+      data: { reviewPipelineState: hasReadyRun ? "awaiting_human" : "none" },
+    });
   }
   await createNeedsYouItemInTx(deps, tx, {
     organizationId,

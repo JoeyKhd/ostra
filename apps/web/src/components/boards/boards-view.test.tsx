@@ -332,7 +332,7 @@ describe("Prompt tasks: make a ticket for every prompt task (prompt-tickets.md)"
   it("F-097/c2: on with one board, the sentence names it and there's no picker; with several, the picker names it too", () => {
     const one = row({ ...view, boards: [taking] });
     expect(one).toContain('aria-checked="true"');
-    expect(one).toContain(">Calculator</b> as it starts. Refine tasks make theirs from their draft.");
+    expect(one).toContain(">Calculator</b> as it starts. Ticket-drafting tasks create theirs from their draft.");
     expect(one).not.toContain('role="combobox"');
     const several = row({ ...view, boards: [taking, web] });
     expect(several).toContain('role="combobox"');

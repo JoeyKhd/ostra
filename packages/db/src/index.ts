@@ -115,4 +115,10 @@ export type {
   MeetingNoteTicketLink,
   MeetingNoteTaskLink,
   MeetingDraftTicket,
+  // F-184 (ADR 0081): separated review pipeline.
+  ReviewRun,
+  Finding,
+  TaskRound,
+  TaskReviewer,
+  ReviewMessage,
 } from "./generated/prisma/client.ts";

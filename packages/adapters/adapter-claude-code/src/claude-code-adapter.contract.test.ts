@@ -22,11 +22,14 @@ import {
   startStubModelServer,
 } from "@ostra/adapter-sdk/testing";
 import type { AgentFixture, FakeMemoryCore, GitUpstream, StubServer } from "@ostra/adapter-sdk/testing";
-import { repoFullNameSchema } from "@ostra/protocol";
+import { PROPOSE_ENVIRONMENT_TOOL, repoFullNameSchema, SUBMIT_DRAFT_TOOL, SUBMIT_REVIEW_TOOL } from "@ostra/protocol";
 import { fixtureIds } from "@ostra/protocol/testing";
 import { afterAll } from "vitest";
+import { z } from "zod";
 
-import { allowedEnvNames, SUBSCRIPTION_TOKEN_ENV } from "./config.ts";
+import { allowedEnvNames, OSTRA_MCP_SERVER, SUBSCRIPTION_TOKEN_ENV, taskDirs } from "./config.ts";
+
+const EDIT_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"] as const;
 import { defaultGitInstallRoots, findGitBash } from "./git-bash.ts";
 import { claudeCodeOnFake, installFakeClaudeCode } from "./testing/fake-claude-code.ts";
 
@@ -320,6 +323,25 @@ const fixture = async (): Promise<AgentFixture> => {
         fixture: () => otherAgentFixture(),
         fromTemplate: (template) => `${fakeMarker("read-blocks")}\n\n${template}`,
         said: (history) => `Read history: ${history}`,
+      },
+    },
+    // Milestone 14 (ADR 0081, F-184/c2): role isolation inspection on prepared Claude Code settings.
+    roles: {
+      inspectLaunch: (launched, input) => {
+        const settingsPath = path.join(taskDirs(input.agentDir).config, "settings.json");
+        const file = launched.files.find((entry) => entry.path === settingsPath);
+        const parsed = z
+          .looseObject({ permissions: z.looseObject({ deny: z.array(z.string()) }) })
+          .parse(JSON.parse(file?.content ?? "{}"));
+        const denied = new Set(parsed.permissions.deny);
+        return {
+          editsAllowed: EDIT_TOOLS.every((tool: string) => !denied.has(tool)),
+          tools: {
+            submitDraft: !denied.has(`mcp__${OSTRA_MCP_SERVER}__${SUBMIT_DRAFT_TOOL}`),
+            submitReview: !denied.has(`mcp__${OSTRA_MCP_SERVER}__${SUBMIT_REVIEW_TOOL}`),
+            proposeEnvironment: !denied.has(`mcp__${OSTRA_MCP_SERVER}__${PROPOSE_ENVIRONMENT_TOOL}`),
+          },
+        };
       },
     },
   };

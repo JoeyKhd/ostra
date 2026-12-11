@@ -25,14 +25,21 @@ export const specReviewLoopParts = async (
   session: { readonly id: string },
 ): Promise<ReviewLoopSpecParts> => {
   if (task.kind === "review") {
-    // The review run this session reads: the newest one still running, made with the session.
-    const run = await db.reviewRun.findFirst({ where: { reviewTaskId: task.id, state: "running" }, orderBy: { round: "desc" }, select: { codeTaskId: true, round: true, heads: true } });
+    const run = await db.reviewRun.findFirst({
+      where: { reviewTaskId: task.id, state: { in: ["running", "ready", "submitted"] } },
+      orderBy: { round: "desc" },
+      select: { codeTaskId: true, round: true, heads: true },
+    });
     const heads = reviewHeadsSchema.safeParse(run?.heads);
     if (run === null || !heads.success || heads.data.length === 0) {
       return { tools: [...REVIEW_TASK_TOOLS], ciFiles: [] };
     }
     return {
-      review: { codeTaskId: taskIdSchema.parse(run.codeTaskId), round: run.round, repos: heads.data.map((head) => ({ repoId: head.repoId, prNumber: head.prNumber, baseSha: head.baseSha, headSha: head.headSha })) },
+      review: {
+        codeTaskId: taskIdSchema.parse(run.codeTaskId),
+        round: run.round,
+        repos: heads.data.map((head) => ({ repoId: head.repoId, prNumber: head.prNumber ?? null, baseSha: head.baseSha, headSha: head.headSha })),
+      },
       tools: [...REVIEW_TASK_TOOLS],
       ciFiles: [],
     };

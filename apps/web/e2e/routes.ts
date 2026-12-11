@@ -132,6 +132,7 @@ export const memberRoutes = (world: RoutesWorld): readonly PanelRoute[] => {
     { pattern: "/projects/[project-id]/settings/ticket-template", path: `/projects/${p}/settings/ticket-template` },
     { pattern: "/tasks/new", path: "/tasks/new" },
     { pattern: "/tasks/[task-id]", path: `/tasks/${world.reopen.taskId}` },
+    // F-184/c6: legacy `/tasks/[task-id]/review` redirects server-side to `/tasks/[task-id]?tab=review`.
     { pattern: "/tasks/[task-id]/review", path: `/tasks/${world.reopen.taskId}/review` },
   ];
 };

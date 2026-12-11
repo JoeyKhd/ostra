@@ -1,6 +1,7 @@
 import { t } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import { profileDisplayName } from "../../agent-profiles/profile-words";
 import { waitReasonText } from "../task-waiting-words";
 import type { Reason, WaitContext } from "../task-waiting-words";
 import { aiReviewWords } from "./review-words";
@@ -126,7 +127,7 @@ export type AiReviewLineState = "offer" | "waiting" | "running" | "result";
  * a turn of its own): the stuck review (2026-11-23) said "running" for as long as that task ran.
  */
 export const aiReviewLine = (review: AiReview): { readonly state: AiReviewLineState; readonly text: string } | null => {
-  if (review.run?.state === "posted") {
+  if (review.run?.state === "posted" || review.run?.state === "ready") {
     return { state: "result", text: aiReviewWords(true, [review.run]) ?? t("review.followUp.lineStopped") };
   }
   if (review.taskId === null || review.run === null) {
@@ -170,6 +171,10 @@ export const aiReviewTip = (review: AiReview, agent: string): { readonly before:
     return { before: t("review.followUp.tipPlain", { prs, agent }), profile: null, after: "" };
   }
   const [before = "", after = ""] = t("review.followUp.tip", { prs, model: review.profile.model, agent }).split("{profile}");
-  return { before, profile: review.profile.name, after };
+  return {
+    before,
+    profile: profileDisplayName({ name: review.profile.name, role: "review", builtIn: true }),
+    after,
+  };
 };
 

@@ -1,9 +1,10 @@
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 
-import { appInstructionsBlock, apiFormatSchema, clampEffort, defaultOstraToolSets, effortLevels as allEffortLevels, noReasoning, subagentIdSchema } from "@ostra/protocol";
+import { appInstructionsBlock, apiFormatSchema, clampEffort, defaultOstraToolSets, effortLevels as allEffortLevels, noReasoning, profileRoleOfTaskKind, subagentIdSchema } from "@ostra/protocol";
 import type {
   AgentPaidBy,
+  AgentProfileRole,
   ApiFormat,
   AppBlockProcess,
   AppBlockService,
@@ -257,6 +258,73 @@ export type PrepareLaunchInput = {
   // ---- milestone 8 (ADR 0068, protocol minor 7) ----
   /** The task's running app, for the instructions' app block (F-140). Absent, `null` or with no process: no block. */
   readonly app?: LaunchApp | null;
+
+  // ---- milestone 14 (ADR 0081, F-184, protocol minor 14) ----
+  /**
+   * The agent profile's role for this launch (`coding`, `review`, or `refine`). Falls back to
+   * `profileRoleOfTaskKind(kind ?? "code")` so minor-13 runners remain identical.
+   */
+  readonly profileRole?: AgentProfileRole;
+};
+
+/**
+ * Effective role for a launch (`F-184`, ADR 0081): explicit `profileRole` or fallback from `kind`.
+ */
+export const effectiveProfileRole = (input: Pick<PrepareLaunchInput, "kind" | "profileRole">): AgentProfileRole =>
+  input.profileRole ?? profileRoleOfTaskKind(input.kind ?? "code");
+
+/**
+ * Whether workspace writes/edits are allowed for a launch (`F-184/c2`, ADR 0028, ADR 0081):
+ * - `review` role (or `kind === "review"`): workspace writes/edits are strictly denied.
+ * - `refine` role (or `kind === "refine"`): edits allowed only when `allowPrototyping === true`.
+ * - `coding` role (and not `kind === "review" | "refine"`): edits permitted per approval rules.
+ */
+export const roleAllowsEdits = (input: Pick<PrepareLaunchInput, "kind" | "profileRole" | "allowPrototyping">): boolean => {
+  const role = effectiveProfileRole(input);
+  const kind = input.kind ?? "code";
+  if (kind === "review") {
+    return false;
+  }
+  switch (role) {
+    case "review":
+      return false;
+    case "refine":
+      return input.allowPrototyping === true;
+    case "coding":
+      return kind === "refine" ? input.allowPrototyping === true : true;
+    default:
+      return role satisfies never;
+  }
+};
+
+/**
+ * Ostra MCP tool sets denied for the launch (`F-184/c2`, ADR 0028, ADR 0081):
+ * - `review` role (or `kind === "review"`): `draft` and `environment` denied; `tools` defaults to `["review", "memory"]`.
+ * - `coding` role: `review` and `draft` denied.
+ * - `refine` role (or `kind === "refine"`): `review` denied.
+ * Also denies any set in `allSets` omitted from effective `tools` when specified.
+ */
+export const deniedOstraToolSets = (
+  input: Pick<PrepareLaunchInput, "kind" | "profileRole" | "tools">,
+  allSets: readonly OstraToolSet[],
+): readonly OstraToolSet[] => {
+  const role = effectiveProfileRole(input);
+  const kind = input.kind ?? "code";
+  const effectiveTools =
+    input.tools ?? (role === "review" || kind === "review" ? (["review", "memory"] satisfies readonly OstraToolSet[]) : undefined);
+  const alwaysDenied = new Set<OstraToolSet>();
+  if (role === "review" || kind === "review") {
+    alwaysDenied.add("draft");
+    alwaysDenied.add("environment");
+  }
+  if (role === "coding") {
+    alwaysDenied.add("review");
+    alwaysDenied.add("draft");
+  }
+  if (role === "refine" || kind === "refine") {
+    alwaysDenied.add("review");
+  }
+  return allSets.filter((set) => alwaysDenied.has(set) || (effectiveTools !== undefined && !effectiveTools.includes(set)));
 };
 
 /** Whether a launch offers the agent the app tools: its tool sets hold `app` (the spec's `tools`, F-121). */
@@ -780,6 +848,10 @@ export abstract class AgentAdapter {
    * `optionsSchema`, which the launch then carries parsed. The runner launches through this.
    */
   async launch(input: PrepareLaunchInput): Promise<AdapterResult<AgentLaunch>> {
+    const role = effectiveProfileRole(input);
+    if (!this.capabilities.roles.includes(role)) {
+      return adapterError("unsupported", `${this.name} doesn't support the ${role} role`);
+    }
     if (input.model.paidBy === "member-subscription" && !this.capabilities.memberSubscription) {
       return adapterError("unsupported", `${this.name} can't run on a member's own subscription`);
     }

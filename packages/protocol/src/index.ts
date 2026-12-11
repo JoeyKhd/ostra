@@ -15,6 +15,7 @@ export * from "./agent/rules.ts";
 export * from "./agent/prompts.ts";
 export * from "./agent/effort.ts";
 export * from "./agent/agents.ts";
+export * from "./agent/profile-role.ts";
 export * from "./agent/subscription.ts";
 
 export * from "./memory/notes.ts";

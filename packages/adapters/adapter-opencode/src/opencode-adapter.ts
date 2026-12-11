@@ -145,6 +145,8 @@ export class OpenCodeAdapter extends AgentAdapter {
     // Milestone 12 (F-018, ADR 0062): a provider's key pays OpenCode's model calls, never a
     // member's own subscription.
     memberSubscription: false,
+    // Milestone 14 (ADR 0081, F-184): supports coding, review, and refine profile roles.
+    roles: ["coding", "review", "refine"],
   };
 
   /**

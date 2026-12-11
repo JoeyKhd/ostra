@@ -18,6 +18,8 @@ import {
   proposalIdSchema,
   resetLinkGrantIdSchema,
   reviewCheckIdSchema,
+  reviewMessageIdSchema,
+  reviewRunIdSchema,
   searchEntryIdSchema,
   commandIdSchema,
   commandSchema,
@@ -62,6 +64,7 @@ import type { Command as ProtocolCommand, StoredEvent } from "@ostra/protocol";
 import { z } from "zod";
 
 import {
+  agentProfileRoleFromDb,
   apiFormatFromDb,
   approvalSubjectKindFromDb,
   approvalToolFromDb,
@@ -100,6 +103,7 @@ import type {
   ProviderListEntry,
   ResetLinkGrant,
   ReviewCheck,
+  ReviewMessage,
   SearchEntry,
   SpendDaily,
   TaskMetric,
@@ -235,6 +239,7 @@ export const mapAgentProfile = (row: AgentProfile) => ({
   // Milestone 3: the rules, as the protocol's schema parses them (ADR 0049).
   approvalRules: approvalRulesSchema.parse(row.approvalRules),
   effort: effortLevelFromDb[row.effort],
+  role: agentProfileRoleFromDb[row.role],
 });
 
 export const mapProject = (row: Project) => ({
@@ -284,6 +289,7 @@ export const mapTask = (row: Task) => ({
   ticketId: optional(ticketIdSchema, row.ticketId),
   boardId: optional(boardIdSchema, row.boardId),
   agentProfileId: optional(agentProfileIdSchema, row.agentProfileId),
+  reviewCompletedByMemberId: optional(memberIdSchema, row.reviewCompletedByMemberId),
 });
 
 export const mapTaskRepo = (row: TaskRepo) => ({
@@ -767,4 +773,17 @@ export const mapCodeHostInstallation = (row: CodeHostInstallation) => ({
   connectionId: connectionIdSchema.parse(row.connectionId),
   linkedByMemberId: optional(memberIdSchema, row.linkedByMemberId),
   removedByMemberId: optional(memberIdSchema, row.removedByMemberId),
+});
+
+// ---------- F-184 (ADR 0081): separated review pipeline ----------
+
+/** A review conversation message. Untrusted `body`: never logged. */
+export const mapReviewMessage = (row: ReviewMessage) => ({
+  ...row,
+  id: reviewMessageIdSchema.parse(row.id),
+  organizationId: organizationIdSchema.parse(row.organizationId),
+  projectId: projectIdSchema.parse(row.projectId),
+  codeTaskId: taskIdSchema.parse(row.codeTaskId),
+  reviewRunId: optional(reviewRunIdSchema, row.reviewRunId),
+  memberId: optional(memberIdSchema, row.memberId),
 });

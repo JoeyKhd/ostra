@@ -447,6 +447,7 @@ export const buildTaskSpec = async (
     repos,
     agent: {
       profileId: profile.id,
+      ...(minor >= 14 ? { role: parts.role } : {}),
       adapter: profile.adapter,
       providerId: model.providerId,
       modelId: model.modelId,

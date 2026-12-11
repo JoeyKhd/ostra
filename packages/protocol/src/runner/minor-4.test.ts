@@ -110,7 +110,7 @@ describe("the version", () => {
     // (`minor-6.test.ts`), milestone 8 to minor 7, milestone 9 to minor 8 and milestone 10 to minor
     // 9, post-v1 (F-052) to minor 10, milestone 12 (F-018) to minor 11, milestone 16 (F-174) to
     // minor 12 and milestone 17 (F-182) to minor 13; a minor-4 build's window is as it was.
-    expect(PROTOCOL_MINOR).toBe(13);
+    expect(PROTOCOL_MINOR).toBe(14);
     expect(minorWindow(4)).toEqual({ min: 3, max: 5 });
     expect(negotiate(4, PROTOCOL_MAJOR, 3)).toEqual({ ok: true, minor: 3 });
     expect(negotiate(4, PROTOCOL_MAJOR, 4)).toEqual({ ok: true, minor: 4 });
@@ -122,7 +122,7 @@ describe("the version", () => {
     expect(negotiate(6, PROTOCOL_MAJOR, 4)).toEqual({ ok: false, reason: "minor", window: { min: 5, max: 7 } });
     expect(negotiate(7, PROTOCOL_MAJOR, 4)).toEqual({ ok: false, reason: "minor", window: { min: 6, max: 8 } });
     expect(negotiate(8, PROTOCOL_MAJOR, 4)).toEqual({ ok: false, reason: "minor", window: { min: 7, max: 9 } });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 4)).toEqual({ ok: false, reason: "minor", window: { min: 12, max: 14 } });
+    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 4)).toEqual({ ok: false, reason: "minor", window: { min: 13, max: 15 } });
     expect(upFrameCodec.minors).toContain(4);
     expect(downFrameCodec.minors).toContain(4);
   });

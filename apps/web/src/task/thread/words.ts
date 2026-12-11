@@ -1383,6 +1383,7 @@ export type ReviewStatus = Pick<NonNullable<RouterOutputs["tasks"]["get"]["revie
  */
 export const reviewStatusWords = (review: ReviewStatus, tr: Translate): string => {
   switch (review.state) {
+    case "ready":
     case "submitted":
     case "posted":
       return review.limit === null

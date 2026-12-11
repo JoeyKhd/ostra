@@ -43,6 +43,7 @@ const capabilities = (planMode: AgentCapabilities["planMode"]): AgentCapabilitie
   promptImages: false,
   questionFreeText: false,
   memberSubscription: false,
+  roles: ["coding", "review", "refine"],
 });
 
 const unusedDriver: DriverPort = {

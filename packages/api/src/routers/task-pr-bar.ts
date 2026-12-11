@@ -69,8 +69,24 @@ const prStateOfRow = (state: DbEnum.PullRequestState): "open" | "merged" | "clos
  * A posted round is the result whatever its review task does after (F-100/c6, 2026-11-23), so the
  * headline and the AI reviewer's row never disagree.
  */
-export const prBarAiReviewOf = (view: AiReviewView | null): PrBarAiReview => {
+export const prBarAiReviewOf = (view: AiReviewView | null, pipelineState?: DbEnum.ReviewPipelineState | null): PrBarAiReview => {
+  if (pipelineState !== undefined && pipelineState !== null && pipelineState !== "none") {
+    const blocking = view?.run?.blocking ?? 0;
+    switch (pipelineState) {
+      case "completed":
+        return { state: "completed", blocking };
+      case "fixing":
+        return { state: "fixing", blocking };
+      case "awaiting_human":
+        return { state: "awaiting_human", blocking };
+      case "ai_reviewing":
+        return { state: view?.state === "running" ? "running" : "waiting", blocking };
+      default:
+        return pipelineState satisfies never;
+    }
+  }
   if (view === null) return { state: "none", blocking: 0 };
+  if (view.run?.state === "ready") return { state: "awaiting_human", blocking: view.run.blocking };
   if (view.run?.state === "posted") return { state: "done", blocking: view.run.blocking };
   if (view.taskId === null || view.state === null) return { state: "none", blocking: 0 };
   switch (view.state) {
@@ -95,7 +111,14 @@ export const prBarAiReviewOf = (view: AiReviewView | null): PrBarAiReview => {
 export const loadPrBarView = async (
   deps: Pick<ApiDeps, "db" | "ports">,
   scope: MemberScope,
-  task: { readonly id: string; readonly kind: DbEnum.TaskKind; readonly projectId: string; readonly state: DbEnum.TaskState; readonly repos: readonly PrBarRepoRow[] },
+  task: {
+    readonly id: string;
+    readonly kind: DbEnum.TaskKind;
+    readonly projectId: string;
+    readonly state: DbEnum.TaskState;
+    readonly reviewPipelineState?: DbEnum.ReviewPipelineState;
+    readonly repos: readonly PrBarRepoRow[];
+  },
   aiReview: AiReviewView | null,
 ): Promise<PrBarView | null> => {
   if (task.kind !== "code") return null;
@@ -121,7 +144,7 @@ export const loadPrBarView = async (
     taskState: task.state,
     drivers,
     aiReviewOn: project?.aiReview ?? false,
-    aiReview: prBarAiReviewOf(aiReview),
+    aiReview: prBarAiReviewOf(aiReview, task.reviewPipelineState),
     canAsk,
     prs: shown.map(({ repo, pr }) => {
       const ci = ciOfHead(repo.ciRuns.find((run) => run.headSha === repo.headSha) ?? null);

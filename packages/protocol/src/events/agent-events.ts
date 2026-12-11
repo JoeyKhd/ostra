@@ -941,6 +941,8 @@ const minor5NewEventOptions = [
      * `blocking` and `nits` are the round's as first handed in, and nothing is posted again.
      */
     repeat: z.literal(true).optional(),
+    /** F-184 (ADR 0081): `submit_review(revision: true)` revised an active round's findings during review conversation. */
+    revised: z.literal(true).optional(),
   }),
   /** ostra posted the review on one PR, as a comment-type review (F-100). */
   z.strictObject({

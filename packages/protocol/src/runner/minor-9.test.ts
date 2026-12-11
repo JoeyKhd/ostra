@@ -72,7 +72,7 @@ describe("the version", () => {
   it("F-061, F-151: minor 9 stays in the codecs after minor 10; its own window is as it was", () => {
     // Post-v1 (F-052) moved the build to minor 10 (`minor-10.test.ts`), milestone 12 to minor 11,
     // milestone 16 to minor 12 and milestone 17 to minor 13.
-    expect(PROTOCOL_MINOR).toBe(13);
+    expect(PROTOCOL_MINOR).toBe(14);
     expect(minorWindow(9)).toEqual({ min: 8, max: 10 });
     expect(negotiate(9, PROTOCOL_MAJOR, 8)).toEqual({ ok: true, minor: 8 });
     expect(negotiate(9, PROTOCOL_MAJOR, 9)).toEqual({ ok: true, minor: 9 });
@@ -81,9 +81,9 @@ describe("the version", () => {
     expect(negotiate(9, PROTOCOL_MAJOR, 11)).toEqual({ ok: false, reason: "minor", window: { min: 8, max: 10 } });
     // A minor-9 runner against a minor-8 server speaks minor 8.
     expect(negotiate(8, PROTOCOL_MAJOR, 9)).toEqual({ ok: true, minor: 8 });
-    expect(upFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-    expect(downFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
-    expect(httpDownFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    expect(upFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(downFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(httpDownFrameCodec.minors).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   });
 });
 

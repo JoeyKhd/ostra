@@ -45,6 +45,7 @@ import {
   planRevisionPrompt,
   planText,
   planTurnPrompt,
+  profileRoleOfTaskKind,
   questionIdSchema,
   repoBranchName,
   runnerLimits,
@@ -2607,8 +2608,9 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       mcpServers: launchMcpServers(taskSpec),
       // Milestone 4 (ticket 20, F-110): the block core rendered, and whether the tools are offered.
       memory: taskSpec.memory === undefined || taskSpec.memory === null ? null : { block: taskSpec.memory.block, tools: taskSpec.memory.tools },
-      // Milestone 6 (ticket 22, ADR 0028): the kind, so a review task's agent never edits, and the tool sets it's offered.
+      // Milestone 6 (ticket 22, ADR 0028) & Milestone 14 (F-184, ADR 0081): kind, profileRole, and tool sets.
       kind: taskSpec.kind,
+      profileRole: taskSpec.agent.role ?? profileRoleOfTaskKind(taskSpec.kind),
       ...(taskSpec.tools === undefined ? {} : { tools: taskSpec.tools }),
       // Milestone 8 (F-140, ADR 0068): the app's processes and services, for the app's block in its
       // instructions, on the box's executor, with the logs' folder in full (ticket 12).

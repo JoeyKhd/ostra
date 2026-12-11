@@ -61,6 +61,7 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
   subState: null,
   reviewOf: null,
   aiReview: null,
+  reviewPipeline: null,
   prBar: null,
   prefs: { prSummaryOpen: false, taskDetailsOpen: false },
   review: null,
@@ -335,6 +336,7 @@ const sceneTask = (scene: Scene, spend: ReadonlyMap<TurnId, TurnSpend>, over: Pa
     agent: {
       id: agentProfileIdSchema.parse("01900000-0000-7000-8000-0000000000d2"),
       name: "Careful",
+      role: "coding",
       adapter: "opencode",
       agentName: "OpenCode",
       model: { id: modelId, name: "Claude Sonnet 5.5", imageInput: "yes" },
@@ -457,7 +459,7 @@ describe("the properties panel's groups (F-151/c3)", () => {
     const rows = topRows(html);
     expect(rows.slice(0, 4)).toEqual([`Reviews PR #${String(calc192.pr.number)} · CALC-192`, "Result Nothing to fix · 1 suggestion", "Driven by SR Sam Rivera · you", "Agent OpenCode Claude Sonnet 5.5"]);
     expect(rows.at(-1)).toBe("Open the review");
-    expect(html).toContain(`href="/tasks/${calc192.taskId}/review"`);
+    expect(html).toContain(`href="/tasks/${calc192.taskId}?tab=review"`);
     const titles = detailsTitles(html);
     expect(titles).toEqual([t("taskPage.panel.task"), t("taskPage.panel.review"), t("taskPage.panel.cost"), t("taskPage.panel.runner")]);
     expect(titles).not.toContain(t("taskPage.code"));
@@ -466,6 +468,12 @@ describe("the properties panel's groups (F-151/c3)", () => {
     // The released box's runner is the one it last ran on (`s3.md`); a review keeps no work.
     expect(html).not.toContain('data-testid="task-saved-work"');
     expect(groupNamed(html, t("taskPage.panel.runner"))).toEqual(["Runs on build-fleet-03", "Box Released · its session ended", "Turns 2"]);
+
+    const reviewAgent = task.agent;
+    if (reviewAgent !== null) {
+      const builtInHtml = renderPanel({ ...task, agent: { ...reviewAgent, name: "Review", role: "review", builtInKind: "review" } }, s3.events, panelTurnsOf(s3.events, turns, false));
+      expect(textOf(builtInHtml, "task-profile")).toBe("Code review");
+    }
   });
 
   it("F-151/c3: a review not yet handed in has no Result row and no Review group", () => {

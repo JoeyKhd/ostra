@@ -11,14 +11,14 @@ import { effortLabel, offersChoice } from "@/components/effort/effort-words";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Status } from "@/components/ui/status";
+import { Chip, Status } from "@/components/ui/status";
 import { Switch } from "@/components/ui/switch";
 import { plural, t } from "@/lib/messages";
 
 import { MemberDot, ProjectSquare } from "./agent-profiles-view";
 import type { ProfileDraft } from "./editor-draft";
 import type { ProfileDetail } from "./profile-types";
-import { dayText, kindTasksWord } from "./profile-words";
+import { dayText, kindTasksWord, roleLabel } from "./profile-words";
 import { RemoveButton } from "./rules-section";
 
 // The editor's properties panel (agent-profile.md, "Properties panel"): Profile, Plan first, Who
@@ -122,6 +122,9 @@ export const EditorPanel = ({ detail, loading, draft, readOnly, builtIn, members
   return (
     <div data-testid="profile-editor-panel">
       <Group title={t("agentProfiles.props.profile")}>
+        <Row label={t("agentProfiles.panel.role")}>
+          <span data-testid="panel-role" data-role={draft.role}><Chip>{roleLabel(draft.role)}</Chip></span>
+        </Row>
         <Row label={t("agentProfiles.props.status")}>
           {value(
             detail === null ? (

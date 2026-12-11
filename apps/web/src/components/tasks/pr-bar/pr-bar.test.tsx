@@ -294,10 +294,18 @@ describe("Review with AI on the pull request bar (F-100/c7)", () => {
     expect(moreItemsOf(barOf(facts({ aiReviewOn: true })), null, { canAskAi: true, primaryOpens: false, hasLink: true })).not.toContain("review-with-ai");
     const ran = barOf(facts({ aiReview: { state: "done", blocking: 0 }, prs: [prFacts({ reviewers: [person(alex, "Alex Kim")] })] }));
     expect(moreItemsOf(ran, reviewOf(), { canAskAi: true, primaryOpens: true, hasLink: true })).toEqual(["read-changes", "review-again-with-ai", "copy-link"]);
+    const needsYouBar = barOf(facts({ aiReviewOn: true, aiReview: { state: "awaiting_human", blocking: 1 } }));
+    expect(needsYouBar.step).toBe("ai-review-needs-you");
+    expect(statusOf(needsYouBar, "in_review")).toBe("Needs your review · AI review ready");
+    const aiReady = reviewOf({ state: "done", run: { round: 1, state: "ready", blocking: 1, nits: 0 } });
+    const htmlReady = draw(needsYouBar, { summaryOpen: true, ai: aiReady });
+    expect(textAt(htmlReady, 'data-part="pr-summary-head"')).toBe("AI review ready · needs your review");
+    expect(textAt(htmlReady, 'data-reviewer="ai"')).toBe("AI review 1 to fix · Ready");
+    expect(elementAt(htmlReady, 'data-reviewer="ai"')).toContain(`href="/tasks/${aiReady.taskId ?? ""}"`);
     const html = draw(ran, { summaryOpen: true, ai: reviewOf(), aiAsk: { run: () => undefined, pending: false, error: null } });
     const again = elementAt(html, 'data-action="review-again"');
     expect(wordsOf(again)).toBe("Review again");
-    expect(again).toContain('title="Starts a read-only review of PR #483 on the Review profile, Claude Sonnet 5.5. It posts its findings on GitHub, and the blocking ones go to OpenCode."');
+    expect(again).toContain('title="Starts a read-only review of PR #483 on the Code review profile, Claude Sonnet 5.5. It posts its findings on GitHub, and the blocking ones go to OpenCode."');
     // A refused press says why, under the bar.
     const refused = draw(ran, { ai: reviewOf(), aiAsk: { run: () => undefined, pending: false, error: "CI is still running on the PR's head." } });
     expect(textAt(refused, 'data-part="ai-review-refused"')).toBe("CI is still running on the PR's head.");

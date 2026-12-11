@@ -77,8 +77,15 @@ describe("projects.create", () => {
     expect(project.repos[0]).toMatchObject({ fullName: "ostra-test/test1", defaultBranch: "main", checkoutDir: "test1", envFile: ".env", hostRepoId: "1", installationId });
     // Linked to the organization's default pool, and its profiles are the built-in OpenCode profile.
     expect(project.pools.map((link) => [link.pool.isDefault, link.pool.organizationId])).toEqual([[true, a.organization.id]]);
-    const profile = await harness.test.db.agentProfile.findFirstOrThrow({ where: { organizationId: a.organization.id, builtIn: true } });
-    expect([project.defaultRefineProfileId, project.defaultCodeProfileId, project.defaultReviewProfileId]).toEqual([profile.id, profile.id, profile.id]);
+    const builtIns = await harness.test.db.agentProfile.findMany({
+      where: { organizationId: a.organization.id, OR: [{ builtIn: true }, { builtInKind: { not: null } }] },
+    });
+    const byRole = new Map(builtIns.map((row) => [row.role, row.id] as const));
+    expect([project.defaultRefineProfileId, project.defaultCodeProfileId, project.defaultReviewProfileId]).toEqual([
+      byRole.get("refine"),
+      byRole.get("coding"),
+      byRole.get("review"),
+    ]);
     // The environment is a draft with the detected setup script.
     expect(project.environment).toMatchObject({ status: "draft", setupScript: "set -euo pipefail\ncorepack enable\npnpm install --frozen-lockfile\n" });
     expect(created.environmentId).toBe(project.environment?.id);

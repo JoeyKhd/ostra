@@ -1,7 +1,7 @@
-import { PLAN_MODE_READ_ONLY_COMMANDS } from "@ostra/adapter-sdk";
+import { deniedOstraToolSets, PLAN_MODE_READ_ONLY_COMMANDS, roleAllowsEdits } from "@ostra/adapter-sdk";
 import type { LaunchMcpServer } from "@ostra/adapter-sdk";
 import { appToolNames, commandOutsideAllowlist, parseCommandLine, PROPOSE_ENVIRONMENT_TOOL, SUBMIT_DRAFT_TOOL, SUBMIT_REVIEW_TOOL } from "@ostra/protocol";
-import type { ApprovalRule, OstraToolSet, TaskKind, TurnMode } from "@ostra/protocol";
+import type { AgentProfileRole, ApprovalRule, OstraToolSet, TaskKind, TurnMode } from "@ostra/protocol";
 
 // The profile's approval rules as OpenCode's own permissions (ADR 0049, ADR 0031, F-026), for
 // OpenCode 2.3.2's V2 config: an ordered list of `{ action, resource, effect }` where the last rule
@@ -140,6 +140,8 @@ export type PermissionInput = {
   readonly mcpServers: readonly LaunchMcpServer[];
   /** Milestone 6: the task's kind. Absent: `code`. */
   readonly kind?: TaskKind;
+  /** Milestone 14: the agent profile's role. Falls back to `profileRoleOfTaskKind(kind ?? "code")`. */
+  readonly profileRole?: AgentProfileRole;
   /** Milestone 6: a refine profile that allows prototyping inside the box. Absent: `false`. */
   readonly allowPrototyping?: boolean;
   /** Milestone 6: the tool sets of ostra's MCP server for the task. Absent: no filter, as before milestone 6. */
@@ -154,18 +156,8 @@ export type PermissionInput = {
  * code task's always. The shell stays allowed for every kind: the box contains it (ADR 0031), and
  * a read-only kind's git proxy takes no push.
  */
-export const editsAllowed = (kind: TaskKind, allowPrototyping: boolean): boolean => {
-  switch (kind) {
-    case "code":
-      return true;
-    case "refine":
-      return allowPrototyping;
-    case "review":
-      return false;
-    default:
-      return kind satisfies never;
-  }
-};
+export const editsAllowed = (kind: TaskKind, allowPrototyping: boolean, profileRole?: AgentProfileRole): boolean =>
+  roleAllowsEdits({ kind, allowPrototyping, ...(profileRole === undefined ? {} : { profileRole }) });
 
 /** Milestone 6's tools of ostra's server, each with the tool set that serves it (protocol minor 5). */
 export const teamTools: readonly { readonly set: OstraToolSet; readonly tool: string }[] = [
@@ -191,8 +183,24 @@ export const setTools: readonly { readonly set: OstraToolSet; readonly tool: str
  * spec has no `"app"` never sees `take_screenshot`, even if a server lists them. The sidecar serves
  * only the task's sets too; this is the adapter's own half.
  */
-export const toolFilterPermissions = (tools: readonly OstraToolSet[]): readonly OpenCodePermission[] =>
-  setTools.filter((entry) => !tools.includes(entry.set)).map((entry) => ({ action: `${OSTRA_MCP_SERVER}_${entry.tool}`, resource: "*", effect: "deny" as const }));
+const ALL_SET_TOOL_SETS: readonly OstraToolSet[] = ["draft", "review", "environment", "app"];
+
+/**
+ * The deny for each of ostra's tools the role or task's tool sets forbid (`ostra_<tool>`):
+ * OpenCode then offers it to no agent of the task.
+ */
+export const toolFilterPermissions = (
+  tools: readonly OstraToolSet[],
+  options?: { readonly kind?: TaskKind; readonly profileRole?: AgentProfileRole },
+): readonly OpenCodePermission[] => {
+  const deniedSets = new Set(deniedOstraToolSets({ ...options, tools }, ALL_SET_TOOL_SETS));
+  return setTools.filter((entry) => deniedSets.has(entry.set)).map((entry) => ({ action: `${OSTRA_MCP_SERVER}_${entry.tool}`, resource: "*", effect: "deny" as const }));
+};
+
+const roleToolFilterPermissions = (input: Pick<PermissionInput, "kind" | "profileRole" | "tools">): readonly OpenCodePermission[] => {
+  const deniedSets = new Set(deniedOstraToolSets(input, ALL_SET_TOOL_SETS));
+  return setTools.filter((entry) => deniedSets.has(entry.set)).map((entry) => ({ action: `${OSTRA_MCP_SERVER}_${entry.tool}`, resource: "*", effect: "deny" as const }));
+};
 
 /**
  * The task's permissions in OpenCode's order (ADR 0049): everything allowed, then each rule as
@@ -250,11 +258,12 @@ export const buildPermissions = (input: PermissionInput): readonly OpenCodePermi
     }
   }
   const unreadable: OpenCodePermission[] = watchesCommands ? UNREADABLE_SHELL.map((resource) => ({ action: "shell", resource, effect: "ask" })) : [];
-  // Milestone 6: a read-only kind's edits denied after every ask, so no rule's ask lets one through;
-  // and ostra's tools the task's sets don't name.
-  const readOnly: OpenCodePermission[] = editsAllowed(input.kind ?? "code", input.allowPrototyping ?? false) ? [] : [{ action: "edit", resource: "*", effect: "deny" }];
-  // Without the sets (a runner before milestone 6), the server is the filter: it serves the defaults.
-  const filtered = input.tools === undefined ? [] : toolFilterPermissions(input.tools);
+  // Milestone 6 & Milestone 14: role-isolated edits denied after every ask, so no rule's ask lets one
+  // through; and ostra's tools forbidden for the role or omitted from the task's tool sets.
+  const readOnly: OpenCodePermission[] = editsAllowed(input.kind ?? "code", input.allowPrototyping ?? false, input.profileRole)
+    ? []
+    : [{ action: "edit", resource: "*", effect: "deny" }];
+  const filtered = roleToolFilterPermissions(input);
   const [allowAll, denyOutside] = permissionRules;
   return [allowAll, ...allowlisted, ...asks, ...unreadable, ...readOnly, ...filtered, denyOutside, ...ownFolderPermissions(input.ownFolders ?? [])];
 };

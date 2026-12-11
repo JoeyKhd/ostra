@@ -1,5 +1,6 @@
 import type { Approval, Box, Lease, NeedsYouItem, Runner, Session, Snapshot, Task, TaskRepo } from "@ostra/db";
 import { leaseEpochSchema, memberIdSchema, optionIdSchema } from "@ostra/protocol";
+import type { MemberId } from "@ostra/protocol";
 
 import type { ApprovalLifecycle } from "./approval.ts";
 import type { BoxLifecycle } from "./box.ts";
@@ -110,6 +111,65 @@ export const taskFromColumns = (row: TaskColumns): Decoded<TaskLifecycle> => {
     }
     default:
       return row.kind satisfies never;
+  }
+};
+
+// ---------- review pipeline (F-184, ADR 0081) ----------
+
+export type ReviewPipelineStatus =
+  | { readonly state: "none" }
+  | { readonly state: "ai_reviewing" }
+  | { readonly state: "awaiting_human" }
+  | { readonly state: "fixing" }
+  | { readonly state: "completed"; readonly completedAt: Date; readonly completedByMemberId: MemberId | null };
+
+export type ReviewPipelineColumns = Pick<Task, "reviewPipelineState" | "reviewCompletedAt" | "reviewCompletedByMemberId">;
+
+export const reviewPipelineToColumns = (pipeline: ReviewPipelineStatus): ReviewPipelineColumns => {
+  switch (pipeline.state) {
+    case "none":
+    case "ai_reviewing":
+    case "awaiting_human":
+    case "fixing":
+      return { reviewPipelineState: pipeline.state, reviewCompletedAt: null, reviewCompletedByMemberId: null };
+    case "completed":
+      return {
+        reviewPipelineState: "completed",
+        reviewCompletedAt: pipeline.completedAt,
+        reviewCompletedByMemberId: pipeline.completedByMemberId,
+      };
+    default:
+      return pipeline satisfies never;
+  }
+};
+
+export const reviewPipelineFromColumns = (row: ReviewPipelineColumns): Decoded<ReviewPipelineStatus> => {
+  switch (row.reviewPipelineState) {
+    case "none":
+    case "ai_reviewing":
+    case "awaiting_human":
+    case "fixing":
+      if (row.reviewCompletedAt !== null || row.reviewCompletedByMemberId !== null) {
+        return broken(`a ${row.reviewPipelineState} review pipeline carries completion metadata`);
+      }
+      return decoded({ state: row.reviewPipelineState });
+    case "completed": {
+      if (row.reviewCompletedAt === null) {
+        return broken("a completed review pipeline has no reviewCompletedAt");
+      }
+      const completedByMemberId =
+        row.reviewCompletedByMemberId === null ? null : memberIdSchema.safeParse(row.reviewCompletedByMemberId);
+      if (completedByMemberId !== null && !completedByMemberId.success) {
+        return broken("a completed review pipeline has an invalid reviewCompletedByMemberId");
+      }
+      return decoded({
+        state: "completed",
+        completedAt: row.reviewCompletedAt,
+        completedByMemberId: completedByMemberId === null ? null : completedByMemberId.data,
+      });
+    }
+    default:
+      return row.reviewPipelineState satisfies never;
   }
 };
 

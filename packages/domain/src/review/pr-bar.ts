@@ -46,8 +46,11 @@ export type PrBarPrFacts = {
   readonly summary: PrBarSummary | null;
 };
 
-/** The task's AI review, as the bar reads it: `none` before any, else its newest round's state. */
-export type PrBarAiReview = { readonly state: "none" | "waiting" | "running" | "done"; readonly blocking: number };
+/** The task's AI review, as the bar reads it: `none` before any, else its newest round's/pipeline's state. */
+export type PrBarAiReview = {
+  readonly state: "none" | "waiting" | "running" | "awaiting_human" | "fixing" | "completed" | "done";
+  readonly blocking: number;
+};
 
 export type PrBarFacts = {
   readonly viewer: MemberId;
@@ -70,6 +73,7 @@ export const prBarSteps = [
   "changes-asked",
   "ai-review-waiting",
   "ai-review-running",
+  "ai-review-needs-you",
   "ai-review-fixing",
   "nobody-asked",
   "waiting-person",
@@ -120,6 +124,7 @@ export const prBarStepRank = (step: PrBarStep): number => {
       return 0;
     case "ai-review-waiting":
     case "ai-review-running":
+    case "ai-review-needs-you":
     case "ai-review-fixing":
       return 1;
     case "nobody-asked":
@@ -168,6 +173,12 @@ export const prStepOf = (pr: PrBarPrFacts, facts: Omit<PrBarFacts, "prs">): PrBa
       return at("ai-review-waiting");
     case "running":
       return at("ai-review-running");
+    case "awaiting_human":
+      return at("ai-review-needs-you");
+    case "fixing":
+      return at("ai-review-fixing");
+    case "completed":
+      break;
     case "done":
       if (facts.aiReview.blocking > 0 && working(facts.taskState)) return at("ai-review-fixing");
       break;
@@ -218,6 +229,7 @@ export const prBarActionOf = (step: PrBarStep, canAsk: boolean): PrBarAction => 
     case "changes-asked":
     case "ai-review-waiting":
     case "ai-review-running":
+    case "ai-review-needs-you":
     case "ai-review-fixing":
     case "waiting-person":
     case "waiting-people":

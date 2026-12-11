@@ -230,15 +230,15 @@ describe("Claude Code on runners (F-018, ticket 10)", () => {
     expect(await images()).toHaveLength(2);
   }, 120_000);
 
-  it("F-018/c4: a minor-10 runner and a runner whose Claude Code is failed: unsupported are never chosen; a pool with no runner that can run it waits agent-missing; an OpenCode task is unchanged; F-018/c3: agent.failed keeps its reason", async () => {
+  it("F-018/c4: a runner reporting no Claude Code and a runner whose Claude Code is failed: unsupported are never chosen; a pool with no runner that can run it waits agent-missing; an OpenCode task is unchanged; F-018/c3: agent.failed keeps its reason", async () => {
     const [older, unsupported] = await poolWith(2);
     if (older === undefined || unsupported === undefined) {
       throw new Error("no runners");
     }
-    const olderPeer = await connect(older, { minor: 10 });
+    const olderPeer = await connect(older, { minor: 13 });
     const unsupportedPeer = await connect(unsupported, { agents: [opencode, claude("available")] });
     await waitFor("the runner's agents", async () => (await claudeOn(unsupported))?.state === "available");
-    // A minor-10 runner reports no agents: OpenCode only.
+    // A runner that hasn't reported agents (OpenCode only) lists none.
     expect(await agentsOf(older)).toEqual([]);
 
     // F-018/c3: the failure's reason is kept on the record, and a status that says `failed` keeps it.
@@ -262,15 +262,14 @@ describe("Claude Code on runners (F-018, ticket 10)", () => {
     await waitFor("the task's wait", async () => JSON.stringify(await waitOf(task)) === JSON.stringify({ code: "agent-missing", agent: "Claude Code" }), 20_000);
     expect(await dispatchesOf(task)).toBe(0);
 
-    // An OpenCode task runs as before, on either runner; the minor-11 one is told its agent.
+    // An OpenCode task runs as before, on either runner, with `agent` in the dispatch at minor >= 11.
     const openCodeTask = await seedQueuedTask(test.db, world, fixture.a.member, null);
     await waitFor("the OpenCode offer", async () => (await dispatchesOf(openCodeTask)) === 1);
     const command = await test.db.command.findFirstOrThrow({ where: { taskId: openCodeTask.taskId, kind: "dispatch" } });
     expect(command.body).toMatchObject({ agent: "opencode" });
     const offeredTo = command.runnerId === older ? olderPeer : unsupportedPeer;
     const offer = await nextOffer(offeredTo);
-    // A minor-10 runner is sent no `agent`: the outbox encodes the offer down.
-    expect("agent" in offer.body).toBe(command.runnerId !== older);
+    expect(offer.body).toMatchObject({ agent: "opencode" });
     answer(offeredTo, offer, "accepted");
     await waitFor("the OpenCode task's acceptance", async () => (await test.db.task.findUniqueOrThrow({ where: { id: openCodeTask.taskId } })).state === "preparing");
     expect(await dispatchesOf(task)).toBe(0);

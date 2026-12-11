@@ -1,13 +1,13 @@
 "use client";
 
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, ShieldCheckIcon } from "lucide-react";
+import { CheckIcon, LockIcon, ShieldCheckIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { libraryItemIdSchema, modelIdSchema } from "@ostra/protocol";
-import type { AgentProfileId, ApprovalRulePreset } from "@ostra/protocol";
+import { libraryItemIdSchema, modelIdSchema, profileRoleOfTaskKind } from "@ostra/protocol";
+import type { AgentProfileId, AgentProfileRole, ApprovalRulePreset } from "@ostra/protocol";
 
 import { PageFrame, pageKeyLine, pageTitleGap } from "@/components/shell/page-frame";
 import { AlertDialog, AlertDialogContent } from "@/components/ui/alert-dialog";
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Chip } from "@/components/ui/status";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/cn";
 import { errorText } from "@/lib/errors";
 import { formatAge } from "@/lib/format";
@@ -35,7 +36,7 @@ import { showsPaidBy, subscriptionModelOf } from "./paid-by";
 import type { MemberSubscriptionsLine } from "./paid-by-field";
 import { EditorPanel } from "./profile-editor-panel";
 import type { ProfileDetail } from "./profile-types";
-import { dayText, modelName } from "./profile-words";
+import { dayText, modelName, profileDisplayName, ROLE_ORDER, roleLabel } from "./profile-words";
 import { draftToRules, emptyRule, groupRules } from "./rule-drafts";
 import { RulesSection } from "./rules-section";
 import { RunnerLabelsSection } from "./runner-labels-section";
@@ -232,6 +233,62 @@ const eyebrowOf = (detail: ProfileDetail | null, savedAt: number | null): string
 const NO_LIBRARY: ProfileLibrary = { attached: [], inherited: [] };
 
 /**
+ * The profile's Role (`Coding`, `Review`, `Refine`). Built-in profiles keep a fixed role; review
+ * profiles show a plain-language note explaining they always run read-only with review tools.
+ */
+export const RoleSection = ({ role, readOnly, builtIn, onChange }: {
+  readonly role: AgentProfileRole;
+  readonly readOnly: boolean;
+  readonly builtIn: boolean;
+  readonly onChange: (role: AgentProfileRole) => void;
+}) => {
+  const id = useId();
+  const locked = readOnly || builtIn;
+  return (
+    <EditorSection title={t("agentProfiles.role.label")} note={t("agentProfiles.role.hint")}>
+      {readOnly ? (
+        <p className="flex h-8 items-center gap-2 text-body" data-testid="profile-role-read" data-role={role}>
+          <Chip>{roleLabel(role)}</Chip>
+        </p>
+      ) : (
+        <ToggleGroup
+          type="single"
+          value={role}
+          disabled={locked}
+          aria-label={t("agentProfiles.role.label")}
+          aria-describedby={builtIn ? `${id}-locked` : undefined}
+          data-testid="profile-role"
+          data-role={role}
+          onValueChange={(value) => {
+            if (value === "coding" || value === "review" || value === "refine") {
+              onChange(value);
+            }
+          }}
+        >
+          {ROLE_ORDER.map((option) => (
+            <ToggleGroupItem key={option} value={option} data-role-option={option}>
+              {roleLabel(option)}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      )}
+      {builtIn ? (
+        <p id={`${id}-locked`} className="mt-1.5 flex items-center gap-1.5 text-[12.5px] text-faint" data-testid="profile-role-locked">
+          <LockIcon aria-hidden className="size-[13px] shrink-0 stroke-[1.75]" />
+          {t("agentProfiles.role.builtInLocked")}
+        </p>
+      ) : null}
+      {role === "review" ? (
+        <p className="mt-2 flex items-start gap-1.5 text-[13px] text-muted" data-testid="profile-role-review-note">
+          <ShieldCheckIcon aria-hidden className="mt-[3px] size-[13px] shrink-0 stroke-[1.75] text-faint" />
+          {t("agentProfiles.role.reviewNote")}
+        </p>
+      ) : null}
+    </EditorSection>
+  );
+};
+
+/**
  * Milestone 8 (F-145; agent-profile-library.md): a profile's library items in its editor. The
  * draft's attached IDs start from what's saved; a pick or a detach changes only the draft, and
  * "Save profile" applies it. The section's count, the picker and the refusal at a limit.
@@ -326,7 +383,7 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
   // The draft starts from what loaded, once; a save resets it from the saved profile.
   useEffect(() => {
     if (loaded === null || saved !== null) return;
-    const builtIn = list.data?.find((profile) => profile.builtIn);
+    const builtIn = list.data?.find((profile) => profile.builtIn && profile.role === "coding") ?? list.data?.find((profile) => profile.builtIn);
     const first = loaded === "new" ? newDraft("opencode", builtIn?.modelName ?? null, builtIn?.provider?.providerId ?? null) : draftFromDetail(loaded);
     setSaved(first);
     setDraft(first);
@@ -409,10 +466,12 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
     }
   }, []);
 
+  const loadedDisplayName = data === null ? "" : profileDisplayName(data);
+  const shownName = draft === null ? loadedDisplayName : data !== null && draft.name === data.name ? loadedDisplayName : draft.name;
   const crumbs = [
     { label: me.data?.organization?.name ?? t("shell.organization") },
     { label: t("agentProfiles.title"), href: "/organization/agent-profiles" },
-    { label: nameOr(draft?.name, profileId === null ? t("agentProfiles.editor.newTitle") : (data?.name ?? "")) },
+    { label: nameOr(shownName, profileId === null ? t("agentProfiles.editor.newTitle") : loadedDisplayName) },
   ];
 
   if (profileId !== null && detail.error !== null) {
@@ -461,7 +520,14 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
   };
   const saving = save.isPending || attach.isPending || detach.isPending;
   const newSkill = (): SkillDraft => ({ key: nextKey("skill"), name: "", body: "", files: [] });
-  const title = current.name.trim() === "" ? (profileId === null ? t("agentProfiles.editor.newTitle") : (data?.name ?? "")) : current.name;
+  const title =
+    current.name.trim() === ""
+      ? profileId === null
+        ? t("agentProfiles.editor.newTitle")
+        : loadedDisplayName
+      : data !== null && current.name === data.name
+        ? loadedDisplayName
+        : current.name;
   // A removed member can be granted nothing (ADR 0053): the list keeps them for history only.
   const memberList = (members.data ?? []).filter((member) => member.state !== "removed").map((member) => ({ memberId: member.memberId, name: member.name, email: member.email }));
 
@@ -526,6 +592,7 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
           </div>
         ) : (
           <>
+            <RoleSection role={current.role} readOnly={readOnly} builtIn={builtIn} onChange={(role) => { update({ ...current, role }); }} />
             <AgentAndModel draft={current} readOnly={readOnly} detail={data} options={modelOptions.data} providers={providerOptions.data} onChange={update} onHighlight={setHighlighted} />
             <EditorSection title={t("agentProfiles.editor.instructions")} note={t("agentProfiles.editor.instructionsNote")}>
               {readOnly && current.instructions === "" ? (
@@ -577,11 +644,23 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
           body={
             <>
               {t("agentProfiles.props.archiveBody")}
-              {(data?.defaults ?? []).map((entry) => (
-                <span key={`${entry.projectId}-${entry.kind}`} className="mt-2 block">
-                  {t("agentProfiles.props.archiveMoves", { project: entry.projectName, kind: t(`agentProfiles.kindTasks.${entry.kind}`), builtIn: list.data?.find((profile) => profile.builtIn)?.name ?? "OpenCode" })}
-                </span>
-              ))}
+              {(data?.defaults ?? []).map((entry) => {
+                const expectedRole = profileRoleOfTaskKind(entry.kind);
+                const fallbackProfile = list.data?.find((profile) => profile.builtIn && profile.role === expectedRole);
+                const fallbackName =
+                  fallbackProfile === undefined
+                    ? expectedRole === "review"
+                      ? t("agentProfiles.builtInName.review")
+                      : expectedRole === "refine"
+                        ? t("agentProfiles.builtInName.refine")
+                        : "OpenCode"
+                    : profileDisplayName(fallbackProfile);
+                return (
+                  <span key={`${entry.projectId}-${entry.kind}`} className="mt-2 block">
+                    {t("agentProfiles.props.archiveMoves", { project: entry.projectName, kind: t(`agentProfiles.kindTasks.${entry.kind}`), builtIn: fallbackName })}
+                  </span>
+                );
+              })}
             </>
           }
           cancel={t("common.cancel")}

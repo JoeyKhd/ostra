@@ -4,6 +4,7 @@ import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } fr
 import {
   ArrowUpIcon,
   CircleAlertIcon,
+  FileTextIcon,
   FolderGit2Icon,
   GitBranchIcon,
   GitMergeIcon,
@@ -30,6 +31,7 @@ import type { MeetingNoteId, ProjectId } from "@ostra/protocol";
 
 import { ProfilePicker, useStartProfile } from "@/components/agent-profiles/profile-picker";
 import type { StartProfile } from "@/components/agent-profiles/profile-picker";
+import { profileDisplayName } from "@/components/agent-profiles/profile-words";
 import { ClaudeLineNote, PaidByPicker, SubscriptionPaidByRow } from "@/components/claude/claude-line";
 import { lineBlocks, nextPaidText, pinToSend } from "@/components/claude/claude-line-words";
 import type { ClaudeLine, LineSubscriptionId } from "@/components/claude/claude-line-words";
@@ -196,8 +198,9 @@ const NextRow = ({ icon, children }: { readonly icon: ReactNode; readonly childr
   </li>
 );
 
-const WhatHappensNext = ({ project, agentName, runner, slug, files, ticketBoard, claudeLine }: {
+export const WhatHappensNext = ({ project, kind, agentName, runner, slug, files, ticketBoard, claudeLine }: {
   readonly project: ProjectSummary;
+  readonly kind: "code" | "refine";
   readonly agentName: string;
   /** Milestone 12 (F-018/c13): a profile paid by members' Claude subscriptions says what pays; `null` for a key's. */
   readonly claudeLine: ClaudeLine | null;
@@ -235,15 +238,33 @@ const WhatHappensNext = ({ project, agentName, runner, slug, files, ticketBoard,
             </span>
           </NextRow>
         )}
-        <NextRow icon={<GitBranchIcon aria-hidden />}>
-          {claudeLine !== null ? <span data-testid="next-paid-by">{nextPaidText(claudeLine, agentName)}</span> : slug === null ? t("newTask.nextBranchEmpty", { agent: agentName }) : (
-            <>
-              {t("newTask.nextBranch", { agent: agentName })}{" "}
-              <span className="font-mono text-ui text-text" data-testid="branch-preview">ostra/<span className="text-faint">…</span>-{slug}</span>
-            </>
-          )}
-        </NextRow>
-        <NextRow icon={<GitPullRequestIcon aria-hidden />}>{t("newTask.nextPr")}</NextRow>
+        {kind === "refine" ? (
+          <>
+            {claudeLine === null ? null : (
+              <NextRow icon={<SparklesIcon aria-hidden />}>
+                <span data-testid="next-paid-by">{nextPaidText(claudeLine, agentName)}</span>
+              </NextRow>
+            )}
+            <NextRow icon={<GitBranchIcon aria-hidden />}>
+              {repo === undefined
+                ? t("newTask.nextRefineReadOnlyNoRepo", { agent: agentName })
+                : fill(t("newTask.nextRefineReadOnly"), { agent: agentName, repo: <Code>{repo.fullName}</Code> })}
+            </NextRow>
+            <NextRow icon={<FileTextIcon aria-hidden />}>{t("newTask.nextRefineDraft")}</NextRow>
+          </>
+        ) : (
+          <>
+            <NextRow icon={<GitBranchIcon aria-hidden />}>
+              {claudeLine !== null ? <span data-testid="next-paid-by">{nextPaidText(claudeLine, agentName)}</span> : slug === null ? t("newTask.nextBranchEmpty", { agent: agentName }) : (
+                <>
+                  {t("newTask.nextBranch", { agent: agentName })}{" "}
+                  <span className="font-mono text-ui text-text" data-testid="branch-preview">ostra/<span className="text-faint">…</span>-{slug}</span>
+                </>
+              )}
+            </NextRow>
+            <NextRow icon={<GitPullRequestIcon aria-hidden />}>{t("newTask.nextPr")}</NextRow>
+          </>
+        )}
       </ul>
     </Section>
   );
@@ -331,8 +352,9 @@ const PanelSkeleton = () => (
   </div>
 );
 
-const Properties = ({ project, profile, runner, boxSize, noKey, servingKey, files, takes, ticketBoard, claudeLine }: {
+const Properties = ({ project, kind, profile, runner, boxSize, noKey, servingKey, files, takes, ticketBoard, claudeLine }: {
   readonly project: ProjectSummary;
+  readonly kind: "code" | "refine";
   /** Milestone 12 (F-018/c13): the Claude line for a profile paid by subscriptions; `null` for a key's profile. */
   readonly claudeLine: ClaudeLine | null | undefined;
   /** F-097/c2: the board its ticket is made on as it starts (the `Ticket` row); `null` for none. */
@@ -362,7 +384,11 @@ const Properties = ({ project, profile, runner, boxSize, noKey, servingKey, file
             <PropRow label={t("newTask.keyBase")}><span className="truncate font-mono text-ui">{repo.defaultBranch}</span></PropRow>
           </>
         )}
-        <PropRow label={t("newTask.keyBranch")}><span className="text-muted">{t("newTask.branchLater")}</span></PropRow>
+        {kind === "refine" ? (
+          <PropRow label={t("draft.pushes")}><span className="text-muted">{t("draft.pushesNone")}</span></PropRow>
+        ) : (
+          <PropRow label={t("newTask.keyBranch")}><span className="text-muted">{t("newTask.branchLater")}</span></PropRow>
+        )}
         {ticketBoard === null ? null : (
           <PropRow label={t("newTask.panel.ticket")}>
             {t("newTask.panel.ticketValue")
@@ -382,7 +408,7 @@ const Properties = ({ project, profile, runner, boxSize, noKey, servingKey, file
           <div className="flex h-[30px] items-center"><Skeleton className="w-[160px]" /></div>
         ) : (
           <>
-            <PropRow label={t("newTask.keyProfile")}><SlidersHorizontalIcon aria-hidden /><span className="truncate" data-testid="chosen-profile">{profile?.name ?? "–"}</span></PropRow>
+            <PropRow label={t("newTask.keyProfile")}><SlidersHorizontalIcon aria-hidden /><span className="truncate" data-testid="chosen-profile">{profile === null ? "–" : profileDisplayName(profile)}</span></PropRow>
             {profile === null ? null : (
               <PropRow label={t("newTask.keyAgent")}><SquareTerminalIcon aria-hidden /><span className="truncate">{profile.agentName}</span></PropRow>
             )}
@@ -592,13 +618,13 @@ export const NewTaskView = () => {
     <PageFrame
       crumbs={crumbs}
       wideProperties
-      properties={project === undefined ? <PanelSkeleton /> : <Properties project={project} profile={profile} runner={runner} boxSize={defaultSize} noKey={noKey} servingKey={check.data?.kind === "open" && check.data.providerName !== "" ? check.data.providerName : null} files={{ entries: attachments.items, limits: files.limits }} takes={takes} ticketBoard={ticketBoard} claudeLine={claudeLine} />}
+      properties={project === undefined ? <PanelSkeleton /> : <Properties project={project} kind={kind} profile={profile} runner={runner} boxSize={defaultSize} noKey={noKey} servingKey={check.data?.kind === "open" && check.data.providerName !== "" ? check.data.providerName : null} files={{ entries: attachments.items, limits: files.limits }} takes={takes} ticketBoard={ticketBoard} claudeLine={claudeLine} />}
     >
       <div>
         <PageHeading
           {...(project === undefined ? {} : { eyebrow: t("newTask.eyebrow", { project: project.slug }) })}
           title={t("newTask.title")}
-          lede={t("newTask.lede")}
+          lede={kind === "refine" ? t("newTask.ledeRefine") : t("newTask.lede")}
         />
         <form
           onSubmit={submit}
@@ -698,7 +724,7 @@ export const NewTaskView = () => {
                 ) : (
                   <>
                     {starting || checking ? <LoaderCircleIcon aria-hidden className="animate-spin" /> : <ArrowUpIcon aria-hidden />}
-                    {starting ? t("newTask.starting") : t("newTask.startTask")}
+                    {starting ? t("newTask.starting") : kind === "refine" ? t("newTask.startRefine") : t("newTask.startTask")}
                   </>
                 )}
               </Button>
@@ -744,7 +770,7 @@ export const NewTaskView = () => {
             {noKey === null ? (
               <>
                 <FilesNextRow entries={attachments.items} variant="line" className="md:hidden" />
-                <WhatHappensNext project={project} agentName={agentName} runner={runner} slug={slug} files={attachments.items} ticketBoard={ticketBoard} claudeLine={claudeLine ?? null} />
+                <WhatHappensNext project={project} kind={kind} agentName={agentName} runner={runner} slug={slug} files={attachments.items} ticketBoard={ticketBoard} claudeLine={claudeLine ?? null} />
               </>
             ) : (
               <Section title={t("newTask.nextTitle")} className="mt-8"><NoKeyNext noKey={noKey} /></Section>

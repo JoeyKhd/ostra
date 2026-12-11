@@ -1,5 +1,5 @@
 import { blobIdSchema } from "@ostra/protocol";
-import type { AgentPaidBy, AgentProfileId, EffortLevel, MemberId, ProviderId } from "@ostra/protocol";
+import type { AgentPaidBy, AgentProfileId, AgentProfileRole, EffortLevel, MemberId, ProviderId } from "@ostra/protocol";
 
 import type { MessageKey } from "@/lib/messages";
 import type { RouterOutputs } from "@/lib/trpc";
@@ -42,6 +42,7 @@ export type AgentOptions = ProfileDetail["agentOptions"];
 
 export type ProfileDraft = {
   readonly name: string;
+  readonly role: AgentProfileRole;
   readonly adapter: string;
   /**
    * Milestone 12 (F-018/c5, F-021): a provider's `key`, or each starting member's own subscription
@@ -187,6 +188,7 @@ export const commandLine = (server: Extract<ServerDraft, { transport: "stdio" }>
 /** The draft of a profile as loaded. */
 export const draftFromDetail = (detail: ProfileDetail): ProfileDraft => ({
   name: detail.name,
+  role: detail.role,
   adapter: detail.adapter,
   paidBy: detail.paidBy,
   agentOptions: detail.agentOptions,
@@ -228,8 +230,9 @@ export const draftFromDetail = (detail: ProfileDetail): ProfileDraft => ({
 });
 
 /** A new profile's draft: the agent, the built-in profile's provider and model, nothing else (agent-profile.md, "New profile"). */
-export const newDraft = (adapter: string, model: ModelName | null, providerId: ProviderId | null = null): ProfileDraft => ({
+export const newDraft = (adapter: string, model: ModelName | null, providerId: ProviderId | null = null, role: AgentProfileRole = "coding"): ProfileDraft => ({
   name: "",
+  role,
   adapter,
   paidBy: "key",
   agentOptions: {},
@@ -257,6 +260,7 @@ export const saveInputOf = (draft: ProfileDraft, profileId: AgentProfileId | nul
   ...(profileId === null ? {} : { profileId }),
   ...(draft.effort === savedEffort ? {} : { effort: draft.effort }),
   name: draft.name.trim(),
+  role: draft.role,
   adapter: draft.adapter,
   modelId: null,
   modelName: draft.model,

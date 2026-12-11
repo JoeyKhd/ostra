@@ -2,28 +2,29 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import {
   acceptOffer,
+  completeReview,
   dispatchTask,
   dispatchWaitFromDb,
   jobPayloadSchemas,
   postgresAuditLog,
   postgresChangeNotices,
   postgresCommandOutbox,
+  publishReviewToGithub,
   recordPullRequestState,
   sendMemberMessageInTx,
+  sendReviewFixes,
   stopTask,
   reviewHeadsSchema,
   submitReview,
   utcDayOf,
 } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
-import { blobIdSchema, clientMessageIdSchema, connectionIdSchema, memberIdSchema, questionIdSchema, segmentIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
+import { clientMessageIdSchema, connectionIdSchema, memberIdSchema, questionIdSchema, reviewRunIdSchema, sessionIdSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
 import type { Finding, RepoId, SessionId, TaskId } from "@ostra/protocol";
 import { queueSettings } from "@ostra/jobs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RunnerRef } from "../gateway/context.ts";
-import { sessionEndedHandler } from "../reactions/session-end.ts";
-import { FakeModelProvider } from "../testing/fake-adapters.ts";
 import { agentPushes, checkRun, followFreshSession, newHead, recorded, seedTaskInCi, startLoopHarness, stateOf } from "../testing/review-loop.ts";
 import type { LoopHarness, LoopPr, LoopTask } from "../testing/review-loop.ts";
 import { drive, jobContext } from "../testing/turns.ts";
@@ -46,7 +47,7 @@ beforeAll(async () => {
   h = await startLoopHarness();
   const model = await h.db.model.create({ data: { organizationId: h.world.organizationId, providerId: h.world.providerId, endpointModelId: "review-model-over" } });
   const profile = await h.db.agentProfile.create({
-    data: { organizationId: h.world.organizationId, name: "Review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
+    data: { organizationId: h.world.organizationId, name: "Review", role: "review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
   });
   reviewProfileId = profile.id;
 });
@@ -123,17 +124,6 @@ const submit = (reviewTaskId: TaskId, findings: readonly Finding[]) =>
     submitReview({ tx, jobs: h.jobs, notices: postgresChangeNotices, clock: h.clock, logger: h.logger }, { organizationId: h.world.organizationId, reviewTaskId, review: { summary: "One small thing.", findings: [...findings] } }),
   );
 
-/** A read-only turn's end as a runner sends it: its words, then its save with no repos. */
-const turnEnds = (task: DrivenTask, ordinal: number) => {
-  const turnId = turnIdSchema.parse(`turn-end-${randomBytes(3).toString("hex")}`);
-  return task.send(
-    { kind: "agent.message", turnId, segmentId: segmentIdSchema.parse(`s-${randomBytes(3).toString("hex")}`), text: "Handed in." },
-    { kind: "turn.ended", turnId, stopReason: "end_turn" },
-    { kind: "session.saved", turnOrdinal: ordinal, repos: [], archive: { blobId: blobIdSchema.parse(`blob-archive-${randomBytes(3).toString("hex")}`), size: 100, sha256: "a".repeat(64) } },
-  );
-};
-
-/** The `stop` commands sent for a task's sessions. */
 const stopsFor = async (taskId: string): Promise<readonly string[]> =>
   [
     ...(await h.db.command.findMany({ where: { taskId, kind: "stop" }, select: { body: true } })),
@@ -150,21 +140,6 @@ const roundPromptOf = async (reviewTaskId: TaskId): Promise<string> => {
   const event = await h.db.event.findFirstOrThrow({ where: { taskId: reviewTaskId, kind: "user.message" }, orderBy: { seq: "desc" } });
   const payload = event.payload;
   return typeof payload === "object" && payload !== null && !Array.isArray(payload) && typeof payload["text"] === "string" ? payload["text"] : "";
-};
-
-/** Core's `task.session-ended` job, for the session's stored end. */
-const sessionEndJobRuns = async (task: DrivenTask): Promise<void> => {
-  const ended = await h.db.event.findFirstOrThrow({ where: { taskId: task.taskId, sessionId: task.sessionId, kind: "session.ended" }, orderBy: { seq: "desc" } });
-  await sessionEndedHandler({
-    db: h.db,
-    jobs: h.jobs,
-    notices: postgresChangeNotices,
-    audit: postgresAuditLog,
-    clock: h.clock,
-    adapters: { codeHost: h.codeHost, secretStore: h.secretStore, modelProvider: new FakeModelProvider() },
-    publicUrl: "http://localhost:3000",
-    logger: h.logger,
-  })(jobContext("task.session-ended", { organizationId: task.organizationId, taskId: task.taskId, sessionId: task.sessionId, eventSeq: ended.seq }, h.logger));
 };
 
 const memberMessage = (taskId: TaskId, text: string) =>
@@ -256,20 +231,16 @@ describe("the review loop's fixes (2026-12-09): a review ends when its code task
 });
 
 describe("the review loop's fixes (2026-12-09): a rested review lets go and asks nobody", () => {
-  it("F-100/c1: a review that rests as done after its post lets its box go at once: its runner is told to stop its session", async () => {
+  it("F-100/c1: a review that rests as done after hand-in lets its box go at once: its runner is told to stop its session", async () => {
     const { pr, reviewTaskId, review } = await reviewing();
     expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
-    await turnEnds(review, 1);
-    expect(await stopsFor(reviewTaskId)).toEqual([]);
-    await h.drain(["review.post"]);
     expect(await stateOf(h, reviewTaskId)).toBe("done");
     expect(await stopsFor(reviewTaskId)).toEqual([review.sessionId]);
   });
 
-  it("F-100/c1: a question the review agent asks after its round posted opens no item on the done review", async () => {
+  it("F-100/c1: a question the review agent asks after its round finished opens no item on the done review", async () => {
     const { pr, reviewTaskId, review } = await reviewing();
     expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
-    await h.drain(["review.post"]);
     expect(await stateOf(h, reviewTaskId)).toBe("done");
     // The agent's turn goes on after its hand-in, and asks something.
     const turnId = turnIdSchema.parse(`turn-${randomBytes(3).toString("hex")}`);
@@ -280,12 +251,11 @@ describe("the review loop's fixes (2026-12-09): a rested review lets go and asks
   });
 
   it("F-100/c1: a new round's review closes the items its review task kept from the round before", async () => {
-    const { task, pr, reviewTaskId, review } = await reviewing();
-    // The agent ends its turn without its review, and the idle timer ends its session: it needs its driver.
-    await turnEnds(review, 1);
-    await review.send({ kind: "session.ended", outcome: "without-changes", repos: [] });
-    await sessionEndJobRuns(review);
-    expect(await stateOf(h, reviewTaskId)).toBe("needs_you/stalled");
+    const { task, pr, reviewTaskId } = await reviewing();
+    // Simulate an open item kept on the review task from an earlier conversational turn / approval.
+    await h.db.needsYouItem.create({
+      data: { organizationId: h.world.organizationId, projectId: h.world.projectId, taskId: reviewTaskId, reason: "stalled", audience: "driver", state: "open" },
+    });
     expect(await openItemsOf(reviewTaskId)).toEqual(["stalled"]);
     // A person pushes: the round is over, and a new one starts on the new head.
     pr.head = newHead(h.codeHost, pr.repo);
@@ -306,7 +276,7 @@ describe("the review loop's fixes (2026-12-09): each round reviews on the projec
     expect(await h.db.task.findUniqueOrThrow({ where: { id: reviewTaskId }, select: { agentProfileId: true } })).toEqual({ agentProfileId: reviewProfileId });
     // An admin points the project's reviews at another profile.
     const model = await h.db.model.create({ data: { organizationId: h.world.organizationId, providerId: h.world.providerId, endpointModelId: `review-model-${randomBytes(3).toString("hex")}` } });
-    const other = await h.db.agentProfile.create({ data: { organizationId: h.world.organizationId, name: "Strict review", adapter: "opencode", modelId: model.id } });
+    const other = await h.db.agentProfile.create({ data: { organizationId: h.world.organizationId, name: "Strict review", role: "review", adapter: "opencode", modelId: model.id } });
     await h.db.project.update({ where: { id: h.world.projectId }, data: { defaultReviewProfileId: other.id } });
     // A person pushes: the next round reviews the new head, on the new profile.
     pr.head = newHead(h.codeHost, pr.repo);
@@ -322,11 +292,21 @@ describe("the review loop's fixes (2026-12-09): each round reviews on the projec
   });
 });
 
+/** Simulates an in-flight `review.post` job on a `submitted` run for post-worker failure/void tests. */
+const enqueueSubmittedPost = async (codeTaskId: string, reviewTaskId: TaskId, repoId: RepoId): Promise<string> => {
+  const run = await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId }, orderBy: { round: "desc" } });
+  await h.db.reviewRun.update({ where: { id: run.id }, data: { state: "submitted" } });
+  await h.db.task.update({ where: { id: reviewTaskId }, data: { state: "running" } });
+  await h.db.task.update({ where: { id: codeTaskId }, data: { subState: "ai_review" } });
+  await h.db.$transaction((tx) => h.jobs.enqueueInTx(tx, "review.post", { organizationId: h.world.organizationId, reviewRunId: reviewRunIdSchema.parse(run.id), repoId }));
+  return run.id;
+};
+
 describe("the review loop's fixes (2026-12-09): a post never brings a void round back", () => {
   it("F-100/c3: a review posted while its PR's head moved stays void: the run isn't marked posted, and the code task follows CI on the new head", async () => {
-    const { task, pr, reviewTaskId, review } = await reviewing();
+    const { task, pr, reviewTaskId } = await reviewing();
     expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
-    await turnEnds(review, 1);
+    await enqueueSubmittedPost(task.taskId, reviewTaskId, pr.repoId);
     // A person pushes while the review's post is in flight.
     h.codeHost.beforeCreateReview = async () => {
       h.codeHost.beforeCreateReview = null;
@@ -391,9 +371,9 @@ describe("the review loop's fixes (2026-12-09): a review is of the PRs' heads as
   });
 
   it("F-100/c3: a handed-in review of a head the PR no longer has is void at its post, and its code task goes back to CI on the new head", async () => {
-    const { task, pr, reviewTaskId, review } = await reviewing();
+    const { task, pr, reviewTaskId } = await reviewing();
     expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
-    await turnEnds(review, 1);
+    await enqueueSubmittedPost(task.taskId, reviewTaskId, pr.repoId);
     pr.head = newHead(h.codeHost, pr.repo);
     await h.db.taskRepo.update({ where: { id: pr.taskRepoId }, data: { headSha: pr.head } });
     await h.drain(["review.post"]);
@@ -411,9 +391,9 @@ describe("the review loop's fixes (2026-12-09): a review that can't post or star
     (await h.db.needsYouItem.findFirst({ where: { taskId, reason: "waiting_for_reviewer", state: "open" }, select: { summary: true } }))?.summary ?? null;
 
   it("F-100/c3: a review the code host refuses for good ends its round at once: the run failed, the review task rested, the code task on to its reviewers with the reason", async () => {
-    const { task, pr, reviewTaskId, review } = await reviewing();
+    const { task, pr, reviewTaskId } = await reviewing();
     expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
-    await turnEnds(review, 1);
+    await enqueueSubmittedPost(task.taskId, reviewTaskId, pr.repoId);
     // The PR was closed on the host, say: every review is refused, as every retry's would be.
     h.codeHost.refuseReviewsWith = "forbidden";
     const before = h.codeHost.reviewCalls.length;
@@ -428,9 +408,9 @@ describe("the review loop's fixes (2026-12-09): a review that can't post or star
   });
 
   it("F-100/c3: a post the code host can't take right now is retried, and the queue's last try ends the round", async () => {
-    const { task, pr, reviewTaskId, review } = await reviewing();
+    const { task, pr, reviewTaskId } = await reviewing();
     expect(await submit(reviewTaskId, [nit(pr.repoId)])).toMatchObject({ ok: true });
-    await turnEnds(review, 1);
+    await enqueueSubmittedPost(task.taskId, reviewTaskId, pr.repoId);
     h.codeHost.refuseReviewsWith = "unavailable";
     const [recordedPost] = recorded(h, "review.post");
     const payload = jobPayloadSchemas["review.post"].parse(recordedPost);
@@ -471,13 +451,21 @@ describe("the review loop's fixes (2026-12-09): a review that can't post or star
 describe("the review loop's fixes (2026-12-09): a finding is one finding across rounds, judged on its own PR's diff", () => {
   const blocking = (repoId: RepoId, line: number, title: string): Finding => ({ repoId, path: "src/index.ts", line, side: "new", severity: "blocking", title, body: "It matters.", suggestion: null });
 
-  /** Round 1's review posted, its findings round fixed on a new head, CI passed, and round 2's review task running. */
+  /** Round 1's review ready & posted, its fixes sent on a new head, CI passed, and round 2's review task running. */
   const toRoundTwo = async (round1: (repoId: RepoId) => readonly Finding[], repos: 1 | 2 = 1) => {
-    const { task, pr, reviewTaskId, review } = await reviewing(repos);
+    const { task, pr, reviewTaskId } = await reviewing(repos);
     expect(await submit(reviewTaskId, round1(pr.repoId))).toMatchObject({ ok: true });
-    await turnEnds(review, 1);
+    expect(
+      await publishReviewToGithub(
+        { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } },
+        scope(),
+        { taskId: task.taskId },
+      ),
+    ).toMatchObject({ ok: true });
     await h.drain(["review.post"]);
-    await h.drain(["round.start"]);
+    expect(
+      await sendReviewFixes({ db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock }, scope(), { taskId: task.taskId }),
+    ).toMatchObject({ ok: true });
     expect(await stateOf(h, task.taskId)).toBe("in_review/fixing_findings");
     await agentPushes(h, task);
     for (const one of task.prs) checkRun(h, one, "test", "success");
@@ -490,8 +478,15 @@ describe("the review loop's fixes (2026-12-09): a finding is one finding across 
   };
 
   it("F-102/c1: a finding the next round reports again a line away, or on the same line, is that round's finding: neither resolved nor counted twice", async () => {
-    const { pr, reviewTaskId, firstRunId } = await toRoundTwo((repoId) => [blocking(repoId, 5, "Declare the Node >= 20 requirement"), blocking(repoId, 12, "Check the token's expiry")]);
+    const { task, pr, reviewTaskId, firstRunId } = await toRoundTwo((repoId) => [blocking(repoId, 5, "Declare the Node >= 20 requirement"), blocking(repoId, 12, "Check the token's expiry")]);
     expect(await submit(reviewTaskId, [blocking(pr.repoId, 4, "Declare the Node >= 20  requirement"), blocking(pr.repoId, 12, "Check the token's expiry")])).toMatchObject({ ok: true });
+    expect(
+      await publishReviewToGithub(
+        { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } },
+        scope(),
+        { taskId: task.taskId },
+      ),
+    ).toMatchObject({ ok: true });
     await h.drain(["review.post"]);
     const second = await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId, round: 2 } });
     // Round 1's copies are superseded by round 2's, which are the open ones.
@@ -510,11 +505,21 @@ describe("the review loop's fixes (2026-12-09): a finding is one finding across 
     h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
     h.codeHost.ci.setDiff(other.repo, other.number, [{ path: "lib/other.ts", new: [{ start: 1, end: 5 }], old: [] }]);
     expect(await submit(reviewTaskId, [])).toMatchObject({ ok: true });
+    expect(
+      await publishReviewToGithub(
+        { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } },
+        scope(),
+        { taskId: task.taskId },
+      ),
+    ).toMatchObject({ ok: true });
     await h.drain(["review.post"]);
     // Not reported again, and still on its own PR's diff: resolved, not outdated.
     const second = await h.db.reviewRun.findFirstOrThrow({ where: { reviewTaskId, round: 2 } });
     expect(await h.db.finding.findFirstOrThrow({ where: { reviewRunId: firstRunId } })).toMatchObject({ state: "resolved", resolvedInRunId: second.id });
-    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await completeReview({ db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock }, scope(), { taskId: task.taskId })).toMatchObject({ ok: true });
+    // With 0 GitHub reviewers, completing AI review marks pipeline completed while leaving subState in awaiting_human.
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect((await h.db.task.findUniqueOrThrow({ where: { id: task.taskId }, select: { reviewPipelineState: true } })).reviewPipelineState).toBe("completed");
   });
 });
 

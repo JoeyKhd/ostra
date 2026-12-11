@@ -180,6 +180,7 @@ describe("the profile editor's Paid by", () => {
     const profile: AutomationProfile = {
       profileId: agentProfileIdSchema.parse("01900000-0000-7000-8000-0000000000b1"),
       name: "Claude Code",
+      role: "coding",
       builtIn: false,
       planFirst: false,
       ruleCount: 0,

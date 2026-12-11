@@ -64,6 +64,7 @@ const taskOf = (over: Partial<Task>): Task => ({
   subState: "ci_running",
   reviewOf: null,
   aiReview: null,
+  reviewPipeline: null,
   prBar: null,
   prefs: { prSummaryOpen: false, taskDetailsOpen: false },
   review: null,
@@ -214,12 +215,13 @@ describe("a review task's page (F-151/c7)", () => {
   });
 
   it("F-151/c7: a code task's tabs and top bar: Preview | Properties, copy link, Take it local (no Review or PR button)", () => {
-    expect(tabsOf("code")).toEqual(["activity", "changes", "checks", "events"]);
+    expect(tabsOf("code")).toEqual(["activity", "changes", "review", "checks", "events"]);
     expect(openTabOf("code", "checks", false)).toBe("checks");
+    expect(openTabOf("code", "review", false)).toBe("review");
     expect(openTabOf("code", "draft", false)).toBe("activity");
     // 2026-12-10 (choice 5): the Event log is Details' link, a tab only while it's open.
-    expect(shownTabsOf("code", "activity")).toEqual(["activity", "changes", "checks"]);
-    expect(shownTabsOf("code", openTabOf("code", "events", false))).toEqual(["activity", "changes", "checks", "events"]);
+    expect(shownTabsOf("code", "activity")).toEqual(["activity", "changes", "review", "checks"]);
+    expect(shownTabsOf("code", openTabOf("code", "events", false))).toEqual(["activity", "changes", "review", "checks", "events"]);
     expect(shownTabsOf("review", "activity")).toEqual(["activity"]);
     const bar = topBarOf(s2);
     expect(bar).toContain('data-testid="side-pane-toggle"');
@@ -307,5 +309,16 @@ describe("the status line (F-151/c9)", () => {
     expect(statusDoingOf({ kind: "editing", path: "src/keys/shortcuts.ts" }).find((segment) => segment.mono)?.text).toBe("shortcuts.ts");
     expect(statusDoingOf(null)).toEqual([]);
     expect(t("task.status.box.released")).toBe("box released");
+  });
+
+  it("F-184/c6: a code task exposes Review tab between Changes and Checks while review and refine tasks omit it", () => {
+    expect(tabsOf("code")).toEqual(["activity", "changes", "review", "checks", "events"]);
+    expect(shownTabsOf("code", "activity")).toEqual(["activity", "changes", "review", "checks"]);
+    expect(openTabOf("code", "review", false)).toBe("review");
+    expect(tabsOf("review")).not.toContain("review");
+    expect(openTabOf("review", "review", false)).toBe("activity");
+    expect(tabsOf("refine")).not.toContain("review");
+    expect(openTabOf("refine", "review", true)).toBe("activity");
+    expect(openTabOf("refine", null, true)).toBe("draft");
   });
 });

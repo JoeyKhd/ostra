@@ -201,11 +201,12 @@ export type Finding = z.infer<typeof findingSchema>;
 
 export const reviewSummarySchema = bytesCapped(runnerLimits.reviewSummaryMaxBytes, "the summary");
 
-/** `submit_review`'s input: a summary and the findings. Their text is never logged. */
+/** `submit_review`'s input: a summary, the findings, and optional `revision` (minor 14). Their text is never logged. */
 export const submitReviewInputSchema = z
   .strictObject({
     summary: reviewSummarySchema,
     findings: z.array(toolFindingSchema).max(runnerLimits.reviewFindingsMax),
+    revision: z.boolean().optional(),
   })
   .describe("A review. Its text is never logged.");
 export type SubmitReviewInput = z.infer<typeof submitReviewInputSchema>;
@@ -348,7 +349,14 @@ export const reviewRequestFromTool = (
     }
     findings.push({ repoId, ...finding });
   }
-  return { ok: true, value: { summary: input.summary, findings } };
+  return {
+    ok: true,
+    value: {
+      summary: input.summary,
+      findings,
+      ...(input.revision === undefined ? {} : { revision: input.revision }),
+    },
+  };
 };
 
 /** A proposal's request from the tool's input: each repo by ID, or the first repo the task lacks. */
@@ -390,14 +398,25 @@ export const encodeDraftRequestForMinor = (draft: RefineDraft, minor: number): R
   return minor12;
 };
 
-/** A review as a core at `minor` reads it: below minor 7, its findings lose their attachments. */
+/** A review as a core at `minor` reads it: below minor 14, `revision` is dropped; below minor 7, its findings lose their attachments. */
 export const encodeReviewRequestForMinor = (body: ReviewRequestBody, minor: number): ReviewRequestBody => {
-  if (minor >= 7) {
+  if (minor >= 14) {
     return body;
   }
+  const at13: ReviewRequestBody = (() => {
+    if (!("revision" in body)) {
+      return body;
+    }
+    const stripped = { ...body };
+    Reflect.deleteProperty(stripped, "revision");
+    return stripped;
+  })();
+  if (minor >= 7) {
+    return at13;
+  }
   return {
-    ...body,
-    findings: body.findings.map((finding) => {
+    ...at13,
+    findings: at13.findings.map((finding) => {
       if (finding.attachmentIds === undefined) {
         return finding;
       }
@@ -981,9 +1000,13 @@ export const draftResultText = (response: DraftResponse): string => {
  */
 export const reviewResultText = (response: ReviewResponse): string => {
   if ("reviewRunId" in response) {
-    return response.already === true
-      ? "This round's review is already handed in, and it stands as it was. Nothing more is needed."
-      : "The review is saved. ostra posts it on the pull requests as comments, and a member reads every finding.";
+    if (response.already === true) {
+      return "This round's review is already handed in, and it stands as it was. Nothing more is needed.";
+    }
+    if (response.revised === true) {
+      return "Updated the review findings. A member reads every finding in the Review tab.";
+    }
+    return "The review is saved. ostra posts it on the pull requests as comments, and a member reads every finding.";
   }
   switch (response.code) {
     case "wrong-kind":

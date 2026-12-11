@@ -103,8 +103,14 @@ describe("rounds on a task nobody drives (the review loop's bug 1)", () => {
       submitReview({ tx, jobs: h.jobs, notices: postgresChangeNotices, clock: h.clock }, { organizationId: h.world.organizationId, reviewTaskId: taskIdSchema.parse(review.id), review: { summary: "One.", findings: [blocking(task)] } }),
     );
     expect(submitted.ok).toBe(true);
-    h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
-    await h.drain(["review.post"]);
+    if (!submitted.ok) throw new Error(submitted.message);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect(await h.db.reviewRun.findUniqueOrThrow({ where: { id: submitted.reviewRunId } })).toMatchObject({ state: "ready", blocking: 1 });
+    // Even if `round.start` is dispatched for a driverless task's findings while waiting in ai_review, it credits the organization's first admin.
+    await h.db.task.update({ where: { id: task.taskId }, data: { subState: "ai_review" } });
+    await h.db.$transaction((tx) =>
+      h.jobs.enqueueInTx(tx, "round.start", { organizationId: h.world.organizationId, taskId: task.taskId, kind: "findings", causeRef: submitted.reviewRunId }),
+    );
     await h.drain(["round.start"]);
     expect(await stateOf(h, task.taskId)).toBe("in_review/fixing_findings");
     expect(await lastMessage(task.taskId)).toEqual({ memberId: h.fixture.a.admin.id, intent: "fix-findings" });

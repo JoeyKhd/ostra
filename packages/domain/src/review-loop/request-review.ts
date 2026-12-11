@@ -4,6 +4,7 @@ import type { Db, DbEnum, Tx } from "@ostra/db";
 import { organizationIdSchema, projectIdSchema, taskIdSchema } from "@ostra/protocol";
 import type { TaskId } from "@ostra/protocol";
 
+import { subscriptionStartInTx } from "../claude/start.ts";
 import { requireProjectAccess } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import type { Ports, ServerAdapters } from "../ports.ts";
@@ -11,8 +12,9 @@ import { checkBudget, sessionModelIdInTx } from "../use-cases/budgets.ts";
 import type { UseCaseResult } from "../use-cases/common.ts";
 import { moveTaskInTx } from "../use-cases/moves.ts";
 import { resolveNeedsYouItemsInTx } from "../use-cases/needs-you-items.ts";
+import { ensureBuiltInKindProfilesInTx } from "../use-cases/refine-drafts.ts";
 import { combinedCiVerdictInTx } from "./evaluate-ci.ts";
-import { nextReviewRoundInTx, openTaskPrsInTx } from "./loop.ts";
+import { nextReviewRoundInTx, openTaskPrsInTx, reviewableTaskReposInTx } from "./loop.ts";
 import { reviewProfileInTx } from "./review.ts";
 import { recordPersonActionInTx } from "./rounds.ts";
 
@@ -43,29 +45,30 @@ export type AiReviewAskRefusal =
 
 /** What the ask reads of the task: its state, and whether the review loop is anywhere it can start from. */
 export type AiReviewAskFacts = {
-  readonly reviewComments: boolean;
+  readonly reviewComments?: boolean;
   readonly state: DbEnum.TaskState;
   readonly subState: DbEnum.TaskSubState | null;
   readonly needsYouReason: DbEnum.NeedsYouReason | null;
+  /** Number of reviewable repos (open PRs or pushed/ahead branches with a head commit). */
   readonly openPrs: number;
-  /** Every open PR's head has its CI verdict (always, on a code host that can't read CI). */
+  /** Every open PR's head has its CI verdict (always, when no PRs are open or CI results aren't read). */
   readonly ciDone: boolean;
   /** The newest review run is running or submitted (posting). */
   readonly reviewActive: boolean;
 };
 
 /**
- * Whether a member may ask for an AI review now (the targets' rule 2): the task has an open PR, CI
- * on its heads has finished, the agent isn't taking a turn, and no review is queued or running. A
- * task waits for a reviewer, or for a person at a round limit (rule 7: a member asks past it).
+ * Whether a member may ask for an AI review now: the task has at least one reviewable repo
+ * (open PR or pushed/ahead branch), CI on open PR heads has finished, the coding agent isn't
+ * taking a turn, and no review run is queued/running. Works regardless of `reviewComments`.
  * `null`: it may.
  */
 export const aiReviewAskRefusal = (facts: AiReviewAskFacts): AiReviewAskRefusal | null => {
-  if (!facts.reviewComments) return "unsupported";
   switch (facts.state) {
     case "in_review":
       switch (facts.subState) {
         case "waiting_for_reviewer":
+        case "awaiting_human":
           break;
         case "ai_review":
           return "already-reviewing";
@@ -105,18 +108,21 @@ export const aiReviewAskRefusal = (facts: AiReviewAskFacts): AiReviewAskRefusal 
 /** The facts `aiReviewAskRefusal` reads, for a code task, in the caller's transaction (or on `db`). */
 export const aiReviewAskFactsInTx = async (
   tx: Pick<Tx, "taskRepo" | "ciRun" | "reviewRun">,
-  capabilities: Pick<CodeHostCapabilities, "ciResults" | "reviewComments">,
+  capabilities: Pick<CodeHostCapabilities, "ciResults"> & { readonly reviewComments?: boolean },
   task: { readonly id: string; readonly state: DbEnum.TaskState; readonly subState: DbEnum.TaskSubState | null; readonly needsYouReason: DbEnum.NeedsYouReason | null },
 ): Promise<AiReviewAskFacts> => {
-  const prs = await openTaskPrsInTx(tx, task.id);
-  const ciDone = !capabilities.ciResults || prs.length === 0 || (await combinedCiVerdictInTx(tx, task.id)) !== null;
-  const newest = await tx.reviewRun.findFirst({ where: { codeTaskId: task.id }, orderBy: { round: "desc" }, select: { state: true } });
+  const [reviewable, openPrsOnly, newest] = await Promise.all([
+    reviewableTaskReposInTx(tx, task.id),
+    openTaskPrsInTx(tx, task.id),
+    tx.reviewRun.findFirst({ where: { codeTaskId: task.id }, orderBy: { round: "desc" }, select: { state: true } }),
+  ]);
+  const ciDone = !capabilities.ciResults || openPrsOnly.length === 0 || (await combinedCiVerdictInTx(tx, task.id)) !== null;
   return {
-    reviewComments: capabilities.reviewComments,
+    ...(capabilities.reviewComments === undefined ? {} : { reviewComments: capabilities.reviewComments }),
     state: task.state,
     subState: task.subState,
     needsYouReason: task.needsYouReason,
-    openPrs: prs.length,
+    openPrs: reviewable.length,
     ciDone,
     reviewActive: newest?.state === "running" || newest?.state === "submitted",
   };
@@ -180,7 +186,18 @@ export const requestAiReview = (deps: RequestAiReviewDeps, scope: MemberScope, i
       const projectId = projectIdSchema.parse(code.projectId);
       const now = deps.clock.now();
       const project = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { organizationId: true, defaultReviewProfileId: true } });
-      const profileId = await reviewProfileInTx(tx, project, code.agentProfileId);
+      const profileId = (await reviewProfileInTx(tx, project, code.agentProfileId)) ?? (await ensureBuiltInKindProfilesInTx(tx, organizationId)).review;
+      const subscription = await subscriptionStartInTx(tx, {
+        organizationId,
+        projectId,
+        profileId,
+        payer: scope.memberId,
+        pinId: null,
+        now,
+      });
+      if (!subscription.ok) {
+        return { ok: false, error: "unsupported", message: subscription.message };
+      }
       const gate = await checkBudget(tx, { organizationId, projectId, modelId: await sessionModelIdInTx(tx, organizationId, { agentProfileId: profileId }), origin: "automatic-round", now, payment: { taskId: taskIdSchema.parse(code.id), profileId } });
       if (gate.kind === "held") {
         return refuse("budget-reached");
@@ -193,6 +210,7 @@ export const requestAiReview = (deps: RequestAiReviewDeps, scope: MemberScope, i
       if (!(await moveTaskInTx(moveDeps, code, { type: "review_requested" }))) {
         return refuse("not-in-review");
       }
+      await tx.task.update({ where: { id: code.id }, data: { reviewPipelineState: "ai_reviewing" } });
       const round = await nextReviewRoundInTx(tx, code.id);
       await deps.jobs.enqueueInTx(tx, "review.start", { organizationId, codeTaskId: taskIdSchema.parse(code.id), round, askedBy: scope.memberId });
       await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: code.id });

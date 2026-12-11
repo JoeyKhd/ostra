@@ -136,6 +136,8 @@ describe("every write of a needs-you item enqueues its fan-out", () => {
       "packages/domain/src/review-loop/request-review.ts",
       // Milestone 12 (F-018, ticket 11): a task waiting at its payer's Claude limits, or with none left, for its starter.
       "packages/domain/src/claude/moves.ts",
+      // Milestone 18 (F-184): separated review pipeline (`sendReviewFixes` marks prior needs-you items answered).
+      "packages/domain/src/review-loop/review-pipeline.ts",
     ];
     const unknown = callers.filter((caller) => !known.includes(caller));
     expect(unknown).toEqual([]);

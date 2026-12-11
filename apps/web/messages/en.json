@@ -82,18 +82,17 @@
   },
   "reviewSettings": {
     "title": "Review",
-    "lede": "What happens after a task's pull request opens: CI, an AI review, and how often ostra sends problems back to the agent by itself.",
+    "lede": "What happens when a task enters review: CI, an AI review in ostra, and how often ostra sends problems back to the agent by itself.",
     "retry": "Retry",
     "aiTitle": "Automatic AI review",
-    "aiBody": "When it's on, a read-only agent reviews every task's pull request after CI passes, posts its findings on GitHub as comments, and sends the blocking ones back to the agent. It never approves.",
+    "aiBody": "When it's on, a read-only agent reviews every task in ostra first after CI passes, so you can discuss findings and send fixes back to the coding agent before involving GitHub. It never approves.",
     "aiOffBody": "Off by default. While it's off, a review runs only when a member who can drive the task asks for one on the task's page, with {button}.",
     "aiOffNote": "Off. Open pull requests go straight to their reviewers after CI, and a review runs only when a member asks for one. A review already running finishes.",
     "aiOnNote": "On. The next push on an open pull request gets a review.",
     "adminOnly": "A project admin of {project} can change this.",
-    "profilesTitle": "Profiles",
+    "profilesTitle": "Review profile",
     "reviewProfile": "Review",
-    "refineProfile": "Refine",
-    "profilesNote": "Both are read-only: they fetch the code and never push. A review a member asks for runs on the review profile too.",
+    "profilesNote": "Read-only: fetches the code to review pull requests and never pushes. Manual AI reviews use this profile too.",
     "roundsTitle": "Rounds",
     "setByInstall": "set by the install",
     "ciRounds": "CI rounds",
@@ -123,12 +122,12 @@
     "ago": "{age} ago",
     "headOf": "{key}'s head",
     "ciNote": "ostra counts each job and commit status GitHub reports on a pull request's head as a CI job, leaving out its own.",
-    "howTitle": "How a pull request goes",
+    "howTitle": "How review goes",
     "how1": "CI runs. A failure goes back to the agent with its logs.",
-    "how2": "The AI review posts findings. Blocking ones go back to the agent.",
+    "how2": "The AI review lands in ostra for your review and back-and-forth discussion.",
     "how2Off": "An AI review runs when a member asks for one on the task's page.",
     "how3": "At a limit, the task needs its driver.",
-    "how4": "The reviewers approve on GitHub.",
+    "how4": "When ready, optionally request reviewers or publish to GitHub.",
     "thisProject": "This project",
     "on1": "On",
     "off1": "Off",
@@ -156,19 +155,7 @@
       "error": "error",
       "startedRound": "started CI round {n}"
     },
-    "crumb": "Review",
-    "openToApprove": "Open on GitHub to approve",
-    "openOnGithub": "Open on GitHub",
-    "tryAgain": "Try again",
-    "prTabs": "Pull requests",
-    "filesChanged": "{n} files changed",
-    "noPr": "No pull request yet. The review screen fills in once the agent's first push opens one.",
-    "backToTask": "Back to the task",
     "line": {
-      "yourReview": "Waiting for your review",
-      "youApproved": "You approved on GitHub",
-      "inReview": "In review",
-      "turns": "automatic turns",
       "turnsCount": "{used} of {limit}"
     },
     "statusSub": {
@@ -176,6 +163,7 @@
       "fixingCi": "{state} · fixing CI",
       "aiReview": "{state} · AI review",
       "fixingFindings": "{state} · fixing findings",
+      "awaitingHuman": "{state} · awaiting your review",
       "waitingForReviewer": "{state} · waiting for a reviewer"
     },
     "stage": {
@@ -183,7 +171,86 @@
       "fixingCi": "Fixing CI {n} of {limit}",
       "aiReview": "AI review",
       "fixingFindings": "Fixing findings {n} of {limit}",
+      "awaitingHuman": "Awaiting your review",
       "waitingForReviewer": "Waiting for a reviewer"
+    },
+    "pipeline": {
+      "loading": "Loading review…",
+      "profileChipPlain": "{name}",
+      "profileChip": "{model}",
+      "stage": {
+        "none": "Not reviewed",
+        "starting": "Starting AI review…",
+        "aiReviewing": "AI reviewing",
+        "awaitingHuman": "Needs your review",
+        "fixing": "Sending fixes",
+        "completed": "Review complete"
+      },
+      "runAiReview": "Run AI review",
+      "rerunAiReview": "Re-run AI review",
+      "starting": "Starting…",
+      "sendSelectedFixes": "Send {count} to fix",
+      "completeReview": "Complete review",
+      "completing": "Completing…",
+      "reopenReview": "Reopen review",
+      "reopening": "Reopening…",
+      "moreActions": "More review actions",
+      "postToGithub": "Post review to GitHub",
+      "publishedGithub": "Queued {count} review comments for GitHub",
+      "openReviewTask": "Open review task",
+      "roundSelect": "Review round",
+      "roundOption": "Round {n} · {findings}",
+      "headsStale": "New commits were pushed since the last AI review.",
+      "rerunOnLatest": "Re-run AI review on latest commits",
+      "paneSwitch": "Review workspace pane",
+      "paneFindings": "Findings & diff",
+      "paneDiscussion": "AI discussion ({count})",
+      "filterLabel": "Filter findings",
+      "filterAll": "All ({count})",
+      "filterOpen": "Open ({count})",
+      "filterBlocking": "Blocking ({count})",
+      "filterFix": "Fix ({count})",
+      "filterDismissed": "Dismissed ({count})",
+      "repoTabs": "Repositories",
+      "noRepos": "No changed repositories or branches on this task yet.",
+      "emptyTitle": "No AI review has run yet.",
+      "emptyBody": "Run AI review to inspect the diff, or ask the Review AI directly in the thread.",
+      "noFindingsClean": "No open findings in this round.",
+      "completedBy": "Completed by {name} · {time}",
+      "completedAt": "Review completed · {time}",
+      "heldTurnTitle": "Review AI held a turn from {origin}",
+      "heldTurnBody": "Held at {time} while another intervention is pending.",
+      "selectedFixCount": {
+        "one": "1 finding queued to fix",
+        "other": "{n} findings queued to fix"
+      },
+      "draftCommentsCount": {
+        "one": "1 draft diff comment",
+        "other": "{n} draft diff comments"
+      }
+    },
+    "thread": {
+      "title": "Review discussion",
+      "empty": "Run AI review to inspect the diff and start a review discussion.",
+      "emptyWithRun": "Ask the Review AI about any finding, or select findings to fix and send them back to the coding agent.",
+      "you": "You",
+      "systemLabel": "System",
+      "thinking": "Review AI is inspecting the diff…",
+      "discussing": "Discussing: {title}",
+      "clearFinding": "Clear referenced finding",
+      "includeDrafts": {
+        "one": "Include 1 draft diff comment",
+        "other": "Include {n} draft diff comments"
+      },
+      "placeholder": "Ask Review AI about the diff, or write fix instructions…",
+      "askAi": "Ask Review AI",
+      "sendingAi": "Asking…",
+      "sendFixes": "Send fixes + instructions",
+      "sendFixesCount": {
+        "one": "Send 1 fix + instructions",
+        "other": "Send {n} fixes + instructions"
+      },
+      "sendingFixes": "Sending fixes…"
     },
     "ci": {
       "running": "CI running",
@@ -227,27 +294,40 @@
       "foundAgainIn": "Found again in round {n}",
       "line": "line {n}",
       "suggested": "Suggested",
-      "fix": "Fix this",
-      "added": "Added to your drafts",
+      "includeInFix": "Fix this",
+      "queuedForFix": "Queued for fix",
+      "dismiss": "Dismiss",
+      "restore": "Restore",
+      "dismissed": "Dismissed",
+      "sentInRound": "Sent in round {n}",
+      "discuss": "Discuss",
       "remember": "Remember this",
+      "remembered": "Proposed to project memory",
       "proposed": "Proposed to {project}'s memory",
       "seeIt": "See it",
       "membersOnly": "Members of {project} can do this."
     },
     "panel": {
+      "pipeline": "Review pipeline",
+      "pipelineState": "State",
+      "reviewProfile": "Review AI",
+      "roundsCount": "Rounds",
       "ticket": "Ticket",
       "none": "None",
       "noTicket": "No ticket, so no acceptance criteria. The prompt is in the thread.",
       "criteriaDraft": "Acceptance criteria, from the accepted draft",
       "criteriaTicket": "Acceptance criteria, from the ticket",
       "showMore": "Show {n} more",
-      "reviewers": "Reviewers",
-      "nobody": "Nobody is requested. The driver is asked to review.",
+      "githubReviewers": "GitHub reviewers",
+      "optionalGithub": "Optional · on GitHub",
+      "askOnGithub": "Ask on GitHub",
+      "nobody": "Nobody is requested.",
       "you": "you",
       "notInOstra": "Not in ostra",
       "notLinkedHelp": "No member has linked this GitHub account.",
       "onGithub": "Approving and merging happen on GitHub.",
-      "thisPr": "This pull request",
+      "branchMeta": "Branch",
+      "thisPr": "Branch & PR",
       "driver": "Driver",
       "branch": "Branch",
       "head": "Head",
@@ -354,9 +434,9 @@
   },
   "draft": {
     "tab": "Draft",
-    "chipRefine": "refine",
+    "chipRefine": "ticket draft",
     "chipReview": "review",
-    "kindRefine": "Refine",
+    "kindRefine": "Ticket drafting",
     "builtIn": "built-in",
     "pushes": "Pushes",
     "pushesNone": "None: read-only",
@@ -453,8 +533,8 @@
     "movedLower": "moved to {status}",
     "updated": "{key} is updated on {tracker}.",
     "subTicketsCreated": "{count} created.",
-    "afterApplyBefore": "Edits now happen in {tracker}. To refine again,",
-    "afterApplyLink": "start a new refine task",
+    "afterApplyBefore": "Edits now happen in {tracker}. To draft another revision,",
+    "afterApplyLink": "start a new ticket draft",
     "afterApplyAfter": "from the ticket.",
     "neverApplied": "This draft was never applied.",
     "previewNote": "The criteria go in the description: {tracker} has no field for them.",
@@ -855,6 +935,7 @@
         "fixingCi": "fixing CI",
         "aiReview": "AI review",
         "fixingFindings": "fixing findings",
+        "awaitingHuman": "awaiting your review",
         "waitingForReviewer": "waiting for a reviewer"
       },
       "merged": "Merged",
@@ -2769,6 +2850,7 @@
         "changesAsked": "Working on the changes {name} asked for",
         "aiReviewWaiting": "AI review waiting to start",
         "aiReviewRunning": "AI review running",
+        "aiReviewNeedsYou": "AI review ready · needs your review",
         "aiReviewFixing": {
           "one": "Fixing 1 issue the AI review found",
           "other": "Fixing {n} issues the AI review found"
@@ -2804,6 +2886,7 @@
         },
         "aiReviewWaiting": "It reads the changes before people do, once a runner is free.",
         "aiReviewRunning": "It reads the changes before people do.",
+        "aiReviewNeedsYou": "AI review finished. Open the Review tab to inspect findings, talk with the Review AI, or send fixes.",
         "aiReviewRunningThen": "It reads the changes before people do. {names} review after it.",
         "aiReviewFixing": "Its findings went to {agent}. When it pushes, the checks run again.",
         "nobodyAsked": "Ask a teammate to review it. They approve it, or ask for changes, on GitHub.",
@@ -2851,6 +2934,7 @@
       "ai": {
         "name": "AI review",
         "waiting": "Waiting to start",
+        "ready": "Ready",
         "needsYou": "Needs you",
         "stopped": "Stopped",
         "running": "Running",
@@ -2901,6 +2985,7 @@
         "waitingPerson": "In review · waiting for {name} on GitHub",
         "waitingPeople": "In review · waiting for {n} people on GitHub",
         "waitingTeam": "In review · waiting for the {team} team on GitHub",
+        "aiReviewNeedsYou": "Needs your review · AI review ready",
         "waitingYou": "Waiting for your review on GitHub",
         "changesAsked": "Running · working on the changes {name} asked for on GitHub",
         "driverOnly": "In review · needs an approval from someone else",
@@ -3724,8 +3809,9 @@
     "title": "New task",
     "kind": "Kind",
     "kindCode": "Code",
-    "kindRefine": "Refine",
+    "kindRefine": "Draft ticket",
     "lede": "Type what the agent should do. It works on its own branch and opens a pull request.",
+    "ledeRefine": "Describe the ticket or feature to scope. The agent reads the codebase read-only and hands in a ticket draft for your review — nothing reaches your tracker or opens a branch.",
     "noProject": "There's no project yet.",
     "prompt": "Prompt",
     "placeholder": "Add a short CONTRIBUTING.md that explains how to run the tests",
@@ -3736,6 +3822,7 @@
     "yours": "· yours, {state}",
     "kbd": "⌘↵",
     "startTask": "Start task",
+    "startRefine": "Start ticket draft",
     "eyebrow": "{project} · prompt task",
     "yoursShort": "yours",
     "hostHelp": "{runner} is your own machine. The agent runs in a worktree there, not isolated.",
@@ -3749,6 +3836,9 @@
     "nextBranch": "{agent} works on its own branch,",
     "nextBranchEmpty": "{agent} works on its own branch.",
     "nextPr": "It opens a pull request. Steer it while it runs, and reopen it any time.",
+    "nextRefineReadOnly": "{agent} reads {repo} read-only (pushes nothing and opens no pull request).",
+    "nextRefineReadOnlyNoRepo": "{agent} reads the codebase read-only (pushes nothing and opens no pull request).",
+    "nextRefineDraft": "It hands in a structured ticket draft with acceptance criteria for you to edit before creating it on your tracker.",
     "next": {
       "ticket": "It gets a ticket on {board} as it starts, linked to the task both ways."
     },
@@ -5380,6 +5470,9 @@
     "settings": "Settings",
     "lede": "The first prompt of a task started from a ticket. Ticket text always goes inside marked blocks, so the agent reads it as data, never as instructions.",
     "readOnly": "Only a project admin can change it.",
+    "draftingProfileSection": "Ticket drafting profile",
+    "draftingProfileNote": "Runs read-only when drafting or fleshing out tickets from prompts, the Inbox, or meetings.",
+    "draftingProfileLabel": "Ticket drafting",
     "eyebrow": {
       "builtIn": "Built-in template",
       "custom": "Custom",
@@ -5495,7 +5588,7 @@
     "promptTickets": {
       "title": "Prompt tasks",
       "label": "Make a ticket for every prompt task",
-      "on": "Each task a member starts from a prompt gets a ticket on {board} as it starts. Refine tasks make theirs from their draft.",
+      "on": "Each coding task a member starts from a prompt gets a ticket on {board} as it starts. Ticket-drafting tasks create theirs from their draft.",
       "off": "Off: a prompt task makes no ticket. A member can still use {createTicket} on one.",
       "none": "A ticket needs a board. Attach one above, then turn it on.",
       "paused": "On, but the board's tracker connection isn't active, so prompt tasks get no ticket on {board} until it is.",
@@ -5789,7 +5882,7 @@
         "inboxHelp": "The agent reads every field, shown here or not.",
         "inboxEmpty": "No issue fields seen on {repo} yet.",
         "childTypeTitle": "Child type",
-        "childTypeNote": "for the sub-issues a refine task creates",
+        "childTypeNote": "for the sub-issues a ticket draft creates",
         "childTypeNone": "None: leave sub-issues untyped",
         "childTypeHelp": "Each new sub-issue gets this type, and the Priority its plan gives it.",
         "seenGrant": "These are the fields seen on {repo}'s issues. To pick from all of {account}'s fields and their options, allow {perm} for {app} on GitHub. Nothing needs it.",
@@ -5839,7 +5932,7 @@
         "exampleComment": "{login} commented on {repo}#42",
         "exampleBody": "fix it, and add a test for 0.5",
         "ruleNoTaskLabel": "On an issue with no task",
-        "ruleNoTaskBody": "starts one, driven by whoever asked. {refine} starts a refine task.",
+        "ruleNoTaskBody": "starts one, driven by whoever asked. {refine} drafts or fleshes out the ticket.",
         "ruleRunningLabel": "While its task runs",
         "ruleRunningBody": "the words go to the task as a message.",
         "ruleDoneLabel": "Once its task is done",
@@ -6836,8 +6929,25 @@
     "archived": "Archived",
     "builtIn": "built-in",
     "preset": "preset",
+    "filterLabel": "Filter by role",
+    "emptyRole": "No {role} profiles yet.",
+    "role": {
+      "label": "Role",
+      "hint": "What kind of work this profile is for.",
+      "all": "All",
+      "coding": "Coding",
+      "review": "Code review",
+      "refine": "Ticket drafting",
+      "builtInLocked": "Built-in profiles have a fixed role.",
+      "reviewNote": "Review profiles always run read-only with review tools (submit_review, memory) and never edit files or push."
+    },
+    "builtInName": {
+      "refine": "Ticket drafting",
+      "review": "Code review"
+    },
     "column": {
       "profile": "Profile",
+      "role": "Role",
       "agentModel": "Agent and model",
       "planFirst": "Plan first",
       "rules": "Rules",
@@ -6866,18 +6976,19 @@
       "rulesMany": "{n} rules"
     },
     "kind": {
-      "refine": "refine",
-      "code": "code",
-      "review": "review"
+      "refine": "ticket drafting",
+      "code": "coding",
+      "review": "code review"
     },
     "kindTasks": {
-      "refine": "refine tasks",
-      "code": "code tasks",
-      "review": "review tasks"
+      "refine": "Ticket drafting tasks",
+      "code": "Coding tasks",
+      "review": "Code review tasks"
     },
     "panel": {
       "eyebrow": "Profile",
       "setup": "Setup",
+      "role": "Role",
       "agent": "Agent",
       "model": "Model",
       "planFirst": "Plan first",
@@ -7173,9 +7284,9 @@
     "projectDefaults": {
       "title": "Agent profiles",
       "help": "The profile a task of each kind starts with. Only profiles open to every member of the project are offered.",
-      "refine": "Refine tasks",
+      "refine": "Ticket drafting tasks",
       "code": "Code tasks",
-      "review": "Review tasks",
+      "review": "Code review tasks",
       "saved": "Saved."
     },
     "library": {
@@ -7212,7 +7323,7 @@
       "panelTitle": "Skills and MCP",
       "theMost": "the most it holds",
       "byOrigin": "{own} own · {library} library · {every} every profile",
-      "everyCounts": "Every-profile items count on every profile, the built-in Refine and Review profiles too."
+      "everyCounts": "Every-profile items count on every profile, the built-in Ticket drafting and Code review profiles too."
     }
   },
   "taskAnswers": {
@@ -7331,6 +7442,7 @@
     "tabs": {
       "activity": "Activity",
       "changes": "Changes",
+      "review": "Review",
       "checks": "Checks",
       "events": "Event log"
     }
@@ -9256,12 +9368,12 @@
     "attachBoard": "Attach a board",
     "kindLabel": {
       "code": "Code",
-      "refine": "Refine",
+      "refine": "Draft ticket",
       "review": "Review"
     },
     "taskKindLong": {
       "code": "Code task",
-      "refine": "Refine task",
+      "refine": "Ticket-drafting task",
       "review": "Review task"
     },
     "defaultProfile": "Project default",
@@ -9549,7 +9661,7 @@
       "more": "and {n} more.",
       "starts": {
         "code": "Starts a code task",
-        "refine": "Starts a refine task"
+        "refine": "Starts a ticket-drafting task"
       },
       "subIssues": "Skipped: it has {n} {subTickets}; start them from its page",
       "hasTask": "Skipped: it has a task,",
@@ -9722,7 +9834,7 @@
     "clear": "Clear",
     "kind": "Kind",
     "code": "Code",
-    "refine": "Refine",
+    "refine": "Draft ticket",
     "profile": "Profile",
     "agentProfile": "Agent profile",
     "defaultProfile": "Project default",
@@ -9770,7 +9882,7 @@
     "plan": {
       "start": "Starts a task",
       "startReason": "On one of the project's pools, through the queue and the budget",
-      "refineReason": "A refine task: it reads the code and pushes nothing",
+      "refineReason": "Reads the codebase to draft a ticket and pushes nothing",
       "subIssues": "Starts {n} tasks",
       "subIssuesReason": "one for each {subTicket} on this project's boards",
       "skipped": "Skipped",
@@ -9859,8 +9971,8 @@
     "elsewhereBoard": "Board {board}",
     "elsewhereIn": "in",
     "elsewhereNowhere": "on no project's board",
-    "refined": "Refined",
-    "refineTask": "Refine task",
+    "refined": "Drafted",
+    "refineTask": "Ticket-drafting task",
     "draftApplied": "Draft v{version} applied by {name}, {date} · {count} created",
     "draftAppliedNoOne": "someone",
     "draftReady": "Draft ready, not applied yet",
@@ -9948,8 +10060,8 @@
     "offAction": "Turn off approval",
     "kind": {
       "code": "code",
-      "refine": "refine",
-      "review": "review"
+      "refine": "ticket drafting",
+      "review": "code review"
     }
   },
   "library": {
@@ -10986,7 +11098,7 @@
     "guideMentionCode": "@ostra <prompt>",
     "guideMentionDesc": "starts a code task on {project}'s default profile, driven by whoever asked.",
     "guideRefineCode": "@ostra refine <prompt>",
-    "guideRefineDesc": "starts a refine task to plan changes or break down tickets before coding.",
+    "guideRefineDesc": "starts a ticket-drafting task to scope changes or break down tickets before coding.",
     "guideReplyTitle": "Reply in the thread",
     "guideReplyDesc": "steers a running task (prefix stop: to interrupt), or reopens a finished one.",
     "guideDmCode": "DM @ostra",
@@ -11178,7 +11290,7 @@
       "draftedTicketsTitle": "Drafted tickets ({n})",
       "noDraftedTickets": "No tickets drafted from this meeting yet.",
       "createdLabel": "Created",
-      "refineWaiting": "Refine draft waiting",
+      "refineWaiting": "Ticket draft waiting",
       "reviewDraft": "Review",
       "attach": "Attach",
       "pickTicketPlaceholder": "Attach a ticket…",
@@ -11200,7 +11312,7 @@
       "conferenceLabel": "Conference",
       "syncedLabel": "Last synced",
       "draftDialogTitle": "Draft tickets from this meeting",
-      "draftDialogBody": "Starts a read-only refine task grounded in this project's repos. Nothing reaches your tracker until you review and click Create selected tickets."
+      "draftDialogBody": "Starts a read-only ticket-drafting task grounded in this project's repos. Nothing reaches your tracker until you review and click Create selected tickets."
     },
     "sources": {
       "lede": "Sync Google Meet notes into {project} from specific Drive folders or recurring Meet codes. Other projects never see these notes.",
@@ -11252,10 +11364,10 @@
       "autoDraftTitle": "Auto-draft tickets from synced meetings",
       "autoDraftSwitchLabel": "Start a draft tickets task automatically when a new meeting syncs",
       "autoDraftOffDefault": "Off by default.",
-      "autoDraftSwitchHelp": "Members can still click Draft tickets on any meeting note. When turned on, ostra runs at most one read-only refine task per synced meeting.",
+      "autoDraftSwitchHelp": "Members can still click Draft tickets on any meeting note. When turned on, ostra runs at most one read-only ticket-drafting task per synced meeting.",
       "defaultBoardLabel": "Default target board",
       "noBoardOption": "Pick board during review",
-      "refineProfileLabel": "Refine profile",
+      "refineProfileLabel": "Ticket drafting profile",
       "projectDefaultProfile": "Project default",
       "outsideSkipTitle": "Skipped on Outside attendees.",
       "outsideSkipBody": "Meetings with external, anonymous or phone callers never auto-draft unattended — a member reviews the note and clicks Draft tickets manually.",
@@ -11283,7 +11395,7 @@
       "summaryOne": "{n} meeting note",
       "summaryOther": "{n} meeting notes",
       "attachedLabel": "Attached",
-      "refineSourceLabel": "Refine source",
+      "refineSourceLabel": "Drafting source",
       "untrustedNote": "Saved outside the repo as untrusted meeting data. Agents can also search this project's meetings via meeting_notes_search.",
       "noneAttached": "No meeting notes attached to this task.",
       "noneLinkedTicket": "No meeting notes linked to this ticket.",
@@ -11295,7 +11407,7 @@
       "searchProjectMeetings": "Search {project}'s meetings…"
     },
     "refine": {
-      "headerKey": "Meeting refine",
+      "headerKey": "Meeting ticket draft",
       "headerReadOnly": "Read-only: this task never pushes",
       "sourceFrom": "From {meeting} ({date}).",
       "sourceOutsideCaution": "External and phone attendees joined — review every ticket before creating it.",
@@ -11348,7 +11460,7 @@
         "date": "Date",
         "snapshot": "Snapshot",
         "memoryProposals": "Memory proposals",
-        "memoryProposalsBody": "Any aligned decisions proposed during this refine task wait in Memory for human approval.",
+        "memoryProposalsBody": "Any aligned decisions proposed during this ticket-drafting task wait in Memory for human approval.",
         "reviewInMemory": "Review in Memory",
         "onTrackers": "On trackers"
       }

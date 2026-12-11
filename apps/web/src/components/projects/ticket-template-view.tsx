@@ -20,6 +20,7 @@ import { formatCount } from "@/lib/format";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
+import { ProjectDefaultProfileRow } from "./project-default-profile-row";
 import { changedLines, eyebrow, insertAt, placeholderRows, startingText, validate } from "./ticket-template-words";
 import type { PlaceholderRow, TemplateView, Validation } from "./ticket-template-words";
 import { ProjectSettingsTabs } from "./settings-tabs";
@@ -221,6 +222,7 @@ export const TicketTemplateView = ({ projectId, tickets }: { readonly projectId:
   const [preview, setPreview] = useState<PreviewState>({ kind: "none" });
   const editor = useRef<HTMLTextAreaElement>(null);
   const view = template.data;
+  const refineProfile = project.data?.defaultProfiles.refine ?? null;
   const text = edited ?? (view === undefined ? "" : startingText(view));
   const dirty = view !== undefined && edited !== null && edited !== startingText(view);
   const validation = view === undefined ? null : validate(text, view.builtInTemplate);
@@ -315,6 +317,20 @@ export const TicketTemplateView = ({ projectId, tickets }: { readonly projectId:
         lede={admin || project.data === undefined ? t("ticketTemplate.lede") : `${t("ticketTemplate.lede")} ${t("ticketTemplate.readOnly")}`}
       />
       {failure === null ? null : <p role="alert" className="mt-2 text-ui text-red">{failure}</p>}
+      {project.data === undefined ? null : (
+        <Section title={t("ticketTemplate.draftingProfileSection")} className="max-w-[760px]">
+          <div className="mt-1">
+            <ProjectDefaultProfileRow
+              label={t("ticketTemplate.draftingProfileLabel")}
+              kind="refine"
+              projectId={projectId}
+              current={refineProfile === null ? null : { id: refineProfile.id, name: refineProfile.name, role: refineProfile.role, builtInKind: refineProfile.builtInKind }}
+              canEdit={admin}
+            />
+          </div>
+          <p className="mt-2 text-xs text-faint">{t("ticketTemplate.draftingProfileNote")}</p>
+        </Section>
+      )}
       {project.data !== undefined && !admin ? (
         <p className="mt-6 text-body text-muted">{t("common.adminsOnly")}</p>
       ) : view === undefined ? (

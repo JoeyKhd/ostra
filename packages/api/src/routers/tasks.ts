@@ -105,7 +105,7 @@ import { levelRefusal, levelsOfSubscriptionModel, loadModelEffort, toLevelViews 
 import { agentTakesQuestionFreeText } from "../services/agent-questions.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { loadTaskExtras, prStateOf } from "./task-extras.ts";
-import { loadFollowUp, shortKeyOf } from "./task-follow-up.ts";
+import { loadFollowUp, loadReviewPipelineSummary, shortKeyOf } from "./task-follow-up.ts";
 import { askForReviewProcedure, loadPrBarView, reviewerChoicesProcedure } from "./task-pr-bar.ts";
 import { queuePlacesOf } from "./fleet-view.ts";
 import { loadProjectAccess, memberProcedure, projectProcedure, router, taskProcedure, unwrap } from "../trpc/init.ts";
@@ -482,8 +482,9 @@ export const tasksRouter = router({
     ]);
     // F-155, F-156: the pull request bar, and the member's two remembered disclosures.
     // Milestone 17 (F-182): linked meeting notes (direct + via ticket + refine origin).
-    const [prBar, prefs, meetingNotes] = await Promise.all([
+    const [prBar, reviewPipeline, prefs, meetingNotes] = await Promise.all([
       loadPrBarView(ctx.deps, ctx.scope, task, followUp.aiReview),
+      loadReviewPipelineSummary(db, organizationId, task, followUp.aiReview?.taskId ?? null),
       db.member.findFirst({ where: { id: ctx.scope.memberId, organizationId }, select: { prSummaryOpen: true, taskDetailsOpen: true } }),
       loadLinkedMeetingNotesForTask(db, organizationId, projectIdSchema.parse(task.projectId), taskIdSchema.parse(task.id)),
     ]);
@@ -548,6 +549,8 @@ export const tasksRouter = router({
       reviewOf: followUp.reviewOf,
       /** For a code task with an AI review: its review task's state and the newest round's; else `null`. */
       aiReview: followUp.aiReview,
+      /** F-184 (ADR 0081): separated code-review pipeline badge & state summary; `null` for non-code tasks. */
+      reviewPipeline,
       /**
        * F-155 (2026-12-10): the pull request bar of a code task with a PR, `null` otherwise: the step
        * each PR is on, the one furthest behind, the one button, the reviewers and the meters' figures.

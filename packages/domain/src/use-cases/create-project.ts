@@ -13,7 +13,7 @@ import { draftFromRepos } from "../environment/repo-drafts.ts";
 import type { Ports } from "../ports.ts";
 import { ensureBuiltInAgentProfile } from "./agent-profiles.ts";
 import { newProjectCodeProfileInTx } from "../claude/setup.ts";
-import { builtInProfileOfKindInTx } from "./refine-drafts.ts";
+import { ensureBuiltInKindProfilesInTx } from "./refine-drafts.ts";
 import type { UseCaseResult } from "./common.ts";
 import { ensureDefaultPool } from "./pools.ts";
 import { checkoutDirFor, PROJECT_MAX_REPOS_DEFAULT } from "../repos/several-repos.ts";
@@ -205,6 +205,7 @@ export const createProject: CreateProject = async (deps, input) => {
   const { hostRepo } = first;
 
   const profileId = await ensureBuiltInAgentProfile(tx, organizationId);
+  const builtInKindProfiles = await ensureBuiltInKindProfilesInTx(tx, organizationId);
   const poolId = await ensureDefaultPool(tx, organizationId);
 
   // F-112: each repo's files, through its own App's installation, in the project's order.
@@ -225,11 +226,11 @@ export const createProject: CreateProject = async (deps, input) => {
       name: input.name,
       slug: input.slug,
       access: input.access,
-      // Milestone 6 (F-099, F-100): the built-in Refine and Review profiles, where the organization has them.
-      defaultRefineProfileId: (await builtInProfileOfKindInTx(tx, organizationId, "refine")) ?? profileId,
+      // Milestone 6 (F-099, F-100): the built-in Refine and Review profiles.
+      defaultRefineProfileId: builtInKindProfiles.refine,
       // Milestone 12 (F-018/c18): with no provider, the built-in "Claude Code" profile a connected subscription made.
       defaultCodeProfileId: await newProjectCodeProfileInTx(tx, organizationId, profileId),
-      defaultReviewProfileId: (await builtInProfileOfKindInTx(tx, organizationId, "review")) ?? profileId,
+      defaultReviewProfileId: builtInKindProfiles.review,
     },
     select: { id: true },
   });

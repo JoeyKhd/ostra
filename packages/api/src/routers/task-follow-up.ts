@@ -1,9 +1,9 @@
 import type { Db, DbEnum } from "@ostra/db";
-import { dispatchWaitFromDb, followUpOf, openTaskPrsInTx, reviewHeadsSchema, reviewProfileInTx } from "@ostra/domain";
+import { dispatchWaitFromDb, followUpOf, openTaskPrsInTx, reviewHeadsSchema, reviewProfileInTx, reviewableTaskReposInTx } from "@ostra/domain";
 import type { DispatchWaitCode, ReviewHead } from "@ostra/domain";
 import { readAgentMessage } from "@ostra/domain/agent-message";
-import { memberIdSchema, taskEventSchema, taskIdSchema } from "@ostra/protocol";
-import type { MemberId, OrganizationId, TaskId } from "@ostra/protocol";
+import { memberIdSchema, reviewRunIdSchema, taskEventSchema, taskIdSchema } from "@ostra/protocol";
+import type { MemberId, OrganizationId, ReviewRunId, TaskId } from "@ostra/protocol";
 
 // A follow-up and its code task on the task page (2026-11-21; F-100, F-147, ADR 0059 amended): a
 // review task says which task and PRs it reviews, and how its newest round went; a code task says
@@ -176,19 +176,21 @@ export const loadFollowUp = async (
   if (task.kind !== "code") {
     return { reviewOf: null, aiReview: null, review: null };
   }
-  const [review, open] = await Promise.all([
+  const [review, open, reviewable] = await Promise.all([
     db.task.findFirst({ where: { organizationId, reviewOfTaskId: task.id, kind: "review" }, orderBy: { createdAt: "asc" }, select: { id: true, state: true, dispatchWait: true } }),
     openTaskPrsInTx(db, task.id),
+    reviewableTaskReposInTx(db, task.id),
   ]);
-  if (review === null && open.length === 0) {
+  if (review === null && open.length === 0 && reviewable.length === 0) {
     return { reviewOf: null, aiReview: null, review: null };
   }
   const run = await db.reviewRun.findFirst({ where: { organizationId, codeTaskId: task.id }, orderBy: { round: "desc" }, select: runSelect });
   const waits = review?.state === "queued" ? (dispatchWaitFromDb(review.dispatchWait)?.code ?? null) : null;
   const askedBy = run?.askedByMemberId ?? null;
+  const currentHeads = reviewable.map((repo) => ({ repoId: repo.repoId, headSha: repo.headSha }));
   const [asker, pushesSince, profile] = await Promise.all([
     askedBy === null ? null : db.member.findFirst({ where: { id: askedBy, organizationId }, select: { id: true, user: { select: { name: true } } } }),
-    run === null ? 0 : pushesSinceOf(db, task.id, run, open),
+    run === null ? 0 : pushesSinceOf(db, task.id, run, currentHeads),
     profileOf(db, organizationId, task),
   ]);
   return {
@@ -204,6 +206,58 @@ export const loadFollowUp = async (
       profile,
     },
     review: null,
+  };
+};
+
+export type ReviewPipelineSummaryView = {
+  readonly state: DbEnum.ReviewPipelineState;
+  readonly activeRunId: ReviewRunId | null;
+  readonly latestRound: number | null;
+  readonly openBlocking: number;
+  readonly openNits: number;
+  readonly unreadOrPending: boolean;
+  readonly reviewTaskId: TaskId | null;
+  readonly pendingInterventionsCount: number;
+};
+
+/** Compact review-pipeline badge & state summary for `tasks.get` (F-184, ADR 0081). */
+export const loadReviewPipelineSummary = async (
+  db: Db,
+  organizationId: OrganizationId,
+  task: { readonly id: string; readonly kind: DbEnum.TaskKind; readonly reviewPipelineState: DbEnum.ReviewPipelineState },
+  reviewTaskId: TaskId | null,
+): Promise<ReviewPipelineSummaryView | null> => {
+  if (task.kind !== "code") return null;
+  const [runs, openFindings, openApprovals, openQuestions, activeHeldTurns] = await Promise.all([
+    db.reviewRun.findMany({
+      where: { organizationId, codeTaskId: task.id },
+      orderBy: { round: "desc" },
+      select: { id: true, round: true, state: true },
+    }),
+    db.finding.findMany({
+      where: { organizationId, reviewRun: { codeTaskId: task.id }, state: "open" },
+      select: { severity: true },
+    }),
+    reviewTaskId === null ? Promise.resolve(0) : db.approval.count({ where: { organizationId, taskId: reviewTaskId, state: "open" } }),
+    reviewTaskId === null ? Promise.resolve(0) : db.needsYouItem.count({ where: { organizationId, taskId: reviewTaskId, state: "open", reason: "question" } }),
+    reviewTaskId === null ? Promise.resolve(0) : db.heldTurn.count({ where: { organizationId, taskId: reviewTaskId, releasedAt: null } }),
+  ]);
+  const state = task.reviewPipelineState;
+  const activeRun = runs.find((run) => run.state === "running") ?? null;
+  const latestRun = runs[0] ?? null;
+  const openBlocking = openFindings.filter((finding) => finding.severity === "blocking").length;
+  const openNits = openFindings.filter((finding) => finding.severity === "nit").length;
+  const pendingInterventionsCount = openApprovals + openQuestions + activeHeldTurns;
+  const unreadOrPending = state === "awaiting_human" || pendingInterventionsCount > 0 || (openBlocking > 0 && state !== "completed");
+  return {
+    state,
+    activeRunId: activeRun === null ? null : reviewRunIdSchema.parse(activeRun.id),
+    latestRound: latestRun?.round ?? null,
+    openBlocking,
+    openNits,
+    unreadOrPending,
+    reviewTaskId,
+    pendingInterventionsCount,
   };
 };
 

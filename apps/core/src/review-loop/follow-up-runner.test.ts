@@ -160,7 +160,7 @@ describe("follow-up tasks run where their task ran (ADR 0059 amended 2026-11-21)
     if (!spec.ok) throw new Error(`no spec: ${spec.message}`);
     expect(spec.spec.kind).toBe("review");
     expect(spec.spec.review?.codeTaskId).toBe(task.taskId);
-    expect(spec.spec.tools).toEqual(["review", "memory"]);
+    expect(spec.spec.tools).toEqual(["review", "memory", "app"]);
 
     // And the code host refuses one too: the token minted for the member's machine can only read.
     const minted = h.codeHost.minted.length;

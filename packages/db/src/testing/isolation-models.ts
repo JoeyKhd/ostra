@@ -153,6 +153,8 @@ export const isolationModelList = [
   "MeetingNoteTicketLink",
   "MeetingNoteTaskLink",
   "MeetingDraftTicket",
+  // F-184 (ADR 0081): separated review pipeline.
+  "ReviewMessage",
 ] as const;
 
 export type IsolationModelName = (typeof isolationModelList)[number];
@@ -440,6 +442,22 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
     (
       await db.finding.create({
         data: { organizationId, projectId, reviewRunId: await ensure("ReviewRun"), taskRepoId: await ensure("TaskRepo"), path: "src/a.ts", line: 1, side: "new", severity: "nit", title: "A fixture finding", body: "A fixture body." },
+      })
+    ).id,
+  ReviewMessage: async ({ db, organizationId, projectId, memberId }, ensure) =>
+    (
+      await db.reviewMessage.create({
+        data: {
+          organizationId,
+          projectId,
+          codeTaskId: await ensure("Task"),
+          reviewRunId: await ensure("ReviewRun"),
+          authorKind: "member",
+          memberId,
+          clientMessageId: `msg-${tag()}`,
+          findingId: await ensure("Finding"),
+          body: "Please inspect this edge case.",
+        },
       })
     ).id,
   TaskReviewer: async ({ db, organizationId, projectId, memberId }, ensure) =>
@@ -940,6 +958,8 @@ export const isolationProjectModels: ReadonlySet<IsolationModelName> = new Set<I
   "MeetingNoteTicketLink",
   "MeetingNoteTaskLink",
   "MeetingDraftTicket",
+  // F-184 (ADR 0081).
+  "ReviewMessage",
 ]);
 
 export const isolationModelNames = (): readonly IsolationModelName[] => isolationModelList;

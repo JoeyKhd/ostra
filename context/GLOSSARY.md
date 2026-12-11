@@ -23,11 +23,11 @@ The record of one repo a task changed: the repo, its branch and its PR. A task h
 _Avoid_: "repo" alone (that's the project's linked repository), PR record
 
 **Task kind**:
-What a task is for, which fixes how it ends: refine (ends in a ready ticket), code (ends in one or more PRs) or review (ends in a PR review).
+What a task is for, which fixes how it ends: refine (labelled **Ticket drafting** / **Draft ticket** / **Flesh out ticket** in the panel; ends in a ready ticket), code (ends in one or more PRs) or review (labelled **Code review**; ends in a PR review).
 _Avoid_: type, mode
 
 **Draft**:
-What a refine task hands in: the proposed ticket text, acceptance criteria, questions and sub-tickets, waiting for a member. Nothing reaches the tracker until a member sends it.
+What a ticket-drafting (`refine`) task hands in: the proposed ticket text, acceptance criteria, questions and sub-tickets, waiting for a member. Nothing reaches the tracker until a member sends it.
 _Avoid_: proposal (that's memory), plan (that belongs to a code task)
 
 **Session**:
@@ -199,6 +199,22 @@ _Avoid_: auto-fix, background turn
 A task ostra starts from a member's code task, for that member, by itself or when a member asks: today its AI review (a review task), automatic when the project turns it on and asked for otherwise. It runs on the project's pools, or on the personal runner its code task ran on, whichever is free first, and the panel's live lists show it under its code task.
 _Avoid_: child task, subtask, side task
 _Not_: a round, which reopens the code task itself
+
+**Review pipeline**:
+The separated in-ostra code review workflow on a code task (`ReviewPipelineState`: `none`, `ai_reviewing`, `awaiting_human`, `fixing`, `completed`), hosted in the task's dedicated `Review` tab (`?tab=review`). AI-first review runs on the `review` profile for PR-backed or PR-less branches, lands in `awaiting_human` with `ReviewRunState = "ready"` and structured findings (never auto-posting to GitHub), supports human–AI back-and-forth discussion and multi-round fix dispatches, and completes independently of GitHub reviewer approvals (ADR 0081).
+_Avoid_: review screen (retired in favor of the `Review` tab), GitHub-only review
+
+**Review conversation**:
+The persisted thread of `ReviewMessage`s (`member`, `review_ai`, `system`) between a member and the review AI inside the `Review` tab, kept separate from the coding task's main `Event` stream.
+_Avoid_: coding thread, PR comment thread
+
+**Fix round**:
+A round of fixes sent to the coding agent (`codeTask` on its `coding` profile) from the `Review` tab (`review.sendFixes`) with selected findings (`disposition = "fix"`), draft diff comments, and optional human instructions (`TaskRound` with `kind: "findings", automatic: false`), resetting automatic round counters without hitting `OSTRA_REVIEW_ROUNDS` (ADR 0081).
+_Avoid_: automatic findings round (which runs without a person when triggered automatically)
+
+**Downstream GitHub review**:
+Optional GitHub-side review actions (`review.publishToGithub` to post `COMMENT`-type findings to a PR, and `tasks.askForReview` to request GitHub reviewers) executed explicitly after or alongside ostra's review pipeline without blocking ostra's `ReviewPipelineState` (ADR 0081).
+_Avoid_: blocking review gate
 
 ### Execution
 
@@ -467,8 +483,12 @@ A coding harness that ostra drives, such as OpenCode, Claude Code or Codex.
 _Avoid_: bot, model, AI, assistant
 
 **Agent profile**:
-A named setup of an agent (its model provider, then one of that provider's models by its model name, instructions, tools, how much it may do without asking) that automations and members choose from. It belongs to the organization, and a project picks a default for each task kind. Its tasks use its provider's key and base URL alone, so it runs only in projects whose provider list allows that provider. A profile saved before 2026-11-20 may name no provider yet; then each project's own provider serves its model name, until an admin picks one.
+A named setup of an agent (its role, its model provider, then one of that provider's models by its model name, instructions, tools, how much it may do without asking) that automations and members choose from. It belongs to the organization, and a project picks a default for each task kind. Its tasks use its provider's key and base URL alone, so it runs only in projects whose provider list allows that provider. A profile saved before 2026-11-20 may name no provider yet; then each project's own provider serves its model name, until an admin picks one.
 _Avoid_: preset, config, persona
+
+**Agent profile role**:
+The explicit role an agent profile serves (`coding`, `review`, or `refine`), enforced across the protocol, schema, adapters (`AgentCapabilities.roles`), runner, API, and panel pickers (ADR 0081). Built-in profiles keep immutable roles; custom profiles select their role and only appear in matching start, project-default, and review pickers.
+_Avoid_: `builtInKind` alone, task kind (a profile's `role` governs what kind of work it is configured and permitted to run)
 
 **Library**:
 The organization's installed skills and MCP servers, each pinned and attached to agent profiles or marked "every profile". Organization admins install; members see it and suggest.

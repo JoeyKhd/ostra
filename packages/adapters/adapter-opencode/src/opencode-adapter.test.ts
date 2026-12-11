@@ -121,7 +121,13 @@ describe("the OpenCode adapter's launch", () => {
 
   it("F-019/c2: writes the permission rules into the task's own config: edit and shell allowed in the worktree, `external_directory` denied but for the task's own folders", async () => {
     const config = jsonFile((await launch()).files, "opencode.json");
-    expect(config["permissions"]).toEqual([{ action: "*", resource: "*", effect: "allow" }, { action: "external_directory", resource: "*", effect: "deny" }, ...(await ownAllows())]);
+    expect(config["permissions"]).toEqual([
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "ostra_submit_draft", resource: "*", effect: "deny" },
+      { action: "ostra_submit_review", resource: "*", effect: "deny" },
+      { action: "external_directory", resource: "*", effect: "deny" },
+      ...(await ownAllows()),
+    ]);
   });
 
   it("F-026/c7: writes the profile's rules into OpenCode's own permissions as ask on what each covers, with `external_directory` denied last; a task rule or a plan turn adds none", async () => {
@@ -147,7 +153,13 @@ describe("the OpenCode adapter's launch", () => {
     expect(permissions).not.toContainEqual({ action: "edit", resource: "*", effect: "ask" });
     // A task rule only answers what a profile rule asks about, so it adds no ask; a plan turn runs
     // as OpenCode's plan agent, whose own denies make it read-only.
-    const base = [{ action: "*", resource: "*", effect: "allow" }, { action: "external_directory", resource: "*", effect: "deny" }, ...own];
+    const base = [
+      { action: "*", resource: "*", effect: "allow" },
+      { action: "ostra_submit_draft", resource: "*", effect: "deny" },
+      { action: "ostra_submit_review", resource: "*", effect: "deny" },
+      { action: "external_directory", resource: "*", effect: "deny" },
+      ...own,
+    ];
     const withTaskRule = jsonFile(
       (await launch({ taskRules: [{ ruleId: taskApprovalRuleIdSchema.parse("task-rule-1"), tool: "fetch", pattern: "example.com" }] })).files,
       "opencode.json",
@@ -321,6 +333,8 @@ describe("the OpenCode adapter's capabilities", () => {
       questionFreeText: true,
       // Milestone 12 (F-018): a provider's key pays, never a member's subscription.
       memberSubscription: false,
+      // Milestone 14 (F-184): supports coding, review, and refine profile roles.
+      roles: ["coding", "review", "refine"],
     });
     expect(adapter().repoConfigPaths).toEqual(["opencode.json", "opencode.jsonc", ".opencode"]);
   });
@@ -453,5 +467,28 @@ describe("the pinned binary", () => {
   it("F-019/c6: finds this machine's real binary of the pinned version and checks it against its SHA-256", async () => {
     const resolved = await resolveOpenCodeBinary();
     expect(resolved, "the installed OpenCode binary matches its pinned SHA-256").toMatchObject({ ok: true });
+  });
+
+  it("F-184/c2: declares coding, review, and refine roles and enforces strict role isolation in config", async () => {
+    const adapter = new OpenCodeAdapter({ resolveBinary: () => Promise.resolve(ok(fakeBinary)) });
+    expect(adapter.capabilities.roles).toEqual(["coding", "review", "refine"]);
+    const reviewConfig = jsonFile((await launch({ profileRole: "review", kind: "code", allowPrototyping: true })).files, "opencode.json");
+    const reviewPerms = z.array(z.strictObject({ action: z.string(), resource: z.string(), effect: z.string() })).parse(reviewConfig["permissions"]);
+    expect(reviewPerms).toContainEqual({ action: "edit", resource: "*", effect: "deny" });
+    expect(reviewPerms).toContainEqual({ action: "ostra_submit_draft", resource: "*", effect: "deny" });
+    expect(reviewPerms).toContainEqual({ action: "ostra_propose_environment", resource: "*", effect: "deny" });
+    expect(reviewPerms).not.toContainEqual({ action: "ostra_submit_review", resource: "*", effect: "deny" });
+
+    const codingConfig = jsonFile((await launch({ profileRole: "coding", kind: "code", tools: ["review", "draft", "memory"] })).files, "opencode.json");
+    const codingPerms = z.array(z.strictObject({ action: z.string(), resource: z.string(), effect: z.string() })).parse(codingConfig["permissions"]);
+    expect(codingPerms).not.toContainEqual({ action: "edit", resource: "*", effect: "deny" });
+    expect(codingPerms).toContainEqual({ action: "ostra_submit_review", resource: "*", effect: "deny" });
+    expect(codingPerms).toContainEqual({ action: "ostra_submit_draft", resource: "*", effect: "deny" });
+
+    const refineConfig = jsonFile((await launch({ profileRole: "refine", kind: "refine", allowPrototyping: true, tools: ["draft", "review", "memory"] })).files, "opencode.json");
+    const refineAllPerms = z.array(z.strictObject({ action: z.string(), resource: z.string(), effect: z.string() })).parse(refineConfig["permissions"]);
+    expect(refineAllPerms).not.toContainEqual({ action: "edit", resource: "*", effect: "deny" });
+    expect(refineAllPerms).toContainEqual({ action: "ostra_submit_review", resource: "*", effect: "deny" });
+    expect(refineAllPerms).not.toContainEqual({ action: "ostra_submit_draft", resource: "*", effect: "deny" });
   });
 });

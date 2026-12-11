@@ -119,15 +119,19 @@ describe("the milestone 7 migration", () => {
     const after = await snapshot(url);
     // The accounts gained their theme, dark, and nothing else of any row changed. A later migration
     // adds its own column with its default: 2026-11-21's `project.repoSkills` (F-021), on,
-    // milestone 8's `task.previewId`, unset, and milestone 12's subscription pin and limit, unset.
+    // milestone 8's `task.previewId`, unset, milestone 12's subscription pin and limit, unset,
+    // milestone 17's meeting columns, and F-184's review pipeline columns.
     // 2026-12-09's `20261209120000_ai_review_optional` turns every project's automatic AI review
     // off, on purpose: v1 hadn't been released (F-100/c5).
     expect((after["user"] ?? []).map((row) => row["theme"])).toEqual(["dark", "dark"]);
-    expect((after["project"] ?? []).map((row) => [row["repoSkills"], row["aiReview"]])).toEqual([[true, false]]);
-    const laterTaskColumns = ["previewId", "claudeSubscriptionPinId", "limitResetAt", "limitWindow"];
+    expect((after["project"] ?? []).map((row) => [row["repoSkills"], row["aiReview"], row["meetingAutoRefine"], row["meetingDefaultBoardId"], row["meetingRefineProfileId"]])).toEqual([
+      [true, false, false, null, null],
+    ]);
+    const laterTaskColumns = ["previewId", "claudeSubscriptionPinId", "limitResetAt", "limitWindow", "meetingNoteId", "reviewCompletedAt", "reviewCompletedByMemberId"];
     for (const column of laterTaskColumns) {
       expect((after["task"] ?? []).map((row) => row[column]), column).toEqual([null]);
     }
+    expect((after["task"] ?? []).map((row) => row["reviewPipelineState"]), "reviewPipelineState").toEqual(["none"]);
     // 2026-12-10 (F-155/c5): each member's two task page choices, off.
     const laterMemberColumns = ["prSummaryOpen", "taskDetailsOpen"];
     for (const column of laterMemberColumns) {
@@ -135,7 +139,8 @@ describe("the milestone 7 migration", () => {
     }
     const without = (rows: readonly Row[] | undefined, columns: readonly string[]): Row[] =>
       (rows ?? []).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !columns.includes(key))));
-    expect({ ...after, user: without(after["user"], ["theme"]), project: without(after["project"], ["repoSkills", "aiReview"]), task: without(after["task"], laterTaskColumns), member: without(after["member"], laterMemberColumns) }).toEqual({
+    const laterProjectColumns = ["repoSkills", "aiReview", "meetingAutoRefine", "meetingDefaultBoardId", "meetingRefineProfileId"];
+    expect({ ...after, user: without(after["user"], ["theme"]), project: without(after["project"], laterProjectColumns), task: without(after["task"], [...laterTaskColumns, "reviewPipelineState"]), member: without(after["member"], laterMemberColumns) }).toEqual({
       ...before,
       project: without(before["project"], ["aiReview"]),
     });

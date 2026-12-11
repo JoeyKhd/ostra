@@ -6,13 +6,12 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
-import type { AgentProfileId, ProjectId } from "@ostra/protocol";
+import type { ProjectId } from "@ostra/protocol";
 
+import { profileDisplayName } from "@/components/agent-profiles/profile-words";
 import { PageFrame, PageHeading, PropGroup, PropRow } from "@/components/shell/page-frame";
 import { AlertDialog, AlertDialogContent } from "@/components/ui/alert-dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Chip } from "@/components/ui/status";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
@@ -22,10 +21,13 @@ import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
+import { ProjectDefaultProfileRow } from "./project-default-profile-row";
 import { ProjectSettingsTabs } from "./settings-tabs";
 
+export { filterProfilesForKind } from "./project-default-profile-row";
+
 // A project's Review settings (app-targets/m6/review-settings.md; F-100, F-101, F-040, F-035,
-// ticket 35): the AI review switch (a project admin's), the review and refine profiles, the round
+// ticket 35): the AI review switch (a project admin's), the review profile, the round
 // limits the install sets, "Outside tasks need approval" (an organization admin turns it off), and
 // each repo's CI as ostra last saw it. Each control saves on its own: no Save button.
 
@@ -80,42 +82,6 @@ const ciDetail = (ci: RepoCi["ci"], now: number): ReactNode => {
   );
 };
 
-const ProfileRow = ({ label, kind, projectId, current, canEdit }: { readonly label: string; readonly kind: "review" | "refine"; readonly projectId: ProjectId; readonly current: { readonly id: AgentProfileId; readonly name: string; readonly builtInKind: "refine" | "review" | null } | null; readonly canEdit: boolean }) => {
-  const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  const options = useQuery(trpc.agentProfiles.forStart.queryOptions({ projectId, kind }));
-  const set = useMutation(trpc.projects.setDefaultProfile.mutationOptions({ onSettled: () => queryClient.invalidateQueries({ queryKey: trpc.projects.get.queryKey({ projectId }) }) }));
-  return (
-    <div className="grid min-h-10 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] items-center gap-3 border-b border-line last:border-b-0 sm:grid-cols-[228px_minmax(0,1fr)]" data-profile-kind={kind}>
-      <span className="text-ui text-muted">{label}</span>
-      <span className="flex min-w-0 items-center gap-2">
-        <Select
-          value={current?.id ?? ""}
-          disabled={!canEdit || set.isPending}
-          onValueChange={(value) => {
-            const picked = options.data?.find((option) => option.profileId === value);
-            if (picked !== undefined) set.mutate({ projectId, kind, profileId: picked.profileId });
-          }}
-        >
-          {/* The select takes the row, its built-in chip inside it after the name (review-settings.webp). */}
-          <SelectTrigger className="h-[34px] w-full" aria-label={label}>
-            <span className="flex min-w-0 items-center gap-2">
-              <SelectValue placeholder={current?.name ?? "–"} />
-              {current?.builtInKind === null || current === null ? null : <Chip className="h-5 shrink-0 px-1.5 font-mono text-[11px]">{t("draft.builtIn")}</Chip>}
-            </span>
-          </SelectTrigger>
-          <SelectContent>
-            {(options.data ?? []).map((option) => (
-              <SelectItem key={option.profileId} value={option.profileId}>{option.name}</SelectItem>
-            ))}
-            {current !== null && !(options.data ?? []).some((option) => option.profileId === current.id) ? <SelectItem value={current.id}>{current.name}</SelectItem> : null}
-          </SelectContent>
-        </Select>
-      </span>
-    </div>
-  );
-};
-
 export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectId }) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -148,8 +114,7 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
   const data = settings.data;
   const orgAdmin = me.data?.organization?.role === "admin";
   const outside = approval.data?.outsideApproval ?? null;
-  const reviewProfile = project.data?.defaultProfiles.review ?? null;
-  const refineProfile = project.data?.defaultProfiles.refine ?? null;
+  const reviewProfile = data?.reviewProfile ?? project.data?.defaultProfiles.review ?? null;
   const canEdit = data?.canChange ?? false;
   const crumbs = [{ label: name, href: `/projects/${projectId}` }, { label: t("projectSettings.title"), href: `/projects/${projectId}/settings` }, { label: t("reviewSettings.title") }];
   const aiOffParts = t("reviewSettings.aiOffBody").split("{button}");
@@ -183,7 +148,7 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
             </PropGroup>
             <PropGroup title={t("reviewSettings.thisProject")}>
               <PropRow label={t("reviewSettings.aiTitle")} labelWidth={140}><span>{data.aiReview ? t("reviewSettings.on1") : t("reviewSettings.off1")}</span></PropRow>
-              <PropRow label={t("reviewSettings.reviewProfile")} labelWidth={140}><span className="truncate">{reviewProfile?.name ?? "–"}</span></PropRow>
+              <PropRow label={t("reviewSettings.reviewProfile")} labelWidth={140}><span className="truncate">{reviewProfile === null ? "–" : profileDisplayName(reviewProfile)}</span></PropRow>
               <PropRow label={t("reviewSettings.model")} labelWidth={140}><span className="truncate">{reviewProfile?.model?.name ?? "–"}</span></PropRow>
               {outside === null ? null : <PropRow label={t("reviewSettings.outsideRow")} labelWidth={140}><span>{outside.on ? t("reviewSettings.needApproval") : t("reviewSettings.startAtOnce")}</span></PropRow>}
               {outside?.changedByName === null || outside === null ? null : <PropRow label={t("reviewSettings.changedBy")} labelWidth={140}><span className="truncate">{outside.changedByName}</span></PropRow>}
@@ -220,8 +185,14 @@ export const ReviewSettingsView = ({ projectId }: { readonly projectId: ProjectI
           />
           <Section title={t("reviewSettings.profilesTitle")}>
             <div className="mt-2">
-              <ProfileRow label={t("reviewSettings.reviewProfile")} kind="review" projectId={projectId} current={reviewProfile === null ? null : { id: reviewProfile.id, name: reviewProfile.name, builtInKind: reviewProfile.builtInKind }} canEdit={canEdit} />
-              <ProfileRow label={t("reviewSettings.refineProfile")} kind="refine" projectId={projectId} current={refineProfile === null ? null : { id: refineProfile.id, name: refineProfile.name, builtInKind: refineProfile.builtInKind }} canEdit={canEdit} />
+              <ProjectDefaultProfileRow
+                label={t("reviewSettings.reviewProfile")}
+                kind="review"
+                projectId={projectId}
+                current={reviewProfile === null ? null : { id: reviewProfile.id, name: reviewProfile.name, role: reviewProfile.role, builtInKind: reviewProfile.builtInKind }}
+                {...(data === undefined ? {} : { fallbackReviewProfiles: data.reviewProfiles })}
+                canEdit={canEdit}
+              />
             </div>
             <p className="mt-2 text-xs text-faint">{t("reviewSettings.profilesNote")}</p>
           </Section>

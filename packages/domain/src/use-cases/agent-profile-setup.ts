@@ -1,17 +1,18 @@
-import { agentProfileIdSchema, apiFormatSchema, approvalRulesSchema, projectIdSchema, providerIdSchema, runnerLimits } from "@ostra/protocol";
-import type { AgentProfileId, TaskKind } from "@ostra/protocol";
+import { agentProfileIdSchema, apiFormatSchema, approvalRulesSchema, profileRoleOfTaskKind, projectIdSchema, providerIdSchema, runnerLimits } from "@ostra/protocol";
+import type { AgentProfileId, AgentProfileRole, TaskKind } from "@ostra/protocol";
 import { z } from "zod";
 
 import type { DbOrTx } from "@ostra/db";
-import { agentPaidByToDb, apiFormatFromDb, effortLevelFromDb, effortLevelToDb } from "@ostra/db";
+import { agentPaidByToDb, agentProfileRoleFromDb, agentProfileRoleToDb, apiFormatFromDb, effortLevelFromDb, effortLevelToDb } from "@ostra/db";
 
 import { requireProjectAccess } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import { modelNameColumns, modelNameOfColumns, modelNameOfModel, modelNameText } from "../providers/model-name.ts";
 import { loadListedModelsInTx, loadProviderList } from "../providers/provider-lists.ts";
 import { resolveProfileModel, resolveProjectModel } from "../providers/resolve.ts";
-import { agentAcceptsFormat, catalogEntry, offeredSubscriptionModel, shippedAgentCatalog } from "../agents/catalog.ts";
-import { ensureBuiltInAgentProfile } from "./agent-profiles.ts";
+import { agentAcceptsFormat, agentSupportsRole, catalogEntry, offeredSubscriptionModel, shippedAgentCatalog } from "../agents/catalog.ts";
+import { builtInRoleFor, ensureBuiltInAgentProfile } from "./agent-profiles.ts";
+import { ensureBuiltInKindProfilesInTx } from "./refine-drafts.ts";
 import type { UseCaseResult } from "./common.ts";
 import type { ArchiveAgentProfile, ProfilesForMember, SaveAgentProfile, SetProjectDefaultProfile } from "./m3-signatures.ts";
 
@@ -185,6 +186,36 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
         return refuseSave("invalid-input", "The built-in profile's agent can't change");
       }
     }
+    if (existing !== null && (existing.builtIn || existing.builtInKind !== null)) {
+      const lockedRole = builtInRoleFor(existing.builtInKind);
+      if (input.role !== undefined && input.role !== lockedRole) {
+        return refuseSave("invalid-input", "A built-in profile's role can't change");
+      }
+    }
+    const role: AgentProfileRole =
+      existing === null
+        ? (input.role ?? "coding")
+        : existing.builtIn || existing.builtInKind !== null
+          ? builtInRoleFor(existing.builtInKind)
+          : (input.role ?? agentProfileRoleFromDb[existing.role]);
+    if (!agentSupportsRole(input.adapter, role, catalog)) {
+      return refuseSave("invalid-input", `${agent.displayName} doesn't support the ${role} role`);
+    }
+    if (existing !== null && agentProfileRoleFromDb[existing.role] !== role) {
+      const defaultsForOtherRoles = await tx.project.count({
+        where: {
+          organizationId,
+          OR: [
+            ...(role === "coding" ? [] : [{ defaultCodeProfileId: existing.id }]),
+            ...(role === "refine" ? [] : [{ defaultRefineProfileId: existing.id }]),
+            ...(role === "review" ? [] : [{ defaultReviewProfileId: existing.id }]),
+          ],
+        },
+      });
+      if (defaultsForOtherRoles > 0) {
+        return refuseSave("invalid-input", "A project defaults to this profile for another task kind, so its role can't change");
+      }
+    }
     if (existing !== null && input.access.kind === "listed") {
       const defaults = await tx.project.count({
         where: { organizationId, OR: [{ defaultRefineProfileId: existing.id }, { defaultCodeProfileId: existing.id }, { defaultReviewProfileId: existing.id }] },
@@ -299,6 +330,7 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
     const data = {
       name,
       adapter: input.adapter,
+      role: agentProfileRoleToDb[role],
       // Milestone 12: a subscription profile has no model row; its name is the model.
       modelId: paidBy === "member_subscription" ? null : modelId,
       paidBy,
@@ -347,6 +379,7 @@ export const saveAgentProfile: SaveAgentProfile = async (deps, scope, input) => 
             {
               name: existing.name,
               adapter: existing.adapter,
+              role: existing.role,
               modelId: existing.modelId,
               paidBy: existing.paidBy,
               agentOptions: existing.agentOptions,
@@ -410,14 +443,35 @@ export const archiveAgentProfile: ArchiveAgentProfile = async (deps, scope, inpu
       // Milestone 6 (F-099): the built-in Refine and Review profiles can be edited, never archived.
       return { ok: false, error: "built-in", message: "A built-in profile can't be archived" } as const;
     }
-    const builtInId = await ensureBuiltInAgentProfile(tx, organizationId);
     const moved = new Set<string>();
-    for (const column of ["defaultRefineProfileId", "defaultCodeProfileId", "defaultReviewProfileId"] as const) {
-      const projects = await tx.project.findMany({ where: { organizationId, [column]: profile.id }, select: { id: true } });
-      if (projects.length > 0) {
-        await tx.project.updateMany({ where: { organizationId, [column]: profile.id }, data: { [column]: builtInId } });
-        for (const project of projects) {
-          moved.add(project.id);
+    const defaultReplacements = async (): Promise<{
+      readonly defaultRefineProfileId: AgentProfileId;
+      readonly defaultCodeProfileId: AgentProfileId;
+      readonly defaultReviewProfileId: AgentProfileId;
+    }> => {
+      const codeId = await ensureBuiltInAgentProfile(tx, organizationId);
+      const kindIds = await ensureBuiltInKindProfilesInTx(tx, organizationId);
+      return {
+        defaultRefineProfileId: kindIds.refine,
+        defaultCodeProfileId: codeId,
+        defaultReviewProfileId: kindIds.review,
+      };
+    };
+    const needRefine = await tx.project.findMany({ where: { organizationId, defaultRefineProfileId: profile.id }, select: { id: true } });
+    const needCode = await tx.project.findMany({ where: { organizationId, defaultCodeProfileId: profile.id }, select: { id: true } });
+    const needReview = await tx.project.findMany({ where: { organizationId, defaultReviewProfileId: profile.id }, select: { id: true } });
+    if (needRefine.length > 0 || needCode.length > 0 || needReview.length > 0) {
+      const replacements = await defaultReplacements();
+      for (const [column, projects] of [
+        ["defaultRefineProfileId", needRefine],
+        ["defaultCodeProfileId", needCode],
+        ["defaultReviewProfileId", needReview],
+      ] as const) {
+        if (projects.length > 0) {
+          await tx.project.updateMany({ where: { organizationId, [column]: profile.id }, data: { [column]: replacements[column] } });
+          for (const project of projects) {
+            moved.add(project.id);
+          }
         }
       }
     }
@@ -451,16 +505,24 @@ export const profilesForMember: ProfilesForMember = async (db, scope, input) => 
   if (input.projectId !== null && (await db.project.findFirst({ where: { id: input.projectId, organizationId }, select: { id: true } })) === null) {
     return [];
   }
+  const roleFilter = input.role ?? (input.kind !== undefined ? profileRoleOfTaskKind(input.kind) : undefined);
   const rows = await db.agentProfile.findMany({
     where: {
       organizationId,
       archivedAt: null,
+      ...(roleFilter === undefined ? {} : { role: agentProfileRoleToDb[roleFilter] }),
       ...(scope.role === "admin" ? {} : { OR: [{ access: "everyone" as const }, { members: { some: { memberId: scope.memberId } } }] }),
     },
     orderBy: [{ builtIn: "desc" }, { name: "asc" }],
-    select: { id: true, name: true, builtIn: true, planFirst: true },
+    select: { id: true, name: true, builtIn: true, planFirst: true, role: true },
   });
-  return rows.map((row) => ({ profileId: agentProfileIdSchema.parse(row.id), name: row.name, builtIn: row.builtIn, planFirst: row.planFirst }));
+  return rows.map((row) => ({
+    profileId: agentProfileIdSchema.parse(row.id),
+    name: row.name,
+    builtIn: row.builtIn,
+    planFirst: row.planFirst,
+    role: agentProfileRoleFromDb[row.role],
+  }));
 };
 
 /** The `Project` column that holds each task kind's default profile. */
@@ -486,13 +548,22 @@ export const setProjectDefaultProfile: SetProjectDefaultProfile = async (deps, s
     }
     const profile = await tx.agentProfile.findFirst({
       where: { id: input.profileId, organizationId },
-      select: { id: true, access: true, archivedAt: true, providerId: true, provider: { select: { name: true } } },
+      select: { id: true, role: true, access: true, archivedAt: true, providerId: true, provider: { select: { name: true } } },
     });
     if (profile === null) {
       return { ok: false, error: "not-found", message: "No such agent profile" } as const;
     }
     if (profile.archivedAt !== null) {
       return { ok: false, error: "archived", message: "An archived profile can't be a default" } as const;
+    }
+    const profileRole = agentProfileRoleFromDb[profile.role];
+    const expectedRole = profileRoleOfTaskKind(input.kind);
+    if (profileRole !== expectedRole) {
+      return {
+        ok: false,
+        error: "role-mismatch",
+        message: `This profile's role is ${profileRole}, so it can't be the project's default for ${input.kind} tasks`,
+      } as const;
     }
     if (profile.access !== "everyone") {
       return { ok: false, error: "not-open-to-every-member", message: "A default must be open to every member of the project" } as const;

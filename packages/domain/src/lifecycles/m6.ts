@@ -318,12 +318,15 @@ export const transitionRound = (round: RoundLifecycle, input: RoundInput): Trans
 export type ReviewRunLifecycle =
   | { readonly state: "running" }
   | { readonly state: "submitted"; readonly blocking: number; readonly nits: number }
+  | { readonly state: "ready"; readonly blocking: number; readonly nits: number }
   | { readonly state: "posted"; readonly blocking: number; readonly nits: number; readonly postedAt: number }
   /** The review task failed, or the head moved while it ran (the next head gets a new run). */
   | { readonly state: "failed" };
 
 export type ReviewRunInput =
   | { readonly type: "submit"; readonly blocking: number; readonly nits: number }
+  | { readonly type: "ready"; readonly blocking: number; readonly nits: number }
+  | { readonly type: "revise"; readonly blocking: number; readonly nits: number }
   | { readonly type: "post"; readonly at: number }
   | { readonly type: "fail" };
 
@@ -333,6 +336,9 @@ export const transitionReviewRun = (run: ReviewRunLifecycle, input: ReviewRunInp
       switch (input.type) {
         case "submit":
           return moveTo({ state: "submitted", blocking: input.blocking, nits: input.nits });
+        case "ready":
+          return moveTo({ state: "ready", blocking: input.blocking, nits: input.nits });
+        case "revise":
         case "post":
           return refuse(input, run.state);
         case "fail":
@@ -343,8 +349,11 @@ export const transitionReviewRun = (run: ReviewRunLifecycle, input: ReviewRunInp
     case "submitted":
       switch (input.type) {
         case "submit":
+        case "ready":
           // One submission a run: the tool answers the second with `not-in-review`.
           return refuse(input, run.state);
+        case "revise":
+          return moveTo({ state: "ready", blocking: input.blocking, nits: input.nits });
         case "post":
           return moveTo({ state: "posted", blocking: run.blocking, nits: run.nits, postedAt: input.at });
         case "fail":
@@ -352,7 +361,32 @@ export const transitionReviewRun = (run: ReviewRunLifecycle, input: ReviewRunInp
         default:
           return input satisfies never;
       }
+    case "ready":
+      switch (input.type) {
+        case "revise":
+          return moveTo({ state: "ready", blocking: input.blocking, nits: input.nits });
+        case "post":
+          return moveTo({ state: "posted", blocking: run.blocking, nits: run.nits, postedAt: input.at });
+        case "fail":
+          return moveTo({ state: "failed" });
+        case "submit":
+        case "ready":
+          return refuse(input, run.state);
+        default:
+          return input satisfies never;
+      }
     case "posted":
+      switch (input.type) {
+        case "revise":
+          return moveTo({ state: "ready", blocking: input.blocking, nits: input.nits });
+        case "submit":
+        case "ready":
+        case "post":
+        case "fail":
+          return refuse(input, run.state);
+        default:
+          return input satisfies never;
+      }
     case "failed":
       return refuse(input, run.state);
     default:

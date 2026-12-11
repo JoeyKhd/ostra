@@ -3,8 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { agentProfileIdSchema } from "@ostra/protocol";
-import type { ProjectId, TaskKind } from "@ostra/protocol";
+import { agentProfileIdSchema, profileRoleOfTaskKind } from "@ostra/protocol";
+import type { AgentProfileRole, ProjectId, TaskKind } from "@ostra/protocol";
 
 import { PropGroup, PropRow } from "@/components/shell/page-frame";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -12,6 +12,8 @@ import { errorText } from "@/lib/errors";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
+
+import { profileDisplayName } from "./profile-words";
 
 // The project's default profile per task kind (F-021, ticket 42; `m1/project` grows): a project
 // admin picks each from the profiles open to every member, so nobody is handed a default they can't
@@ -29,19 +31,27 @@ const kindLabel = {
 } as const;
 
 type DefaultCandidate = Pick<ListedProfile, "id" | "archivedAt"> & {
+  readonly role?: AgentProfileRole;
   readonly access: { readonly kind: "everyone" | "listed" };
   readonly provider?: { readonly providerId: string } | null;
 };
 
 /**
- * The profiles a default may be: active ones open to everyone, plus the one already set. With the
- * project's allowed providers (`allowed`), a profile on a provider the project's list doesn't allow
- * isn't offered (F-135, ADR 0065 amended 2026-11-20); the API refuses it too.
+ * The profiles a default may be: active ones matching `role` and open to everyone, plus the one
+ * already set (when it matches `role`). With the project's allowed providers (`allowed`), a profile
+ * on a provider the project's list doesn't allow isn't offered (F-135, ADR 0065 amended 2026-11-20);
+ * the API refuses it too.
  */
-export const defaultChoices = <T extends DefaultCandidate,>(profiles: readonly T[], current: string | null, allowed: ReadonlySet<string> | null = null): readonly T[] =>
+export const defaultChoices = <T extends DefaultCandidate,>(
+  profiles: readonly T[],
+  current: string | null,
+  allowed: ReadonlySet<string> | null = null,
+  role?: AgentProfileRole,
+): readonly T[] =>
   profiles.filter(
     (profile) =>
       profile.archivedAt === null &&
+      (role === undefined || profile.role === role) &&
       (profile.id === current ||
         (profile.access.kind === "everyone" &&
           (allowed === null || profile.provider === null || profile.provider === undefined || allowed.has(profile.provider.providerId)))),
@@ -72,7 +82,7 @@ export const ProjectDefaults = ({ projectId, defaults, admin }: { readonly proje
       <div data-testid="project-defaults">
         {KINDS.map((kind) => {
           const current = defaults[kind];
-          const choices = defaultChoices(profiles.data ?? [], current?.id ?? null, allowed);
+          const choices = defaultChoices(profiles.data ?? [], current?.id ?? null, allowed, profileRoleOfTaskKind(kind));
           return (
             <PropRow key={kind} labelWidth={120} label={t(kindLabel[kind])}>
               {admin && profiles.data !== undefined ? (
@@ -88,16 +98,19 @@ export const ProjectDefaults = ({ projectId, defaults, admin }: { readonly proje
                   }}
                 >
                   <SelectTrigger className="h-7 w-full px-1.5 text-ui" aria-label={t(kindLabel[kind])} data-kind={kind}>
-                    <SelectValue placeholder="–" />
+                    <SelectValue placeholder="–">{current === null ? undefined : profileDisplayName(current)}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {choices.map((profile) => (
-                      <SelectItem key={profile.id} value={profile.id} data-profile={profile.name}>{profile.name}</SelectItem>
-                    ))}
+                    {choices.map((profile) => {
+                      const display = profileDisplayName(profile);
+                      return (
+                        <SelectItem key={profile.id} value={profile.id} data-profile={display}>{display}</SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
               ) : (
-                <span className="truncate" data-kind={kind}>{current?.name ?? "–"}</span>
+                <span className="truncate" data-kind={kind}>{current === null ? "–" : profileDisplayName(current)}</span>
               )}
             </PropRow>
           );

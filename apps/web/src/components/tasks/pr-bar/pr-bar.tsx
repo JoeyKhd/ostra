@@ -457,7 +457,7 @@ const MoreMenu = ({ props, primaryOpens, sheet = false }: { readonly props: PrBa
       case "read-changes":
         return (
           <DropdownMenuItem key={kind} asChild>
-            <Link href={`/tasks/${taskId}/review`} data-action="read-changes"><FileDiffIcon aria-hidden /><span>{t("task.prBar.menu.readChanges")}</span><span className="ml-auto text-xs text-faint">{t("task.prBar.menu.inOstra")}</span></Link>
+            <Link href={`/tasks/${taskId}?tab=review`} data-action="read-changes"><FileDiffIcon aria-hidden /><span>{t("task.prBar.menu.readChanges")}</span><span className="ml-auto text-xs text-faint">{t("task.prBar.menu.inOstra")}</span></Link>
           </DropdownMenuItem>
         );
       case "open":

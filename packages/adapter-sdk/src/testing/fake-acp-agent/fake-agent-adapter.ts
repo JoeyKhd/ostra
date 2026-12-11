@@ -154,6 +154,7 @@ export class FakeAgentAdapter extends AgentAdapter {
       // Milestone 12 (F-018): Claude Code's shape.
       memberSubscription: parity.subscription === true,
       ...(parity.subscription === true ? { subagents: "inline" as const } : {}),
+      roles: ["coding", "review", "refine"],
     };
     this.optionsSchema = parity.subscription === true ? subscriptionOptions : noAgentOptions;
     const formats: readonly ApiFormat[] = parity.anthropicOnly === true ? ["anthropic-messages"] : ["openai-compatible", "anthropic-messages"];

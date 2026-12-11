@@ -157,7 +157,7 @@ describe("adapter parity, the scripted fakes", () => {
 
   it("lists every row of spec section 6 once", () => {
     expect(new Set(parityFeatures).size).toBe(parityFeatures.length);
-    expect(parityFeatures).toHaveLength(34);
+    expect(parityFeatures).toHaveLength(35);
   });
 });
 

@@ -69,8 +69,8 @@ describe("a follow-up and its code task (ADR 0059 amended 2026-11-21)", () => {
       prs: [],
       askedBy: null,
       pushesSince: 0,
-      // No review profile in this world: a review runs on the code task's.
-      profile: { name: "OpenCode", model: "World model" },
+      // Built-in review profile for the project.
+      profile: { name: "Review", model: "World model" },
     });
 
     // Once it's handed in and posted, the code task reads the round's result.

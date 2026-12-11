@@ -2,6 +2,7 @@ import type { Db, Tx } from "@ostra/db";
 import type {
   AgentPaidBy,
   AgentProfileId,
+  AgentProfileRole,
   EffortLevel,
   ApprovalDecision,
   ApprovalId,
@@ -129,6 +130,8 @@ export type SaveAgentProfileInput = {
   readonly paidBy?: AgentPaidBy;
   /** The agent's own options, checked by its adapter's schema. Absent keeps the profile's. */
   readonly agentOptions?: Readonly<Record<string, unknown>>;
+  /** What role the profile serves (`coding`, `review`, `refine`). Defaults to `coding` on create; kept on edit. */
+  readonly role?: AgentProfileRole;
 };
 export type SaveAgentProfile = (
   deps: M3Deps & { readonly agentCatalog?: AgentCatalog },
@@ -151,15 +154,23 @@ export type ArchiveAgentProfile = (
 export type ProfilesForMember = (
   db: Db,
   scope: MemberScope,
-  input: { readonly projectId: ProjectId | null },
-) => Promise<readonly { readonly profileId: AgentProfileId; readonly name: string; readonly builtIn: boolean; readonly planFirst: boolean }[]>;
+  input: { readonly projectId: ProjectId | null; readonly role?: AgentProfileRole; readonly kind?: TaskKind },
+) => Promise<
+  readonly {
+    readonly profileId: AgentProfileId;
+    readonly name: string;
+    readonly builtIn: boolean;
+    readonly planFirst: boolean;
+    readonly role: AgentProfileRole;
+  }[]
+>;
 
-/** A project's default profile for a task kind: it must be open to every member of the project. */
+/** A project's default profile for a task kind: it must be open to every member of the project and match the kind's role. */
 export type SetProjectDefaultProfile = (
   deps: M3Deps,
   scope: MemberScope,
   input: { readonly projectId: ProjectId; readonly kind: TaskKind; readonly profileId: AgentProfileId },
-) => Promise<UseCaseResult<{ readonly profileId: AgentProfileId }, "forbidden" | "not-found" | "not-open-to-every-member" | "archived" | "provider-not-allowed">>;
+) => Promise<UseCaseResult<{ readonly profileId: AgentProfileId }, "forbidden" | "not-found" | "not-open-to-every-member" | "archived" | "provider-not-allowed" | "role-mismatch">>;
 
 // ---------- approvals, questions, plans (F-026, F-024, F-063; tickets 17, 18) ----------
 

@@ -58,6 +58,7 @@ const capabilities: AgentCapabilities = {
   promptImages: false,
   questionFreeText: false,
   memberSubscription: true,
+  roles: ["coding", "review", "refine"],
 };
 
 const unusedDriver: DriverPort = {
@@ -125,5 +126,14 @@ describe("an agent's launch (F-018)", () => {
     // An agent with no options takes none.
     expect(noAgentOptions.safeParse({}).success).toBe(true);
     expect(await new FakeAgentAdapter("rich").launch(await input("openai-compatible", { options: { anything: 1 } }))).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+
+  it("F-184/c2: refuses a launch whose profileRole is not declared in capabilities.roles", async () => {
+    class CodingOnlyAgent extends OptionsAgent {
+      override readonly capabilities: AgentCapabilities = { ...capabilities, roles: ["coding"] };
+    }
+    const agent = new CodingOnlyAgent();
+    expect((await agent.launch({ ...(await input("anthropic-messages")), profileRole: "coding" })).ok).toBe(true);
+    expect(await agent.launch({ ...(await input("anthropic-messages")), profileRole: "review" })).toMatchObject({ ok: false, error: { code: "unsupported" } });
   });
 });

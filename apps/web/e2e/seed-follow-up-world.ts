@@ -54,8 +54,8 @@ const reviewProfile = async (): Promise<{ readonly id: string }> => {
     update: {},
   });
   const made =
-    (await db.agentProfile.findFirst({ where: { organizationId, name: "Reviewer" } })) ??
-    (await db.agentProfile.create({ data: { organizationId, name: "Reviewer", adapter: "opencode", modelId: model.id, modelCatalogId: CATALOG_ID } }));
+    (await db.agentProfile.findFirst({ where: { organizationId, name: "Reviewer", role: "review" } })) ??
+    (await db.agentProfile.create({ data: { organizationId, name: "Reviewer", role: "review", adapter: "opencode", modelId: model.id, modelCatalogId: CATALOG_ID } }));
   await db.project.update({ where: { id: projectId }, data: { ownProviders: true, defaultReviewProfileId: made.id } });
   await db.providerListEntry.deleteMany({ where: { organizationId, projectId } });
   await db.providerListEntry.create({ data: { organizationId, projectId, providerId: provider.id } });
@@ -84,6 +84,7 @@ const code = await db.task.create({
     branchName: `ostra/${randomUUID().slice(0, 8)}-index-html`,
     state: "in_review",
     subState: "ai_review",
+    reviewPipelineState: "ai_reviewing",
     driverMemberId: admin.id,
     creatorMemberId: admin.id,
     runnerId: laptop?.id ?? null,

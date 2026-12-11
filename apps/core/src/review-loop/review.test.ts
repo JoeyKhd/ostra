@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { dispatchTask, jobPayloadSchemas, postgresAuditLog, postgresChangeNotices, postgresCommandOutbox, rememberFinding, submitReview } from "@ostra/domain";
+import { completeReview, dispatchTask, jobPayloadSchemas, postgresAuditLog, postgresChangeNotices, postgresCommandOutbox, publishReviewToGithub, rememberFinding, sendReviewFixes, submitReview } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import { readAgentMessage } from "@ostra/domain/agent-message";
 import { boxIdSchema, findingIdSchema, leaseEpochSchema, memberIdSchema, reviewResponseSchema, runnerPaths, taskEventSchema, taskIdSchema, taskSpecMinMinor } from "@ostra/protocol";
@@ -8,6 +8,7 @@ import type { BoxId, Finding, RepoId, TaskId } from "@ostra/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { buildTaskSpec } from "../dispatch/task-spec.ts";
+import { specReviewLoopParts } from "../dispatch/review-loop-spec.ts";
 import { handleReviewEndpoint } from "../runner-http/review.ts";
 import { postJson, startGateway } from "../testing/harness.ts";
 import type { GatewayHarness } from "../testing/harness.ts";
@@ -32,7 +33,7 @@ beforeAll(async () => {
   const provider = await h.db.modelProvider.findFirstOrThrow({ where: { id: h.world.providerId } });
   const model = await h.db.model.create({ data: { organizationId: h.world.organizationId, providerId: provider.id, endpointModelId: "review-model-1" } });
   const profile = await h.db.agentProfile.create({
-    data: { organizationId: h.world.organizationId, name: "Review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
+    data: { organizationId: h.world.organizationId, name: "Review", role: "review", adapter: "opencode", modelId: model.id, builtIn: true, builtInKind: "review" },
   });
   await h.db.project.update({ where: { id: h.world.projectId }, data: { defaultReviewProfileId: profile.id } });
   reviewProfileId = profile.id;
@@ -130,17 +131,19 @@ describe("F-100: the review task", () => {
     // Read-only at the PR's head: the review kind (its git proxy refuses every push), the checkout, the tools.
     expect(spec.spec.kind).toBe("review");
     expect(spec.spec.review).toEqual({ codeTaskId: task.taskId, round: 1, repos: [{ repoId: pr.repoId, prNumber: pr.number, baseSha: BASE_SHA, headSha: pr.head }] });
-    expect(spec.spec.tools).toEqual(["review", "memory"]);
-    expect(spec.spec.agent).toMatchObject({ profileId: reviewProfileId, modelId: reviewModelId });
-    // Only a runner at minor 5 reads a review task.
-    expect(taskSpecMinMinor(spec.spec)).toBe(5);
+    expect(spec.spec.tools).toEqual(["review", "memory", "app"]);
+    expect(spec.spec.agent).toMatchObject({ profileId: reviewProfileId, role: "review", modelId: reviewModelId });
+    // A minor-7 runner reads a review task with `["review", "memory", "app"]`.
+    expect(taskSpecMinMinor(spec.spec)).toBe(7);
 
-    // Round 1 finds a blocking problem; the agent fixes it; CI passes on the new head.
+    // Round 1 finds a blocking problem; review goes to awaiting_human, member sends fixes, and CI passes on the new head.
     await h.db.task.update({ where: { id: review.id }, data: { state: "running" } });
     expect((await submit(taskIdSchema.parse(review.id), [finding(pr.repoId)])).ok).toBe(true);
-    h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
-    await h.drain(["review.post"]);
-    await h.drain(["round.start"]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect(await stateOf(h, review.id)).toBe("done");
+    const memberScope: MemberScope = { organizationId: h.world.organizationId, memberId: memberIdSchema.parse(h.fixture.a.member.id), role: "member", projectRoles: new Map() };
+    const sentFix = await sendReviewFixes({ db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock }, memberScope, { taskId: task.taskId });
+    expect(sentFix.ok).toBe(true);
     expect(await stateOf(h, task.taskId)).toBe("in_review/fixing_findings");
     await agentPushes(h, task);
     checkRun(h, pr, "test", "success");
@@ -159,14 +162,15 @@ describe("F-100: the review task", () => {
     // Its one thread holds both rounds.
     const sessions = await h.db.session.count({ where: { taskId: review.id } });
     expect(sessions).toBe(2);
-    // Round 2 finds nothing: round 1's finding, still on the diff, is resolved by it, and the task waits for its reviewer.
+    // Round 2 finds nothing: round 1's finding is resolved by it, and completing the pipeline marks review complete while staying awaiting_human (no GitHub reviewers).
     await h.db.task.update({ where: { id: review.id }, data: { state: "running" } });
     expect((await submit(taskIdSchema.parse(review.id), [], "Looks right now."))).toMatchObject({ ok: true });
-    h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
-    await h.drain(["review.post"]);
     const earlier = await h.db.finding.findFirstOrThrow({ where: { reviewRunId: run.id } });
     expect(earlier).toMatchObject({ state: "resolved", resolvedInRunId: second.id });
-    expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect(await completeReview({ db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock }, memberScope, { taskId: task.taskId })).toMatchObject({ ok: true });
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect((await h.db.task.findUniqueOrThrow({ where: { id: task.taskId }, select: { reviewPipelineState: true } })).reviewPipelineState).toBe("completed");
   });
 
   it("F-100: each round's first message is ostra's AI review, read back from its prompt: the PR, its branch and size, and which round", async () => {
@@ -192,9 +196,8 @@ describe("F-100: the review task", () => {
     const review = await reviewTaskOf(task);
     await h.db.task.update({ where: { id: review.id }, data: { state: "running" } });
     expect((await submit(taskIdSchema.parse(review.id), [finding(pr.repoId)])).ok).toBe(true);
-    h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
-    await h.drain(["review.post"]);
-    await h.drain(["round.start"]);
+    const memberScope: MemberScope = { organizationId: h.world.organizationId, memberId: memberIdSchema.parse(h.fixture.a.member.id), role: "member", projectRoles: new Map() };
+    expect((await sendReviewFixes({ db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock }, memberScope, { taskId: task.taskId })).ok).toBe(true);
     await agentPushes(h, task);
     sized(1, 4, 0);
     checkRun(h, pr, "test", "success");
@@ -243,8 +246,22 @@ describe("F-100: findings and the posted review", () => {
       ["nit", "src/other.ts", 40, "new"],
       ["nit", "src/index.ts", 300, "new"],
     ]);
+    // Submitting moves the run to ready & awaiting_human without auto-posting or auto-starting a coding round.
+    expect(await h.db.reviewRun.findUniqueOrThrow({ where: { id: submitted.reviewRunId } })).toMatchObject({ state: "ready", blocking: 1, nits: 2 });
+    expect(await stateOf(h, review.id)).toBe("done");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect(recorded(h, "review.post")).toEqual([]);
+    expect(recorded(h, "round.start")).toEqual([]);
+
+    // Explicitly publishing to GitHub posts one COMMENT review per PR with off-diff findings in its body.
+    const memberScope: MemberScope = { organizationId: h.world.organizationId, memberId: memberIdSchema.parse(h.fixture.a.member.id), role: "member", projectRoles: new Map() };
+    const pub = await publishReviewToGithub(
+      { db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock, adapters: { codeHost: h.codeHost } },
+      memberScope,
+      { taskId: task.taskId },
+    );
+    expect(pub).toMatchObject({ ok: true, reviewRunId: submitted.reviewRunId, enqueued: 1 });
     await h.drain(["review.post"]);
-    // One review, posted once: the off-diff findings never reached GitHub as line comments.
     expect(h.codeHost.reviewCalls.filter((call) => call.number === pr.number)).toEqual([{ repo: pr.repo, number: pr.number, comments: 1 }]);
     const posted = h.codeHost.ci.reviews(pr.repo, pr.number);
     expect(posted.length).toBe(1);
@@ -255,24 +272,26 @@ describe("F-100: findings and the posted review", () => {
     const placed = await h.db.finding.findMany({ where: { reviewRunId: submitted.reviewRunId }, orderBy: { line: "asc" } });
     expect(placed.map((row) => row.postedAs)).toEqual(["line_comment", "review_body", "review_body"]);
     expect(await h.db.reviewRun.findUniqueOrThrow({ where: { id: submitted.reviewRunId } })).toMatchObject({ state: "posted", blocking: 1, nits: 2 });
-    // The review task is done; its blocking finding asks for a findings round.
-    expect(await stateOf(h, review.id)).toBe("done");
-    expect(recorded(h, "round.start").map((one) => jobPayloadSchemas["round.start"].parse(one))).toEqual([
-      { organizationId: h.world.organizationId, taskId: task.taskId, kind: "findings", causeRef: submitted.reviewRunId },
-    ]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
     // A finding's text never reaches a log line.
     expect(JSON.stringify(h.records)).not.toContain(offDiff);
   });
 
-  it("F-100/c3: no blocking finding sends the code task on to its reviewer", async () => {
+  it("F-100/c3: completing a review with only nits sends the code task on to its reviewer", async () => {
     const task = await reviewed();
     const pr = firstPr(task);
     const review = await reviewTaskOf(task);
     h.codeHost.ci.setDiff(pr.repo, pr.number, [{ path: "src/index.ts", new: [{ start: 1, end: 20 }], old: [] }]);
     await runReview(task);
     expect((await submit(taskIdSchema.parse(review.id), [finding(pr.repoId, { severity: "nit" })])).ok).toBe(true);
-    await h.drain(["review.post"]);
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    await h.db.taskReviewer.create({
+      data: { organizationId: h.world.organizationId, projectId: h.world.projectId, taskRepoId: pr.taskRepoId, githubUserId: "101", login: "octocat", source: "requested" },
+    });
+    const memberScope: MemberScope = { organizationId: h.world.organizationId, memberId: memberIdSchema.parse(h.fixture.a.member.id), role: "member", projectRoles: new Map() };
+    expect(await completeReview({ db: h.db, jobs: h.jobs, outbox: postgresCommandOutbox, notices: postgresChangeNotices, clock: h.clock }, memberScope, { taskId: task.taskId })).toMatchObject({ ok: true });
     expect(await stateOf(h, task.taskId)).toBe("in_review/waiting_for_reviewer");
+    expect((await h.db.task.findUniqueOrThrow({ where: { id: task.taskId }, select: { reviewPipelineState: true } })).reviewPipelineState).toBe("completed");
     expect(recorded(h, "round.start")).toEqual([]);
   });
 
@@ -341,6 +360,34 @@ describe("F-111: a finding as a source", () => {
     // Another organization's member finds no such finding.
     const outsider: MemberScope = { organizationId: h.fixture.b.organization.id, memberId: memberIdSchema.parse(h.fixture.b.admin.id), role: "admin", projectRoles: new Map() };
     expect(await rememberFinding({ db: h.db, audit: postgresAuditLog, clock: h.clock, adapters: { secretStore: h.secretStore } }, outsider, { findingId: findingIdSchema.parse(row.id) })).toMatchObject({ ok: false, error: "not-found" });
+  });
+});
+
+describe("F-184: review-loop spec for ready/submitted PR-less runs", () => {
+  it("F-184/c1: specReviewLoopParts populates review.repos with nullable prNumber on ready and submitted runs", async () => {
+    const task = await reviewed();
+    const pr = firstPr(task);
+    const review = await reviewTaskOf(task);
+    await h.db.task.update({ where: { id: review.id }, data: { state: "running" } });
+    const submitted = await submit(taskIdSchema.parse(review.id), []);
+    if (!submitted.ok) throw new Error(submitted.message);
+    await h.db.reviewRun.update({
+      where: { id: submitted.reviewRunId },
+      data: { state: "ready", heads: [{ repoId: pr.repoId, prNumber: null, baseSha: BASE_SHA, headSha: pr.head }] },
+    });
+    const readyParts = await specReviewLoopParts(h.db, { id: review.id, organizationId: h.world.organizationId, kind: "review" }, { id: "sess-1" });
+    expect(readyParts.review).toEqual({
+      codeTaskId: task.taskId,
+      round: 1,
+      repos: [{ repoId: pr.repoId, prNumber: null, baseSha: BASE_SHA, headSha: pr.head }],
+    });
+    await h.db.reviewRun.update({ where: { id: submitted.reviewRunId }, data: { state: "submitted" } });
+    const submittedParts = await specReviewLoopParts(h.db, { id: review.id, organizationId: h.world.organizationId, kind: "review" }, { id: "sess-1" });
+    expect(submittedParts.review).toEqual({
+      codeTaskId: task.taskId,
+      round: 1,
+      repos: [{ repoId: pr.repoId, prNumber: null, baseSha: BASE_SHA, headSha: pr.head }],
+    });
   });
 });
 

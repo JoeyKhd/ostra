@@ -50,6 +50,9 @@ describe("the pull request bar's state", () => {
     const waiting = pr({ reviewers: [person(alex, "Alex Kim")] });
     expect(stepOf({ prs: [{ ...waiting, checks: { state: "running", failed: 0, firstFailed: null } }], aiReview: { state: "running", blocking: 0 } })).toBe("checks-running");
     expect(stepOf({ prs: [waiting], aiReview: { state: "running", blocking: 0 } })).toBe("ai-review-running");
+    expect(stepOf({ prs: [waiting], aiReview: { state: "awaiting_human", blocking: 1 } })).toBe("ai-review-needs-you");
+    expect(stepOf({ prs: [waiting], aiReview: { state: "fixing", blocking: 1 } })).toBe("ai-review-fixing");
+    expect(stepOf({ prs: [waiting], aiReview: { state: "completed", blocking: 0 } })).toBe("waiting-person");
     expect(stepOf({ prs: [waiting], aiReview: { state: "waiting", blocking: 0 } })).toBe("ai-review-waiting");
     expect(stepOf({ prs: [waiting], aiReview: { state: "done", blocking: 0 } })).toBe("waiting-person");
     expect(stepOf({ prs: [pr({ reviewers: [person(alex, "Alex Kim", "approved")] })] })).toBe("approved");

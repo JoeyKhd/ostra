@@ -1,24 +1,39 @@
 import {
   acceptedCriteriaOfTicketInTx,
+  agentDisplayName,
+  aiReviewAskFactsInTx,
+  aiReviewAskRefusal,
   CI_FAILING_CONCLUSIONS,
   ciLogEntriesSchema,
   ciLogFileName,
+  completeReview,
+  diffCommentsForMember,
+  isHeadsStale,
+  profilesForMember,
+  publishReviewToGithub,
   recordPersonActionInTx,
   rememberFinding,
+  reopenReviewPipeline,
+  replyToReview,
+  requestAiReview,
   reviewHeadsSchema,
+  reviewProfileInTx,
   roundKindFromDb,
-  saveDiffComment,
+  sendReviewFixes,
   setAiReview,
+  setFindingDisposition,
   taskDiffs,
 } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import {
   blobIdSchema,
+  clientMessageIdSchema,
   findingIdSchema,
   memberIdSchema,
   memoryKindSchema,
   projectIdSchema,
   repoIdSchema,
+  reviewMessageIdSchema,
   reviewRunIdSchema,
   runnerLimits,
   taskIdSchema,
@@ -31,8 +46,11 @@ import { z } from "zod";
 
 import type { Context } from "../trpc/context.ts";
 import { loadProjectAccess, memberProcedure, projectProcedure, router, taskProcedure, unwrap } from "../trpc/init.ts";
+import { loadAgentProfileView } from "./agent-profile-view.ts";
+import { initialsOf, startModelName } from "./agent-profiles.ts";
 import { diffFileViews } from "./diff.ts";
 import { attachmentViewsOf } from "./task-attachments.ts";
+import { loadApprovalsAndPlan } from "./task-m3.ts";
 
 // F-102, F-100, F-101, F-035, F-105, F-111 (milestone 6's ticket 28; spec section 4): the review
 // screen of a code task, its rounds, and a project's "Review" settings.
@@ -112,11 +130,7 @@ const loadFinding = async (ctx: MemberContext, findingId: FindingId) => {
   return finding;
 };
 
-/** A finding as the member's draft line comment: its title, its words and its suggestion. */
-const fixThisBody = (finding: { readonly title: string; readonly body: string; readonly suggestion: string | null }): string => {
-  const parts = [finding.title.replaceAll(/[\r\n]+/g, " "), finding.body, ...(finding.suggestion === null ? [] : [`Suggested:\n${finding.suggestion}`])];
-  return parts.join("\n\n").slice(0, runnerLimits.diffCommentMaxChars);
-};
+/** Helper for finding-level checks before disposition/remember actions. */
 
 export const reviewRouter = router({
   /** The review screen of a code task: its PRs, their findings, CI and reviewers, the ticket, the round line. */
@@ -280,42 +294,19 @@ export const reviewRouter = router({
   }),
 
   /**
-   * "Fix this": the finding becomes the member's draft line comment on its line, on the head it was
-   * found on, so "Send to agent" sends it with their other drafts as one prompt. A finding off the
-   * diff (in the review's body) has no line to sit on. A person acting: the automatic turns count
-   * from here again.
+   * "Fix this": marks any open finding (inline diff or off-diff) with `disposition = "fix"` in Postgres
+   * so "Send fixes" batches it back to the coding agent (F-184, ADR 0081).
    */
   fixThis: memberProcedure.input(z.strictObject({ findingId: findingIdSchema })).mutation(async ({ ctx, input }) => {
     const finding = await loadFinding(ctx, input.findingId);
     const taskId = taskIdSchema.parse(finding.reviewRun.codeTaskId);
-    const head = (reviewHeadsSchema.safeParse(finding.reviewRun.heads).data ?? []).find((one) => one.repoId === finding.taskRepo.repoId);
-    if (head === undefined) {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The review's head for this repo isn't known" });
-    }
-    const body = fixThisBody(finding);
-    // Pressed twice: the member's draft is there already.
-    const existing = await ctx.deps.db.diffComment.findFirst({
-      where: { organizationId: ctx.scope.organizationId, taskId, taskRepoId: finding.taskRepoId, memberId: ctx.scope.memberId, path: finding.path, line: finding.line, side: finding.side, headSha: head.headSha, state: "draft", body },
-      select: { id: true },
+    const result = await setFindingDisposition({ db: ctx.deps.db, notices: ctx.deps.ports.notices }, ctx.scope, {
+      findingId: input.findingId,
+      disposition: "fix",
     });
-    if (existing !== null) {
-      return { commentId: existing.id, taskId };
-    }
-    const saved = await saveDiffComment({ db: ctx.deps.db, ...ctx.deps.ports }, ctx.scope, {
-      action: "create",
-      taskRepoId: taskRepoIdSchema.parse(finding.taskRepoId),
-      path: finding.path,
-      side: finding.side,
-      line: finding.line,
-      headSha: head.headSha,
-      body,
-    });
-    if (!saved.ok && saved.error === "no-such-line") {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This finding isn't on a line of the PR's diff: it's in the review's body" });
-    }
-    const draft = unwrap(saved, { "not-found": "NOT_FOUND", "not-yours": "FORBIDDEN", "no-such-line": "PRECONDITION_FAILED", "too-long": "BAD_REQUEST", sent: "CONFLICT" });
+    const updated = unwrap(result, { "not-found": "NOT_FOUND", "not-open": "CONFLICT" });
     await ctx.deps.db.$transaction((tx) => recordPersonActionInTx(tx, taskId, new Date(ctx.deps.ports.clock.now())));
-    return { commentId: draft.commentId, taskId };
+    return { findingId: updated.findingId, taskId, disposition: updated.disposition };
   }),
 
   /** "Remember this" on a finding: a memory proposal sourced by the finding, for the project's admins to decide. */
@@ -331,6 +322,448 @@ export const reviewRouter = router({
       const proposed = unwrap(result, { forbidden: "FORBIDDEN", "not-found": "NOT_FOUND", "secret-found": "BAD_REQUEST", "invalid-input": "BAD_REQUEST" });
       return { proposalId: proposed.proposalId };
     }),
+
+  /**
+   * F-184 (ADR 0081): the full Review Pipeline state for a code task, covering PR-backed and PR-less
+   * branch reviews, multi-round runs, conversational review messages, finding dispositions, draft
+   * diff comments, and any pending interventions on the underlying review task.
+   */
+  pipeline: taskProcedure("read", z.strictObject({ taskId: taskIdSchema, round: z.number().int().positive().optional() })).query(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const organizationId = ctx.scope.organizationId;
+    const task = await db.task.findFirst({
+      where: { id: input.taskId, organizationId },
+      select: {
+        id: true,
+        kind: true,
+        title: true,
+        state: true,
+        subState: true,
+        needsYouReason: true,
+        ticketId: true,
+        agentProfileId: true,
+        ciRounds: true,
+        reviewRounds: true,
+        automaticTurns: true,
+        reviewPipelineState: true,
+        reviewCompletedAt: true,
+        reviewCompletedByMemberId: true,
+        project: { select: { aiReview: true, defaultReviewProfileId: true } },
+      },
+    });
+    if (task?.kind !== "code") {
+      throw new TRPCError({ code: "NOT_FOUND", message: "No such code task" });
+    }
+    const allRepos = await db.taskRepo.findMany({
+      where: { taskId: task.id, organizationId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        repoId: true,
+        prNumber: true,
+        prUrl: true,
+        prTitle: true,
+        headSha: true,
+        state: true,
+        ahead: true,
+        branchName: true,
+        baseBranch: true,
+        repo: { select: { fullName: true } },
+      },
+    });
+    const allRepoIds = allRepos.map((repo) => repo.id);
+    const diffs = unwrap(await taskDiffs({ db, jobs: ports.jobs }, ctx.scope, { taskId: ctx.task.taskId }), { "not-found": "NOT_FOUND" });
+    const [ciRuns, findings, reviewers, runs, reviewMessages, reviewTask, draftDiffComments, askFacts] = await Promise.all([
+      allRepoIds.length === 0
+        ? Promise.resolve([])
+        : db.ciRun.findMany({ where: { organizationId, taskRepoId: { in: allRepoIds } }, select: { taskRepoId: true, headSha: true, state: true, checks: true, firstSeenAt: true, completedAt: true } }),
+      allRepoIds.length === 0
+        ? Promise.resolve([])
+        : db.finding.findMany({
+            where: { organizationId, taskRepoId: { in: allRepoIds } },
+            orderBy: [{ createdAt: "asc" }],
+            select: {
+              id: true,
+              taskRepoId: true,
+              path: true,
+              line: true,
+              side: true,
+              severity: true,
+              title: true,
+              body: true,
+              suggestion: true,
+              postedAs: true,
+              state: true,
+              disposition: true,
+              addressedInRound: true,
+              resolvedInRunId: true,
+              attachmentIds: true,
+              reviewRun: { select: { id: true, round: true, state: true, reviewTaskId: true } },
+            },
+          }),
+      allRepoIds.length === 0
+        ? Promise.resolve([])
+        : db.taskReviewer.findMany({
+            where: { organizationId, taskRepoId: { in: allRepoIds } },
+            orderBy: [{ updatedAt: "asc" }],
+            select: { taskRepoId: true, githubUserId: true, login: true, teamSlug: true, memberId: true, source: true, lastReviewState: true },
+          }),
+      db.reviewRun.findMany({
+        where: { organizationId, codeTaskId: task.id },
+        orderBy: { round: "asc" },
+        select: { id: true, round: true, state: true, summary: true, blocking: true, nits: true, createdAt: true, postedAt: true, askedByMemberId: true, heads: true },
+      }),
+      db.reviewMessage.findMany({
+        where: { organizationId, codeTaskId: task.id },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, codeTaskId: true, reviewRunId: true, authorKind: true, findingId: true, memberId: true, body: true, meta: true, createdAt: true },
+      }),
+      db.task.findFirst({
+        where: { organizationId, reviewOfTaskId: task.id, kind: "review" },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, state: true, planState: true },
+      }),
+      diffCommentsForMember(db, ctx.scope, { taskId: ctx.task.taskId }),
+      aiReviewAskFactsInTx(db, ports.adapters.codeHost.capabilities, {
+        id: task.id,
+        state: task.state,
+        subState: task.subState,
+        needsYouReason: task.needsYouReason,
+      }),
+    ]);
+
+    const visibleRepos = allRepos.filter(
+      (repo) =>
+        repo.prNumber !== null ||
+        repo.state === "pr_open" ||
+        repo.state === "branch_pushed" ||
+        repo.ahead === true ||
+        repo.headSha !== null ||
+        findings.some((finding) => finding.taskRepoId === repo.id),
+    );
+    const memberIdsToName = [
+      task.reviewCompletedByMemberId,
+      ...reviewers.map((reviewer) => reviewer.memberId),
+      ...runs.map((run) => run.askedByMemberId),
+      ...reviewMessages.map((msg) => msg.memberId),
+    ];
+    const names = await nameMap(ctx, organizationId, memberIdsToName);
+
+    const attachmentIdsOf = (finding: { readonly attachmentIds: unknown }): readonly string[] => findingAttachmentIdsSchema.parse(finding.attachmentIds);
+    const reviewTaskIds = [...new Set(findings.flatMap((finding) => (finding.reviewRun.reviewTaskId === null || attachmentIdsOf(finding).length === 0 ? [] : [taskIdSchema.parse(finding.reviewRun.reviewTaskId)])))];
+    const findingAttachments = await attachmentViewsOf(db, organizationId, reviewTaskIds, [...new Set(findings.flatMap(attachmentIdsOf))]);
+    const attachmentsOfFinding = (finding: { readonly attachmentIds: unknown; readonly reviewRun: { readonly reviewTaskId: string | null } }) =>
+      attachmentIdsOf(finding).flatMap((id) => findingAttachments.filter((attachment) => attachment.taskId === finding.reviewRun.reviewTaskId && attachment.attachmentId === id));
+
+    const resolvedReviewProfileId = await reviewProfileInTx(db, { organizationId, defaultReviewProfileId: task.project.defaultReviewProfileId }, task.agentProfileId);
+    const [reviewProfile, ticket, criteria, reviewTaskAnswerable, heldTurns] = await Promise.all([
+      loadAgentProfileView(db, organizationId, resolvedReviewProfileId),
+      task.ticketId === null ? Promise.resolve(null) : db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, title: true, url: true, description: true } }),
+      acceptedCriteriaOfTicketInTx(db, task.ticketId),
+      reviewTask === null ? Promise.resolve(null) : loadApprovalsAndPlan(ctx.deps, { id: reviewTask.id, organizationId, planState: reviewTask.planState }),
+      reviewTask === null
+        ? Promise.resolve([])
+        : db.heldTurn.findMany({ where: { taskId: reviewTask.id, organizationId, releasedAt: null }, orderBy: { heldAt: "asc" }, select: { id: true, origin: true, heldAt: true } }),
+    ]);
+
+    const latestRun = runs.at(-1) ?? null;
+    const requestedRound = input.round !== undefined && runs.some((run) => run.round === input.round) ? input.round : null;
+    const selectedRound = requestedRound ?? latestRun?.round ?? null;
+    const headsStale =
+      latestRun === null
+        ? false
+        : isHeadsStale(
+            latestRun.heads,
+            allRepos.map((repo) => ({ ...repo, ahead: repo.ahead === true })),
+          );
+    const askRefusal = aiReviewAskRefusal(askFacts);
+    const caps = ports.adapters.codeHost.capabilities;
+    const hasOpenPrs = allRepos.some((repo) => repo.state === "pr_open" && repo.prNumber !== null);
+    const draftsByMember = (draftDiffComments ?? []).filter((comment) => comment.state === "draft" && comment.memberId === ctx.scope.memberId);
+    const limits = limitsOf(ctx);
+
+    const openFindings = findings.filter((finding) => finding.state === "open");
+    const roundByRunId = new Map(runs.map((run) => [run.id, run.round] as const));
+
+    return {
+      taskId: ctx.task.taskId,
+      title: task.title,
+      state: task.state,
+      subState: task.subState,
+      pipelineState: task.reviewPipelineState,
+      completedAt: task.reviewCompletedAt?.getTime() ?? null,
+      completedBy: person(names, task.reviewCompletedByMemberId),
+      reviewTaskId: reviewTask === null ? null : taskIdSchema.parse(reviewTask.id),
+      reviewTaskState: reviewTask?.state ?? null,
+      reviewTaskInterventions:
+        reviewTask === null || reviewTaskAnswerable === null
+          ? null
+          : {
+              approvals: reviewTaskAnswerable.approvals.filter((approval) => approval.state === "open"),
+              questions: reviewTaskAnswerable.questions,
+              heldTurns: heldTurns.map((heldTurn) => ({ id: heldTurn.id, origin: heldTurn.origin, heldAt: heldTurn.heldAt.getTime() })),
+            },
+      reviewProfile,
+      aiReviewOn: task.project.aiReview,
+      canRunAiReview: { allowed: askRefusal === null, refusal: askRefusal },
+      canPublishToGithub: caps.reviewComments && hasOpenPrs,
+      headsStale,
+      runs: runs.map((run) => ({
+        reviewRunId: reviewRunIdSchema.parse(run.id),
+        round: run.round,
+        state: run.state,
+        summary: run.summary,
+        blocking: run.blocking,
+        nits: run.nits,
+        createdAt: run.createdAt.getTime(),
+        postedAt: run.postedAt?.getTime() ?? null,
+        askedBy: person(names, run.askedByMemberId),
+        heads: (reviewHeadsSchema.safeParse(run.heads).data ?? []).map((head) => ({
+          repoId: head.repoId,
+          prNumber: head.prNumber ?? null,
+          baseSha: head.baseSha,
+          headSha: head.headSha,
+        })),
+      })),
+      selectedRound,
+      messages: reviewMessages.map((msg) => {
+        const author = person(names, msg.memberId);
+        return {
+          messageId: reviewMessageIdSchema.parse(msg.id),
+          codeTaskId: taskIdSchema.parse(msg.codeTaskId),
+          reviewRunId: msg.reviewRunId === null ? null : reviewRunIdSchema.parse(msg.reviewRunId),
+          authorKind: msg.authorKind,
+          findingId: msg.findingId === null ? null : findingIdSchema.parse(msg.findingId),
+          member: author === null ? null : { memberId: author.memberId, name: author.name, initials: initialsOf(author.name) },
+          body: msg.body,
+          meta: msg.meta,
+          createdAt: msg.createdAt.getTime(),
+        };
+      }),
+      prs: visibleRepos.map((repo) => {
+        const entry = diffs.repos.find((candidate) => candidate.taskRepoId === repo.id);
+        const diff = entry?.state === "ready" ? entry.diff : null;
+        const files = diffFileViews(diff);
+        const prFindings = findings.filter((finding) => finding.taskRepoId === repo.id);
+        const ci = ciRuns.find((run) => run.taskRepoId === repo.id && run.headSha === repo.headSha) ?? null;
+        return {
+          taskRepoId: taskRepoIdSchema.parse(repo.id),
+          repoId: repoIdSchema.parse(repo.repoId),
+          repo: repo.repo.fullName,
+          prNumber: repo.prNumber,
+          prUrl: repo.prUrl,
+          prTitle: repo.prTitle,
+          branch: repo.branchName,
+          base: repo.baseBranch,
+          headSha: repo.headSha,
+          state: repo.state,
+          ci: ci === null ? null : { state: ci.state, checks: checksOf(ci.checks), completedAt: ci.completedAt?.getTime() ?? null },
+          diffState: entry?.state ?? "no-head",
+          hostUrl: diff?.hostUrl ?? null,
+          fileTree: [...files]
+            .sort((one, other) => one.path.localeCompare(other.path))
+            .map((file) => ({ path: file.path, status: file.status, additions: file.additions, deletions: file.deletions, openFindings: prFindings.filter((finding) => finding.path === file.path && finding.state === "open").length })),
+          files,
+          findings: prFindings.map((finding) => ({
+            findingId: findingIdSchema.parse(finding.id),
+            reviewRunId: reviewRunIdSchema.parse(finding.reviewRun.id),
+            round: finding.reviewRun.round,
+            path: finding.path,
+            line: finding.line,
+            side: finding.side,
+            severity: finding.severity,
+            title: finding.title,
+            body: finding.body,
+            suggestion: finding.suggestion,
+            postedAs: finding.postedAs,
+            state: finding.state,
+            disposition: finding.disposition,
+            addressedInRound: finding.addressedInRound,
+            resolvedInRound: finding.state === "resolved" || finding.state === "superseded" ? (finding.resolvedInRunId === null ? null : (roundByRunId.get(finding.resolvedInRunId) ?? null)) : null,
+            attachments: attachmentsOfFinding(finding),
+          })),
+          draftComments: draftsByMember
+            .filter((comment) => comment.taskRepoId === repo.id)
+            .map((comment) => ({
+              commentId: comment.commentId,
+              path: comment.path,
+              side: comment.side,
+              line: comment.line,
+              headSha: comment.headSha,
+              body: comment.body,
+              outdated: comment.outdated,
+            })),
+          reviewers: reviewers
+            .filter((reviewer) => reviewer.taskRepoId === repo.id)
+            .map((reviewer) => ({
+              login: reviewer.login,
+              team: reviewer.teamSlug,
+              member: person(names, reviewer.memberId),
+              source: reviewer.source,
+              state: reviewer.lastReviewState,
+            })),
+        };
+      }),
+      ticket:
+        ticket === null
+          ? null
+          : {
+              key: ticketKeySchema.parse(ticket.key),
+              title: ticket.title,
+              url: ticket.url,
+              acceptanceCriteria: criteria,
+              criteriaFrom: criteria === null ? ("ticket" as const) : ("draft" as const),
+              description: ticket.description,
+            },
+      rounds: {
+        subState: task.subState,
+        ci: { used: task.ciRounds, limit: limits.ciRounds },
+        review: { used: task.reviewRounds, limit: limits.reviewRounds },
+        automaticTurns: { used: task.automaticTurns, limit: limits.automaticTurns },
+      },
+      counts: {
+        openBlocking: openFindings.filter((finding) => finding.severity === "blocking").length,
+        openNits: openFindings.filter((finding) => finding.severity === "nit").length,
+        selectedToFix: openFindings.filter((finding) => finding.disposition === "fix").length,
+        dismissed: openFindings.filter((finding) => finding.disposition === "dismissed").length,
+        resolved: findings.filter((finding) => finding.state === "resolved").length,
+      },
+    };
+  }),
+
+  /** Starts (or re-runs) an AI review run for a code task in review. */
+  startRun: taskProcedure("read", taskInput).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await requestAiReview({ db, jobs: ports.jobs, notices: ports.notices, clock: ports.clock, adapters: ports.adapters }, ctx.scope, { taskId: input.taskId });
+    const asked = unwrap(result, {
+      "not-found": "NOT_FOUND",
+      unsupported: "PRECONDITION_FAILED",
+      "no-open-pr": "CONFLICT",
+      "not-in-review": "CONFLICT",
+      "needs-you": "CONFLICT",
+      "ci-running": "CONFLICT",
+      "agent-working": "CONFLICT",
+      "already-reviewing": "CONFLICT",
+      "budget-reached": "PRECONDITION_FAILED",
+    });
+    return { round: asked.round };
+  }),
+
+  /** Sends a conversational member message to the read-only review agent in the Review tab. */
+  sendMessage: taskProcedure(
+    "read",
+    z.strictObject({
+      taskId: taskIdSchema,
+      clientMessageId: clientMessageIdSchema.optional(),
+      text: z.string().max(runnerLimits.steerTextMaxChars),
+      findingId: findingIdSchema.nullable().optional(),
+    }),
+  ).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await replyToReview(
+      { db, jobs: ports.jobs, outbox: ports.outbox, notices: ports.notices, clock: ports.clock, logger: ctx.deps.logger },
+      ctx.scope,
+      {
+        taskId: input.taskId,
+        body: input.text,
+        ...(input.findingId === undefined ? {} : { findingId: input.findingId }),
+        ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
+      },
+    );
+    const sent = unwrap(result, {
+      "not-found": "NOT_FOUND",
+      "invalid-input": "BAD_REQUEST",
+      "not-in-review": "CONFLICT",
+      "not-ready": "CONFLICT",
+      "subscription-unavailable": "PRECONDITION_FAILED",
+      "budget-reached": "PRECONDITION_FAILED",
+    });
+    return { messageId: reviewMessageIdSchema.parse(sent.messageId), already: sent.already === true };
+  }),
+
+  /** Updates a human disposition (`open | fix | dismissed`) on an open finding. */
+  setFindingDisposition: memberProcedure
+    .input(z.strictObject({ findingId: findingIdSchema, disposition: z.enum(["open", "fix", "dismissed"]) }))
+    .mutation(async ({ ctx, input }) => {
+      const result = await setFindingDisposition({ db: ctx.deps.db, notices: ctx.deps.ports.notices }, ctx.scope, input);
+      const updated = unwrap(result, { "not-found": "NOT_FOUND", "not-open": "CONFLICT" });
+      return { findingId: updated.findingId, disposition: updated.disposition };
+    }),
+
+  /** Batches selected findings, draft diff comments, and instructions to the coding agent. */
+  sendFixes: taskProcedure(
+    "read",
+    z.strictObject({
+      taskId: taskIdSchema,
+      clientMessageId: clientMessageIdSchema.optional(),
+      findingIds: z.array(findingIdSchema).optional(),
+      instructions: z.string().max(runnerLimits.steerTextMaxChars).nullable().optional(),
+      includeDraftDiffComments: z.boolean().optional(),
+    }),
+  ).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await sendReviewFixes(
+      { db, jobs: ports.jobs, outbox: ports.outbox, notices: ports.notices, clock: ports.clock, logger: ctx.deps.logger },
+      ctx.scope,
+      {
+        taskId: input.taskId,
+        ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
+        ...(input.findingIds === undefined ? {} : { findingIds: input.findingIds }),
+        ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
+        ...(input.includeDraftDiffComments === undefined ? {} : { includeDraftDiffComments: input.includeDraftDiffComments }),
+      },
+    );
+    const sent = unwrap(result, {
+      "not-found": "NOT_FOUND",
+      "nothing-to-fix": "BAD_REQUEST",
+      "agent-working": "CONFLICT",
+      "not-in-review": "CONFLICT",
+      "profile-not-allowed": "FORBIDDEN",
+      "budget-reached": "PRECONDITION_FAILED",
+    });
+    return { round: sent.round, sessionId: sent.sessionId, held: sent.held === true, already: sent.already === true };
+  }),
+
+  /** Marks the AI review pipeline complete and notifies downstream human reviewers / PR checks. */
+  complete: taskProcedure("read", taskInput).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await completeReview({ db, jobs: ports.jobs, outbox: ports.outbox, notices: ports.notices, clock: ports.clock, logger: ctx.deps.logger }, ctx.scope, {
+      taskId: input.taskId,
+    });
+    const done = unwrap(result, {
+      "not-found": "NOT_FOUND",
+      "not-in-review": "CONFLICT",
+      "ai-review-running": "CONFLICT",
+      "agent-working": "CONFLICT",
+    });
+    return { completedAt: done.completedAt.getTime() };
+  }),
+
+  /** Reopens a completed AI review pipeline back into human-AI discussion. */
+  reopenPipeline: taskProcedure("read", taskInput).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await reopenReviewPipeline({ db, jobs: ports.jobs, notices: ports.notices, logger: ctx.deps.logger }, ctx.scope, { taskId: input.taskId });
+    unwrap(result, { "not-found": "NOT_FOUND", "not-in-review": "CONFLICT", "no-review": "PRECONDITION_FAILED" });
+    return { reopened: true as const };
+  }),
+
+  /** Explicitly publishes a ready AI review run to open GitHub pull requests. */
+  publishToGithub: taskProcedure("read", z.strictObject({ taskId: taskIdSchema, reviewRunId: reviewRunIdSchema.optional() })).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await publishReviewToGithub(
+      { db, jobs: ports.jobs, outbox: ports.outbox, notices: ports.notices, clock: ports.clock, logger: ctx.deps.logger, adapters: { codeHost: ports.adapters.codeHost } },
+      ctx.scope,
+      { taskId: input.taskId, ...(input.reviewRunId === undefined ? {} : { reviewRunId: input.reviewRunId }) },
+    );
+    const published = unwrap(result, {
+      "not-found": "NOT_FOUND",
+      unsupported: "PRECONDITION_FAILED",
+      "not-ready": "CONFLICT",
+      "no-open-pr": "PRECONDITION_FAILED",
+      "head-moved": "CONFLICT",
+    });
+    return { reviewRunId: published.reviewRunId, enqueued: published.enqueued, already: published.already === true };
+  }),
 });
 
 /** A held round's reason: the budget that holds its turn. */
@@ -508,19 +941,44 @@ export const taskRoundsProcedure = taskProcedure("read", taskInput).query(async 
 /** A project's "Review" settings: the AI review switch (a project admin's) and the install's round limits. */
 export const projectReviewProcedures = {
   reviewSettings: projectProcedure("read", z.strictObject({ projectId: projectIdSchema })).query(async ({ ctx, input }) => {
-    const project = await ctx.deps.db.project.findFirst({ where: { id: input.projectId, organizationId: ctx.scope.organizationId }, select: { aiReview: true } });
+    const db = ctx.deps.db;
+    const organizationId = ctx.scope.organizationId;
+    const project = await db.project.findFirst({
+      where: { id: input.projectId, organizationId },
+      select: { aiReview: true, defaultReviewProfileId: true, defaultRefineProfileId: true },
+    });
     if (project === null) {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such project" });
     }
     const caps = ctx.deps.ports.adapters.codeHost.capabilities;
     // Ticket 35: each repo's CI as ostra last saw it, on the newest head any task pushed there.
-    const repos = await ctx.deps.db.repo.findMany({ where: { organizationId: ctx.scope.organizationId, projectId: input.projectId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: { id: true, fullName: true } });
-    const runs = await ctx.deps.db.ciRun.findMany({
-      where: { organizationId: ctx.scope.organizationId, projectId: input.projectId },
-      orderBy: { firstSeenAt: "desc" },
-      take: 200,
-      select: { headSha: true, state: true, checks: true, firstSeenAt: true, completedAt: true, taskRepo: { select: { repoId: true, task: { select: { id: true, ticketKey: true } } } } },
-    });
+    const [repos, runs, reviewProfile, refineProfile, usableReviewProfiles] = await Promise.all([
+      db.repo.findMany({ where: { organizationId, projectId: input.projectId }, orderBy: [{ position: "asc" }, { createdAt: "asc" }], select: { id: true, fullName: true } }),
+      db.ciRun.findMany({
+        where: { organizationId, projectId: input.projectId },
+        orderBy: { firstSeenAt: "desc" },
+        take: 200,
+        select: { headSha: true, state: true, checks: true, firstSeenAt: true, completedAt: true, taskRepo: { select: { repoId: true, task: { select: { id: true, ticketKey: true } } } } },
+      }),
+      loadAgentProfileView(db, organizationId, project.defaultReviewProfileId),
+      loadAgentProfileView(db, organizationId, project.defaultRefineProfileId),
+      profilesForMember(db, ctx.scope, { projectId: input.projectId, role: "review" }),
+    ]);
+    const reviewProfileRows =
+      usableReviewProfiles.length === 0
+        ? []
+        : await db.agentProfile.findMany({
+            where: { organizationId, id: { in: usableReviewProfiles.map((profile) => profile.profileId) } },
+            select: {
+              id: true,
+              adapter: true,
+              paidBy: true,
+              modelCatalogId: true,
+              modelCustomName: true,
+              model: { select: { endpointModelId: true, displayName: true } },
+            },
+          });
+    const reviewRowById = new Map(reviewProfileRows.map((row) => [row.id, row] as const));
     return {
       repos: repos.map((repo) => {
         const run = runs.find((one) => one.taskRepo.repoId === repo.id);
@@ -541,6 +999,19 @@ export const projectReviewProcedures = {
         };
       }),
       aiReview: project.aiReview,
+      reviewProfile,
+      refineProfile,
+      reviewProfiles: usableReviewProfiles.map((profile) => {
+        const row = reviewRowById.get(profile.profileId);
+        return {
+          profileId: profile.profileId,
+          name: profile.name,
+          builtIn: profile.builtIn,
+          agentName: agentDisplayName(row?.adapter ?? ""),
+          modelName: row === undefined ? null : startModelName(row),
+          isDefault: profile.profileId === project.defaultReviewProfileId,
+        };
+      }),
       /** Whether this member may turn it on or off. */
       canChange: ctx.project.role === "admin",
       /** The install's limits (`OSTRA_CI_ROUNDS`, `OSTRA_REVIEW_ROUNDS`, `OSTRA_AUTOMATIC_TURNS`): read-only here. */

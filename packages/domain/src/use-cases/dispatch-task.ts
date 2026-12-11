@@ -1,7 +1,7 @@
 import type { Logger } from "@ostra/adapter-sdk";
-import { apiFormatFromDb, mapModel, mapTask } from "@ostra/db";
+import { agentProfileRoleFromDb, apiFormatFromDb, mapModel, mapTask } from "@ostra/db";
 import type { Tx } from "@ostra/db";
-import { agentNameSchema, blobIdSchema, boxIdSchema, modelIdSchema, organizationIdSchema, projectIdSchema, runnerIdSchema, runnerLimits, sha256HexSchema } from "@ostra/protocol";
+import { agentNameSchema, blobIdSchema, boxIdSchema, modelIdSchema, organizationIdSchema, profileRoleOfTaskKind, projectIdSchema, runnerIdSchema, runnerLimits, sha256HexSchema } from "@ostra/protocol";
 import type { BlobRef, BoxId, CommandId, LeaseEpoch, MemberId, OrganizationId, PoolId, RunnerId, TaskId } from "@ostra/protocol";
 
 import type { JobPayload } from "../jobs.ts";
@@ -34,6 +34,7 @@ import { followUpRunnersInTx } from "./follow-up-runners.ts";
 import { registryAgentImageForRunner, registryImageForProject } from "./registry.ts";
 import { queueAgentSnapshotInTx, snapshotVariantFor } from "./snapshots.ts";
 import { automaticRoundOfSessionInTx } from "../review-loop/start-round.ts";
+import { reviewHeadsSchema } from "../review-loop/review.ts";
 import { taskHasFilesInTx } from "../files/message-files.ts";
 
 // ADR 0034, F-045: the `task.dispatch` job. It picks the runner (the member's personal runner in
@@ -115,6 +116,12 @@ export const FILES_MINOR = 8;
  * (protocol minor 13, milestone 17, F-182, F-183, ADR 0080).
  */
 export const MEETINGS_MINOR = 13;
+
+/**
+ * The runner minor that accepts explicit agent profile roles and PR-less branch review tasks
+ * (protocol minor 14, F-184, ADR 0081).
+ */
+export const REVIEW_PIPELINE_MINOR = 14;
 
 /** How a dispatch starts its session: fresh (the task's first), or by one of ADR 0039's steps. */
 export type DispatchPlan = { readonly step: "new" } | (ReopenStep & { readonly keptRunnerId?: RunnerId });
@@ -519,6 +526,19 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
       (task.ticketId !== null &&
         (await tx.meetingNoteTicketLink.findFirst({ where: { ticketId: task.ticketId, organizationId: task.organizationId }, select: { id: true } })) !== null));
   const needsMeetingsMinor = isMeetingRefine || hasMeetingFiles;
+  // Milestone 18 (F-184, ADR 0081): explicit agent role differing from the task kind's default, or
+  // a PR-less branch review (`prNumber: null`), requires runner minor 14 (`profile-role` / `pr-less-review`).
+  const needsProfileRoleMinor = agentProfileRoleFromDb[profile.role] !== profileRoleOfTaskKind(task.kind);
+  const latestReviewHeads =
+    task.kind === "review"
+      ? await tx.reviewRun.findFirst({ where: { reviewTaskId: task.id }, orderBy: { round: "desc" }, select: { heads: true } })
+      : null;
+  const parsedReviewHeads = latestReviewHeads === null ? null : reviewHeadsSchema.safeParse(latestReviewHeads.heads);
+  const needsPrLessReviewMinor =
+    task.kind === "review" &&
+    parsedReviewHeads?.success === true &&
+    parsedReviewHeads.data.some((head) => head.prNumber === null || head.prNumber === undefined);
+  const needsReviewPipelineMinor = needsProfileRoleMinor || needsPrLessReviewMinor;
   // Milestone 8 (Q300): a dispatch with the purpose `app` goes only to a runner at minor 7.
   const minMinor = Math.max(
     runsAtLevel ? Math.max(profileMinor, EFFORT_MINOR) : profileMinor,
@@ -527,18 +547,23 @@ export const dispatchTask: DispatchTask = async (deps, input) => {
     app === undefined ? 0 : APP_MINOR,
     hasFiles ? FILES_MINOR : 0,
     needsMeetingsMinor ? MEETINGS_MINOR : 0,
+    needsReviewPipelineMinor ? REVIEW_PIPELINE_MINOR : 0,
   );
-  // When only older runners could take it: the minor, and why when files or meetings are (`isTaskOfferable`'s reason).
+  // When only older runners could take it: the minor, and why (`isTaskOfferable`'s reason).
   const protocolWait: DispatchWait = {
     code: "needs-protocol",
     minor: minMinor,
-    ...(isMeetingRefine && minMinor === MEETINGS_MINOR
-      ? { reason: "meeting-refine" as const }
-      : hasMeetingFiles && minMinor === MEETINGS_MINOR
-        ? { reason: "meeting-files" as const }
-        : hasFiles && minMinor === FILES_MINOR
-          ? { reason: "message-files" as const }
-          : {}),
+    ...(needsPrLessReviewMinor && minMinor === REVIEW_PIPELINE_MINOR
+      ? { reason: "pr-less-review" as const }
+      : needsProfileRoleMinor && minMinor === REVIEW_PIPELINE_MINOR
+        ? { reason: "profile-role" as const }
+        : isMeetingRefine && minMinor === MEETINGS_MINOR
+          ? { reason: "meeting-refine" as const }
+          : hasMeetingFiles && minMinor === MEETINGS_MINOR
+            ? { reason: "meeting-files" as const }
+            : hasFiles && minMinor === FILES_MINOR
+              ? { reason: "message-files" as const }
+              : {}),
   };
   /**
    * Milestone 3's words when services are why (F-094): a services runner missing, when only runners

@@ -65,6 +65,7 @@ const capabilities: AgentCapabilities = {
   promptImages: false,
   questionFreeText: false,
   memberSubscription: true,
+  roles: ["coding", "review", "refine"],
 };
 
 const unusedDriver: DriverPort = {

@@ -49,4 +49,36 @@ describe("a finding on the review screen", () => {
     expect(closed).not.toContain('data-action="fix-this"');
     expect(closed).toContain('data-action="remember-finding"');
   });
+
+  it("F-184/c6: disposition toggles (fix / dismissed / open), addressed round pill, and Discuss action render cleanly", () => {
+    const queued = renderToStaticMarkup(
+      <FindingBlock
+        finding={{ ...finding, disposition: "fix", addressedInRound: 2 }}
+        actions={{
+          ...actions(true),
+          onSetDisposition: () => undefined,
+          onDiscuss: () => undefined,
+        }}
+      />,
+    );
+    expect(queued).toContain('data-disposition="fix"');
+    expect(queued).toContain('data-testid="finding-queued"');
+    expect(queued).toContain('data-testid="finding-addressed-round"');
+    expect(queued).toContain("Sent in round 2");
+    expect(queued).toContain('data-action="dismiss-finding"');
+    expect(queued).toContain('data-action="discuss-finding"');
+
+    const dismissed = renderToStaticMarkup(
+      <FindingBlock
+        finding={{ ...finding, disposition: "dismissed" }}
+        actions={{
+          ...actions(true),
+          onSetDisposition: () => undefined,
+        }}
+      />,
+    );
+    expect(dismissed).toContain('data-disposition="dismissed"');
+    expect(dismissed).toContain("Dismissed");
+    expect(dismissed).toContain("Restore");
+  });
 });

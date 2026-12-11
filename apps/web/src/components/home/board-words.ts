@@ -12,7 +12,7 @@ export const boardColumns = ["needs-you", "queued", "running", "in-review", "fin
 export type BoardColumnId = (typeof boardColumns)[number];
 
 /** The in-review sub-state in words (`PR #481 · CI running`). */
-export type ReviewStep = "ci-running" | "fixing-ci" | "ai-review" | "fixing-findings" | "waiting-for-reviewer";
+export type ReviewStep = "ci-running" | "fixing-ci" | "ai-review" | "awaiting-human" | "fixing-findings" | "waiting-for-reviewer";
 
 /** Milestone 10 (F-151/c6): the code host's CI on the task's PRs, counted in jobs, while it runs. */
 export type CiJobs = { readonly done: number; readonly total: number };
@@ -92,6 +92,8 @@ const reviewWords = (step: ReviewStep, ciJobs: CiJobs | null): string => {
       return t("home.board.review.fixingCi");
     case "ai-review":
       return t("home.board.review.aiReview");
+    case "awaiting-human":
+      return t("home.board.review.awaitingHuman");
     case "fixing-findings":
       return t("home.board.review.fixingFindings");
     case "waiting-for-reviewer":

@@ -201,8 +201,9 @@ export const taskPermissionRules = (input: PrepareLaunchInput, folders: readonly
   buildPermissions({
     approvalRules: input.approvalRules ?? [],
     mcpServers: input.mcpServers ?? [],
-    // Milestone 6 (ADR 0028): the task's kind, its profile's prototyping and ostra's tool sets.
+    // Milestone 6 (ADR 0028) & Milestone 14 (ADR 0081): the task's kind, role, prototyping and tool sets.
     ...(input.kind === undefined ? {} : { kind: input.kind }),
+    ...(input.profileRole === undefined ? {} : { profileRole: input.profileRole }),
     ...(input.allowPrototyping === undefined ? {} : { allowPrototyping: input.allowPrototyping }),
     ...(input.tools === undefined ? {} : { tools: input.tools }),
     ownFolders: folders,

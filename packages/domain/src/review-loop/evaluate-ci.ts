@@ -279,8 +279,13 @@ export const followCiInTx = async (deps: Pick<EvaluateCiDeps, "jobs" | "notices"
     return "round";
   }
   const rounds = await reviewRoundsInTx(tx, task.projectId, deps.adapters.codeHost.capabilities);
+  const priorReady = (await tx.reviewRun.count({ where: { codeTaskId: task.id, state: { in: ["ready", "posted"] } } })) > 0;
   const row = { ...task, id: taskId, organizationId, projectId: projectIdSchema.parse(task.projectId) };
-  const moved = await moveTaskInTx({ tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) }, row, { type: "ci_passed", rounds });
+  const moved = await moveTaskInTx(
+    { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
+    row,
+    { type: "ci_passed", rounds: { ...rounds, awaitingHuman: priorReady } },
+  );
   if (!moved) {
     return "none";
   }

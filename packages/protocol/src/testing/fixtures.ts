@@ -32,6 +32,7 @@ import {
   questionIdSchema,
   replicaIdSchema,
   repoIdSchema,
+  reviewMessageIdSchema,
   reviewRunIdSchema,
   runnerIdSchema,
   screenshotRequestIdSchema,
@@ -73,6 +74,7 @@ import type {
   EnvironmentProposalResponse,
   ReviewRequestBody,
   ReviewResponse,
+  ReviewSaved,
   TaskMcpRefreshRefusal,
   TaskMcpRefreshRequest,
   TaskMcpRefreshResponse,
@@ -202,6 +204,7 @@ export const fixtureIds = {
   meetingSource: meetingSourceIdSchema.parse("0196f1a0-0000-7000-8000-00000000003b"),
   meetingNoteFile: messageFileIdSchema.parse("0196f1a0-0000-7000-8000-00000000003c"),
   meetingNoteBlob: blobIdSchema.parse("0196f1a0-0000-7000-8000-00000000003d"),
+  reviewMessage: reviewMessageIdSchema.parse("0196f1a0-0000-7000-8000-00000000003e"),
 } as const;
 
 const ids = fixtureIds;
@@ -2238,4 +2241,41 @@ export const taskSpecMeetingRefineFixture: TaskSpec = {
   files: [meetingNoteFileFixture],
   promptFiles: { fileIds: [ids.meetingNoteFile], images: [] },
   tools: ["draft", "memory", "meetings"],
+};
+
+// ---------- minor 14 (F-184, ADR 0081): separated review pipeline & profile roles ----------
+
+/** A PR-less review task spec (`prNumber: null`) with explicit `role: "review"` (minor 14, F-184). */
+export const taskSpecPrLessReviewFixture: TaskSpec = {
+  ...taskSpecReviewFixture,
+  agent: { ...taskSpecReviewFixture.agent, role: "review" },
+  review: {
+    codeTaskId: ids.codeTask,
+    round: 1,
+    repos: [{ repoId: ids.repo, prNumber: null, baseSha, headSha }],
+  },
+};
+
+/** A task spec whose explicit `agent.role` overrides its task kind (minor 14, F-184). */
+export const taskSpecRoleOverrideFixture: TaskSpec = {
+  ...taskSpecFixture,
+  agent: { ...taskSpecFixture.agent, role: "review" },
+};
+
+/** A conversational review revision via `submit_review(revision: true)` (minor 14, F-184). */
+export const submitReviewRevisionInputFixture: SubmitReviewInput = {
+  ...submitReviewInputFixture,
+  revision: true,
+};
+
+/** `POST /runner/v1/tasks/:taskId/review` body with `revision: true` (minor 14, F-184). */
+export const minor14ReviewRequestFixture: ReviewRequestBody = {
+  ...minor5HttpFixtures.reviewRequest,
+  revision: true,
+};
+
+/** `POST /runner/v1/tasks/:taskId/review` answer with `revised: true` (minor 14, F-184). */
+export const minor14ReviewSavedFixture: ReviewSaved = {
+  reviewRunId: ids.reviewRun,
+  revised: true,
 };

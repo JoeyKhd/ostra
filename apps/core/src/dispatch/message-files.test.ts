@@ -318,8 +318,9 @@ describe("the spec's files (F-148/c4, c6)", () => {
     const blobs = await test.db.blob.findMany({ where: { id: { in: blobIds } }, select: { taskId: true, organizationId: true } });
     expect(blobs).toHaveLength(3);
     expect(blobs.every((blob) => blob.taskId === task.taskId && blob.organizationId === world.organizationId)).toBe(true);
-    // A minor-8 runner reads the spec as built; a minor-7 one is never offered it.
-    expect(encodeTaskSpecForMinor(built, 8)).toEqual(built);
+    // A minor-14 runner reads the spec as built (with `agent.role`); encoding for minor 8 drops minor 14's `role` while keeping every file, and a minor-7 one is never offered it.
+    expect(encodeTaskSpecForMinor(built, 14)).toEqual(built);
+    expect(encodeTaskSpecForMinor(built, 8)).toEqual(encodeTaskSpecForMinor(built, 13));
     expect(isTaskOfferable(built, 7)).toEqual({ offerable: false, reason: "message-files", minMinor: 8 });
     expect(isTaskOfferable(built, 8)).toEqual({ offerable: true });
     expectNoNameLogged([mockName, specName]);

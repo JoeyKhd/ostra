@@ -266,7 +266,7 @@ describe("what a turn made (F-151/c6)", () => {
 
 describe("a review task's and a refine task's results (F-151/c7)", () => {
   it("F-151/c7: S3's result lines: posted with its verdict, and the repeat's confirmed line, neither red, each opening the review screen", () => {
-    const reviewHref = "/tasks/calc-192/review";
+    const reviewHref = "/tasks/calc-192?tab=review";
     const html = render(s3, fold(s3), { results: { ...resultsOf({ ci: null }), reviewHref } });
     const reviews = elementsAt(html, 'data-result="review"');
     expect(reviews.map(textOf)).toEqual(["Review posted on PR #483 · nothing blocking, 1 nitOpen the review", "Review on PR #483 confirmed · already posted this round, unchangedOpen the review"]);

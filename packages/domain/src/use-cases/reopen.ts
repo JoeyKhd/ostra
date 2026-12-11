@@ -1,4 +1,4 @@
-import { mapTask } from "@ostra/db";
+import { agentProfileRoleFromDb, mapTask } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import {
   agentProfileIdSchema,
@@ -8,6 +8,7 @@ import {
   messageIntentSchema,
   needsYouItemIdSchema,
   organizationIdSchema,
+  profileRoleOfTaskKind,
   projectIdSchema,
   repoIdSchema,
   runnerLimits,
@@ -292,10 +293,14 @@ export const reopenTask: ReopenTask = async (deps, input) => {
   if (input.agentProfileId !== undefined && input.agentProfileId !== task.agentProfileId) {
     const chosen = await tx.agentProfile.findFirst({
       where: { id: input.agentProfileId, organizationId },
-      select: { id: true, organizationId: true, builtIn: true, access: true, archivedAt: true },
+      select: { id: true, organizationId: true, builtIn: true, access: true, archivedAt: true, role: true },
     });
-    if (chosen?.archivedAt !== null || !(await memberMayUseProfileInTx(tx, scope, chosen))) {
-      return refused("profile-not-allowed", "You may not use that agent profile, or it's archived: pick another");
+    if (
+      chosen?.archivedAt !== null ||
+      agentProfileRoleFromDb[chosen.role] !== profileRoleOfTaskKind(task.kind) ||
+      !(await memberMayUseProfileInTx(tx, scope, chosen))
+    ) {
+      return refused("profile-not-allowed", "You may not use that agent profile, its role doesn't match the task, or it's archived: pick another");
     }
     await tx.task.update({ where: { id: task.id }, data: { agentProfileId: chosen.id } });
     profiled = { ...task, agentProfileId: input.agentProfileId };
