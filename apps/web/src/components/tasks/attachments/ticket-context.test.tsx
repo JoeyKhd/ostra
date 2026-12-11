@@ -78,6 +78,7 @@ const context = (first: TicketRoundView | null, over: Partial<TicketContextView>
   canRetry: false,
   rounds: first === null ? [] : [first],
   linkedDocs: [],
+  meetingNotes: [],
   ...over,
 });
 

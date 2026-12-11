@@ -7,6 +7,7 @@ import { mapEventToStored } from "@ostra/db";
 import {
   DOCS_FILES_FOLDER,
   FILES_ROOT_DIR,
+  MEETING_FILES_FOLDER,
   MESSAGE_FILES_FOLDER,
   TICKET_FILES_FOLDER,
   fileLeftOutReasonSchema,
@@ -15,6 +16,7 @@ import {
   libraryItemIdSchema,
   memberIdSchema,
   messageFileIdSchema,
+  projectIdSchema,
   safeFileName,
   safeFileNameSchema,
   taskIdSchema,
@@ -38,6 +40,8 @@ import type { MessageFileView } from "@ostra/task-view";
 import type { DbEnum } from "@ostra/db";
 import { z } from "zod";
 
+import { loadLinkedMeetingNotesForTask } from "./meetings.ts";
+import type { LinkedMeetingNoteForTask } from "./meetings.ts";
 import { ticketConnectionOf, ticketConnectionSelect } from "../services/ticket-trackers.ts";
 import type { TicketConnection } from "../services/ticket-trackers.ts";
 import { taskProcedure, unwrap } from "../trpc/init.ts";
@@ -94,15 +98,16 @@ type FileRow = {
 /** A stored name, as safe as the box holds it. */
 const nameOf = (name: string): string => (safeFileNameSchema.safeParse(name).success ? name : safeFileName(name, null));
 
-/** Maps DB file origins onto the current thread view origin until m16/m17 UI tickets surface linked docs and meetings. */
+/** Maps DB file origins onto the thread view origin (milestone 17 surfaces `"meeting"`). */
 const originOf = (origin: DbEnum.MessageFileOrigin): UserMessageFile["origin"] => {
   switch (origin) {
     case "member":
       return "member";
     case "ticket":
     case "linked_doc":
-    case "meeting":
       return "ticket";
+    case "meeting":
+      return "meeting";
     default:
       return origin satisfies never;
   }
@@ -235,7 +240,7 @@ export const taskFilesProcedure = taskProcedure("read", taskInput).query(
       docTitle: row.docTitle,
       docTruncated: row.docTruncated,
     }));
-    const folders = [MESSAGE_FILES_FOLDER, TICKET_FILES_FOLDER, DOCS_FILES_FOLDER]
+    const folders = [MESSAGE_FILES_FOLDER, TICKET_FILES_FOLDER, DOCS_FILES_FOLDER, MEETING_FILES_FOLDER]
       .filter((folder) => rows.some((row) => row.boxPath?.startsWith(`${folder}/`) === true))
       .map((folder) => `${FILES_ROOT_DIR}/${folder}/`);
     const images = files.filter((file) => file.kind === "image").length;
@@ -322,6 +327,8 @@ export type TicketContextView = {
   readonly rounds: readonly TicketRoundView[];
   /** Milestone 16 (F-178/c4): pre-fetched or quietly skipped linked Notion & Google Docs for "What the agent got". */
   readonly linkedDocs: readonly TaskLinkedDocView[];
+  /** Milestone 17 (F-182): meeting notes linked to this task (and any attached via its ticket). */
+  readonly meetingNotes: readonly LinkedMeetingNoteForTask[];
 };
 
 /** A URL in a piece of ticket text: a link's or an image's target, or one written out. */
@@ -358,12 +365,12 @@ export const ticketContextProcedure = taskProcedure("read", taskInput).query(asy
   const organizationId = ctx.scope.organizationId;
   const task = await db.task.findFirst({
     where: { id: input.taskId, organizationId },
-    select: { id: true, ticketId: true, ticketKey: true, kind: true, state: true, prompt: true, driverMemberId: true, agentProfileId: true },
+    select: { id: true, projectId: true, ticketId: true, ticketKey: true, kind: true, state: true, prompt: true, driverMemberId: true, agentProfileId: true },
   });
   if (task?.ticketId === null || task?.ticketId === undefined) {
     return null;
   }
-  const [ticket, events, reads, rows, model, linkedDocs] = await Promise.all([
+  const [ticket, events, reads, rows, model, linkedDocs, meetingNotes] = await Promise.all([
     db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, connection: { select: ticketConnectionSelect } } }),
     db.event.findMany({ where: { taskId: task.id, organizationId, kind: "ticket.context_read" }, orderBy: { seq: "asc" }, take: 500 }),
     db.taskTicketRead.findMany({ where: { taskId: task.id, organizationId }, orderBy: { round: "asc" }, select: { round: true, eventSeq: true, comments: true } }),
@@ -375,6 +382,7 @@ export const ticketContextProcedure = taskProcedure("read", taskInput).query(asy
     }),
     taskModelOf(db, organizationId, task),
     loadTaskLinkedDocs(db, organizationId, input.taskId),
+    loadLinkedMeetingNotesForTask(db, organizationId, projectIdSchema.parse(task.projectId), input.taskId),
   ]);
   const roundEvents = events.flatMap((row) => {
     const stored = mapEventToStored(row);
@@ -495,6 +503,7 @@ export const ticketContextProcedure = taskProcedure("read", taskInput).query(asy
     canRetry: canSendUpdates && rows.some((row) => row.state === "failed" && !retryOf.has(row.id)),
     rounds,
     linkedDocs,
+    meetingNotes,
   };
 });
 

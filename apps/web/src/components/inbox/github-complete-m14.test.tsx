@@ -111,6 +111,7 @@ const detailOf = (ticket: InboxTicket, over: Partial<InboxDetail> = {}): InboxDe
   imageCount: 0,
   driver: null,
   allFields: ticket.fields,
+  meetingNotes: [],
   source: sourceOf(ticket.board),
   ...over,
 });
@@ -158,6 +159,7 @@ const contextFixture = (over: Partial<TicketContextView> = {}): TicketContextVie
   canRetry: false,
   rounds: [roundFixture()],
   linkedDocs: [],
+  meetingNotes: [],
   ...over,
 });
 

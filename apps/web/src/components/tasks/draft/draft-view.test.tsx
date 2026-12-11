@@ -58,6 +58,8 @@ const draftOf = (over: Partial<DraftData> = {}): DraftData => ({
   applyFailed: null,
   createdTicketKey: null,
   subIssues: true,
+  meetingNote: null,
+  meetingDraftTickets: [],
   imagesMax: 10,
   imageMaxBytes: 10 * 1024 * 1024,
   ...over,

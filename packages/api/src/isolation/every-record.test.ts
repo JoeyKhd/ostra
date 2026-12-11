@@ -400,6 +400,13 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "slack.links.listMine": { input: none, about: "organization" },
   "slack.channels.list": { input: project, about: "project" },
   "slack.channels.available": { input: (target) => ({ projectId: target.projectId, installationId: row(target, "SlackInstallation") }), about: "project" },
+  // Milestone 17 (F-180..F-183, ticket 09): Google Meet sources, project meeting settings, notes and multi-ticket refine drafts.
+  "meetings.sources.list": { input: project, about: "project" },
+  "meetings.settings.get": { input: project, about: "project" },
+  "meetings.notes.list": { input: project, about: "project" },
+  "meetings.notes.get": { input: (target) => ({ projectId: target.projectId, meetingNoteId: row(target, "MeetingNote") }), about: "project" },
+  "meetings.notes.listRecent": { input: (target) => ({ projectId: target.projectId }), about: "project" },
+  "refine.meetingDraft": { input: task, about: "project" },
 };
 
 /** Which procedures read each model's rows: what the suite calls for it. */
@@ -547,12 +554,12 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   OAuthClientRegistration: ["library.connectors.list", "library.connectors.get"],
   OAuthGrant: ["library.connectors.list", "library.connectors.get"],
   OAuthAttempt: [],
-  // Milestone 17 (F-180..F-183, ADR 0080): Google Meet notes readers are ticket 09's.
-  MeetingSource: [],
-  MeetingNote: [],
-  MeetingNoteTicketLink: [],
-  MeetingNoteTaskLink: [],
-  MeetingDraftTicket: [],
+  // Milestone 17 (F-180..F-183, ADR 0080, ticket 09): Google Meet notes readers.
+  MeetingSource: ["meetings.sources.list"],
+  MeetingNote: ["meetings.notes.list", "meetings.notes.get", "tasks.get", "tasks.ticketContext", "inbox.get", "tickets.parent", "drafts.get"],
+  MeetingNoteTicketLink: ["meetings.notes.get", "inbox.get", "tickets.parent", "tasks.get", "tasks.ticketContext"],
+  MeetingNoteTaskLink: ["meetings.notes.get", "tasks.get", "tasks.ticketContext"],
+  MeetingDraftTicket: ["refine.meetingDraft", "drafts.get"],
 };
 
 /** Calls a procedure by its dotted path, as the panel does. */
@@ -995,6 +1002,15 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "slack.links.listMine": ["ok", "ok", "ok", "ok", "ok"],
   "slack.channels.list": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
   "slack.channels.available": ["PRECONDITION_FAILED", "FORBIDDEN", "PRECONDITION_FAILED", "FORBIDDEN", "NOT_FOUND"],
+  // Milestone 17 (F-180..F-183, ticket 09): sources are a project admin's; settings, notes and recent picker
+  // are every project reader's (recent picker hits PRECONDITION_FAILED with no Google Workspace connection).
+  // The fixture's task is a code task, so refine.meetingDraft returns NOT_FOUND like drafts.get.
+  "meetings.sources.list": ["ok", "FORBIDDEN", "ok", "FORBIDDEN", "NOT_FOUND"],
+  "meetings.settings.get": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
+  "meetings.notes.list": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
+  "meetings.notes.get": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
+  "meetings.notes.listRecent": ["PRECONDITION_FAILED", "PRECONDITION_FAILED", "PRECONDITION_FAILED", "PRECONDITION_FAILED", "NOT_FOUND"],
+  "refine.meetingDraft": ["NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND", "NOT_FOUND"],
 };
 
 describe("the matrix of procedures and roles (F-003, F-087)", () => {

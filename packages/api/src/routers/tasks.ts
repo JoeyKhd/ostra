@@ -65,6 +65,7 @@ import {
   effortChangeIdSchema,
   effortLevelSchema,
   eventLogFoldedKinds,
+  meetingNoteIdSchema,
   memberIdSchema,
   messageFileIdSchema,
   modelIdSchema,
@@ -84,6 +85,7 @@ import { taskRoundsProcedure } from "./review.ts";
 import { approveProcedure, needsApprovalProcedure, rejectProcedure } from "./task-approval.ts";
 import { attachmentToDraftProcedure, keepPreviewProcedure, taskAttachmentsProcedure } from "./task-attachments.ts";
 import { retryTicketFilesProcedure, taskFilesProcedure, ticketContextProcedure, ticketUpdatesProcedure } from "./task-files.ts";
+import { loadLinkedMeetingNotesForTask } from "./meetings.ts";
 import { GOING_SESSION_STATES, waitsForReopen } from "./task-reopen-state.ts";
 import { z } from "zod";
 
@@ -474,9 +476,11 @@ export const tasksRouter = router({
       task.kind === "code" ? aiReviewAskFactsInTx(db, ctx.deps.ports.adapters.codeHost.capabilities, task).then(aiReviewAskRefusal) : Promise.resolve("not-in-review" as const),
     ]);
     // F-155, F-156: the pull request bar, and the member's two remembered disclosures.
-    const [prBar, prefs] = await Promise.all([
+    // Milestone 17 (F-182): linked meeting notes (direct + via ticket + refine origin).
+    const [prBar, prefs, meetingNotes] = await Promise.all([
       loadPrBarView(ctx.deps, ctx.scope, task, followUp.aiReview),
       db.member.findFirst({ where: { id: ctx.scope.memberId, organizationId }, select: { prSummaryOpen: true, taskDetailsOpen: true } }),
+      loadLinkedMeetingNotesForTask(db, organizationId, projectIdSchema.parse(task.projectId), taskIdSchema.parse(task.id)),
     ]);
     // F-137: the levels of the model the newest session runs, or the profile's before there's one.
     const effortLevels = await taskEffortLevels(ctx.deps, organizationId, session?.modelId ?? agent?.model?.id ?? null, agent?.adapter ?? null);
@@ -526,6 +530,9 @@ export const tasksRouter = router({
       source: task.source,
       /** Milestone 15 (F-169/c6, ADR 0078): the Slack thread tied to this task, or `null`. */
       slackThread,
+      /** Milestone 17 (F-182, F-183): originating meeting note (for a meeting refine task) and all linked meeting notes. */
+      meetingNoteId: task.meetingNoteId === null ? null : meetingNoteIdSchema.parse(task.meetingNoteId),
+      meetingNotes,
       state,
       subState: task.subState,
       /**

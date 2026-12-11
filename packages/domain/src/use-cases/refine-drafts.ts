@@ -1,3 +1,4 @@
+import { Prisma } from "@ostra/db";
 import type { DbEnum, Tx } from "@ostra/db";
 import { mapTask } from "@ostra/db";
 import {
@@ -179,6 +180,22 @@ const draftColumns = (draft: RefineDraft) => ({
   edgeCases: [...draft.edgeCases],
   openQuestions: [...draft.openQuestions],
   subTickets: draft.subTickets.map((sub) => ({ title: sub.title, description: sub.description })),
+  ...(draft.proposedTickets === undefined
+    ? { proposedTickets: Prisma.DbNull }
+    : {
+        proposedTickets: draft.proposedTickets.map((item) => ({
+          draftItemKey: item.draftItemKey,
+          title: item.title,
+          description: item.description,
+          acceptanceCriteria: [...item.acceptanceCriteria],
+          edgeCases: [...item.edgeCases],
+          openQuestions: [...item.openQuestions],
+          sourceActionItem: item.sourceActionItem,
+          ...(item.suggestedAssigneeEmail === undefined ? {} : { suggestedAssigneeEmail: item.suggestedAssigneeEmail }),
+          ...(item.priority === undefined ? {} : { priority: item.priority }),
+          ...(item.type === undefined ? {} : { type: item.type }),
+        })),
+      }),
 });
 
 /** A stored version, read back through the protocol's schema. */
@@ -188,6 +205,7 @@ export const draftOfRow = (row: {
   readonly edgeCases: unknown;
   readonly openQuestions: unknown;
   readonly subTickets: unknown;
+  readonly proposedTickets?: unknown;
 }): RefineDraft | null => {
   const parsed = refineDraftSchema.safeParse({
     description: row.description,
@@ -195,6 +213,7 @@ export const draftOfRow = (row: {
     edgeCases: row.edgeCases,
     openQuestions: row.openQuestions,
     subTickets: row.subTickets,
+    ...(row.proposedTickets === null || row.proposedTickets === undefined ? {} : { proposedTickets: row.proposedTickets }),
   });
   return parsed.success ? parsed.data : null;
 };

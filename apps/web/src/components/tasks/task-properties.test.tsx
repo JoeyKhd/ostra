@@ -54,6 +54,8 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
   kind: "code",
   source: "prompt",
   slackThread: null,
+  meetingNoteId: null,
+  meetingNotes: [],
   state: "running",
   subState: null,
   reviewOf: null,

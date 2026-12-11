@@ -242,6 +242,10 @@ export type BareHarnessOptions = {
   readonly claude?: ClaudeAccountKit;
   /** Milestone 15: the Slack Web API kit the routers use. Default: the fake (`fakes.slack.api`). */
   readonly slack?: SlackApiKit;
+  /** Milestone 17: `OSTRA_GOOGLE_API_URL` pointing Google Meet/Docs/Drive calls at the loopback fake server. */
+  readonly googleApiUrl?: string | null;
+  /** Milestone 17: custom fetch for Google Meet/Docs/Drive calls. */
+  readonly googleMeetingsFetch?: typeof fetch;
   /** The adapters that send mail (the test mail). Default: none. */
   readonly email?: EmailDirectory;
   /** F-137: each agent's reasoning levels. Default: the one the runtime uses. */
@@ -353,7 +357,12 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
       memoryProposalsPerTask: installDefaults.memoryProposalsPerTask,
       githubApiUrl: installDefaults.githubApiUrl,
       slackApiUrl: installDefaults.slackApiUrl,
-      connectors: { ...installDefaults.connectors, ...options.connectors },
+      connectors: {
+        ...installDefaults.connectors,
+        ...options.connectors,
+        ...(options.googleApiUrl !== undefined ? { googleApiUrl: options.googleApiUrl } : {}),
+      },
+      meetings: installDefaults.meetings,
       files,
     },
     // Milestone 9 (ticket 14): every send binds its files as the runtime's does; core's upload, faked at its port.
@@ -449,6 +458,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
         request,
       ),
     library: { fetch: options.libraryFetch ?? library.fetch, serverVersion: "9.9.9-test" },
+    googleMeetingsFetch: options.googleMeetingsFetch ?? (options.googleApiUrl !== undefined && options.googleApiUrl !== null ? fetch : library.fetch),
   };
 
   const contextOf = async (member: SeededMember, sessionId = `session-of-${member.id}`): Promise<Context> => {

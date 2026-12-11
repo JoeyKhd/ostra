@@ -10,6 +10,7 @@ import { denied, loadProjectAccess, memberProcedure, router, unwrap } from "../t
 import type { ProjectAccess } from "../trpc/init.ts";
 import { cacheTree, flatten, leavesOf, trackerTree } from "./ticket-tree.ts";
 import type { TreeNode } from "./ticket-tree.ts";
+import { linkedMeetingNoteForTicketSchema, loadLinkedMeetingNotesForTicket } from "./meetings.ts";
 
 // A parent ticket (F-077, F-010; milestone 6's ticket 25): its page lists its sub-issues to
 // `OSTRA_SUB_ISSUES_DEPTH` levels with each one's task, its state, its PRs and what it needs, the
@@ -185,6 +186,8 @@ export const ticketsRouter = router({
         children: z.array(childSchema),
         start: startSchema,
         refineTask: z.object({ id: taskIdSchema, shortId: z.string(), state: taskStateSchema, draft: refinedDraftSchema.nullable() }).nullable(),
+        /** Milestone 17 (F-182): meeting notes linked to this ticket. */
+        meetingNotes: z.array(linkedMeetingNoteForTicketSchema),
       }),
     )
     .query(async ({ ctx }) => {
@@ -205,6 +208,7 @@ export const ticketsRouter = router({
       const refine = await db.task.findFirst({ where: { organizationId, ticketId: parent.id, kind: "refine" }, orderBy: { createdAt: "desc" }, select: { id: true, state: true } });
       const refined = refine === null ? null : await refinedDraftOf(ctx.deps, organizationId, refine.id);
       const elsewhere = await elsewhereOf(ctx.deps, ctx.scope, parent.connectionId, nodes.flatMap((node) => (node.cached === null ? [node.externalId] : [])));
+      const meetingNotes = await loadLinkedMeetingNotesForTicket(db, organizationId, ctx.ticket.projectId, ctx.ticket.ticketId);
       const isLeaf = (node: TreeNode): boolean => node.open && !node.children.some((child) => child.open);
       return {
         ticket: { id: ticketIdSchema.parse(parent.id), projectId: ctx.ticket.projectId, key: parent.key, title: parent.title, url: parent.url },
@@ -229,6 +233,7 @@ export const ticketsRouter = router({
         }),
         start: leaves.ok ? { kind: "leaves" as const, tasks: leaves.start.length } : leaves.reason === "over-limit" ? { kind: "over-limit" as const, count: leaves.count, max: leaves.max } : { kind: "no-children" as const },
         refineTask: refine === null ? null : { id: taskIdSchema.parse(refine.id), shortId: shortIdOf(refine.id), state: refine.state, draft: refined },
+        meetingNotes: [...meetingNotes],
       };
     }),
 

@@ -9,11 +9,14 @@ import {
   bulkStartItemIdSchema,
   connectionIdSchema,
   draftIdSchema,
+  draftItemKeySchema,
   environmentProposalIdSchema,
   epochMsSchema,
   gitShaSchema,
   leaseEpochSchema,
   libraryItemIdSchema,
+  meetingNoteIdSchema,
+  meetingSourceIdSchema,
   memberIdSchema,
   needsYouItemIdSchema,
   notificationDeliveryIdSchema,
@@ -28,6 +31,7 @@ import {
   reviewRunIdSchema,
   roundKindSchema,
   runnerIdSchema,
+  runnerLimits,
   sessionIdSchema,
   slackInstallationIdSchema,
   taskIdSchema,
@@ -134,6 +138,10 @@ export const jobNames = [
   // ---- milestone 15 (F-057, F-167..F-172, ADR 0078) ----
   "slack.inbound",
   "slack.token-check",
+  // ---- milestone 17 (F-180..F-183, ADR 0080) ----
+  "meetings.poll-sources",
+  "meetings.poll-conference",
+  "draft.apply-meeting",
 ] as const;
 
 export type JobName = (typeof jobNames)[number];
@@ -442,6 +450,45 @@ export const jobPayloadSchemas = {
   }),
   /** Every 5 minutes: refreshes rotating Slack bot and app-level tokens within OSTRA_SLACK_TOKEN_REFRESH_MINUTES (F-057/c7). */
   "slack.token-check": z.strictObject({}),
+  // ---- milestone 17 (F-180..F-183, ADR 0080): Google Meet polling & multi-ticket draft apply ----
+  /** Polls enabled Google Meet sources on schedule, or one source on admin "Poll now" (F-180/c4). IDs only. */
+  "meetings.poll-sources": z.union([
+    z.strictObject({}),
+    z.strictObject({
+      organizationId: organizationIdSchema,
+      projectId: projectIdSchema,
+      sourceId: meetingSourceIdSchema,
+    }),
+  ]),
+  /** Bounded backoff poll of one ended Meet conference until smartNotes/transcript reaches FILE_GENERATED (F-180/c4). */
+  "meetings.poll-conference": z.strictObject({
+    organizationId: organizationIdSchema,
+    projectId: projectIdSchema,
+    meetingSourceId: meetingSourceIdSchema.nullable(),
+    googleConnectionId: libraryItemIdSchema,
+    conferenceRecordName: z.string().min(1).max(256),
+    attempt: z.number().int().min(0).max(20),
+  }),
+  /** Idempotent multi-ticket creation from a reviewed meeting refine draft (F-183/c5). IDs only — never titles or emails. */
+  "draft.apply-meeting": z.strictObject({
+    organizationId: organizationIdSchema,
+    projectId: projectIdSchema,
+    taskId: taskIdSchema,
+    meetingNoteId: meetingNoteIdSchema,
+    draftId: draftIdSchema,
+    memberId: memberIdSchema,
+    items: z
+      .array(
+        z.strictObject({
+          draftItemKey: draftItemKeySchema,
+          boardId: boardIdSchema,
+          assigneeMemberId: memberIdSchema.nullable(),
+          assigneeTrackerUserId: z.string().min(1).max(200).nullable(),
+        }),
+      )
+      .min(1)
+      .max(runnerLimits.meetingDraftTicketsMax),
+  }),
 } as const satisfies Record<JobName, z.ZodType>;
 
 export type JobPayload<N extends JobName> = z.infer<(typeof jobPayloadSchemas)[N]>;
@@ -524,6 +571,11 @@ const jobKeys: { readonly [N in JobName]: (payload: JobPayload<N>) => string } =
   "tracker.assign-driver": (payload) => `task:${payload.taskId}:assign-driver:${payload.event}:${payload.memberId}`,
   "slack.inbound": (payload) => `slack:${payload.installationId}:inbound:${createHash("sha256").update(payload.deliveryKey).digest("hex").slice(0, 32)}`,
   "slack.token-check": () => "slack:token-check",
+  "meetings.poll-sources": (payload) => ("sourceId" in payload ? `meeting-source:${payload.sourceId}:poll` : "meetings:poll-sources"),
+  "meetings.poll-conference": (payload) =>
+    `meeting-conference:${payload.projectId}:${createHash("sha256").update(payload.conferenceRecordName).digest("hex").slice(0, 24)}:${String(payload.attempt)}`,
+  "draft.apply-meeting": (payload) =>
+    `draft-meeting:${payload.meetingNoteId}:${payload.draftId}:${createHash("sha256").update([...payload.items.map((item) => item.draftItemKey)].sort().join(",")).digest("hex").slice(0, 24)}`,
 };
 
 /** How a job is sent (ADR 0037, as amended after spike 8). */
@@ -623,6 +675,9 @@ export const jobSending: Readonly<Record<JobName, JobSending>> = {
   "tracker.assign-driver": { kind: "event", throttle: "connection" },
   "slack.inbound": { kind: "event" },
   "slack.token-check": { kind: "schedule" },
+  "meetings.poll-sources": { kind: "schedule" },
+  "meetings.poll-conference": { kind: "timer" },
+  "draft.apply-meeting": { kind: "event" },
 };
 
 /** `tracker.token-expiry`'s pg-boss schedule: once a day, early in the morning (UTC). */

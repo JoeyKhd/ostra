@@ -1,6 +1,6 @@
 # 09: API: `meetings` router, task/ticket links and multi-ticket draft apply
 
-Status: ready-for-agent
+Status: done
 Builder: api
 Blocked by: 05, 06, 08
 Features: F-180 (c1, c2, c3, c6, c7), F-182 (c2, c6), F-183 (c1, c4, c5)
@@ -35,8 +35,11 @@ Every procedure enforces organization and restricted-project access (F-087); zer
 
 ## Done when
 
-- [ ] API tests cover: project-admin RBAC on sources/settings and member access on import/attach/startRefine (`F-180/c1`, `F-180/c2`, `F-180/c3`); restricted-project and cross-organization isolation returning 404/FORBIDDEN (`F-182/c6`); disconnect/remove keeping stored notes (`F-180/c6`); attach/detach on tasks and tickets (`F-182/c2`); `startRefine` and `applyMeetingDraft` idempotency and pre-matched assignees (`F-183/c1`, `F-183/c4`, `F-183/c5`); audit entries with IDs only (`F-180/c7`).
-- [ ] Package typecheck, lint and tests pass.
-- [ ] Committed as `✨ add tRPC routers for Google Meet notes and drafts`.
+- [x] API tests cover: project-admin RBAC on sources/settings and member access on import/attach/startRefine (`F-180/c1`, `F-180/c2`, `F-180/c3`); restricted-project and cross-organization isolation returning 404/FORBIDDEN (`F-182/c6`); disconnect/remove keeping stored notes (`F-180/c6`); attach/detach on tasks and tickets (`F-182/c2`); `startRefine` and `applyMeetingDraft` idempotency and pre-matched assignees (`F-183/c1`, `F-183/c4`, `F-183/c5`); audit entries with IDs only (`F-180/c7`).
+- [x] Package typecheck, lint and tests pass.
+- [x] Committed as `✨ expose Google Meet notes and draft endpoints`.
 
 ## Comments
+
+- **2026-12-11:** Implemented `meetings` (`sources.*`, `settings.*`, `notes.*`) and `refine` (`meetingDraft`, `applyMeetingDraft`) tRPC routers, Google Meet/Drive/Docs API service helpers, M17 job definitions (`meetings.poll-sources`, `meetings.poll-conference`, `draft.apply-meeting`), `proposedTickets` persistence in `refine-drafts.ts`, and meeting note / `"meeting"` file origin extensions on `tasks.get`, `tasks.files`, `tasks.ticketContext`, `inbox.get`, `tickets.parent`, and `drafts.get`.
+- **2026-12-11:** Verified with `@ostra/domain`, `@ostra/jobs`, `@ostra/api`, and `@ostra/web` typecheck; `@ostra/domain`, `@ostra/jobs`, and `@ostra/api` lint (`--max-warnings 0`); and `@ostra/api` Vitest suites (`src/routers/meetings.test.ts`, `src/routers/drafts.test.ts`, `src/isolation/every-record.test.ts`, `src/isolation/every-write.test.ts` — 42/42 passing).

@@ -45,6 +45,8 @@ const baseTask = (slackThread: Task["slackThread"]): Task => ({
   kind: "code",
   source: "prompt",
   slackThread,
+  meetingNoteId: null,
+  meetingNotes: [],
   state: "running",
   subState: null,
   reviewOf: null,

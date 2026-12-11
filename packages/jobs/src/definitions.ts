@@ -127,6 +127,10 @@ export const queueSettings: Readonly<Record<JobName, QueueSettings>> = {
   // Milestone 15 (F-057, F-167..F-172): Slack inbound events/interactions and 5-minute rotating token refresh.
   "slack.inbound": { ...base, retryLimit: 8 },
   "slack.token-check": { ...base, retryLimit: 2, expireInSeconds: 240 },
+  // Milestone 17 (F-180..F-183, ADR 0080): Google Meet polling, conference backoff and multi-ticket draft apply.
+  "meetings.poll-sources": { ...base, retryLimit: 2, expireInSeconds: 300 },
+  "meetings.poll-conference": { ...base, retryLimit: 3, expireInSeconds: 180 },
+  "draft.apply-meeting": { ...base, retryLimit: 8, retryDelayMax: 900 },
 };
 
 /**

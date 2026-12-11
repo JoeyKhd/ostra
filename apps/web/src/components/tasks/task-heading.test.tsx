@@ -58,6 +58,8 @@ const taskOf = (over: Partial<Task>): Task => ({
   kind: "code",
   source: "prompt",
   slackThread: null,
+  meetingNoteId: null,
+  meetingNotes: [],
   state: "in_review",
   subState: "ci_running",
   reviewOf: null,

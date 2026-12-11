@@ -70,8 +70,9 @@ export type ApiSettings = Pick<
   | "githubApiUrl"
   // Milestone 15 (F-057, F-167, ticket 07): Slack Web API root (`OSTRA_SLACK_API_URL`).
   | "slackApiUrl"
-  // Milestone 16 (F-173..F-179, ticket 09): linked docs caps and Notion/Google test API overrides.
+  // Milestone 16 & 17 (F-173..F-180, ticket 09): linked docs caps, Notion/Google test API overrides and Meet poll interval.
   | "connectors"
+  | "meetings"
 >;
 
 /**
@@ -158,6 +159,8 @@ export type ApiDeps = {
   readonly streamRecheckMs?: number;
   /** Milestone 8 (F-145, F-146, ticket 30): the library's calls out. */
   readonly library: ApiLibraryDeps;
+  /** Milestone 17 (F-180, ticket 09): fetch used for Google Meet/Docs/Drive API calls (honors `OSTRA_GOOGLE_API_URL` in tests). */
+  readonly googleMeetingsFetch?: typeof fetch;
   /**
    * Milestone 9 (F-148, ticket 14): what every send binds its files with: the message limits
    * (`settings.files`) and which agents take images in their prompt (`panelMessageFilesDeps`).

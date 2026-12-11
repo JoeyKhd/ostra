@@ -96,6 +96,7 @@ const sampleContext: TicketContextView = {
   canRetry: false,
   rounds: [sampleRound],
   linkedDocs: [notionDoc, googleDoc, skippedDoc],
+  meetingNotes: [],
 };
 
 describe("Task What the agent got & Properties: Linked documents (F-178/c4)", () => {

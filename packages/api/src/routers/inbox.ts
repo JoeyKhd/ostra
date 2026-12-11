@@ -31,6 +31,7 @@ import type { TrackerLookup } from "../services/trackers.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { projectProcedure, router, unwrap } from "../trpc/init.ts";
 import { cacheTree, leavesOf } from "./ticket-tree.ts";
+import { linkedMeetingNoteForTicketSchema, loadLinkedMeetingNotesForTicket } from "./meetings.ts";
 
 // F-010, F-007, ticket 29: the project's Inbox. It lists the open tickets of the project's boards
 // from the ticket cache, and never calls the tracker: a read costs the database, and the cache's
@@ -636,6 +637,8 @@ export const inboxRouter = router({
         driver: z.object({ memberId: memberIdSchema, name: z.string() }).nullable(),
         /** Milestone 14 (F-159): every cached field on the ticket (for Details). */
         allFields: z.array(ticketFieldSchema),
+        /** Milestone 17 (F-182): meeting notes linked to this ticket. */
+        meetingNotes: z.array(linkedMeetingNoteForTicketSchema),
         source: sourceSchema,
       }),
     )
@@ -648,7 +651,11 @@ export const inboxRouter = router({
       }
       const boards = await attachedBoards(ctx.deps, organizationId, input.projectId);
       const board = boards.find((candidate) => candidate.id === record.boardId);
-      const [tasks, source] = await Promise.all([tasksOf(ctx.deps, organizationId, [record.id]), sourceOf(ctx.deps, organizationId, board === undefined ? [] : [board])]);
+      const [tasks, source, meetingNotes] = await Promise.all([
+        tasksOf(ctx.deps, organizationId, [record.id]),
+        sourceOf(ctx.deps, organizationId, board === undefined ? [] : [board]),
+        loadLinkedMeetingNotesForTicket(db, organizationId, input.projectId, input.ticketId),
+      ]);
       const task = tasks.get(record.id) ?? null;
       const active = task?.active === true ? await db.task.findFirst({ where: { id: task.id, organizationId }, select: { driverMemberId: true } }) : null;
       const driverId = active?.driverMemberId ?? null;
@@ -661,6 +668,7 @@ export const inboxRouter = router({
         imageCount: (record.description?.match(IMAGE_MARKDOWN) ?? []).length,
         driver: driver === null ? null : { memberId: memberIdSchema.parse(driver.id), name: driver.user.name },
         allFields: parseCachedFields(record.fields).map(ticketFieldViewOf),
+        meetingNotes: [...meetingNotes],
         source,
       };
     }),

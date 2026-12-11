@@ -49,7 +49,7 @@ const source: InboxSource = {
   stale: false,
 };
 
-const detail: InboxDetail = { ...ticket, description: "Typing **+** should work. See [the spec](https://example.com/spec).\n\n![shot](https://x/y.png)", parentKey: "CALC-100", imageCount: 1, driver: null, allFields: [], source };
+const detail: InboxDetail = { ...ticket, description: "Typing **+** should work. See [the spec](https://example.com/spec).\n\n![shot](https://x/y.png)", parentKey: "CALC-100", imageCount: 1, driver: null, allFields: [], meetingNotes: [], source };
 
 const start: StartFormProps = { detail, repos: [], profile: "OpenCode", runOn: "alex-mbp", onStart: () => undefined, starting: false, error: null };
 const panel = (data: InboxDetail, form: Partial<StartFormProps> = {}) => renderToStaticMarkup(<TicketPanel detail={data} several={false} now={now} start={{ ...start, ...form }} />);

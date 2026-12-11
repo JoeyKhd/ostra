@@ -493,6 +493,17 @@ describe("a project admin manages its project (F-003, F-087)", () => {
         "defaults",
         (caller) => caller.projects.setDefaultProfile({ projectId, kind: "code", profileId }),
       ],
+      // Milestone 17 (F-180, F-183, ticket 09): meeting auto-refine & source settings are a project admin's.
+      [
+        "meeting settings",
+        (caller) =>
+          caller.meetings.settings.update({
+            projectId,
+            meetingAutoRefine: true,
+            meetingDefaultBoardId: null,
+            meetingRefineProfileId: null,
+          }),
+      ],
     ];
     const asMemberSeen: string[] = [];
     const asAdminSeen: string[] = [];

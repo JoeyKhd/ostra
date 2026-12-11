@@ -17,7 +17,9 @@ import {
   boardIdSchema,
   connectionIdSchema,
   draftIdSchema,
+  meetingNoteIdSchema,
   memberIdSchema,
+  projectIdSchema,
   refineDraftSchema,
   taskIdSchema,
   ticketKeySchema,
@@ -87,7 +89,7 @@ export const draftsRouter = router({
     const organizationId = ctx.scope.organizationId;
     const task = await db.task.findFirst({
       where: { id: ctx.task.taskId, organizationId },
-      select: { id: true, kind: true, state: true, source: true, title: true, ticketId: true, boardId: true },
+      select: { id: true, projectId: true, kind: true, state: true, source: true, title: true, ticketId: true, boardId: true, meetingNoteId: true },
     });
     if (task?.kind !== "refine") {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such refine task" });
@@ -127,6 +129,20 @@ export const draftsRouter = router({
     );
     const ticket = task.ticketId === null ? null : await db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, title: true, url: true } });
     const board = task.boardId === null ? null : await db.board.findFirst({ where: { id: task.boardId, organizationId }, select: { id: true, name: true, connectionId: true, statusMap: true } });
+    const [meetingNote, meetingDraftTickets] =
+      task.meetingNoteId === null
+        ? [null, []]
+        : await Promise.all([
+            db.meetingNote.findFirst({
+              where: { id: task.meetingNoteId, organizationId, projectId: projectIdSchema.parse(task.projectId) },
+              select: { id: true, title: true, meetingStartedAt: true, attendanceTrust: true },
+            }),
+            db.meetingDraftTicket.findMany({
+              where: { organizationId, refineTaskId: task.id },
+              orderBy: { createdAt: "asc" },
+              select: { draftItemKey: true, boardId: true, ticketKey: true, ticketUrl: true, externalTicketId: true, createdAt: true },
+            }),
+          ]);
     const tracker = await trackerFields(ctx, organizationId, board?.connectionId ?? null);
     const taskUrl = taskPageUrl(ctx.deps.settings.publicUrl, ctx.task.taskId);
     const unattached = tracker.attachments ? [] : images.filter((image) => image.attachedAt === null).map((image) => image.name);
@@ -187,6 +203,24 @@ export const draftsRouter = router({
       createdTicketKey: row?.createdTicketKey ?? null,
       /** Whether the tracker makes sub-tickets sub-issues (else linked tickets), for the footnote's words. */
       subIssues: tracker.subIssues,
+      /** Milestone 17 (F-183): the meeting note a meeting-refine task draws from, and any tickets already created from it. */
+      meetingNote:
+        meetingNote === null
+          ? null
+          : {
+              id: meetingNoteIdSchema.parse(meetingNote.id),
+              title: meetingNote.title,
+              meetingStartedAt: meetingNote.meetingStartedAt?.getTime() ?? null,
+              attendanceTrust: meetingNote.attendanceTrust,
+            },
+      meetingDraftTickets: meetingDraftTickets.map((item) => ({
+        draftItemKey: item.draftItemKey,
+        boardId: boardIdSchema.parse(item.boardId),
+        ticketKey: item.ticketKey,
+        ticketUrl: item.ticketUrl,
+        created: item.externalTicketId !== null,
+        createdAt: item.createdAt.getTime(),
+      })),
       imagesMax: ctx.deps.settings.team.draftImagesMax,
       imageMaxBytes: DRAFT_IMAGE_MAX_BYTES,
     };

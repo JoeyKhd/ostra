@@ -90,6 +90,8 @@ export type ApiRuntimeInput = {
   readonly serverVersion?: string;
   /** The fetch the library's calls out go through. Unset, the guarded fetch: an admin's source at a private address is refused unless OSTRA_LIBRARY_PRIVATE_HOSTS lists it. */
   readonly libraryFetch?: typeof fetch;
+  /** Milestone 17 (F-180, ticket 09): fetch for Google Meet/Docs/Drive calls. Unset, guarded fetch (or platform fetch when `OSTRA_GOOGLE_API_URL` is set). */
+  readonly googleMeetingsFetch?: typeof fetch;
   /**
    * Milestone 9 (F-148, ticket 14): how a member's upload reaches core. Unset, core's
    * `POST /panel/v1/files` at `OSTRA_CORE_INTERNAL_URL`, each file with a token signed under
@@ -204,6 +206,11 @@ export const createApiRuntime = async (input: ApiRuntimeInput): Promise<ApiRunti
       fetch: input.libraryFetch ?? createGuardedFetch({ privateHosts: settings.libraryPrivateHosts, setting: "OSTRA_LIBRARY_PRIVATE_HOSTS" }),
       serverVersion: input.serverVersion ?? "0.0.0",
     },
+    googleMeetingsFetch:
+      input.googleMeetingsFetch ??
+      (settings.connectors.googleApiUrl !== null
+        ? fetch
+        : createGuardedFetch({ privateHosts: [], setting: "OSTRA_GOOGLE_API_URL" })),
     messageFiles: panelMessageFilesDeps(settings.files),
     fileUploader: input.fileUploader ?? corePanelFileUploader({ coreUrl: settings.coreInternalUrl, secret: previewSecret, logger: input.logger }),
   };

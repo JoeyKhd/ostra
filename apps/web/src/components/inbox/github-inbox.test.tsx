@@ -57,7 +57,7 @@ const source: InboxSource = {
   stale: false,
 };
 
-const detailOf = (ticket: InboxTicket): InboxDetail => ({ ...ticket, description: "Pressing Escape should clear it.", parentKey: null, imageCount: 0, driver: null, allFields: [], source });
+const detailOf = (ticket: InboxTicket): InboxDetail => ({ ...ticket, description: "Pressing Escape should clear it.", parentKey: null, imageCount: 0, driver: null, allFields: [], meetingNotes: [], source });
 const start: StartFormProps = { detail: detailOf(issue(57)), repos: [], profile: "OpenCode", runOn: "alex-mbp", onStart: () => undefined, starting: false, error: null };
 const panel = (detail: InboxDetail) => renderToStaticMarkup(<TicketPanel detail={detail} several={false} now={now} start={{ ...start, detail }} />);
 const row = (ticket: InboxTicket) => renderToStaticMarkup(<TicketRow ticket={ticket} several={false} selected={false} onSelect={() => undefined} now={now} />);

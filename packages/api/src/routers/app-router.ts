@@ -45,6 +45,8 @@ import { modelsRouter } from "./models.ts";
 import { agentsRouter } from "./agents.ts";
 import { newTaskRouter } from "./new-task.ts";
 import { slackRouter } from "./slack.ts";
+import { meetingsRouter } from "./meetings.ts";
+import { refineRouter } from "./refine.ts";
 
 /** Every router of the panel's API. `AppRouter` is the type the web app imports, and nothing else. */
 export const appRouter = router({
@@ -106,6 +108,9 @@ export const appRouter = router({
   newTask: newTaskRouter,
   // Milestone 15 (F-057, F-167..F-169, ticket 07): Slack installations, verified links and project channels.
   slack: slackRouter,
+  // Milestone 17 (F-180..F-183, ticket 09): Google Meet notes, project sources, links and multi-ticket drafts.
+  meetings: meetingsRouter,
+  refine: refineRouter,
 });
 
 export type AppRouter = typeof appRouter;

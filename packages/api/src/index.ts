@@ -35,6 +35,7 @@ export { serveTaskFile } from "./services/message-file-download.ts";
 export { corePanelFileUploader, PANEL_FILE_UPLOAD_TIMEOUT_MS } from "./services/panel-files.ts";
 export type { MessageFileUploader, MessageFileUploadInput, MessageFileUploadResult } from "./services/panel-files.ts";
 export type { PeopleFiles, TaskFileView, TaskLinkedDocView, TicketAttachmentView, TicketContextView, TicketFailure, TicketFileFrom, TicketRoundView } from "./routers/task-files.ts";
+export type { LinkedMeetingNoteForTask, LinkedMeetingNoteForTicket } from "./routers/meetings.ts";
 // Milestone 8 (ticket 20): a view's stream and input, relayed to core, and the viewer page's data.
 export { previewRouteErrorCodeSchema, servePreviewInput, servePreviewStream } from "./services/preview-relay.ts";
 export type { PreviewRouteErrorCode } from "./services/preview-relay.ts";
