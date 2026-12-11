@@ -10,7 +10,7 @@ An automation is a project's rule that starts tasks by itself. A project admin m
 
 There are three kinds.
 
-- **An intake rule** turns the tickets that match a condition into tasks: by label, status, assignee, or the tracker's own team or project. It names a task kind, an agent profile, and the runner labels it needs. It starts one task per ticket, once, when the ticket starts to match after the rule exists.
+- **An intake rule** turns the tickets that match a condition into tasks: by label, type, priority, status, assignee, issue or Project fields, or the tracker's own team or project. It names a task kind, an agent profile, and the runner labels it needs. It starts one task per ticket, once, when the ticket starts to match after the rule exists.
 - **A schedule** acts at set times: it checks a ticket filter, or starts a prompt task, such as "update dependencies every Monday". Each due time starts its tasks once, however many server processes run.
 - **A webhook** acts on a request to its own address: an alert fires or a pipeline fails, it posts to ostra, and a prompt task starts. See [Start from a webhook](#start-from-a-webhook).
 

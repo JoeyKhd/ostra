@@ -1,7 +1,7 @@
 ---
 title: "Review loops"
 description: "The agent answers CI, reviews and comments on its pull request."
-summary: "Failing CI, an AI review's findings, changes requested and @ostra comments go back to the agent."
+summary: "Failing CI, an AI review's findings, changes requested and /ostra comments go back to the agent."
 ---
 
 Once a code task's pull request is open, what happens to it can send the task back to its agent. Each time is a round.
@@ -61,15 +61,19 @@ Comment on the lines of a task's diff in the panel's **Changes** tab. Your comme
 
 On GitHub, a review that requests changes reopens the task, as above. Reviews from people ostra can't match to a member are ignored.
 
-## Mention @ostra
+## Comment /ostra
 
-A comment on a task's pull request that starts with `@ostra`, followed by a prompt, reopens the task with that prompt:
+A comment on a task's pull request — in its conversation or on a line of its diff — that starts with `/ostra` or holds `/ostra` on a line of its own, followed by a prompt, sends that prompt to the task (queuing it while a session runs, or reopening a finished task):
 
 ```text
-@ostra rename the helper to parseConfig and update its callers
+/ostra rename the helper to parseConfig and update its callers
 ```
 
-ostra matches the commenter to a member through their verified GitHub link, which each member sets up in their Account. Comments from anyone else are ignored. Nothing polls pull request comments, so `@ostra` needs the GitHub App's webhook to reach your install.
+ostra reacts 👀 on the comment and matches the commenter to a member through their verified GitHub link, which each member sets up in their **Account**, provided they can open the task's project. Comments from anyone else, and commands inside a code fence or mid-sentence, are ignored.
+
+`@ostra` still works on pull requests, so existing habits keep working, but prefer `/ostra`: a real GitHub user named `ostra` exists on github.com, so writing `@ostra` on a public repository notifies that GitHub user.
+
+With the GitHub App's webhook connected, `/ostra` reaches the task in seconds; without a webhook, ostra checks open task pull requests every 5 minutes (`OSTRA_RECONCILE_MINUTES`). Editing an existing comment after posting needs the webhook.
 
 ## Update the branch
 

@@ -21,10 +21,10 @@ The page draws a connection's own declaration, never marketing: the adapter says
 
 | Feature | Linear | Jira Cloud | GitHub Issues |
 |---|---|---|---|
-| Moving a ticket | Sets its status directly | Walks the workflow's own transitions | Opens or closes the issue and sets its step labels, in one update |
-| Boards | A team, mapped by status type | A project, mapped to target statuses | A repo, with an optional label filter, mapped to step labels |
+| Moving a ticket | Sets its status directly | Walks the workflow's own transitions | Sets GitHub issue statuses where available, or step labels, in one update |
+| Boards | A team, mapped by status type | A project, mapped to target statuses | A repo, with an optional board filter, mapped to statuses or step labels |
 | Sub-issues | Sub-issues | Sub-tasks | Sub-issues |
-| Agent mode | Yes, per connection | No | No |
+| Starting from the tracker | Agent mode, per connection | No | `/ostra` in an issue's comment |
 | The PR's magic word | Yes | No: Jira links the PR by the key in its branch and title | Yes: `Closes` or `Refs` |
 | Ticket text | Markdown | ADF, converted both ways | Markdown |
 | A ticket's files | All of them | All of them | Images, on github.com |
