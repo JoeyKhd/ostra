@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
-
-import { adapterError, idempotencyKey, NotificationAdapter, ok, parseVendor, refuseAccountMail } from "@ostra/adapter-sdk";
+import { adapterError, idempotencyKey, NotificationAdapter, ok, refuseAccountMail } from "@ostra/adapter-sdk";
 import type {
   AdapterContext,
   AdapterError,
@@ -14,18 +12,19 @@ import type {
 import { memberIdSchema } from "@ostra/protocol";
 import { z } from "zod";
 
-import { slackCheck, slackPostMessage, slackUpdateMessage } from "./client.ts";
+import { slackBudgetKey, slackCheck, slackPostMessage, slackUpdateMessage } from "./client.ts";
 import type { SlackApiOptions } from "./client.ts";
 
-// The Slack channel (F-057, spec section 4.3; ADR 0074): one direct message per member from the
-// organization's bot. Core builds this adapter per delivery from the installation's bot token and
-// passes each recipient's workspace user ID; this adapter opens the DM with that ID, posts the
-// notification's words, and keeps the DM's `D…` channel and the message's `ts` as the provider ID
-// `chat.update` needs.
+// The Slack notification channel (F-057, ADR 0078, spec section 5.3): one metadata-only plain-text
+// direct message per member from the organization's bot (`mrkdwn: false`, `unfurl_links: false`,
+// `unfurl_media: false`). Core builds this adapter per delivery from the installation's bot token
+// and passes each recipient's `NotificationRecipient.slackUserId`; this adapter opens the DM with
+// that ID, posts the notification's words, and keeps the DM's `D…` channel and the message's `ts`
+// as the provider ID `chat.update` needs.
 //
 // The token is a secret: it is never logged, never in an error, and the rate budget is named by its
-// digest, as Linear's is. Slack's own error codes are mapped once (`slackErrorOf`), and a member
-// Slack doesn't know is that member's refusal, not the send's failure.
+// SHA-256 digest. Slack's error codes are mapped once (`slackErrorOf`), and a member Slack doesn't
+// know is that member's refusal, not the send's failure.
 
 export type SlackNotificationAdapterOptions = {
   /** Slack's Web API root. Default `https://slack.com/api`; a test points it at the fake. */
@@ -36,12 +35,8 @@ export type SlackNotificationAdapterOptions = {
   readonly timeoutMs?: number;
 };
 
-const postedMessageSchema = z.looseObject({
-  channel: z.string().regex(/^D[A-Za-z0-9]+$/),
-  ts: z.string().regex(/^\d+\.\d+$/),
-});
-
-const updatedMessageSchema = z.looseObject({ channel: z.string(), ts: z.string() });
+const dmChannelSchema = z.string().regex(/^D[A-Za-z0-9]+$/);
+const messageTsSchema = z.string().regex(/^\d+\.\d+$/);
 
 /** `slack:<the DM's D… channel>:<the message's ts>`, the two fields `chat.update` needs. */
 const providerMessageIdSchema = z.string().regex(/^slack:D[A-Za-z0-9]+:\d+\.\d+$/);
@@ -76,7 +71,7 @@ export class SlackNotificationAdapter extends NotificationAdapter {
     this.#token = options.token;
     this.#apiUrl = options.apiUrl;
     this.#timeoutMs = options.timeoutMs;
-    this.#budgetKey = `slack:${createHash("sha256").update(options.token).digest("hex").slice(0, 16)}`;
+    this.#budgetKey = slackBudgetKey(options.token);
   }
 
   async health(): Promise<HealthReport> {
@@ -146,18 +141,20 @@ export class SlackNotificationAdapter extends NotificationAdapter {
     if (limited !== null) {
       return { ok: false, error: limited };
     }
-    const answer = await slackUpdateMessage(this.#api(), { channel, ts, text: notification.body });
+    const answer = await slackUpdateMessage(this.#api(), {
+      channel,
+      ts,
+      text: notification.body,
+      unfurlLinks: false,
+      unfurlMedia: false,
+    });
     if (!answer.ok) {
-      if (answer.failure.slackError === "cant_update_message" || answer.failure.slackError === "message_not_found") {
-        this.plumbing.logger.warn("slack.update_failed", { kind: notification.kind, code: answer.failure.slackError });
-        return adapterError("not-found", `Slack has no message to edit (${answer.failure.slackError})`);
+      if (answer.slackError === "cant_update_message" || answer.slackError === "message_not_found") {
+        this.plumbing.logger.warn("slack.update_failed", { kind: notification.kind, code: answer.slackError });
+        return adapterError("not-found", `Slack has no message to edit (${answer.slackError})`);
       }
-      this.plumbing.logger.warn("slack.update_failed", { kind: notification.kind, code: answer.failure.error.code });
-      return { ok: false, error: answer.failure.error };
-    }
-    const narrowed = parseVendor(updatedMessageSchema, answer.data, "Slack's chat.update answer");
-    if (!narrowed.ok) {
-      return narrowed;
+      this.plumbing.logger.warn("slack.update_failed", { kind: notification.kind, code: answer.error.code });
+      return { ok: false, error: answer.error };
     }
     this.plumbing.logger.info("slack.updated", { kind: notification.kind, state: notification.state ?? "open" });
     return ok(undefined);
@@ -171,10 +168,8 @@ export class SlackNotificationAdapter extends NotificationAdapter {
     const refused: RefusedRecipient[] = [];
     let providerMessageId: string | null = null;
     for (const recipient of notification.recipients) {
-      // The member's workspace user ID, `NotificationRecipient.slackUserId` (ticket 04). Read
-      // structurally so this package stands alone until that field lands in the SDK's type.
-      const raw: unknown = Reflect.get(recipient, "slackUserId");
-      const slackUserId = typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null;
+      const rawId = recipient.slackUserId;
+      const slackUserId = typeof rawId === "string" && rawId.trim() !== "" ? rawId.trim() : null;
       if (slackUserId === null) {
         refused.push({ memberId: recipient.memberId, reason: "The member has no Slack account" });
         continue;
@@ -183,25 +178,34 @@ export class SlackNotificationAdapter extends NotificationAdapter {
       if (limited !== null) {
         throw new SlackSendFailed(limited);
       }
-      const answer = await slackPostMessage(this.#api(), { channel: slackUserId, text: notification.body });
-      if (!answer.ok) {
-        if (answer.failure.slackError === "channel_not_found" || answer.failure.slackError === "users_not_found") {
+      const posted = await slackPostMessage(this.#api(), {
+        channel: slackUserId,
+        text: notification.body,
+        mrkdwn: false,
+        unfurlLinks: false,
+        unfurlMedia: false,
+      });
+      if (!posted.ok) {
+        if (posted.slackError === "channel_not_found" || posted.slackError === "users_not_found") {
           refused.push({
             memberId: recipient.memberId,
             reason:
-              answer.failure.slackError === "users_not_found"
+              posted.slackError === "users_not_found"
                 ? "The member has no Slack account"
                 : "The member has no Slack account in this workspace",
           });
           continue;
         }
-        throw new SlackSendFailed(answer.failure.error);
-      }
-      const posted = parseVendor(postedMessageSchema, answer.data, "Slack's chat.postMessage answer");
-      if (!posted.ok) {
         throw new SlackSendFailed(posted.error);
       }
-      providerMessageId ??= `slack:${posted.value.channel}:${posted.value.ts}`;
+      const dmChannel = dmChannelSchema.safeParse(posted.value.channel);
+      const dmTs = messageTsSchema.safeParse(posted.value.ts);
+      if (!dmChannel.success || !dmTs.success) {
+        throw new SlackSendFailed(
+          adapterError("invalid-response", "Slack's chat.postMessage answer did not return a DM channel and ts").error,
+        );
+      }
+      providerMessageId ??= `slack:${dmChannel.data}:${dmTs.data}`;
     }
     return { providerMessageId, refused };
   }

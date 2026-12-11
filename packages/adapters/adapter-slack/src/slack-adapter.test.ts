@@ -17,6 +17,7 @@ import {
   slackExchangeCode,
   slackLookupByEmail,
   slackRefresh,
+  slackUserInfo,
 } from "./index.ts";
 
 // The Slack adapter against the fake Slack Web API (F-057, ticket 03; spec section 4.3). The
@@ -40,10 +41,7 @@ const start = async (options: FakeSlackOptions = {}): Promise<FakeSlack> => {
   return api;
 };
 
-/** A recipient carrying the workspace user ID ticket 04's `NotificationRecipient.slackUserId` holds. */
-type SlackRecipient = NotificationRecipient & { readonly slackUserId: string | null };
-
-const slackRecipient = (name: string, slackUserId: string | null): SlackRecipient => ({
+const slackRecipient = (name: string, slackUserId: string | null): NotificationRecipient => ({
   ...suiteRecipient(name, { email: true, mention: false }),
   slackUserId,
 });
@@ -143,10 +141,45 @@ describe("the Slack notification adapter", () => {
     expect(api.messages()).toHaveLength(3);
   });
 
-  it("F-057/c5: the exported lookup finds a workspace user by address and refuses an unknown one", async () => {
+  it("F-057/c5: the exported lookup finds a workspace user by address with confirmation/guest flags and refuses an unknown one", async () => {
     const api = await start();
+    const outsider = api.addUser({
+      email: "guest@partner.test",
+      id: "U0OUTSIDER",
+      teamId: "T0PARTNER",
+      isEmailConfirmed: false,
+      isRestricted: true,
+      isUltraRestricted: true,
+      isStranger: true,
+    });
     const found = await slackLookupByEmail({ apiUrl: api.apiUrl, token: api.token, email: "ada@example.com" });
-    expect(found).toMatchObject({ ok: true, value: { id: "U0ADA", teamId: api.team.id, isBot: false, deleted: false } });
+    expect(found).toMatchObject({
+      ok: true,
+      value: {
+        id: "U0ADA",
+        teamId: api.team.id,
+        isEmailConfirmed: true,
+        isRestricted: false,
+        isUltraRestricted: false,
+        isStranger: false,
+        isBot: false,
+        deleted: false,
+      },
+    });
+    const guestInfo = await slackUserInfo({ apiUrl: api.apiUrl, token: api.token, userId: outsider.id });
+    expect(guestInfo).toMatchObject({
+      ok: true,
+      value: {
+        id: "U0OUTSIDER",
+        teamId: "T0PARTNER",
+        isEmailConfirmed: false,
+        isRestricted: true,
+        isUltraRestricted: true,
+        isStranger: true,
+        isBot: false,
+        deleted: false,
+      },
+    });
     const absent = await slackLookupByEmail({ apiUrl: api.apiUrl, token: api.token, email: "nobody@example.com" });
     expect(absent).toMatchObject({ ok: false, error: { code: "not-found" } });
     const checked = await slackCheck({ apiUrl: api.apiUrl, token: api.token });
