@@ -223,3 +223,14 @@ export const isArchivedLabelError = (error: unknown): boolean => {
   }
   return false;
 };
+
+/**
+ * Milestone 14 (F-166, research §9): whether GitHub refused a write with 403 because the issue is
+ * locked. Vendor words stay here and never leave.
+ */
+export const isLockedIssueError = (error: unknown): boolean => {
+  if (statusOf(error) !== 403 || isMissingPermission(error)) {
+    return false;
+  }
+  return /\blocked\b|lock conversation/i.test(vendorMessage(error));
+};

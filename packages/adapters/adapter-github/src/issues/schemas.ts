@@ -24,6 +24,58 @@ export type GitHubPlanningStatus = z.infer<typeof planningStatusSchema>;
 
 export const planningStatusListSchema = z.array(planningStatusSchema);
 
+/** Milestone 14 (F-160, research §3): a GitHub issue type (`GET /repos/{o}/{r}/issue-types` and `issue.type`). */
+export const issueTypeSchema = z.looseObject({
+  id: z.number().int().positive(),
+  name: z.string(),
+  is_enabled: z.boolean().optional(),
+});
+export type GitHubIssueType = z.infer<typeof issueTypeSchema>;
+
+export const issueTypeListSchema = z.array(issueTypeSchema);
+
+const selectOptionRefSchema = z.looseObject({
+  id: z.union([z.number().int(), z.string()]).optional(),
+  name: z.string(),
+});
+
+/** Milestone 14 (F-159, research §2): one field value riding on an issue (`issue.issue_field_values`). */
+export const issueFieldValueSchema = z.looseObject({
+  issue_field_id: z.number().int().optional(),
+  issue_field_name: z.string().optional(),
+  data_type: z.string().optional(),
+  value: z.union([z.string(), z.number(), z.array(z.string()), z.null()]).optional(),
+  single_select_option: selectOptionRefSchema.nullish(),
+  multi_select_options: z.array(selectOptionRefSchema).nullish(),
+  visibility: z.string().nullish(),
+});
+export type GitHubIssueFieldValue = z.infer<typeof issueFieldValueSchema>;
+
+/** Milestone 14 (F-159, research §2): an organization issue field definition (`GET /orgs/{org}/issue-fields`). */
+export const orgIssueFieldSchema = z.looseObject({
+  id: z.number().int().positive(),
+  name: z.string(),
+  data_type: z.string(),
+  visibility: z.string().optional(),
+  options: z.array(z.looseObject({ id: z.union([z.number().int(), z.string()]), name: z.string(), priority: z.number().optional() })).nullish(),
+});
+export type GitHubOrgIssueField = z.infer<typeof orgIssueFieldSchema>;
+
+export const orgIssueFieldListSchema = z.array(orgIssueFieldSchema);
+
+/** Milestone 14 (F-166, research §9): an issue artifact (`GET`/`POST`/`PATCH …/issues/{n}/artifacts`). */
+export const issueArtifactSchema = z.looseObject({
+  id: z.number().int().positive().optional(),
+  number: z.number().int().positive().optional(),
+  type: z.string().optional(),
+  title: z.string().nullish(),
+  url: z.string().nullish(),
+  link_url: z.string().nullish(),
+});
+export type GitHubIssueArtifact = z.infer<typeof issueArtifactSchema>;
+
+export const issueArtifactListSchema = z.array(issueArtifactSchema);
+
 export const issueSchema = z.looseObject({
   id: z.number().int().positive(),
   number: z.number().int().positive(),
@@ -33,6 +85,10 @@ export const issueSchema = z.looseObject({
   state_reason: z.string().nullish(),
   /** Milestone 14 (F-158): GitHub's issue status, `null` for issues made before statuses. */
   status: planningStatusSchema.nullish(),
+  /** Milestone 14 (F-160): GitHub's issue type, `null` when untyped. */
+  type: issueTypeSchema.nullish(),
+  /** Milestone 14 (F-159): GitHub's issue field values riding on the issue. */
+  issue_field_values: z.array(issueFieldValueSchema).nullish(),
   labels: z.array(issueLabelSchema).default([]),
   assignee: issueUserSchema.nullish(),
   assignees: z.array(issueUserSchema).nullish(),

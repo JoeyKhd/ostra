@@ -38,6 +38,45 @@ export type FakePlanningStatus = {
   readonly category: string | null;
 };
 
+/** Milestone 14 (F-160, research §3): a GitHub issue type (`GET /repos/{o}/{r}/issue-types`). */
+export type FakeIssueType = {
+  readonly id: number;
+  readonly name: string;
+  readonly enabled?: boolean;
+};
+
+export type FakeIssueFieldDataType = "text" | "date" | "single_select" | "multi_select" | "number";
+export type FakeIssueFieldVisibility = "all" | "organization_members_only" | "restricted";
+
+/** Milestone 14 (F-159, research §2): an organization issue field definition (`GET /orgs/{org}/issue-fields`). */
+export type FakeIssueFieldDef = {
+  readonly id: number;
+  readonly name: string;
+  readonly dataType: FakeIssueFieldDataType;
+  readonly visibility: FakeIssueFieldVisibility;
+  readonly options?: readonly { readonly id: number; readonly name: string }[];
+};
+
+/** Milestone 14 (F-159): one field value stored on a fake issue. */
+export type FakeIssueFieldEntry = {
+  readonly id: number;
+  readonly name: string;
+  readonly dataType: FakeIssueFieldDataType;
+  readonly value: string | number | readonly string[] | null;
+  readonly visibility?: FakeIssueFieldVisibility;
+};
+
+/** Milestone 14 (F-166): an issue artifact (`GET`/`POST`/`PATCH …/issues/{n}/artifacts`). */
+export type FakeIssueArtifact = {
+  readonly id: number;
+  readonly number: number;
+  readonly type: string;
+  title: string;
+  url: string;
+  readonly createdAt: string;
+  updatedAt: string;
+};
+
 export type FakeIssue = {
   readonly id: number;
   repo: string;
@@ -48,6 +87,10 @@ export type FakeIssue = {
   stateReason: "completed" | "not_planned" | "duplicate" | "reopened" | null;
   /** Milestone 14 (F-158): GitHub's issue status, `null` for issues made before statuses or on repos without them. */
   status: FakePlanningStatus | null;
+  /** Milestone 14 (F-160): GitHub's issue type, `null` when untyped. */
+  type: FakeIssueType | null;
+  /** Milestone 14 (F-159): field values stored on the issue. */
+  fields: FakeIssueFieldEntry[];
   labels: string[];
   assignees: readonly { readonly id: number; readonly login: string }[];
   milestone: { readonly id: number; readonly number: number; readonly title: string } | null;
@@ -60,6 +103,10 @@ export type FakeIssue = {
   closedAt: string | null;
   parentId: number | null;
   blockedBy: number[];
+  /** Milestone 14 (F-166/c2): related issues (`GET …/relates_to`). */
+  relatesTo: number[];
+  /** Milestone 14 (F-166, research §9): locked issue refuses comments, reactions and artifacts with 403. */
+  locked: boolean;
 };
 
 export type FakeIssueComment = {
@@ -88,6 +135,17 @@ export type FakeIssueSeed = {
   readonly stateReason?: "completed" | "not_planned" | "duplicate";
   /** Milestone 14 (F-158): planning status by name or ID, or `null` for an old issue with no status. */
   readonly status?: string | number | null;
+  /** Milestone 14 (F-160): issue type by name or object. */
+  readonly type?: string | FakeIssueType | null;
+  /** Milestone 14 (F-159): initial field values on the issue. */
+  readonly fields?: readonly {
+    readonly name: string;
+    readonly type: FakeIssueFieldDataType;
+    readonly value: string | number | readonly string[] | null;
+    readonly visibility?: FakeIssueFieldVisibility;
+  }[];
+  /** Milestone 14 (F-166): seed as locked. */
+  readonly locked?: boolean;
 };
 
 /** A delivery as GitHub posts it to the App's webhook: the body, and the headers the App's route checks. */
@@ -123,6 +181,32 @@ export type FakeIssues = {
   readonly addSubIssue: (parentId: number, childId: number) => void;
   /** A person marks an issue blocked by another. */
   readonly addBlockedBy: (issueId: number, blockerId: number) => void;
+  /** Milestone 14 (F-166/c2): marks two issues as related (`GET …/relates_to`). */
+  readonly addRelatesTo: (issueId: number, otherId: number) => void;
+  /** Milestone 14 (F-166): locks or unlocks an issue. */
+  readonly lock: (issueId: number, locked: boolean) => void;
+  /** Milestone 14 (F-160): sets issue types for a repo (`owner/repo`) or organization (`owner`). */
+  readonly setTypes: (repoOrOrg: string, types: readonly FakeIssueType[]) => void;
+  /** Milestone 14 (F-160): switches `GET /repos/{o}/{r}/issue-types` on or off (404 on GHES). */
+  readonly typesRoutes: (on: boolean) => void;
+  /** Milestone 14 (F-160): writes drop `type` (simulating lacking push access). */
+  readonly dropType: (drop: boolean) => void;
+  /** Milestone 14 (F-159): sets an organization's issue field definitions (`GET /orgs/{org}/issue-fields`). */
+  readonly setOrgFields: (org: string, fields: readonly FakeIssueFieldDef[]) => void;
+  /** Milestone 14 (F-159): switches `PUT …/issue-field-values` on or off (404 on GHES). */
+  readonly fieldWriteRoutes: (on: boolean) => void;
+  /** Milestone 14 (F-159): writes silently drop field values (simulating lacking push access). */
+  readonly dropFields: (drop: boolean) => void;
+  /** Milestone 14 (F-164): limits assignable logins on a repo (`null`: anyone); others are silently dropped. */
+  readonly assignableUsers: (repo: string, logins: readonly string[] | null) => void;
+  /** Milestone 14 (F-164): writes silently drop assignees (simulating lacking push access). */
+  readonly dropAssignees: (drop: boolean) => void;
+  /** Milestone 14 (F-162/c3): reactions recorded on an issue comment, by content (`eyes`, …). */
+  readonly commentReactions: (commentId: number) => readonly string[];
+  /** Milestone 14 (F-166/c1): artifacts attached to an issue. */
+  readonly artifactsOf: (issueId: number) => readonly FakeIssueArtifact[];
+  /** Milestone 14 (F-166/c1): switches issue artifacts routes on or off (404 on GHES before 3.25). */
+  readonly artifactsRoutes: (on: boolean) => void;
   /** A person on GitHub, readable by `GET /user/{id}`. */
   readonly addUser: (input: { readonly login: string; readonly name?: string; readonly email?: string | null }) => FakeIssueUser;
   /** The repo's labels, in the order they were made. */
@@ -187,6 +271,7 @@ export type FakeIssuesDeps = {
   readonly advance: (ms: number) => void;
   /** The repo's full name to whether it exists and is public, private or internal. */
   readonly repoExists: (fullName: string) => boolean;
+  readonly repoVisibility: (fullName: string) => "public" | "private" | "internal";
   readonly sameOwner: (a: string, b: string) => boolean;
   readonly repoIdOf: (fullName: string) => number;
   /** The repo's PRs, which the issues list holds too. */
@@ -223,8 +308,19 @@ export type FakeIssuesRequest = {
   readonly fullName: string;
   /** The installation whose token made the request. */
   readonly installationId: number;
+  /** Milestone 14 (F-166/c3): repos the token was narrowed to (`null`: every repo of the installation). */
+  readonly tokenRepos: readonly string[] | null;
   readonly needs: (permission: string, level: "read" | "write") => boolean;
   readonly forbid: () => void;
+};
+
+/** An organization-level issue request (`GET /orgs/{org}/issue-fields`). */
+export type FakeOrgIssuesRequest = {
+  readonly method: string;
+  readonly path: string;
+  readonly response: ServerResponse;
+  readonly account: { readonly login: string; readonly type: "Organization" | "User" } | undefined;
+  readonly permissions: Readonly<Record<string, string>>;
 };
 
 const writeSchema = z.looseObject({
@@ -233,11 +329,35 @@ const writeSchema = z.looseObject({
   state: z.enum(["open", "closed"]).optional(),
   state_reason: z.enum(["completed", "not_planned", "duplicate", "reopened"]).nullish(),
   status: z.string().optional(),
+  type: z.string().nullish(),
   labels: z.array(z.union([z.string(), z.looseObject({ name: z.string() })])).optional(),
 });
 const commentSchema = z.looseObject({ body: z.string() });
 const labelSchema = z.looseObject({ name: z.string().min(1), color: z.string().optional() });
 const subIssueSchema = z.looseObject({ sub_issue_id: z.number().int() });
+const assigneesSchema = z.looseObject({ assignees: z.array(z.string()) });
+const reactionSchema = z.looseObject({ content: z.enum(["+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"]) });
+const artifactWriteSchema = z.looseObject({
+  type: z.string().optional(),
+  title: z.string().optional(),
+  url: z.string().optional(),
+});
+const fieldValuesPutSchema = z.looseObject({
+  issue_field_values: z.array(
+    z.looseObject({
+      field_id: z.number().int().optional(),
+      issue_field_id: z.number().int().optional(),
+      issue_field_name: z.string().optional(),
+      value: z.union([z.string(), z.number(), z.array(z.string()), z.null()]).optional(),
+    }),
+  ),
+});
+
+const DEFAULT_ISSUE_TYPES: readonly FakeIssueType[] = [
+  { id: 3001, name: "Task", enabled: true },
+  { id: 3002, name: "Bug", enabled: true },
+  { id: 3003, name: "Feature", enabled: true },
+];
 
 const MAX_SUB_ISSUES = 100;
 const FIRST_ISSUE_NUMBER = 100;
@@ -256,23 +376,97 @@ const DEFAULT_PLANNING_STATUSES: readonly { readonly id: number; readonly name: 
 
 const person = (id: number, login: string): FakeIssueUser => ({ id, login, type: "User" });
 
-export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeIssues; readonly route: (input: FakeIssuesRequest) => Promise<boolean>; readonly user: (id: number) => FakeIssueUser | undefined } => {
+export const createFakeIssues = (
+  deps: FakeIssuesDeps,
+): {
+  readonly issues: FakeIssues;
+  readonly route: (input: FakeIssuesRequest) => Promise<boolean>;
+  readonly routeOrg: (input: FakeOrgIssuesRequest) => boolean;
+  readonly user: (id: number) => FakeIssueUser | undefined;
+} => {
   const issues: FakeIssue[] = [];
   const comments: FakeIssueComment[] = [];
   const labels = new Map<string, string[]>();
   const archivedLabels = new Map<string, Set<string>>();
   const planningStatuses = new Map<string, FakePlanningStatus[] | null>();
+  const issueTypes = new Map<string, FakeIssueType[]>();
+  const orgFields = new Map<string, FakeIssueFieldDef[]>();
+  const assignableByRepo = new Map<string, Set<string> | null>();
+  const commentReactionsMap = new Map<number, { readonly id: number; readonly content: string; readonly userId: number }[]>();
+  const artifactsMap = new Map<number, FakeIssueArtifact[]>();
   const users = new Map<number, FakeIssueUser>();
   /** `owner/repo#N` an issue left by a transfer, to where it went. */
   const moved = new Map<string, { readonly repo: string; readonly number: number }>();
   let nextIssueId = 50_000_001;
   let nextCommentId = 60_000_001;
   let nextUserId = 70_001;
+  let nextFieldId = 80_001;
+  let nextReactionId = 90_001;
+  let nextArtifactId = 95_001;
   let deliveryCounter = 0;
   let dropping = false;
   let droppingStatus = false;
+  let droppingType = false;
+  let droppingFields = false;
+  let droppingAssignees = false;
   let subIssuesOn = true;
+  let typesOn = true;
+  let fieldWritesOn = true;
+  let artifactsOn = true;
   let remaining = 4990;
+
+  const ownerOfRepo = (repo: string): string => repo.slice(0, repo.indexOf("/"));
+  const nameOfRepo = (repo: string): string => repo.slice(repo.indexOf("/") + 1);
+  const tokenSeesRepo = (otherRepo: string, tokenRepos: readonly string[] | null): boolean =>
+    tokenRepos === null || tokenRepos.includes(nameOfRepo(otherRepo));
+  const repoTypesOf = (repo: string): readonly FakeIssueType[] =>
+    issueTypes.get(repo) ?? issueTypes.get(ownerOfRepo(repo)) ?? DEFAULT_ISSUE_TYPES;
+  const resolveType = (repo: string, input: string | FakeIssueType | null | undefined): FakeIssueType | null => {
+    if (input === null || input === undefined) return null;
+    if (typeof input !== "string") return input;
+    return repoTypesOf(repo).find((type) => type.enabled !== false && type.name.toLowerCase() === input.toLowerCase()) ?? null;
+  };
+  const fieldDefOf = (repo: string, name: string): FakeIssueFieldDef | undefined =>
+    (orgFields.get(ownerOfRepo(repo)) ?? []).find((def) => def.name.toLowerCase() === name.toLowerCase());
+  const fieldJson = (repo: string, entry: FakeIssueFieldEntry) => {
+    const def = fieldDefOf(repo, entry.name);
+    const id = def?.id ?? entry.id;
+    const base = {
+      issue_field_id: id,
+      issue_field_name: entry.name,
+      data_type: entry.dataType,
+    };
+    if (entry.dataType === "single_select") {
+      const optName = typeof entry.value === "string" ? entry.value : null;
+      const optDef = optName === null ? undefined : def?.options?.find((option) => option.name.toLowerCase() === optName.toLowerCase());
+      return {
+        ...base,
+        value: optName,
+        single_select_option: optName === null ? null : { id: optDef?.id ?? id * 100, name: optDef?.name ?? optName },
+      };
+    }
+    if (entry.dataType === "multi_select") {
+      const names: readonly string[] = typeof entry.value === "object" && entry.value !== null ? entry.value : [];
+      return {
+        ...base,
+        value: null,
+        multi_select_options: names.map((name, index) => {
+          const optDef = def?.options?.find((option) => option.name.toLowerCase() === name.toLowerCase());
+          return { id: optDef?.id ?? id * 100 + index, name: optDef?.name ?? name };
+        }),
+      };
+    }
+    return { ...base, value: entry.value };
+  };
+  const isFieldHiddenOnRepo = (repo: string, entry: FakeIssueFieldEntry): boolean => {
+    if (deps.repoVisibility(repo) !== "public") return false;
+    const visibility = entry.visibility ?? fieldDefOf(repo, entry.name)?.visibility ?? "all";
+    return visibility === "restricted";
+  };
+  const lockedError = (input: FakeIssuesRequest): true => {
+    sendOne(input, 403, { message: "Lock conversation: Issue is locked" });
+    return true;
+  };
 
   const someone = person(583_231, "octocat");
   users.set(someone.id, someone);
@@ -369,6 +563,9 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       state: issue.state,
       state_reason: issue.stateReason,
       status: issue.status === null ? null : statusJson(issue.status),
+      type: issue.type === null ? null : { id: issue.type.id, name: issue.type.name, is_enabled: issue.type.enabled ?? true },
+      issue_field_values: issue.fields.filter((entry) => !isFieldHiddenOnRepo(issue.repo, entry)).map((entry) => fieldJson(issue.repo, entry)),
+      locked: issue.locked,
       labels: issue.labels.map((name) => labelJson(issue.repo, name)),
       assignee: issue.assignees[0] === undefined ? null : { ...issue.assignees[0], type: "User" },
       assignees: issue.assignees.map((assignee) => ({ ...assignee, type: "User" })),
@@ -512,6 +709,9 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     }
     if (change.title !== undefined) issue.title = change.title;
     if (change.body !== undefined) issue.body = change.body;
+    if (change.type !== undefined && !(droppingType && byApp)) {
+      issue.type = resolveType(issue.repo, change.type);
+    }
     const at = deps.tick();
     if (change.state === "closed" && issue.state === "open") {
       issue.state = "closed";
@@ -533,6 +733,23 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     const actor = deps.actorOf(input.installationId);
     const read = (): boolean => input.needs("issues", "read");
     const writes = (): boolean => input.needs("issues", "write");
+
+    // ---- issue types (milestone 14, F-160: Metadata read alone)
+    if (rest === "/issue-types" && method === "GET") {
+      if (!input.needs("metadata", "read")) {
+        input.forbid();
+        return true;
+      }
+      if (!typesOn) {
+        return notFound(input);
+      }
+      sendOne(
+        input,
+        200,
+        repoTypesOf(fullName).map((type) => ({ id: type.id, name: type.name, is_enabled: type.enabled ?? true })),
+      );
+      return true;
+    }
 
     // ---- planning statuses (milestone 14, F-158)
     if (rest === "/planning-statuses" && method === "GET") {
@@ -606,6 +823,32 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       sendList(input, sorted(input, held));
       return true;
     }
+    const commentReactionRoute = /^\/issues\/comments\/(\d+)\/reactions$/.exec(rest);
+    if (commentReactionRoute !== null && method === "POST") {
+      if (!writes()) {
+        input.forbid();
+        return true;
+      }
+      const comment = comments.find((candidate) => candidate.id === Number(commentReactionRoute[1]) && byId(candidate.issueId)?.repo === fullName);
+      if (comment === undefined) return notFound(input);
+      const parentIssue = byId(comment.issueId);
+      if (parentIssue?.locked === true) return lockedError(input);
+      const body = reactionSchema.safeParse(await deps.readBody(input.request));
+      if (!body.success) {
+        sendOne(input, 422, { message: "Validation Failed" });
+        return true;
+      }
+      const held = commentReactionsMap.get(comment.id) ?? [];
+      const existing = held.find((entry) => entry.content === body.data.content && entry.userId === actor.bot.id);
+      if (existing !== undefined) {
+        sendOne(input, 200, { id: existing.id, content: existing.content, user: userJson(actor.bot) });
+        return true;
+      }
+      const added = { id: nextReactionId++, content: body.data.content, userId: actor.bot.id };
+      commentReactionsMap.set(comment.id, [...held, added]);
+      sendOne(input, 201, { id: added.id, content: added.content, user: userJson(actor.bot) });
+      return true;
+    }
     const oneComment = /^\/issues\/comments\/(\d+)$/.exec(rest);
     if (oneComment !== null) {
       const comment = comments.find((candidate) => candidate.id === Number(oneComment[1]) && byId(candidate.issueId)?.repo === fullName);
@@ -624,6 +867,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           return true;
         }
         if (comment === undefined) return notFound(input);
+        if (byId(comment.issueId)?.locked === true) return lockedError(input);
         const body = commentSchema.safeParse(await deps.readBody(input.request));
         if (!body.success) {
           sendOne(input, 422, { message: "Validation Failed" });
@@ -689,6 +933,8 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           state: "open",
           stateReason: null,
           status: resolveSeedStatus(fullName, body.data.status, "open", null),
+          type: droppingType ? null : resolveType(fullName, body.data.type),
+          fields: [],
           labels: dropping ? [] : [...new Set(names)],
           assignees: [],
           milestone: null,
@@ -700,6 +946,8 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           closedAt: null,
           parentId: null,
           blockedBy: [],
+          relatesTo: [],
+          locked: false,
         };
         issues.push(issue);
         sendOne(input, 201, issueJson(issue));
@@ -792,6 +1040,7 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
           input.forbid();
           return true;
         }
+        if (issue.locked) return lockedError(input);
         const body = commentSchema.safeParse(await deps.readBody(input.request));
         if (!body.success || body.data.body === "") {
           sendOne(input, 422, { message: "Validation Failed" });
@@ -814,11 +1063,14 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
         }
         if (tail === "/parent") {
           const parent = issue.parentId === null ? undefined : byId(issue.parentId);
-          if (parent === undefined) return notFound(input);
+          if (parent === undefined || !tokenSeesRepo(parent.repo, input.tokenRepos)) return notFound(input);
           sendOne(input, 200, issueJson(parent));
           return true;
         }
-        sendList(input, issues.filter((child) => child.parentId === issue.id).map(issueJson));
+        sendList(
+          input,
+          issues.filter((child) => child.parentId === issue.id && tokenSeesRepo(child.repo, input.tokenRepos)).map(issueJson),
+        );
         return true;
       }
       if (method === "POST" && tail === "/sub_issues") {
@@ -852,10 +1104,188 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
         return true;
       }
       const listed = dependencies[1] === "blocked_by" ? issue.blockedBy.map((id) => byId(id)) : issues.filter((other) => other.blockedBy.includes(issue.id));
-      sendList(input, listed.filter((one) => one !== undefined).map(issueJson));
+      sendList(
+        input,
+        listed.filter((one): one is FakeIssue => one !== undefined && tokenSeesRepo(one.repo, input.tokenRepos)).map(issueJson),
+      );
       return true;
     }
+    if (tail === "/relates_to" && method === "GET") {
+      if (!read()) {
+        input.forbid();
+        return true;
+      }
+      const listed = issue.relatesTo
+        .map((id) => byId(id))
+        .filter((one): one is FakeIssue => one !== undefined && tokenSeesRepo(one.repo, input.tokenRepos));
+      sendList(input, listed.map(issueJson));
+      return true;
+    }
+    if (tail === "/assignees" && method === "POST") {
+      if (!writes()) {
+        input.forbid();
+        return true;
+      }
+      const body = assigneesSchema.safeParse(await deps.readBody(input.request));
+      if (!body.success) {
+        sendOne(input, 422, { message: "Validation Failed" });
+        return true;
+      }
+      if (!droppingAssignees) {
+        const allowed = assignableByRepo.get(fullName) ?? null;
+        const current = [...issue.assignees];
+        for (const login of body.data.assignees) {
+          if (current.length >= 10) break;
+          if (current.some((assignee) => assignee.login.toLowerCase() === login.toLowerCase())) continue;
+          if (allowed !== null && !allowed.has(login.toLowerCase())) continue;
+          const known = [...users.values()].find((user) => user.login.toLowerCase() === login.toLowerCase());
+          const added = known ?? issuesApi.addUser({ login });
+          current.push({ id: added.id, login: added.login });
+        }
+        issue.assignees = current;
+        issue.updatedAt = deps.tick();
+      }
+      sendOne(input, 201, issueJson(issue));
+      return true;
+    }
+    if (tail === "/issue-field-values" && method === "PUT") {
+      if (!writes()) {
+        input.forbid();
+        return true;
+      }
+      if (!fieldWritesOn) {
+        return notFound(input);
+      }
+      if (issue.locked) return lockedError(input);
+      const body = fieldValuesPutSchema.safeParse(await deps.readBody(input.request));
+      if (!body.success) {
+        sendOne(input, 422, { message: "Validation Failed" });
+        return true;
+      }
+      if (!droppingFields) {
+        const nextFields: FakeIssueFieldEntry[] = [];
+        for (const entry of body.data.issue_field_values) {
+          const idHint = entry.field_id ?? entry.issue_field_id;
+          const def =
+            (idHint !== undefined ? (orgFields.get(ownerOfRepo(fullName)) ?? []).find((d) => d.id === idHint) : undefined) ??
+            (entry.issue_field_name !== undefined ? fieldDefOf(fullName, entry.issue_field_name) : undefined);
+          const prev =
+            (idHint !== undefined ? issue.fields.find((existing) => existing.id === idHint) : undefined) ??
+            (entry.issue_field_name !== undefined ? issue.fields.find((existing) => existing.name.toLowerCase() === entry.issue_field_name?.toLowerCase()) : undefined);
+          const name = def?.name ?? prev?.name ?? entry.issue_field_name;
+          if (name === undefined || name === "") continue;
+          const dataType: FakeIssueFieldDataType =
+            def?.dataType ??
+            prev?.dataType ??
+            (Array.isArray(entry.value) ? "multi_select" : typeof entry.value === "number" ? "number" : "single_select");
+          if (dataType === "single_select" && def?.options !== undefined && typeof entry.value === "string") {
+            const validOption = def.options.find((option) => option.name.toLowerCase() === entry.value?.toString().toLowerCase());
+            if (validOption === undefined) continue;
+          }
+          nextFields.push({
+            id: def?.id ?? prev?.id ?? idHint ?? nextFieldId++,
+            name,
+            dataType,
+            value: entry.value ?? null,
+            ...(def !== undefined ? { visibility: def.visibility } : prev?.visibility !== undefined ? { visibility: prev.visibility } : {}),
+          });
+        }
+        issue.fields = nextFields;
+        issue.updatedAt = deps.tick();
+      }
+      sendOne(input, 200, issue.fields.filter((entry) => !isFieldHiddenOnRepo(issue.repo, entry)).map((entry) => fieldJson(issue.repo, entry)));
+      return true;
+    }
+    const artifactRoute = /^\/artifacts(?:\/(\d+))?$/.exec(tail);
+    if (artifactRoute !== null) {
+      if (!artifactsOn) return notFound(input);
+      const artifactNumber = artifactRoute[1] === undefined ? null : Number(artifactRoute[1]);
+      if (method === "GET" && artifactNumber === null) {
+        if (!read()) {
+          input.forbid();
+          return true;
+        }
+        sendList(input, artifactsMap.get(issue.id) ?? []);
+        return true;
+      }
+      if (method === "POST" && artifactNumber === null) {
+        if (!writes()) {
+          input.forbid();
+          return true;
+        }
+        if (issue.locked) return lockedError(input);
+        const body = artifactWriteSchema.safeParse(await deps.readBody(input.request));
+        if (!body.success || body.data.type === undefined || body.data.url === undefined) {
+          sendOne(input, 422, { message: "Validation Failed" });
+          return true;
+        }
+        const held = artifactsMap.get(issue.id) ?? [];
+        const at = deps.tick();
+        const created: FakeIssueArtifact = {
+          id: nextArtifactId++,
+          number: held.length + 1,
+          type: body.data.type,
+          title: body.data.title ?? "",
+          url: body.data.url,
+          createdAt: at,
+          updatedAt: at,
+        };
+        artifactsMap.set(issue.id, [...held, created]);
+        sendOne(input, 201, created);
+        return true;
+      }
+      if (method === "PATCH" && artifactNumber !== null) {
+        if (!writes()) {
+          input.forbid();
+          return true;
+        }
+        if (issue.locked) return lockedError(input);
+        const held = artifactsMap.get(issue.id) ?? [];
+        const targetArtifact = held.find((artifact) => artifact.number === artifactNumber);
+        if (targetArtifact === undefined) return notFound(input);
+        const body = artifactWriteSchema.safeParse(await deps.readBody(input.request));
+        if (!body.success) {
+          sendOne(input, 422, { message: "Validation Failed" });
+          return true;
+        }
+        if (body.data.title !== undefined) targetArtifact.title = body.data.title;
+        if (body.data.url !== undefined) targetArtifact.url = body.data.url;
+        targetArtifact.updatedAt = deps.tick();
+        sendOne(input, 200, targetArtifact);
+        return true;
+      }
+    }
     return false;
+  };
+
+  const routeOrg = (input: FakeOrgIssuesRequest): boolean => {
+    const match = /^\/orgs\/([^/]+)\/issue-fields$/.exec(input.path);
+    if (match === null || input.method !== "GET") {
+      return false;
+    }
+    const org = match[1] ?? "";
+    if (input.account?.login !== org || input.account.type !== "Organization") {
+      deps.send(input.response, 404, { message: "Not Found" });
+      return true;
+    }
+    const granted = input.permissions["issue_fields"];
+    if (granted !== "read" && granted !== "write") {
+      deps.send(input.response, 403, { message: "Resource not accessible by integration" });
+      return true;
+    }
+    const defs = orgFields.get(org) ?? [];
+    deps.send(
+      input.response,
+      200,
+      defs.map((def) => ({
+        id: def.id,
+        name: def.name,
+        data_type: def.dataType,
+        visibility: def.visibility,
+        ...(def.options === undefined ? {} : { options: def.options.map((option, index) => ({ id: option.id, name: option.name, priority: index + 1 })) }),
+      })),
+    );
+    return true;
   };
 
   const seed: FakeIssues["seed"] = (input) => {
@@ -866,6 +1296,16 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     users.set(author.id, author);
     const state = input.state ?? "open";
     const stateReason = state === "closed" ? (input.stateReason ?? "completed") : null;
+    const seededFields: FakeIssueFieldEntry[] = (input.fields ?? []).map((entry) => {
+      const def = fieldDefOf(input.repo, entry.name);
+      return {
+        id: def?.id ?? nextFieldId++,
+        name: def?.name ?? entry.name,
+        dataType: entry.type,
+        value: entry.value,
+        ...(entry.visibility !== undefined ? { visibility: entry.visibility } : def !== undefined ? { visibility: def.visibility } : {}),
+      };
+    });
     const issue: FakeIssue = {
       id: nextIssueId++,
       repo: input.repo,
@@ -875,6 +1315,8 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       state,
       stateReason,
       status: resolveSeedStatus(input.repo, input.status, state, stateReason),
+      type: resolveType(input.repo, input.type),
+      fields: seededFields,
       labels: [...(input.labels ?? [])],
       assignees: input.assignees ?? [],
       milestone: input.milestone ?? null,
@@ -883,9 +1325,11 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       app: null,
       createdAt: at,
       updatedAt: at,
-      closedAt: input.state === "closed" ? at : null,
+      closedAt: state === "closed" ? at : null,
       parentId: null,
       blockedBy: [],
+      relatesTo: [],
+      locked: input.locked ?? false,
     };
     issues.push(issue);
     for (const comment of input.comments ?? []) {
@@ -952,6 +1396,47 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
       mustIssue(blockerId);
       issue.blockedBy.push(blockerId);
       issue.updatedAt = deps.tick();
+    },
+    addRelatesTo: (issueId, otherId) => {
+      const issue = mustIssue(issueId);
+      const other = mustIssue(otherId);
+      if (!issue.relatesTo.includes(otherId)) issue.relatesTo.push(otherId);
+      if (!other.relatesTo.includes(issueId)) other.relatesTo.push(issueId);
+      issue.updatedAt = deps.tick();
+    },
+    lock: (issueId, locked) => {
+      const issue = mustIssue(issueId);
+      issue.locked = locked;
+      issue.updatedAt = deps.tick();
+    },
+    setTypes: (repoOrOrg, types) => {
+      issueTypes.set(repoOrOrg, types.map((type) => ({ ...type })));
+    },
+    typesRoutes: (on) => {
+      typesOn = on;
+    },
+    dropType: (drop) => {
+      droppingType = drop;
+    },
+    setOrgFields: (org, fields) => {
+      orgFields.set(org, fields.map((field) => ({ ...field })));
+    },
+    fieldWriteRoutes: (on) => {
+      fieldWritesOn = on;
+    },
+    dropFields: (drop) => {
+      droppingFields = drop;
+    },
+    assignableUsers: (repo, logins) => {
+      assignableByRepo.set(repo, logins === null ? null : new Set(logins.map((login) => login.toLowerCase())));
+    },
+    dropAssignees: (drop) => {
+      droppingAssignees = drop;
+    },
+    commentReactions: (commentId) => (commentReactionsMap.get(commentId) ?? []).map((entry) => entry.content),
+    artifactsOf: (issueId) => (artifactsMap.get(issueId) ?? []).map((artifact) => ({ ...artifact })),
+    artifactsRoutes: (on) => {
+      artifactsOn = on;
     },
     addUser: (input) => {
       const user: FakeIssueUser = { id: nextUserId++, login: input.login, type: "User", ...(input.name === undefined ? {} : { name: input.name }), email: input.email ?? null };
@@ -1076,5 +1561,5 @@ export const createFakeIssues = (deps: FakeIssuesDeps): { readonly issues: FakeI
     },
   };
 
-  return { issues: issuesApi, route, user: (id) => users.get(id) ?? (id === deps.bot.id ? deps.bot : undefined) };
+  return { issues: issuesApi, route, routeOrg, user: (id) => users.get(id) ?? (id === deps.bot.id ? deps.bot : undefined) };
 };

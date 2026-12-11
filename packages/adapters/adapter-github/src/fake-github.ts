@@ -242,7 +242,7 @@ const LEVELS: Readonly<Record<string, number>> = { read: 1, write: 2 };
  * where every other one the fake doesn't list counts as granted. `organization_projects` is never
  * in an App made by ostra's manifest (Q367): a token asking for it is refused until it's approved.
  */
-const EXPLICIT_GRANTS: ReadonlySet<string> = new Set(["organization_projects"]);
+const EXPLICIT_GRANTS: ReadonlySet<string> = new Set(["organization_projects", "issue_fields"]);
 
 /** A repo's visibility: as given, else from `private`, which defaults to true. */
 const visibilityOf = (repo: FakeRepo): "public" | "private" | "internal" => repo.visibility ?? (repo.private === false ? "public" : "private");
@@ -494,6 +494,10 @@ export type FakeGitHub = {
   readonly requestProjectsWrite: () => void;
   /** The App's owner drops `organization_projects`, which takes effect on every installation at once. */
   readonly revokeProjectsWrite: () => void;
+  /** Milestone 14 (F-159/c3): the App's owner asks for the organization's "Issue Fields: read" permission. */
+  readonly requestIssueFieldsRead: () => void;
+  /** Milestone 14 (F-159/c3): the App's owner drops "Issue Fields: read" across every installation. */
+  readonly revokeIssueFieldsRead: () => void;
   readonly close: () => Promise<void>;
 };
 
@@ -939,6 +943,10 @@ export const createFakeGitHub = async (options: {
       clock += ms;
     },
     repoExists: (fullName) => repoByFullName(fullName) !== undefined,
+    repoVisibility: (fullName) => {
+      const found = repoByFullName(fullName);
+      return found === undefined ? "private" : visibilityOf(found);
+    },
     sameOwner: (a, b) => ownerOf(a) === ownerOf(b),
     repoIdOf: (fullName) => repoByFullName(fullName)?.id ?? 0,
     pullsOf: (fullName) => pulls.filter((pr) => pr.repo === fullName),
@@ -1259,7 +1267,7 @@ export const createFakeGitHub = async (options: {
         tokens.set(token, {
           installationId: minting,
           repos: body.repositories ?? null,
-          permissions: body.permissions ?? { contents: "write", pull_requests: "write", metadata: "read" },
+          permissions: body.permissions ?? { ...grant.permissions },
           expiresAt,
         });
         send(response, 201, {
@@ -1365,6 +1373,12 @@ export const createFakeGitHub = async (options: {
       send(response, 200, { id: user.id, login: user.login, type: user.type, name: user.name ?? null, email: user.email ?? null });
       return;
     }
+    // Milestone 14 (F-159/c3): an organization's issue field definitions (`GET /orgs/{org}/issue-fields`).
+    const issueFieldsGranted = grantOf(scope.installationId).permissions["issue_fields"] !== undefined;
+    const issueFieldsPermissions = issueFieldsGranted ? scope.permissions : Object.fromEntries(Object.entries(scope.permissions).filter(([name]) => name !== "issue_fields"));
+    if (fakeIssues.routeOrg({ method, path, response, account: accountOf(scope.installationId), permissions: issueFieldsPermissions })) {
+      return;
+    }
     // Milestone 13 (F-154/c11): an organization's Projects, with `organization_projects`. A permission
     // the App's owner removes stops working at once, for a token minted before too.
     const projectsGranted = grantOf(scope.installationId).permissions["organization_projects"] !== undefined;
@@ -1391,8 +1405,8 @@ export const createFakeGitHub = async (options: {
     const forbid = (): void => {
       send(response, 403, { message: "Resource not accessible by integration" });
     };
-    // Milestone 13 (F-154): the repo's issues, labels, sub-issues and dependencies; a PR's own routes fall through.
-    if (await fakeIssues.route({ method, rest, url, request, response, fullName: `${owner}/${name}`, installationId: scope.installationId, needs, forbid })) {
+    // Milestone 13 (F-154) and 14: the repo's issues, labels, types, fields, artifacts, sub-issues and links; a PR's own routes fall through.
+    if (await fakeIssues.route({ method, rest, url, request, response, fullName: `${owner}/${name}`, installationId: scope.installationId, tokenRepos: scope.repos, needs, forbid })) {
       return;
     }
 
@@ -2219,6 +2233,15 @@ export const createFakeGitHub = async (options: {
       appPermissionsAsked = Object.fromEntries(Object.entries(appPermissionsAsked).filter(([name]) => name !== "organization_projects"));
       for (const grant of installationGrants.values()) {
         grant.permissions = Object.fromEntries(Object.entries(grant.permissions).filter(([name]) => name !== "organization_projects"));
+      }
+    },
+    requestIssueFieldsRead: () => {
+      appPermissionsAsked = { ...appPermissionsAsked, issue_fields: "read" };
+    },
+    revokeIssueFieldsRead: () => {
+      appPermissionsAsked = Object.fromEntries(Object.entries(appPermissionsAsked).filter(([name]) => name !== "issue_fields"));
+      for (const grant of installationGrants.values()) {
+        grant.permissions = Object.fromEntries(Object.entries(grant.permissions).filter(([name]) => name !== "issue_fields"));
       }
     },
     setAppEvents: (events) => {

@@ -4,14 +4,19 @@ import type {
   AdapterContext,
   AdapterError,
   AdapterResult,
+  AssignOutcome,
+  AssignRequest,
+  AssignResult,
   BoardRef,
   ChildTicket,
   CodeHostAppCredentials,
   CodeHostIntegration,
   DownloadedFile,
   Err,
+  FieldsWritten,
   HealthReport,
   LinkedTicket,
+  MemberIdentities,
   MoveResult,
   MoveTarget,
   NewTicket,
@@ -24,33 +29,43 @@ import type {
   Ticket,
   TicketAuthor,
   TicketComment,
+  TicketCommentRef,
   TicketContext,
   TicketContextFile,
   TicketContextOptions,
+  TicketField,
+  TicketFieldType,
+  TicketFieldWrite,
   TicketFileWhere,
   TicketImage,
   TicketPage,
+  TicketPerson,
   TicketQuery,
+  TicketReaction,
   TicketRef,
   TicketStatus,
   TicketSummary,
+  TicketType,
   TicketUpdate,
   TrackerBoard,
   TrackerBoardVisibility,
   TrackerCapabilities,
+  TrackerFieldDefinition,
+  TrackerFields,
   TrackerPerson,
   TrackerProject,
   TrackerProjectField,
   TrackerStatus,
+  TrackerUserMatch,
   TrackerWebhookHint,
   WebhookVerification,
 } from "@ostra/adapter-sdk";
 import { externalTicketIdSchema, repoFullNameSchema, ticketKeySchema } from "@ostra/protocol";
 import type { ExternalTicketId, RepoFullName, TicketKey } from "@ostra/protocol";
 
-import { isArchivedLabelError, isMissingPermission, isStatusFieldValidationError, statusOf } from "../errors.ts";
+import { isArchivedLabelError, isLockedIssueError, isMissingPermission, isStatusFieldValidationError, statusOf } from "../errors.ts";
 import { createGitHubAppClient, installationBudgetKey, splitRepo } from "../github-client.ts";
-import type { GitHubAppClient } from "../github-client.ts";
+import type { GitHubAppClient, GitHubTokenPermissions } from "../github-client.ts";
 import { assetOf, GITHUB_COM_IMAGE_HOSTS, imageFileName, shownImagesIn, stableImageUrl, uploadedImagesIn } from "./issue-images.ts";
 import type { IssueImageHosts } from "./issue-images.ts";
 import { isLinksOnly, linkableUrl, linksMarker, newLinksComment, progressWithLinks, withLink } from "./links-comment.ts";
@@ -58,10 +73,13 @@ import type { IssueLink } from "./links-comment.ts";
 import {
   gitHubPersonSchema,
   installationReposSchema,
+  issueArtifactListSchema,
   issueCommentListSchema,
   issueCommentSchema,
   issueListSchema,
   issueSchema,
+  issueTypeListSchema,
+  orgIssueFieldListSchema,
   planningStatusListSchema,
   projectFieldListSchema,
   projectItemListSchema,
@@ -70,7 +88,7 @@ import {
   repoLabelListSchema,
   repoLabelSchema,
 } from "./schemas.ts";
-import type { GitHubIssue, GitHubIssueComment, GitHubPlanningStatus } from "./schemas.ts";
+import type { GitHubIssue, GitHubIssueComment, GitHubIssueFieldValue, GitHubOrgIssueField, GitHubPlanningStatus } from "./schemas.ts";
 import {
   isOutside,
   issueTarget,
@@ -121,8 +139,8 @@ export const GITHUB_ISSUES_CAPABILITIES = {
   // GitHub has no upload an App can call (research §12).
   attachments: false,
   transitions: false,
-  // No address-to-user lookup (research §10).
-  mentions: false,
+  // Milestone 14 (F-163, ADR 0077 section 7): mentions by a member's linked GitHub login (`mentionFor`).
+  mentions: true,
   ticketFields: { acceptanceCriteria: false },
   // Q369 (ADR 0076 section 6): the images of an issue and its comments, from their rendered body's
   // signed URLs on github.com; a non-media file stays a link. `none` on any other API URL (a GHES).
@@ -286,6 +304,150 @@ const sinceParam = (updatedSince: number | undefined): string | null => {
 
 const isPullRequest = (issue: { readonly pull_request?: unknown }): boolean => issue.pull_request !== undefined && issue.pull_request !== null;
 
+const parseFieldType = (raw: string | undefined): TicketFieldType | null => {
+  switch (raw ?? "") {
+    case "text":
+      return "text";
+    case "date":
+      return "date";
+    case "single_select":
+      return "single_select";
+    case "multi_select":
+      return "multi_select";
+    case "number":
+      return "number";
+    default:
+      return null;
+  }
+};
+
+const parseIssueField = (entry: GitHubIssueFieldValue, isPublic: boolean): TicketField | null => {
+  const name = entry.issue_field_name;
+  const type = parseFieldType(entry.data_type);
+  if (name === undefined || name === "" || type === null) {
+    return null;
+  }
+  const hidden =
+    isPublic &&
+    entry.visibility === "restricted" &&
+    (entry.value === undefined || entry.value === null) &&
+    (entry.single_select_option === undefined || entry.single_select_option === null) &&
+    (entry.multi_select_options === undefined || entry.multi_select_options === null || entry.multi_select_options.length === 0);
+  const visibility = hidden ? { visible: false } : {};
+  switch (type) {
+    case "text":
+      return { name, type: "text", value: typeof entry.value === "string" ? entry.value : null, ...visibility };
+    case "date":
+      return { name, type: "date", value: typeof entry.value === "string" ? entry.value : null, ...visibility };
+    case "number": {
+      const num =
+        typeof entry.value === "number"
+          ? entry.value
+          : typeof entry.value === "string" && entry.value !== "" && Number.isFinite(Number(entry.value))
+            ? Number(entry.value)
+            : null;
+      return { name, type: "number", value: num, ...visibility };
+    }
+    case "single_select": {
+      const value = entry.single_select_option?.name ?? (typeof entry.value === "string" ? entry.value : null);
+      return { name, type: "single_select", value, ...visibility };
+    }
+    case "multi_select": {
+      const value =
+        entry.multi_select_options !== undefined && entry.multi_select_options !== null
+          ? entry.multi_select_options.map((option) => option.name)
+          : Array.isArray(entry.value)
+            ? entry.value
+            : null;
+      return { name, type: "multi_select", value, ...visibility };
+    }
+    default:
+      return type satisfies never;
+  }
+};
+
+const priorityOf = (fields: readonly TicketField[], priorityField: BoardRef["priorityField"]): number | null => {
+  if (priorityField === undefined) {
+    return null;
+  }
+  const field = fields.find((candidate) => candidate.name.toLowerCase() === priorityField.name.toLowerCase());
+  if (field?.type !== "single_select" || field.value === null || field.visible === false) {
+    return null;
+  }
+  const exact = priorityField.options[field.value];
+  if (exact !== undefined) {
+    return exact;
+  }
+  const lower = field.value.toLowerCase();
+  const matched = Object.entries(priorityField.options).find(([option]) => option.toLowerCase() === lower);
+  return matched?.[1] ?? null;
+};
+
+const assigneesOf = (issue: GitHubIssue): readonly TicketPerson[] => {
+  const raw =
+    issue.assignees !== undefined && issue.assignees !== null && issue.assignees.length > 0
+      ? issue.assignees
+      : issue.assignee !== undefined && issue.assignee !== null
+        ? [issue.assignee]
+        : [];
+  return raw.slice(0, 10).map((person) => ({ id: String(person.id), name: person.login }));
+};
+
+const definitionsFromSeen = (seen: readonly TicketField[]): readonly TrackerFieldDefinition[] => {
+  const byKey = new Map<string, { readonly name: string; readonly type: TicketFieldType; readonly options: string[] }>();
+  for (const field of seen) {
+    const key = field.name.toLowerCase();
+    let held = byKey.get(key);
+    if (held === undefined) {
+      held = { name: field.name, type: field.type, options: [] };
+      byKey.set(key, held);
+    }
+    if (field.visible === false || field.value === null) {
+      continue;
+    }
+    if (field.type === "single_select") {
+      if (!held.options.some((option) => option.toLowerCase() === field.value?.toLowerCase())) {
+        held.options.push(field.value);
+      }
+    } else if (field.type === "multi_select") {
+      for (const option of field.value) {
+        if (!held.options.some((existing) => existing.toLowerCase() === option.toLowerCase())) {
+          held.options.push(option);
+        }
+      }
+    }
+  }
+  return [...byKey.values()];
+};
+
+const fieldValueMatches = (written: TicketFieldWrite, read: TicketField | undefined): boolean => {
+  if (written.value === null) {
+    return read === undefined || (read.visible !== false && read.value === null);
+  }
+  if (read?.visible === false || read?.type !== written.type) {
+    return false;
+  }
+  switch (written.type) {
+    case "text":
+    case "date":
+      return read.type === written.type && read.value === written.value;
+    case "number":
+      return read.type === "number" && read.value === written.value;
+    case "single_select":
+      return read.type === "single_select" && read.value !== null && read.value.toLowerCase() === written.value.toLowerCase();
+    case "multi_select": {
+      if (read.type !== "multi_select" || read.value === null) {
+        return false;
+      }
+      const expected = [...written.value].map((item) => item.toLowerCase()).sort();
+      const actual = [...read.value].map((item) => item.toLowerCase()).sort();
+      return expected.length === actual.length && expected.every((item, index) => item === actual[index]);
+    }
+    default:
+      return written satisfies never;
+  }
+};
+
 export class GitHubIssuesAdapter extends TrackerAdapter {
   readonly name = "github-issues";
   readonly capabilities: TrackerCapabilities;
@@ -309,6 +471,12 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   readonly #imagesAt = new Map<string, ImagePlace>();
   /** Milestone 14 (F-158): each repo's planning statuses as last read, by repo ID, cached for a poll period. */
   readonly #planningStatuses = new Map<string, { readonly statuses: readonly GitHubPlanningStatus[]; readonly fetchedAt: number }>();
+  /** Milestone 14 (F-159): an organization's issue field definitions as last read, by org login (lower case). */
+  readonly #orgFields = new Map<string, readonly GitHubOrgIssueField[]>();
+  /** Milestone 14 (F-159): known field IDs per owner (lower case), learned from issues and org definitions. */
+  readonly #fieldIdsByOwner = new Map<string, Map<string, number>>();
+  /** Milestone 14 (F-159/c5): turned off for this connection when `PUT …/issue-field-values` answers 404 (GHES). */
+  #fieldWritesSupported = true;
 
   constructor(options: GitHubIssuesAdapterOptions, context?: AdapterContext) {
     super(context);
@@ -329,9 +497,14 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
 
   // ---------- the plumbing: repos, tokens and errors ----------
 
-  /** A 403 for a missing permission names the Issues permission, so core can tell the access was lost. */
+  /** A 403 for a locked issue is `invalid-input`; one for a missing permission names the Issues permission. */
   #mapError(operation: string): (error: unknown, mapped: Err<AdapterError>) => Err<AdapterError> {
-    return (error, mapped) => (isMissingPermission(error) ? adapterError("forbidden", `${operation} failed: ${ISSUES_PERMISSION_MISSING}`) : mapped);
+    return (error, mapped) => {
+      if (isLockedIssueError(error)) {
+        return adapterError("invalid-input", `${operation} failed: the issue is locked`);
+      }
+      return isMissingPermission(error) ? adapterError("forbidden", `${operation} failed: ${ISSUES_PERMISSION_MISSING}`) : mapped;
+    };
   }
 
   async #loadRepos(): Promise<AdapterResult<readonly RepoInfo[]>> {
@@ -384,12 +557,14 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return found === undefined ? adapterError("not-found", "the board's repo isn't one the installation reaches") : ok(found);
   }
 
-  /**
-   * Runs `call` on the board's repo with a token for it alone, `issues` at `level`. Rate limits are
-   * answered, never slept through, and a write is never tried twice. A not-found forgets the repo,
-   * so a rename or a removal is re-read next time.
-   */
-  async #onRepo<T>(board: BoardRef, operation: string, level: "read" | "write", call: (on: RepoCall) => Promise<AdapterResult<T>>): Promise<AdapterResult<T>> {
+  /** Runs `call` on the board's repo with a token narrowed to that repo and the requested permissions. */
+  async #onRepoWith<T>(
+    board: BoardRef,
+    operation: string,
+    permissions: GitHubTokenPermissions,
+    write: boolean,
+    call: (on: RepoCall) => Promise<AdapterResult<T>>,
+  ): Promise<AdapterResult<T>> {
     const repo = await this.#repoOf(board);
     if (!repo.ok) {
       return repo;
@@ -400,16 +575,25 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       async () => {
         const octokit = await this.#client.asRepo(
           { app: this.#app, installationId: this.#installationId, repo: repo.value.fullName },
-          { issues: level, metadata: "read" },
+          permissions,
         );
         return call({ octokit, repo: repo.value, ...splitRepo(repo.value.fullName) });
       },
-      { rateLimits: "return", write: level === "write", mapError: this.#mapError(operation) },
+      { rateLimits: "return", write, mapError: this.#mapError(operation) },
     );
     if (!result.ok && result.error.code === "not-found") {
       this.#repos.delete(repo.value.id);
     }
     return result;
+  }
+
+  /**
+   * Runs `call` on the board's repo with a token for it alone, `issues` at `level`. Rate limits are
+   * answered, never slept through, and a write is never tried twice. A not-found forgets the repo,
+   * so a rename or a removal is re-read next time.
+   */
+  async #onRepo<T>(board: BoardRef, operation: string, level: "read" | "write", call: (on: RepoCall) => Promise<AdapterResult<T>>): Promise<AdapterResult<T>> {
+    return this.#onRepoWith(board, operation, { issues: level, metadata: "read" }, level === "write", call);
   }
 
   /**
@@ -456,12 +640,28 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
 
   // ---------- issues ----------
 
+  #rememberFieldId(owner: string, name: string, id: number): void {
+    const key = owner.toLowerCase();
+    let held = this.#fieldIdsByOwner.get(key);
+    if (held === undefined) {
+      held = new Map<string, number>();
+      this.#fieldIdsByOwner.set(key, held);
+    }
+    held.set(name.toLowerCase(), id);
+  }
+
   #remember(issue: GitHubIssue, repo: RepoInfo): void {
     const fullName = repoOfIssue(issue, repo.fullName);
     if (fullName.toLowerCase() === repo.fullName.toLowerCase()) {
       this.#issuesAt.set(String(issue.id), { repoId: repo.id, number: issue.number });
     }
     this.#idsByKey.set(`${fullName}#${String(issue.number)}`.toLowerCase(), externalTicketIdSchema.parse(String(issue.id)));
+    const owner = splitRepo(fullName).owner;
+    for (const entry of issue.issue_field_values ?? []) {
+      if (entry.issue_field_id !== undefined && entry.issue_field_name !== undefined && entry.issue_field_name !== "") {
+        this.#rememberFieldId(owner, entry.issue_field_name, entry.issue_field_id);
+      }
+    }
   }
 
   /** An issue of the call's repo by its number, read without following a transfer's redirect. */
@@ -620,9 +820,35 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return statusOfTarget(issueTarget({ state: issue.state, stateReason: issue.state_reason ?? null, labels: labelNames(issue) }, board.stepLabels ?? []));
   }
 
+  #fieldsOf(issue: GitHubIssue, repo: RepoInfo): readonly TicketField[] {
+    const isPublic = repo.visibility === "public";
+    const fields: TicketField[] = [];
+    for (const entry of issue.issue_field_values ?? []) {
+      const parsed = parseIssueField(entry, isPublic);
+      if (parsed !== null) {
+        fields.push(parsed);
+      }
+    }
+    if (isPublic) {
+      const orgDefs = this.#orgFields.get(splitRepo(repo.fullName).owner.toLowerCase()) ?? [];
+      for (const def of orgDefs) {
+        if (def.visibility !== "restricted") {
+          continue;
+        }
+        const type = parseFieldType(def.data_type);
+        if (type === null || fields.some((field) => field.name.toLowerCase() === def.name.toLowerCase())) {
+          continue;
+        }
+        fields.push({ name: def.name, type, value: null, visible: false });
+      }
+    }
+    return fields;
+  }
+
   #ticketOf(issue: GitHubIssue, repo: RepoInfo, board: BoardRef, parent: ParentRef): Ticket {
     const labels = labelNames(issue);
-    const assignee = issue.assignees?.[0] ?? issue.assignee ?? null;
+    const assignees = assigneesOf(issue);
+    const fields = this.#fieldsOf(issue, repo);
     return {
       externalId: externalTicketIdSchema.parse(String(issue.id)),
       key: keyOf(repoOfIssue(issue, repo.fullName), issue.number),
@@ -630,11 +856,14 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       description: issue.body ?? null,
       status: this.#statusOfIssue(issue, board),
       url: issue.html_url,
-      priority: null,
+      priority: priorityOf(fields, board.priorityField),
       parentKey: parent.key,
       parentExternalId: parent.externalId,
       labels,
-      assignee: assignee === null ? null : { id: String(assignee.id), name: assignee.login },
+      assignee: assignees[0] ?? null,
+      assignees,
+      type: issue.type === undefined || issue.type === null ? null : { id: String(issue.type.id), name: issue.type.name },
+      fields,
       trackerProject: issue.milestone === undefined || issue.milestone === null ? null : { id: String(issue.milestone.id), name: issue.milestone.title },
       updatedAt: Date.parse(issue.updated_at),
       author: this.#authorOf(issue.user, issue.author_association, repo),
@@ -679,12 +908,12 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
     return ok(comments);
   }
 
-  /** A list of related issues; a route the server doesn't have (a GHES without sub-issues or dependencies) is none. */
-  async #related(on: RepoCall, route: string, number: number): Promise<AdapterResult<readonly GitHubIssue[]>> {
+  /** A list of related issues using `octokit`; a route the server doesn't have (a GHES without sub-issues or dependencies) is none. */
+  async #related(on: RepoCall, octokit: Octokit, route: string, number: number): Promise<AdapterResult<readonly GitHubIssue[]>> {
     const issues: GitHubIssue[] = [];
     try {
       for (let page = 1; page <= MAX_PAGES; page += 1) {
-        const response = await on.octokit.request(`GET /repos/{owner}/{repo}/issues/{issue_number}/${route}`, { owner: on.owner, repo: on.name, issue_number: number, per_page: 100, page });
+        const response = await octokit.request(`GET /repos/{owner}/{repo}/issues/{issue_number}/${route}`, { owner: on.owner, repo: on.name, issue_number: number, per_page: 100, page });
         const parsed = parseVendor(issueListSchema, response.data, "GitHub's related issues");
         if (!parsed.ok) {
           return parsed;
@@ -997,8 +1226,10 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       if (since !== null) {
         params.set("since", since);
       }
-      if (board.labelFilter !== undefined) {
-        params.set("labels", board.labelFilter);
+      const queryLabel =
+        board.labelFilter ?? (board.filter?.labels?.mode === "all" ? board.filter.labels.names[0] : undefined);
+      if (queryLabel !== undefined) {
+        params.set("labels", queryLabel);
       }
       const path = `/repos/${on.owner}/${on.name}/issues?${params.toString()}`;
       const validator = query.validators?.[path];
@@ -1266,49 +1497,127 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   }
 
   /** ostra's links comment names the link, made once and edited after; its ID. */
+  async #ensureLinkOn(on: RepoCall, issue: GitHubIssue, link: IssueLink): Promise<AdapterResult<{ readonly attachmentId: string }>> {
+    const marker = linksMarker(String(issue.id));
+    const markerComment = await this.#markerComment(on, issue, marker);
+    if (!markerComment.ok) {
+      return markerComment;
+    }
+    const held = markerComment.value;
+    if (held === null) {
+      const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
+        owner: on.owner,
+        repo: on.name,
+        issue_number: issue.number,
+        body: newLinksComment(marker, link),
+      });
+      const parsed = parseVendor(issueCommentSchema, response.data, "GitHub's comment");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      this.#linkComments.set(String(issue.id), parsed.value.id);
+      return ok({ attachmentId: String(parsed.value.id) });
+    }
+    this.#linkComments.set(String(issue.id), held.id);
+    const next = withLink(held.body ?? marker, link);
+    if (next !== null) {
+      await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: held.id, body: next });
+    }
+    return ok({ attachmentId: String(held.id) });
+  }
+
+  /**
+   * Milestone 14 (F-166/c1, ADR 0077 section 9): adds or updates one `link` artifact on the issue
+   * naming the task, matched by its URL. A 404 for the route (GHES before 3.25) keeps the comment alone.
+   */
+  async #ensureTaskArtifact(on: RepoCall, issue: GitHubIssue, url: string, title: string): Promise<AdapterResult<void>> {
+    let listResponse;
+    try {
+      listResponse = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/artifacts", {
+        owner: on.owner,
+        repo: on.name,
+        issue_number: issue.number,
+        per_page: 100,
+      });
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        return ok(undefined);
+      }
+      throw error;
+    }
+    const parsed = parseVendor(issueArtifactListSchema, listResponse.data, "GitHub's issue artifacts");
+    if (!parsed.ok) {
+      return parsed;
+    }
+    const existing = parsed.value.find((artifact) => artifact.type === "link" && (artifact.url ?? artifact.link_url) === url);
+    if (existing !== undefined) {
+      if ((existing.title ?? "") === title) {
+        return ok(undefined);
+      }
+      const artifactNumber = existing.number ?? existing.id;
+      if (artifactNumber !== undefined) {
+        try {
+          await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/{issue_number}/artifacts/{artifact_number}", {
+            owner: on.owner,
+            repo: on.name,
+            issue_number: issue.number,
+            artifact_number: artifactNumber,
+            data: { title, url },
+          });
+        } catch (error) {
+          if (statusOf(error) === 404) {
+            return ok(undefined);
+          }
+          throw error;
+        }
+      }
+      return ok(undefined);
+    }
+    try {
+      await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/artifacts", {
+        owner: on.owner,
+        repo: on.name,
+        issue_number: issue.number,
+        data: { type: "link", title, url },
+      });
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        return ok(undefined);
+      }
+      throw error;
+    }
+    return ok(undefined);
+  }
+
+  /** ostra's links comment names the link, made once and edited after; its ID. */
   async #ensureLink(board: BoardRef, ref: TicketRef, link: IssueLink, operation: string): Promise<AdapterResult<{ readonly attachmentId: string }>> {
     return this.#onRepo(board, operation, "write", async (on) => {
       const found = await this.#find(on, board, ref);
       if (!found.ok) {
         return found;
       }
-      const issue = found.value;
-      const marker = linksMarker(String(issue.id));
-      const markerComment = await this.#markerComment(on, issue, marker);
-      if (!markerComment.ok) {
-        return markerComment;
-      }
-      const held = markerComment.value;
-      if (held === null) {
-        const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
-          owner: on.owner,
-          repo: on.name,
-          issue_number: issue.number,
-          body: newLinksComment(marker, link),
-        });
-        const parsed = parseVendor(issueCommentSchema, response.data, "GitHub's comment");
-        if (!parsed.ok) {
-          return parsed;
-        }
-        this.#linkComments.set(String(issue.id), parsed.value.id);
-        return ok({ attachmentId: String(parsed.value.id) });
-      }
-      this.#linkComments.set(String(issue.id), held.id);
-      const next = withLink(held.body ?? marker, link);
-      if (next !== null) {
-        await on.octokit.request("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", { owner: on.owner, repo: on.name, comment_id: held.id, body: next });
-      }
-      return ok({ attachmentId: String(held.id) });
+      return this.#ensureLinkOn(on, found.value, link);
     });
   }
 
-  /** Names the task in ostra's one comment on the issue (F-154/c7); its ID, the same every time. */
+  /** Names the task in ostra's one comment and in one `link` artifact on the issue (F-154/c7, F-166/c1). */
   async linkTask(board: BoardRef, ref: TicketRef, link: TaskLink): Promise<AdapterResult<{ readonly attachmentId: string }>> {
     const url = linkableUrl(link.url);
     if (url === null) {
       return adapterError("invalid-input", "the task's link isn't an http(s) URL");
     }
-    return this.#ensureLink(board, ref, { kind: "task", url, title: link.title }, "linking the task on an issue");
+    return this.#onRepo(board, "linking the task on an issue", "write", async (on) => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      const linked = await this.#ensureLinkOn(on, found.value, { kind: "task", url, title: link.title });
+      if (!linked.ok) {
+        return linked;
+      }
+      const artifact = await this.#ensureTaskArtifact(on, found.value, url, link.title);
+      return artifact.ok ? linked : artifact;
+    });
   }
 
   /**
@@ -1326,9 +1635,10 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
 
   /**
    * The issue with its comments (oldest first, unthreaded, each author's access), its parent and
-   * sub-issues, and the issues it's blocked by and blocks. No attachments. With `ticketFiles:
-   * "images"`, the issue and its comments are read with their rendered body, and each image it
-   * shows on the signed host is a file (`#imagesOf`); with `none`, no file.
+   * sub-issues, and the issues it's blocked by, blocks and relates to. Parent, sub-issues and
+   * relationship lists are read with a wider `{ issues: "read" }` token (no repo narrowing) so
+   * links into the installation's other repos show (F-166/c3, ADR 0077 section 9); the issue and
+   * comments keep the one-repo token.
    */
   async getTicketContext(board: BoardRef, ref: TicketRef, options?: TicketContextOptions): Promise<AdapterResult<TicketContext>> {
     const media: IssueMedia = this.#imageHosts === null ? "json" : "full";
@@ -1338,11 +1648,16 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
         return found;
       }
       const issue = found.value;
-      const parent = this.capabilities.subIssues && issue.parent_issue_url !== undefined && issue.parent_issue_url !== null ? await this.#parentSummary(on, issue, board) : null;
+      // F-166/c3 (ADR 0077 section 9): installation-wide Issues read token for relationship reads alone.
+      const linksOctokit = await this.#client.asInstallationWith(this.#app, this.#installationId, { issues: "read" });
+      const parent =
+        this.capabilities.subIssues && issue.parent_issue_url !== undefined && issue.parent_issue_url !== null
+          ? await this.#parentSummary(on, linksOctokit, issue, board)
+          : null;
       const parentRef = parent === null ? this.#parentFromUrl(issue) : { externalId: parent.externalId, key: parent.key };
       const children: ChildTicket[] = [];
       if (this.capabilities.subIssues) {
-        const subIssues = await this.#related(on, "sub_issues", issue.number);
+        const subIssues = await this.#related(on, linksOctokit, "sub_issues", issue.number);
         if (!subIssues.ok) {
           return subIssues;
         }
@@ -1352,8 +1667,9 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
       for (const [route, kind] of [
         ["dependencies/blocked_by", "blocked-by"],
         ["dependencies/blocking", "blocks"],
+        ["relates_to", "related"],
       ] as const) {
-        const related = await this.#related(on, route, issue.number);
+        const related = await this.#related(on, linksOctokit, route, issue.number);
         if (!related.ok) {
           return related;
         }
@@ -1450,9 +1766,9 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   }
 
   /** The parent's summary through `…/parent`, or `null` when the token can't read it. */
-  async #parentSummary(on: RepoCall, issue: GitHubIssue, board: BoardRef): Promise<TicketSummary | null> {
+  async #parentSummary(on: RepoCall, octokit: Octokit, issue: GitHubIssue, board: BoardRef): Promise<TicketSummary | null> {
     try {
-      const response = await on.octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/parent", { owner: on.owner, repo: on.name, issue_number: issue.number });
+      const response = await octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/parent", { owner: on.owner, repo: on.name, issue_number: issue.number });
       const parsed = parseVendor(issueSchema, response.data, "GitHub's parent issue");
       if (!parsed.ok) {
         return null;
@@ -1468,9 +1784,93 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
   }
 
   /**
-   * Opens an issue with the title, the body and the board's label filter as a label, so it's the
-   * board's. With a parent, the parent is found first (a parent that isn't the board's refuses
-   * the ticket, and nothing is made), and the new issue is added as its sub-issue.
+   * Milestone 14 (F-159): writes `values` to the issue via `PUT …/issue-field-values` (merging any
+   * existing field values not in `values`), reads the issue back, and reports dropped field names.
+   * A 404 turns field writes off for this connection (GHES).
+   */
+  async #writeIssueFields(
+    on: RepoCall,
+    issue: GitHubIssue,
+    values: readonly TicketFieldWrite[],
+  ): Promise<AdapterResult<{ readonly issue: GitHubIssue; readonly fields: readonly TicketField[]; readonly dropped: readonly string[] }>> {
+    if (!this.#fieldWritesSupported) {
+      return adapterError("unsupported", "this GitHub server doesn't support writing issue field values");
+    }
+    const ownerKey = on.owner.toLowerCase();
+    const fieldIdOf = (name: string): number | undefined => {
+      const lower = name.toLowerCase();
+      return (
+        issue.issue_field_values?.find((entry) => entry.issue_field_name?.toLowerCase() === lower)?.issue_field_id ??
+        this.#orgFields.get(ownerKey)?.find((def) => def.name.toLowerCase() === lower)?.id ??
+        this.#fieldIdsByOwner.get(ownerKey)?.get(lower)
+      );
+    };
+    // If any target field's ID isn't cached yet on an org repo, try reading org definitions once (ignoring 403/404).
+    if (on.repo.ownerKind !== "user" && values.some((write) => write.value !== null && fieldIdOf(write.name) === undefined)) {
+      try {
+        const orgOctokit = this.#client.asInstallation(this.#app, this.#installationId);
+        const defRes = await orgOctokit.request("GET /orgs/{org}/issue-fields", { org: on.owner, per_page: 100 });
+        const parsedDefs = parseVendor(orgIssueFieldListSchema, defRes.data, "GitHub's issue fields");
+        if (parsedDefs.ok) {
+          this.#orgFields.set(ownerKey, parsedDefs.value);
+          for (const def of parsedDefs.value) {
+            this.#rememberFieldId(on.owner, def.name, def.id);
+          }
+        }
+      } catch {
+        // Optional org grant: missing permission or GHES falls back to already-seen IDs.
+      }
+    }
+    const merged = new Map<string, { readonly field_id: number; readonly value: string | number | readonly string[] }>();
+    for (const existing of this.#fieldsOf(issue, on.repo)) {
+      if (existing.visible === false || existing.value === null) {
+        continue;
+      }
+      const id = fieldIdOf(existing.name);
+      if (id !== undefined) {
+        merged.set(existing.name.toLowerCase(), { field_id: id, value: existing.value });
+      }
+    }
+    for (const write of values) {
+      const key = write.name.toLowerCase();
+      if (write.value === null) {
+        merged.delete(key);
+      } else {
+        const id = fieldIdOf(write.name);
+        if (id !== undefined) {
+          merged.set(key, { field_id: id, value: write.value });
+        }
+      }
+    }
+    const entries = [...merged.values()];
+    try {
+      const path = `/repos/${on.owner}/${on.name}/issues/${String(issue.number)}/issue-field-values`;
+      await on.octokit.request(`PUT ${path}`, {
+        issue_field_values: entries,
+      });
+    } catch (error) {
+      if (statusOf(error) === 404) {
+        this.#fieldWritesSupported = false;
+        return adapterError("unsupported", "this GitHub server doesn't support writing issue field values");
+      }
+      throw error;
+    }
+    const readBack = await this.#readIssue(on, issue.number);
+    if (!readBack.ok) {
+      return readBack;
+    }
+    const updated = readBack.value.kind === "issue" ? readBack.value.issue : issue;
+    const fields = this.#fieldsOf(updated, on.repo);
+    const dropped = values
+      .filter((write) => !fieldValueMatches(write, fields.find((field) => field.name.toLowerCase() === write.name.toLowerCase())))
+      .map((write) => write.name);
+    return ok({ issue: updated, fields, dropped });
+  }
+
+  /**
+   * Opens an issue with the title, the body, the board's required labels, optional `type` and
+   * optional `fields` (read back). With a parent, the parent is found first (a parent that isn't
+   * the board's refuses the ticket, and nothing is made), and the new issue is added as its sub-issue.
    */
   async createTicket(board: BoardRef, ticket: NewTicket): Promise<AdapterResult<Ticket>> {
     const parentRef = ticket.parent;
@@ -1486,28 +1886,223 @@ export class GitHubIssuesAdapter extends TrackerAdapter {
         }
         parent = found.value;
       }
+      const requiredLabels =
+        board.labelFilter !== undefined
+          ? [board.labelFilter]
+          : board.filter?.labels?.mode === "all"
+            ? [...board.filter.labels.names]
+            : [];
       const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues", {
         owner: on.owner,
         repo: on.name,
         title: ticket.title,
         ...(ticket.description === null ? {} : { body: ticket.description }),
-        labels: board.labelFilter === undefined ? [] : [board.labelFilter],
+        labels: requiredLabels,
+        ...(ticket.type === undefined ? {} : { type: ticket.type }),
       });
       const parsed = parseVendor(issueSchema, response.data, "GitHub's new issue");
       if (!parsed.ok) {
         return parsed;
       }
-      this.#remember(parsed.value, on.repo);
-      if (parent === null) {
-        return ok(this.#ticketOf(parsed.value, on.repo, board, NO_PARENT));
+      let created = parsed.value;
+      this.#remember(created, on.repo);
+      if (ticket.fields !== undefined && ticket.fields.length > 0 && this.#fieldWritesSupported) {
+        const written = await this.#writeIssueFields(on, created, ticket.fields);
+        if (written.ok) {
+          created = written.value.issue;
+        } else if (written.error.code !== "unsupported") {
+          return written;
+        }
       }
-      await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner: on.owner, repo: on.name, issue_number: parent.number, sub_issue_id: parsed.value.id });
+      if (parent === null) {
+        return ok(this.#ticketOf(created, on.repo, board, NO_PARENT));
+      }
+      await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner: on.owner, repo: on.name, issue_number: parent.number, sub_issue_id: created.id });
       return ok(
-        this.#ticketOf(parsed.value, on.repo, board, {
+        this.#ticketOf(created, on.repo, board, {
           externalId: externalTicketIdSchema.parse(String(parent.id)),
           key: keyOf(repoOfIssue(parent, on.repo.fullName), parent.number),
         }),
       );
+    });
+  }
+
+  // ---------- milestone 14: types, fields, people and reactions (ADR 0077) ----------
+
+  /**
+   * Milestone 14 (F-160/c1, c5, ADR 0077 section 3): `GET /repos/{o}/{r}/issue-types`, using
+   * Metadata read alone (no Issues permission required). Disabled types are omitted; 404 on a GHES
+   * without the route answers none.
+   */
+  override async listTicketTypes(board: BoardRef): Promise<AdapterResult<readonly TicketType[]>> {
+    return this.#onRepoWith(board, "reading a repo's issue types", { metadata: "read" }, false, async (on) => {
+      try {
+        const response = await on.octokit.request("GET /repos/{owner}/{repo}/issue-types", { owner: on.owner, repo: on.name });
+        const parsed = parseVendor(issueTypeListSchema, response.data, "GitHub's issue types");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        return ok(parsed.value.filter((type) => type.is_enabled !== false).map((type) => ({ id: String(type.id), name: type.name })));
+      } catch (error) {
+        if (statusOf(error) === 404) {
+          return ok([]);
+        }
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Milestone 14 (F-159/c3, ADR 0077 section 2, Q389): reads `GET /orgs/{org}/issue-fields` when
+   * the installation holds "Issue Fields: read" (`source: "defined"`), else falls back to the
+   * fields and options seen on the board's cached tickets (`source: "seen"`).
+   */
+  override async listFields(board: BoardRef, seen?: readonly TicketField[]): Promise<AdapterResult<TrackerFields>> {
+    const repo = await this.#repoOf(board);
+    if (!repo.ok) {
+      return repo;
+    }
+    if (repo.value.ownerKind === "user") {
+      return ok({ source: "seen", fields: definitionsFromSeen(seen ?? []) });
+    }
+    const { owner } = splitRepo(repo.value.fullName);
+    return this.#client.guarded(
+      "reading the organization's issue fields",
+      this.#budgetKey,
+      async (): Promise<AdapterResult<TrackerFields>> => {
+        const octokit = this.#client.asInstallation(this.#app, this.#installationId);
+        try {
+          const response = await octokit.request("GET /orgs/{org}/issue-fields", { org: owner, per_page: 100 });
+          const parsed = parseVendor(orgIssueFieldListSchema, response.data, "GitHub's issue fields");
+          if (!parsed.ok) {
+            return parsed;
+          }
+          this.#orgFields.set(owner.toLowerCase(), parsed.value);
+          for (const def of parsed.value) {
+            this.#rememberFieldId(owner, def.name, def.id);
+          }
+          const fields: TrackerFieldDefinition[] = [];
+          for (const def of parsed.value) {
+            const type = parseFieldType(def.data_type);
+            if (type === null) {
+              continue;
+            }
+            const options =
+              type === "single_select" || type === "multi_select"
+                ? (def.options ?? []).map((option) => option.name)
+                : [];
+            fields.push({ name: def.name, type, options });
+          }
+          return ok({ source: "defined", fields });
+        } catch (error) {
+          const code = statusOf(error);
+          if (code === 403 || code === 404) {
+            return ok({ source: "seen", fields: definitionsFromSeen(seen ?? []) });
+          }
+          throw error;
+        }
+      },
+      { rateLimits: "return", mapError: this.#mapError("reading the organization's issue fields") },
+    );
+  }
+
+  /**
+   * Milestone 14 (F-159/c4, c5): writes field values via `PUT …/issue-field-values` and reads the
+   * issue back, reporting dropped names; a 404 turns field writes off for this connection (GHES).
+   */
+  override async setTicketFields(board: BoardRef, ref: TicketRef, values: readonly TicketFieldWrite[]): Promise<AdapterResult<FieldsWritten>> {
+    if (!this.#fieldWritesSupported) {
+      return adapterError("unsupported", "this GitHub server doesn't support writing issue field values");
+    }
+    return this.#onRepo(board, "writing an issue's fields", "write", async (on) => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      if (values.length === 0) {
+        return ok({ fields: this.#fieldsOf(found.value, on.repo), dropped: [] });
+      }
+      const written = await this.#writeIssueFields(on, found.value, values);
+      return written.ok ? ok({ fields: written.value.fields, dropped: written.value.dropped }) : written;
+    });
+  }
+
+  /**
+   * Milestone 14 (F-164/c3, ADR 0077 section 5): adds assignees via `POST …/assignees` without
+   * removing anyone, reads back, and reports `already`, `added` or `dropped` per requested user.
+   */
+  override async assignTicket(board: BoardRef, ref: TicketRef, request: AssignRequest): Promise<AdapterResult<AssignResult>> {
+    return this.#onRepo(board, "assigning an issue", "write", async (on) => {
+      const found = await this.#find(on, board, ref);
+      if (!found.ok) {
+        return found;
+      }
+      const before = assigneesOf(found.value);
+      const isPresent = (list: readonly TicketPerson[], user: TrackerUserMatch): boolean =>
+        list.some((person) => person.id === user.userId || (user.name !== null && person.name.toLowerCase() === user.name.toLowerCase()));
+      const alreadyIds = new Set<string>();
+      const loginsToAdd: string[] = [];
+      for (const user of request.add) {
+        if (isPresent(before, user)) {
+          alreadyIds.add(user.userId);
+        } else if (user.name !== null && user.name !== "" && !loginsToAdd.some((login) => login.toLowerCase() === user.name?.toLowerCase())) {
+          loginsToAdd.push(user.name);
+        }
+      }
+      let after = before;
+      if (loginsToAdd.length > 0) {
+        const response = await on.octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/assignees", {
+          owner: on.owner,
+          repo: on.name,
+          issue_number: found.value.number,
+          assignees: loginsToAdd,
+        });
+        const parsed = parseVendor(issueSchema, response.data, "GitHub's issue");
+        if (!parsed.ok) {
+          return parsed;
+        }
+        this.#remember(parsed.value, on.repo);
+        after = assigneesOf(parsed.value);
+      }
+      const outcomes: readonly { readonly userId: string; readonly outcome: AssignOutcome }[] = request.add.map((user) => ({
+        userId: user.userId,
+        outcome: alreadyIds.has(user.userId) ? "already" : isPresent(after, user) ? "added" : "dropped",
+      }));
+      return ok({ assignees: after, outcomes });
+    });
+  }
+
+  /** Milestone 14 (F-163/c1, ADR 0077 section 7): mentions a member by their linked GitHub login, else `null`. */
+  override mentionFor(_board: BoardRef, identities: MemberIdentities): Promise<AdapterResult<TrackerUserMatch | null>> {
+    if (identities.github === null) {
+      return Promise.resolve(ok(null));
+    }
+    return Promise.resolve(
+      ok({
+        userId: identities.github.userId,
+        name: identities.github.login,
+        mention: `@${identities.github.login}`,
+      }),
+    );
+  }
+
+  /** Milestone 14 (F-162/c3, ADR 0077 section 6): reacts to a comment with `eyes` (`POST …/comments/{id}/reactions`). */
+  override async react(board: BoardRef, comment: TicketCommentRef, reaction: TicketReaction): Promise<AdapterResult<void>> {
+    if (!GITHUB_ID.test(comment.commentId)) {
+      return adapterError("not-found", "the issue has no such comment");
+    }
+    return this.#onRepo(board, "reacting to an issue comment", "write", async (on) => {
+      const found = await this.#find(on, board, comment.ticket);
+      if (!found.ok) {
+        return found;
+      }
+      await on.octokit.request("POST /repos/{owner}/{repo}/issues/comments/{comment_id}/reactions", {
+        owner: on.owner,
+        repo: on.name,
+        comment_id: Number(comment.commentId),
+        content: reaction,
+      });
+      return ok(undefined);
     });
   }
 
