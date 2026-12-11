@@ -141,7 +141,7 @@ export const ConnectorsGalleryView = ({
           <Input
             value={query}
             onChange={(event) => { setQuery(event.target.value); }}
-            placeholder={t("library.connectors.searchPlaceholder", { n: connectors.length || 24 })}
+            placeholder={t("library.connectors.searchPlaceholder", { n: connectors.length || 26 })}
             className="h-[44px] pl-8 text-ui sm:h-[30px]"
             data-testid="connectors-search"
           />

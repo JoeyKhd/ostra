@@ -10,11 +10,11 @@ import {
   suggestConnectorItemName,
 } from "./gallery.ts";
 
-describe("curated 24-connector gallery catalog (F-173, ADR 0079)", () => {
-  it("F-173/c1: exposes exactly 24 verified streamable-http connectors with Notion and Google Docs first, zero remote image URLs, and PayPal excluded", () => {
-    expect(CONNECTOR_GALLERY).toHaveLength(24);
-    expect(GALLERY_CONNECTOR_SLUGS).toHaveLength(24);
-    expect(new Set(CONNECTOR_GALLERY.map((c) => c.slug)).size).toBe(24);
+describe("curated 26-connector gallery catalog (F-173, ADR 0079)", () => {
+  it("F-173/c1: exposes exactly 26 verified streamable-http connectors with Notion and Google Docs first, Exa and Tavily search connectors, zero remote image URLs, and PayPal excluded", () => {
+    expect(CONNECTOR_GALLERY).toHaveLength(26);
+    expect(GALLERY_CONNECTOR_SLUGS).toHaveLength(26);
+    expect(new Set(CONNECTOR_GALLERY.map((c) => c.slug)).size).toBe(26);
 
     // Ordering: Notion, Google Docs, Google Drive at the front.
     expect(CONNECTOR_GALLERY[0].slug).toBe("notion");
@@ -50,6 +50,14 @@ describe("curated 24-connector gallery catalog (F-173, ADR 0079)", () => {
     expect(galleryConnectorBySlug("google-drive")?.defaultUrl).toBe("https://drivemcp.googleapis.com/mcp/v1self");
     expect(galleryConnectorBySlug("atlassian")?.authModes).toContain("oauth_client_credentials");
     expect(galleryConnectorBySlug("github")?.defaultUrl).toBe("https://api.githubcopilot.com/mcp/");
+    expect(galleryConnectorBySlug("exa")?.category).toBe("search");
+    expect(galleryConnectorBySlug("exa")?.defaultUrl).toContain("get_code_context_exa");
+    expect(galleryConnectorBySlug("exa")?.bearerHeader).toEqual({ name: "x-api-key", prefix: "" });
+    expect(galleryConnectorBySlug("exa")?.defaultReadOnly).toBe(true);
+    expect(galleryConnectorBySlug("tavily")?.category).toBe("search");
+    expect(galleryConnectorBySlug("tavily")?.defaultUrl).toBe("https://mcp.tavily.com/mcp");
+    expect(galleryConnectorBySlug("tavily")?.bearerHeader).toEqual({ name: "Authorization", prefix: "Bearer " });
+    expect(galleryConnectorBySlug("tavily")?.defaultReadOnly).toBe(true);
   });
 
   it("F-173/c3: resolves regional endpoints, read-only URL presets and path/query parameters cleanly", () => {
@@ -123,6 +131,8 @@ describe("curated 24-connector gallery catalog (F-173, ADR 0079)", () => {
     expect(galleryConnectorBySlug("notion")?.defaultReadOnly).toBe(true);
     expect(galleryConnectorBySlug("google-docs")?.defaultReadOnly).toBe(true);
     expect(galleryConnectorBySlug("context7")?.defaultReadOnly).toBe(true);
+    expect(galleryConnectorBySlug("exa")?.defaultReadOnly).toBe(true);
+    expect(galleryConnectorBySlug("tavily")?.defaultReadOnly).toBe(true);
     expect(galleryConnectorBySlug("linear")?.defaultReadOnly).toBe(false);
     expect(galleryConnectorBySlug("github")?.defaultReadOnly).toBe(false);
   });

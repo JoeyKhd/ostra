@@ -213,6 +213,21 @@ const renderConnectorPaths = (slug: GalleryConnectorSlug) => {
           <path d="M11.2 9.2a3 3 0 1 0 0 5.6M13.5 9h4l-2.5 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </>
       );
+    case "exa":
+      return (
+        <>
+          <rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="#1F40ED" />
+          <path d="M8 8h8M8 12h6.5M8 16h8M8 8v8" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      );
+    case "tavily":
+      return (
+        <>
+          <circle cx="12" cy="12" r="8.5" stroke="#3B82F6" strokeWidth="1.8" />
+          <path d="M7.8 9.2h8.4M12 9.2v7.6" stroke="#3B82F6" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="16.4" cy="15.8" r="1.7" fill="#F59E0B" />
+        </>
+      );
     default:
       return slug satisfies never;
   }

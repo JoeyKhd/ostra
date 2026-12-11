@@ -2,14 +2,14 @@ import { agentItemNameSchema } from "@ostra/protocol";
 import { z } from "zod";
 
 // Milestone 16 (F-173, F-176, F-177, ADR 0079, research/mcp-connectors-gallery.md §5):
-// Curated catalog of the 24 verified hosted `streamable-http` remote MCP connectors, ordered with
-// Notion and Google Docs (+ Google Drive) first. PayPal stays excluded until its documented `/http`
-// path and live `/mcp` path agree (`gallery §5`, `§7`). Every logo is referenced strictly by its
-// local `iconKey` matching a bundled SVG in `apps/web` — zero third-party image URLs anywhere in
-// the catalog (ADR 0021, Q408).
+// Curated catalog of the 26 verified hosted `streamable-http` remote MCP connectors, ordered with
+// Notion and Google Docs (+ Google Drive) first, including Exa and Tavily web & code search. PayPal
+// stays excluded until its documented `/http` path and live `/mcp` path agree (`gallery §5`, `§7`).
+// Every logo is referenced strictly by its local `iconKey` matching a bundled SVG in `apps/web` —
+// zero third-party image URLs anywhere in the catalog (ADR 0021, Q408).
 
 /** Categories shown in the Connectors gallery filter. */
-export const CONNECTOR_CATEGORIES = ["docs", "issues", "code", "observability", "cloud", "commerce"] as const;
+export const CONNECTOR_CATEGORIES = ["docs", "search", "issues", "code", "observability", "cloud", "commerce"] as const;
 export type ConnectorCategory = (typeof CONNECTOR_CATEGORIES)[number];
 
 /** Authentication modes supported across the curated gallery. */
@@ -87,6 +87,8 @@ export const GALLERY_CONNECTOR_SLUGS = [
   "box",
   "webflow",
   "context7",
+  "exa",
+  "tavily",
 ] as const;
 
 export type GalleryConnectorSlug = (typeof GALLERY_CONNECTOR_SLUGS)[number];
@@ -105,6 +107,8 @@ export type GalleryConnector = {
   readonly urlOptions?: readonly ConnectorUrlOption[];
   readonly urlParams?: readonly ConnectorUrlParam[];
   readonly authModes: readonly ConnectorAuthMode[];
+  /** Custom HTTP header name and prefix for static API-key / bearer auth (defaults to `Authorization: Bearer `). */
+  readonly bearerHeader?: { readonly name: string; readonly prefix: string };
   readonly oauthHints?: ConnectorOAuthHints;
   /** Whether a new connection starts read-only (`writeEnabled: false`, Q404). */
   readonly defaultReadOnly: boolean;
@@ -621,6 +625,62 @@ export const CONNECTOR_GALLERY = [
     supportsLinkedDocs: false,
     setupNotes: [
       "Read-only documentation lookup; works immediately with a Context7 API key or via OAuth.",
+    ],
+  },
+  {
+    slug: "exa",
+    title: "Exa",
+    category: "search",
+    summary: "Search the live web, documentation and GitHub/StackOverflow code context for coding agents.",
+    iconKey: "exa",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.exa.ai/mcp?tools=web_search_exa,get_code_context_exa,crawling_exa",
+    urlOptions: [
+      {
+        id: "code",
+        label: "Web + code context (recommended)",
+        url: "https://mcp.exa.ai/mcp?tools=web_search_exa,get_code_context_exa,crawling_exa",
+        readOnly: true,
+      },
+      {
+        id: "web",
+        label: "Web search and page fetch",
+        url: "https://mcp.exa.ai/mcp",
+        readOnly: true,
+      },
+      {
+        id: "advanced",
+        label: "Advanced search + code context",
+        url: "https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa,web_search_advanced_exa,get_code_context_exa",
+        readOnly: true,
+      },
+    ],
+    authModes: ["bearer_token", "oauth"],
+    bearerHeader: { name: "x-api-key", prefix: "" },
+    oauthHints: { cimd: false, dcr: true },
+    defaultReadOnly: true,
+    supportsLinkedDocs: false,
+    setupNotes: [
+      "Paste an Exa API key from dashboard.exa.ai/api-keys (sent via x-api-key from the runner sidecar proxy, never exposed inside task boxes) or connect via OAuth.",
+      "Read-only by default so coding, plan, refine and review tasks can query live docs and get_code_context_exa.",
+    ],
+  },
+  {
+    slug: "tavily",
+    title: "Tavily",
+    category: "search",
+    summary: "Agent-native real-time web search, URL content extraction, site mapping and multi-source research.",
+    iconKey: "tavily",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.tavily.com/mcp",
+    authModes: ["bearer_token", "oauth"],
+    bearerHeader: { name: "Authorization", prefix: "Bearer " },
+    oauthHints: { cimd: false, dcr: true },
+    defaultReadOnly: true,
+    supportsLinkedDocs: false,
+    setupNotes: [
+      "Paste a tvly-... API key from app.tavily.com (kept in core's secret store and injected outside the task box by the sidecar proxy) or sign in via OAuth.",
+      "Read-only by default so agents can run tavily_search, tavily_extract, tavily_map, tavily_crawl and tavily_research in plan, refine, review and coding tasks.",
     ],
   },
 ] as const satisfies readonly GalleryConnector[];

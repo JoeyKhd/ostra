@@ -14,7 +14,7 @@ export type ConnectorDetail = RouterOutputs["library"]["connectors"]["get"];
 export type ConnectorProjectOption = { readonly id: string; readonly name: string; readonly access?: "open" | "restricted" };
 
 /** Category filter pills in the approved target's order (`library-connectors-gallery.png`). */
-export const GALLERY_FILTER_CATEGORIES = ["all", "docs", "issues", "code", "observability", "cloud", "commerce"] as const;
+export const GALLERY_FILTER_CATEGORIES = ["all", "docs", "search", "issues", "code", "observability", "cloud", "commerce"] as const;
 export type GalleryFilterCategory = (typeof GALLERY_FILTER_CATEGORIES)[number];
 
 /** Featured first-row connectors highlighted at the top of the gallery (F-173/c1). */
@@ -29,6 +29,8 @@ export const filterCategoryLabel = (category: GalleryFilterCategory): string => 
       return t("library.connectors.cat.all");
     case "docs":
       return t("library.connectors.cat.docs");
+    case "search":
+      return t("library.connectors.cat.search");
     case "issues":
       return t("library.connectors.cat.issues");
     case "code":
@@ -49,6 +51,8 @@ export const cardCategoryLabel = (category: ConnectorCategory): string => {
   switch (category) {
     case "docs":
       return t("library.connectors.cardCat.docs");
+    case "search":
+      return t("library.connectors.cardCat.search");
     case "issues":
       return t("library.connectors.cardCat.issues");
     case "code":
@@ -71,7 +75,7 @@ export const connectorAuthSummary = (entry: Pick<CatalogEntry, "slug" | "authMod
   if (entry.slug === "github") return t("library.connectors.auth.oauthPat");
   if (entry.slug === "stripe") return t("library.connectors.auth.oauthAgentKey");
   if (entry.slug === "atlassian") return t("library.connectors.auth.oauthServiceAcct");
-  if (entry.slug === "context7") return t("library.connectors.auth.apiKeyOAuth");
+  if (entry.slug === "context7" || entry.slug === "exa" || entry.slug === "tavily") return t("library.connectors.auth.apiKeyOAuth");
   if (entry.slug === "supabase") return t("library.connectors.auth.oauthReadOnly");
   if (entry.regions !== undefined && entry.regions.length > 1 && !entry.authModes.includes("bearer_token")) {
     return t("library.connectors.auth.oauthRegions");

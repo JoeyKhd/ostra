@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { z } from "zod";
 
 import {
   generateTestGoogleServiceAccountKey,
@@ -124,7 +126,7 @@ describe("Connectors gallery, unified library items & RBAC (F-173)", () => {
     const member = await harness.as(harness.fixture.a.member);
     const result = await member.library.connectors.catalog();
 
-    expect(result.connectors).toHaveLength(24);
+    expect(result.connectors).toHaveLength(26);
     expect(result.connectors.map((c) => c.slug).slice(0, 3)).toEqual(["notion", "google-docs", "google-drive"]);
     expect(result.cimdAvailable).toBe(false);
     expect(result.cimdUrl).toBeNull();
@@ -136,7 +138,7 @@ describe("Connectors gallery, unified library items & RBAC (F-173)", () => {
       expect(entry.transport).toBe("streamable-http");
       expect(entry.authModes.length).toBeGreaterThan(0);
     }
-    expect(CONNECTOR_GALLERY).toHaveLength(24);
+    expect(CONNECTOR_GALLERY).toHaveLength(26);
   });
 
   it("F-173/c3, F-173/c4: connecting from the gallery creates unified LibraryItems supporting multiple named connections, profile attach and everyProfile", async () => {
@@ -805,6 +807,49 @@ describe("What the agent got linkedDocs, tool-list rug-pull & IDs-only audit (F-
     const serializedAuditAndLogs = JSON.stringify({ auditRows, logs: harness.logs });
     for (const secret of [NOTION_STATIC_TOKEN, NOTION_REST_TOKEN, GOOGLE_CLIENT_SECRET, cb.code, cb.state]) {
       expect(serializedAuditAndLogs).not.toContain(secret);
+    }
+  });
+
+  it("F-173/c3: connectBearer uses a gallery entry's custom bearerHeader (x-api-key with no Bearer prefix for Exa)", async () => {
+    const rpcSchema = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional() });
+    const seenHeaders: Record<string, string | string[] | undefined>[] = [];
+    const server = createServer((req, res) => {
+      seenHeaders.push({ ...req.headers });
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk: string) => { body += chunk; });
+      req.on("end", () => {
+        const parsed = rpcSchema.parse(JSON.parse(body || "{}"));
+        if (req.headers["x-api-key"] !== "exa-live-key-12345") {
+          res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        const result =
+          parsed.method === "initialize"
+            ? { protocolVersion: "2025-03-26", capabilities: {}, serverInfo: { name: "fake-exa", version: "1.0.0" } }
+            : { tools: [{ name: "web_search_exa", description: "Search web", inputSchema: { type: "object" } }, { name: "get_code_context_exa", description: "Search code", inputSchema: { type: "object" } }] };
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: parsed.id ?? 1, result }));
+      });
+    });
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => { resolve(); }); });
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("expected TCP address");
+    }
+    try {
+      const admin = await harness.as(harness.fixture.a.admin);
+      const connected = await admin.library.connectors.connectBearer({
+        gallerySlug: "exa",
+        remoteUrl: `http://127.0.0.1:${String(address.port)}/mcp`,
+        token: "exa-live-key-12345",
+        projectScope: "all",
+      });
+      expect(connected.name).toBe("exa");
+      expect(seenHeaders.length).toBeGreaterThan(0);
+      expect(seenHeaders[0]?.["x-api-key"]).toBe("exa-live-key-12345");
+      expect(seenHeaders[0]?.["authorization"]).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
     }
   });
 });

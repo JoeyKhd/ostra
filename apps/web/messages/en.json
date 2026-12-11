@@ -10372,6 +10372,7 @@
       "cat": {
         "all": "All",
         "docs": "Docs",
+        "search": "Search",
         "issues": "Issues",
         "code": "Code",
         "observability": "Observability",
@@ -10380,6 +10381,7 @@
       },
       "cardCat": {
         "docs": "Docs & knowledge",
+        "search": "Web & code search",
         "issues": "Issues & work",
         "code": "Code & design",
         "observability": "Observability",

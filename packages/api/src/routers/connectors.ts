@@ -667,8 +667,8 @@ const connectBearerInput = z.strictObject({
   urlParams: z.record(z.string().min(1).max(64), z.string().max(256)).optional(),
   label: z.string().max(120).optional(),
   token: z.string().min(1).max(8192),
-  headerName: z.string().min(1).max(128).default("Authorization"),
-  headerPrefix: z.string().max(64).default("Bearer "),
+  headerName: z.string().min(1).max(128).optional(),
+  headerPrefix: z.string().max(64).optional(),
   ...projectScopeInput,
   writeEnabled: z.boolean().optional(),
 });
@@ -1509,9 +1509,11 @@ export const connectorsRouter = router({
       throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a gallery connector or provide an MCP server URL" });
     }
 
-    const headerValue = `${input.headerPrefix}${input.token}`;
+    const headerName = input.headerName ?? gallery?.bearerHeader?.name ?? "Authorization";
+    const headerPrefix = input.headerPrefix ?? gallery?.bearerHeader?.prefix ?? "Bearer ";
+    const headerValue = `${headerPrefix}${input.token}`;
     const outbound = outboundOf(ctx.deps);
-    const fetched = await fetchMcpToolDescriptors(outbound, effectiveUrl, { [input.headerName]: headerValue });
+    const fetched = await fetchMcpToolDescriptors(outbound, effectiveUrl, { [headerName]: headerValue });
     if (fetched.kind === "unauthorized" || fetched.kind === "forbidden") {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The MCP server refused that token. Check that it is active and has the required permissions." });
     }
@@ -1575,12 +1577,12 @@ export const connectorsRouter = router({
             remoteUrl: effectiveUrl,
             description: gallery?.summary ?? null,
             variables: [],
-            headers: [{ name: input.headerName, isSecret: true, isRequired: true, description: "Connector bearer token" }],
+            headers: [{ name: headerName, isSecret: true, isRequired: true, description: "Connector bearer token" }],
             fixedHeaders: {},
           },
           serverInputs: {
             variables: {},
-            headers: { [input.headerName]: { kind: "secret", ref: secretRef } },
+            headers: { [headerName]: { kind: "secret", ref: secretRef } },
           },
           toolNames: [...fetched.names],
           needsOAuth: false,

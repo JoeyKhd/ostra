@@ -82,10 +82,10 @@ const SAMPLE_SA_JSON = JSON.stringify({
 const unescapeHtml = (html: string): string => html.replaceAll("&#x27;", "'").replaceAll("&amp;", "&").replaceAll("&quot;", '"');
 
 describe("Connectors gallery & local SVG marks (F-173)", () => {
-  it("F-173/c1: Connectors tab is first by default with all 24 curated connectors, Notion and Google Docs featured first, and category/search filtering", () => {
+  it("F-173/c1: Connectors tab is first by default with all 26 curated connectors, Notion and Google Docs featured first, and category/search filtering", () => {
     expect(libraryTabs[0]).toBe("connectors");
     expect(tabOf(null)).toBe("connectors");
-    expect(CONNECTOR_GALLERY).toHaveLength(24);
+    expect(CONNECTOR_GALLERY).toHaveLength(26);
     expect(CONNECTOR_GALLERY[0].slug).toBe("notion");
     expect(CONNECTOR_GALLERY[1].slug).toBe("google-docs");
     expect(CONNECTOR_GALLERY[2].slug).toBe("google-drive");
@@ -102,6 +102,7 @@ describe("Connectors gallery & local SVG marks (F-173)", () => {
       "box",
       "context7",
     ]);
+    expect(filterGalleryConnectors(catalog, { query: "", category: "search" }).map((c) => c.slug)).toEqual(["exa", "tavily"]);
     expect(filterGalleryConnectors(catalog, { query: "postgres", category: "all" }).map((c) => c.slug)).toEqual(["neon"]);
     expect(filterGalleryConnectors(catalog, { query: "sentry", category: "observability" }).map((c) => c.slug)).toEqual(["sentry"]);
 
@@ -119,15 +120,17 @@ describe("Connectors gallery & local SVG marks (F-173)", () => {
     expect(html).toContain('data-connector-card="google-docs"');
     expect(html).toContain('data-connector-card="google-drive"');
     expect(html).toContain('data-connector-card="context7"');
+    expect(html).toContain('data-connector-card="exa"');
+    expect(html).toContain('data-connector-card="tavily"');
     expect(html).toContain(t("library.connectors.connectedCount", { n: 2 }));
     expect(html).toContain(t("library.connectors.addAnother"));
     expect(html).toContain(t("library.connectors.connect"));
     expect(connectorAuthSummary(CONNECTOR_GALLERY[0])).toBe(t("library.connectors.auth.oauthToken"));
   });
 
-  it("F-173/c2: all 24 curated connectors render bundled local inline SVGs and custom servers render local monograms with zero remote image URLs", () => {
+  it("F-173/c2: all 26 curated connectors render bundled local inline SVGs and custom servers render local monograms with zero remote image URLs", () => {
     expect(CONNECTOR_ICON_KEYS).toEqual(GALLERY_CONNECTOR_SLUGS);
-    expect(CONNECTOR_ICON_KEYS).toHaveLength(24);
+    expect(CONNECTOR_ICON_KEYS).toHaveLength(26);
 
     for (const slug of GALLERY_CONNECTOR_SLUGS) {
       const iconHtml = renderToStaticMarkup(<ConnectorIcon slug={slug} />);
