@@ -43,6 +43,7 @@ import { BulkStartPanel, SelectionBar, planOf, useBulkStart } from "./bulk-start
 import { noTicks, tickAll, tickedRows, toggleTick, untick } from "./inbox-selection";
 import type { Ticks } from "./inbox-selection";
 import type { BulkKind } from "./bulk-start";
+import { TicketMeetingNotesSection } from "@/components/tasks/attachments/linked-meetings-section";
 import { SafeMarkdown } from "./safe-markdown";
 import { PriorityIcon, TicketStatusIcon } from "./ticket-icons";
 
@@ -398,7 +399,7 @@ export type StartFormProps = {
 };
 
 /** The selected ticket: its rows, its description, and Start a task (or its active task). */
-export const TicketPanel = ({ detail, several, now, start }: { readonly detail: InboxDetail; readonly several: boolean; readonly now: number; readonly start: StartFormProps }) => {
+export const TicketPanel = ({ detail, several, now, start, meetingNotesSection = null }: { readonly detail: InboxDetail; readonly several: boolean; readonly now: number; readonly start: StartFormProps; readonly meetingNotesSection?: ReactNode }) => {
   const blocked = unsupportedRepos(start.repos)[0];
   const unprotected = unprotectedRepos(start.repos)[0];
   const active = detail.task?.active === true ? detail.task : null;
@@ -574,6 +575,12 @@ export const TicketPanel = ({ detail, several, now, start }: { readonly detail: 
       })()}
       <Sep />
       <Description detail={detail} />
+      {meetingNotesSection === null ? null : (
+        <>
+          <Sep />
+          {meetingNotesSection}
+        </>
+      )}
       <Sep />
       {active === null ? (
         <div data-testid="start-task">
@@ -755,6 +762,21 @@ export const InboxView = ({ projectId, admin }: { readonly projectId: ProjectId;
   const withTasks = tickets.some((item) => item.task?.active === true);
   const selected = tickets.find((ticket) => ticket.key === params.get("ticket")) ?? tickets[0];
   const detail = useQuery({ ...trpc.inbox.get.queryOptions(selected === undefined ? skipToken : { projectId, ticketId: selected.id }), refetchInterval: LIVE_MS });
+  const projectMeetings = useQuery(trpc.meetings.notes.list.queryOptions({ projectId, limit: 50 }));
+  const attachMeetingToTicket = useMutation(
+    trpc.meetings.notes.attachToTicket.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries({ queryKey: trpc.inbox.pathKey() });
+      },
+    }),
+  );
+  const detachMeetingFromTicket = useMutation(
+    trpc.meetings.notes.detachFromTicket.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries({ queryKey: trpc.inbox.pathKey() });
+      },
+    }),
+  );
   const now = pages.dataUpdatedAt === 0 ? mounted : pages.dataUpdatedAt;
   const end = useRef<HTMLDivElement>(null);
 
@@ -894,6 +916,20 @@ export const InboxView = ({ projectId, admin }: { readonly projectId: ProjectId;
         detail={detail.data}
         several={several}
         now={now}
+        meetingNotesSection={
+          <TicketMeetingNotesSection
+            projectId={projectId}
+            linked={detail.data.meetingNotes}
+            available={projectMeetings.data?.notes ?? []}
+            busy={attachMeetingToTicket.isPending || detachMeetingFromTicket.isPending}
+            onAttach={(meetingNoteId) => {
+              attachMeetingToTicket.mutate({ projectId, meetingNoteId, ticketId: detail.data.id });
+            }}
+            onDetach={(meetingNoteId) => {
+              detachMeetingFromTicket.mutate({ projectId, meetingNoteId, ticketId: detail.data.id });
+            }}
+          />
+        }
         start={{
           detail: detail.data,
           repos: project.data?.repos ?? [],

@@ -111,6 +111,14 @@ export const headingOf = (
         : t("taskSlack.fromSlack");
     return { key, source, title: task.title, crumb: task.title };
   }
+  if (task.source === "meeting_note") {
+    return {
+      key: t("meetings.refine.headerKey"),
+      source: t("meetings.refine.headerReadOnly"),
+      title: task.title,
+      crumb: task.title,
+    };
+  }
   const connection = task.ticket?.connection ?? null;
   const source =
     task.source === "prompt" ? t("taskPage.fromPrompt") : connection === null ? t("taskPage.fromTicket") : t("taskPage.fromTracker", { tracker: trackerName(connection.kind) });

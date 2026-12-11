@@ -6,7 +6,7 @@ import type { ImgHTMLAttributes, ReactNode } from "react";
 
 import type { TicketAttachmentView, TicketContextView, TicketRoundView } from "@ostra/api";
 import { FILES_ROOT_DIR, TICKET_FILES_FOLDER } from "@ostra/protocol";
-import type { MessageFileId } from "@ostra/protocol";
+import type { MessageFileId, ProjectId } from "@ostra/protocol";
 import type { MessageFileView } from "@ostra/task-view";
 
 import { formatFieldValue, priorityText } from "@/components/inbox/inbox-words";
@@ -26,6 +26,7 @@ import { FileChipLink, LinkChip, MissingChip } from "./file-chip";
 import { FileThumb, MissingThumb, MoreThumb } from "./file-thumb";
 import { extensionOf, stripOf } from "./file-words";
 import { linkedDocsCounts, LinkedDocumentsSection } from "./linked-docs-section";
+import { LinkedMeetingNotesSection } from "./linked-meetings-section";
 import { imageName, LeftOutList } from "./message-files";
 import { attachmentsCountText, contextRowText, failureText, nameJoiners, shownAttachments, shownComments, ticketCounts } from "./ticket-context-words";
 
@@ -408,7 +409,7 @@ const LastLine = ({ prompt, imagesAsFilesFor, agent, hasStructured }: {
   );
 };
 
-export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf, onOpenImage, by = null, at = null, title = null, defaultOpen = false, meta }: {
+export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf, onOpenImage, by = null, at = null, title = null, defaultOpen = false, meta, projectId }: {
   readonly view: TicketContextView;
   /** The tracker's name, as the key line has it: `Linear`. */
   readonly tracker: string;
@@ -428,6 +429,8 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
   readonly defaultOpen?: boolean;
   /** Milestone 14: structured type, priority, fields, GitHub Project fields and linked issues. */
   readonly meta?: TicketContextMeta;
+  /** Milestone 17: project ID for linking meeting notes in "What the agent got". */
+  readonly projectId?: ProjectId;
 }) => {
   const [open, setOpen] = useState(defaultOpen);
   const round = view.rounds[0] ?? null;
@@ -447,11 +450,13 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
   const metaLinked = meta?.linkedIssues ?? [];
   const linkedDocs = view.linkedDocs;
   const linkedCounts = linkedDocsCounts(linkedDocs);
+  const meetingNotes = view.meetingNotes;
   const hasStructured = metaFields.length > 0 || metaProjectFields.length > 0 || metaLinked.length > 0;
   const extraCounts = [
     metaFields.length > 0 ? plural(metaFields.length, "task.ticketContext.fieldsCount.one", "task.ticketContext.fieldsCount.other") : null,
     metaProjectFields.length > 0 ? plural(metaProjectFields.length, "task.ticketContext.projectFieldsCount.one", "task.ticketContext.projectFieldsCount.other") : null,
     linkedCounts.saved > 0 ? plural(linkedCounts.saved, "task.linkedDocs.summarySavedOne", "task.linkedDocs.summarySavedMany") : null,
+    meetingNotes.length > 0 ? plural(meetingNotes.length, "meetings.context.summaryOne", "meetings.context.summaryOther") : null,
   ].filter((part): part is string => part !== null);
   return (
     // Milestone 10 (F-151, parts.md part 2): "What the agent got" is the thread's first bubble (`.bubble.got`), 82% wide, filled.
@@ -510,6 +515,7 @@ export const TicketContextMessage = ({ view, tracker, agent, now, retry, fileOf,
               <>
                 <StructuredFields fields={metaFields} projectFields={metaProjectFields} />
                 <LinkedDocumentsSection docs={linkedDocs} />
+                <LinkedMeetingNotesSection meetingNotes={meetingNotes} {...(projectId === undefined ? {} : { projectId })} />
                 <LinkedIssuesSection links={metaLinked} />
                 {counts.total === 0 ? null : (
                   <Section label={t("task.ticketContext.attachmentsLabel")} count={attachmentsCountText(counts)}>

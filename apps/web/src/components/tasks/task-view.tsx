@@ -68,8 +68,11 @@ import { PreviewSteerBar } from "./preview-steer-bar";
 import type { LocalLoad } from "./take-it-local";
 import { UnderlineTabs } from "@/components/ui/underline-tabs";
 import { Chip } from "@/components/ui/status";
+import { GoogleMeetMark } from "@/components/meetings/meeting-marks";
 import { DraftView } from "./draft/draft-view";
 import { DraftProperties } from "./draft/draft-properties";
+import { MeetingRefineDraftView, MeetingRefineProperties } from "./draft/meeting-refine-draft-view";
+import { TaskMeetingNotesGroup } from "./attachments/linked-meetings-section";
 import { draftTracker } from "./draft/draft-words";
 import { capOf } from "./review/review-words";
 import { RoundsGroup, RoundsInThread, statusWithSubState } from "./review/task-rounds";
@@ -159,10 +162,37 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const params = useSearchParams();
   const tabParam = params.get("tab");
   const refine = task.data?.kind === "refine";
+  const isMeetingRefineTask = refine && task.data?.source === "meeting_note";
   // Ticket 34: a refine task's draft, for its tab; a refine task opens on it while a draft exists.
   const draft = useQuery(trpc.drafts.get.queryOptions(refine ? { taskId, version: null } : skipToken));
+  const meetingDraft = useQuery(trpc.refine.meetingDraft.queryOptions(isMeetingRefineTask ? { taskId } : skipToken));
+  const projectMeetings = useQuery(
+    trpc.meetings.notes.list.queryOptions(
+      task.data === undefined ? skipToken : { projectId: task.data.projectId, limit: 50 },
+    ),
+  );
+  const attachMeeting = useMutation(
+    trpc.meetings.notes.attachToTask.mutationOptions({
+      onSuccess: async () => {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: trpc.tasks.get.queryKey({ taskId }) }),
+          queryClient.invalidateQueries({ queryKey: trpc.tasks.ticketContext.queryKey({ taskId }) }),
+        ]);
+      },
+    }),
+  );
+  const detachMeeting = useMutation(
+    trpc.meetings.notes.detachFromTask.mutationOptions({
+      onSuccess: async () => {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: trpc.tasks.get.queryKey({ taskId }) }),
+          queryClient.invalidateQueries({ queryKey: trpc.tasks.ticketContext.queryKey({ taskId }) }),
+        ]);
+      },
+    }),
+  );
   const ticketContext = useQuery(trpc.tasks.ticketContext.queryOptions(task.data?.source === "ticket" ? { taskId } : skipToken));
-  const hasDraft = draft.data?.draft !== null && draft.data?.draft !== undefined;
+  const hasDraft = (draft.data?.draft !== null && draft.data?.draft !== undefined) || (meetingDraft.data?.draft !== null && meetingDraft.data?.draft !== undefined);
   // Ticket 15 (F-151/c7): each kind its own tabs; a `?tab=` the kind hasn't opens Activity.
   const tab: TaskTab = openTabOf(task.data?.kind ?? "code", tabParam, hasDraft);
   const seqParam = Number.parseInt(params.get("seq") ?? "", 10);
@@ -540,7 +570,20 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   // The tracker a refine draft is written to (F-152/c4): the ticket's, else the one the project's boards are on.
   const draftTrackerName = draftTracker(data.ticket?.connection?.kind ?? null, (boards.data?.boards ?? []).map((board) => board.connection.kind));
   const draftGroups = isRefine ? (
-    <DraftProperties taskId={taskId} meId={me.data?.memberId ?? null} tracker={draftTrackerName} readyStatusName={readyStatusName} moveState={moveWrite === undefined ? null : moveWrite.state === "done" ? "done" : moveWrite.state === "failed" ? "failed" : "pending"} now={now} />
+    isMeetingRefineTask ? (
+      <MeetingRefineProperties
+        projectId={data.projectId}
+        meetingNote={meetingDraft.data?.meetingNote ?? null}
+        createdTickets={(meetingDraft.data?.draft?.items ?? []).flatMap((item) =>
+          item.createdTicket === null
+            ? []
+            : [{ draftItemKey: item.draftItemKey, ticketKey: item.createdTicket.ticketKey, ticketUrl: item.createdTicket.ticketUrl }],
+        )}
+        boards={meetingDraft.data?.boards ?? []}
+      />
+    ) : (
+      <DraftProperties taskId={taskId} meId={me.data?.memberId ?? null} tracker={draftTrackerName} readyStatusName={readyStatusName} moveState={moveWrite === undefined ? null : moveWrite.state === "done" ? "done" : moveWrite.state === "failed" ? "failed" : "pending"} now={now} />
+    )
   ) : null;
   // A member who isn't the driver sees who is, and how to take over, where the composer would be.
   const notDriver =
@@ -637,6 +680,27 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       eventLogHref={`/tasks/${taskId}?tab=events`}
       turns={panelTurns}
       activeConnectors={activeConnectors}
+      meetingNotesSection={
+        <TaskMeetingNotesGroup
+          projectId={data.projectId}
+          attached={data.meetingNotes}
+          available={projectMeetings.data?.notes ?? []}
+          busy={attachMeeting.isPending || detachMeeting.isPending}
+          error={
+            attachMeeting.error !== null
+              ? errorText(attachMeeting.error)
+              : detachMeeting.error !== null
+                ? errorText(detachMeeting.error)
+                : null
+          }
+          onAttach={(meetingNoteId) => {
+            attachMeeting.mutate({ projectId: data.projectId, meetingNoteId, taskId });
+          }}
+          onDetach={(meetingNoteId) => {
+            detachMeeting.mutate({ projectId: data.projectId, meetingNoteId, taskId });
+          }}
+        />
+      }
       effort={
         <TaskEffortRow
           effort={effort}
@@ -709,6 +773,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
             <span className="inline-flex items-center gap-[7px]">
               {ticketConnection !== null ? (
                 <TrackerMark kind={ticketConnection.kind} size={trackerMarkAt.taskHeader.size} label={false} />
+              ) : data.source === "meeting_note" ? (
+                <GoogleMeetMark size={14} />
               ) : data.slackThread !== null && reviewed === null ? (
                 <SlackMark size={13} mono className="text-faint" />
               ) : null}
@@ -814,18 +880,22 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
         </div>
         {log.error === null ? null : <p role="alert" className="mt-3 text-red">{log.error}</p>}
         {tab === "draft" && isRefine ? (
-          <DraftView
-            taskId={taskId}
-            meId={me.data?.memberId ?? null}
-            needsYou={data.state === "needs_you"}
-            running={running}
-            ticket={data.ticket === null ? null : { key: data.ticket.key, url: data.ticket.url }}
-            tracker={draftTrackerName}
-            boards={(boards.data?.boards ?? []).map((board) => ({ boardId: board.id, name: board.name }))}
-            readyStatusName={readyStatusName}
-            newRefineHref={`/tasks/new?project=${encodeURIComponent(data.projectId)}&kind=refine`}
-            now={now}
-          />
+          isMeetingRefineTask ? (
+            <MeetingRefineDraftView taskId={taskId} projectId={data.projectId} needsYou={data.state === "needs_you"} />
+          ) : (
+            <DraftView
+              taskId={taskId}
+              meId={me.data?.memberId ?? null}
+              needsYou={data.state === "needs_you"}
+              running={running}
+              ticket={data.ticket === null ? null : { key: data.ticket.key, url: data.ticket.url }}
+              tracker={draftTrackerName}
+              boards={(boards.data?.boards ?? []).map((board) => ({ boardId: board.id, name: board.name }))}
+              readyStatusName={readyStatusName}
+              newRefineHref={`/tasks/new?project=${encodeURIComponent(data.projectId)}&kind=refine`}
+              now={now}
+            />
+          )
         ) : tab === "changes" ? (
           <div className="min-h-0 flex-1" id="task-tab-changes">
             <ChangesTab taskId={taskId} agent={agentName} driver={driverName} isDriver={isDriver} running={running} steersMidTurn={data.capabilities.steersMidTurn} sessionGoing={sessionGoing} onTakeOver={takeOverNow} onSeeActivity={() => { selectTab("activity"); }} />

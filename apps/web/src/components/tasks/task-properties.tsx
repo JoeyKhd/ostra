@@ -229,7 +229,7 @@ const Details = ({ open, onOpen, children }: { readonly open: boolean; readonly 
  * and Memory when there are some, then Details with everything else. Its Tokens, Cache, Cost and
  * Agent time rows are F-084's, under Details' Cost.
  */
-export const Properties = ({ task, meId = null, tokens, reasoningTokens, context, now, onTakeOver, takingOver, ticket, draft = null, rounds = null, effort, noKey, projectName, checks, turns, details, eventLogHref, activeConnectors = [] }: {
+export const Properties = ({ task, meId = null, tokens, reasoningTokens, context, now, onTakeOver, takingOver, ticket, draft = null, rounds = null, effort, noKey, projectName, checks, turns, details, eventLogHref, activeConnectors = [], meetingNotesSection = null }: {
   readonly task: Task;
   /** The member viewing: the driver row says ` · you` when it's them. */
   readonly meId?: string | null;
@@ -260,6 +260,8 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
   readonly eventLogHref: string;
   /** Milestone 16 (F-178/c4): active MCP connectors allowed on this task's project. */
   readonly activeConnectors?: readonly ActiveTaskConnector[];
+  /** Milestone 17 (F-182/c2): project meeting notes attached to this task with attach/detach picker. */
+  readonly meetingNotesSection?: ReactNode;
 }) => {
   const usage = task.usage?.totals ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, spentMicroUsd: null, agentMs: 0, estimated: false };
   const live = { inputTokens: Math.max(tokens.inputTokens, task.session?.inputTokens ?? 0), outputTokens: Math.max(tokens.outputTokens, task.session?.outputTokens ?? 0) };
@@ -396,6 +398,7 @@ export const Properties = ({ task, meId = null, tokens, reasoningTokens, context
         <TaskAttachmentsGroup taskId={task.id} pr={task.repos.flatMap((repo) => (repo.pr === null ? [] : [{ number: repo.pr.number, url: repo.pr.url }]))[0] ?? null} />
         <TaskMemory taskId={task.id} />
         <TaskConnectorsGroup connectors={activeConnectors} linkedDocs={task.linkedDocs} />
+        {meetingNotesSection}
         <Details open={details.open} onOpen={details.onOpen}>
           <PropGroup title={t("taskPage.panel.task")}>
             <PropRow label={t("taskPage.panel.startedBy")}>

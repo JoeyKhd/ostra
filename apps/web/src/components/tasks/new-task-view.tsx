@@ -26,7 +26,7 @@ import type { ReactNode, SubmitEvent } from "react";
 import { branchSlugFor, titleFromPrompt } from "@ostra/domain/branch-name";
 import type { FileLimits } from "@ostra/domain/file-limits";
 import { projectIdSchema, runnerIdSchema } from "@ostra/protocol";
-import type { ProjectId } from "@ostra/protocol";
+import type { MeetingNoteId, ProjectId } from "@ostra/protocol";
 
 import { ProfilePicker, useStartProfile } from "@/components/agent-profiles/profile-picker";
 import type { StartProfile } from "@/components/agent-profiles/profile-picker";
@@ -52,6 +52,7 @@ import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
 
 import { BudgetReason } from "./budget-reason";
+import { NewTaskMeetingPicker } from "./attachments/linked-meetings-section";
 import { AttachButton } from "./composer/attach-button";
 import { limitsText, trayNoteOf } from "./composer/attach-words";
 import type { ImageInput } from "./composer/attach-words";
@@ -461,9 +462,15 @@ export const NewTaskView = () => {
   const textarea = useRef<HTMLTextAreaElement>(null);
   // Milestone 12 (F-018/c13): Paid by's pin, `null` for Automatic. The line's own pin is what's sent.
   const [pin, setPin] = useState<LineSubscriptionId | null>(null);
+  // Milestone 17 (F-182/c2): project-scoped meeting notes attached when starting a prompt task.
+  const [selectedMeetingIds, setSelectedMeetingIds] = useState<ReadonlySet<MeetingNoteId>>(() => new Set());
 
   const project = projects.data?.find((item) => item.id === picked) ?? projects.data?.[0];
   const projectId = project?.id;
+  const projectMeetings = useQuery(
+    trpc.meetings.notes.list.queryOptions(projectId === undefined ? skipToken : { projectId, limit: 50 }),
+  );
+  const attachMeetingToTask = useMutation(trpc.meetings.notes.attachToTask.mutationOptions());
   const detail = useQuery(trpc.projects.get.queryOptions(projectId === undefined ? skipToken : { projectId }));
   const tasks = useQuery(trpc.tasks.list.queryOptions(projectId === undefined ? skipToken : { projectId }));
   const recent = useMemo(() => (tasks.data ?? []).flatMap((group) => group.tasks), [tasks.data]);
@@ -509,6 +516,13 @@ export const NewTaskView = () => {
   const create = useMutation(
     trpc.tasks.create.mutationOptions({
       onSuccess: async ({ taskId }) => {
+        if (projectId !== undefined && selectedMeetingIds.size > 0) {
+          await Promise.allSettled(
+            [...selectedMeetingIds].map((meetingNoteId) =>
+              attachMeetingToTask.mutateAsync({ projectId, meetingNoteId, taskId }),
+            ),
+          );
+        }
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: trpc.tasks.pathKey() }),
           queryClient.invalidateQueries({ queryKey: trpc.projects.pathKey() }),
@@ -647,7 +661,15 @@ export const NewTaskView = () => {
                   <ToggleGroupItem value="code" disabled={starting} className="text-sm">{t("newTask.kindCode")}</ToggleGroupItem>
                   <ToggleGroupItem value="refine" disabled={starting} className="text-sm">{t("newTask.kindRefine")}</ToggleGroupItem>
                 </ToggleGroup>
-                <ProjectPicker projects={projects.data} project={project} onPick={setPicked} disabled={starting} />
+                <ProjectPicker
+                  projects={projects.data}
+                  project={project}
+                  onPick={(nextId) => {
+                    setPicked(nextId);
+                    setSelectedMeetingIds(new Set());
+                  }}
+                  disabled={starting}
+                />
                 <ProfilePicker options={profiles.options} chosen={profiles.chosen} onPick={profiles.pick} disabled={starting} />
                 <RunOnPicker runners={runners.data} runner={runner} onPick={setRunOn} disabled={starting} choices={choices.data} project={project.name} />
                 {claudeLine?.state === "ready" && claudeLine.showPaidBy ? <PaidByPicker line={claudeLine} onPick={setPin} disabled={starting} now={now} /> : null}
@@ -684,6 +706,22 @@ export const NewTaskView = () => {
           </div>
           {projectId === undefined ? null : <ComposerRepoNotes projectId={projectId} repos={repos} />}
         </form>
+        {project === undefined ? null : (
+          <NewTaskMeetingPicker
+            projectName={project.name}
+            available={projectMeetings.data?.notes ?? []}
+            selectedIds={selectedMeetingIds}
+            disabled={starting}
+            onToggle={(id) => {
+              setSelectedMeetingIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              });
+            }}
+          />
+        )}
         {noKey === null || projectId === undefined ? null : (
           <NoKeyReason id={NO_KEY_ID} noKey={noKey} projectId={projectId} organizationAdmin={organizationAdmin} admins={admins} />
         )}
