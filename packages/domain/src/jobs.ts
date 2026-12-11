@@ -15,6 +15,7 @@ import {
   gitShaSchema,
   leaseEpochSchema,
   libraryItemIdSchema,
+  meetingDraftPrioritySchema,
   meetingNoteIdSchema,
   meetingSourceIdSchema,
   memberIdSchema,
@@ -476,14 +477,17 @@ export const jobPayloadSchemas = {
     taskId: taskIdSchema,
     meetingNoteId: meetingNoteIdSchema,
     draftId: draftIdSchema,
+    version: z.number().int().positive().optional(),
     memberId: memberIdSchema,
     items: z
       .array(
         z.strictObject({
           draftItemKey: draftItemKeySchema,
           boardId: boardIdSchema,
-          assigneeMemberId: memberIdSchema.nullable(),
-          assigneeTrackerUserId: z.string().min(1).max(200).nullable(),
+          assigneeMemberId: memberIdSchema.nullable().optional(),
+          assigneeTrackerUserId: z.string().min(1).max(200).nullable().optional(),
+          priority: meetingDraftPrioritySchema.nullable().optional(),
+          type: z.string().trim().min(1).max(runnerLimits.meetingDraftTypeMaxChars).nullable().optional(),
         }),
       )
       .min(1)

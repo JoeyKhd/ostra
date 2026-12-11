@@ -611,7 +611,13 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
     }
     const response = result.value;
     if ("draftId" in response) {
-      log.info("draft submitted", { draftId: response.draftId, version: response.version, acceptanceCriteria: input.acceptanceCriteria.length, subTickets: input.subTickets.length });
+      log.info("draft submitted", {
+        draftId: response.draftId,
+        version: response.version,
+        acceptanceCriteria: input.acceptanceCriteria.length,
+        subTickets: input.subTickets.length,
+        ...(input.proposedTickets === undefined ? {} : { proposedTickets: input.proposedTickets.length }),
+      });
       return answer(draftResultText(response));
     }
     log.info("draft refused", { code: response.code });

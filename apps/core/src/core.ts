@@ -104,6 +104,7 @@ import { projectStatusHandler } from "./tracker/project-status.ts";
 import { drainTicketWrites, ticketSyncHandler } from "./tracker/writer.ts";
 import { agentEventHandler } from "./linear/agent-mode/events.ts";
 import { draftApplyHandler, enqueueBuiltInProfileSeeds, seedProfilesHandler } from "./refine/apply.ts";
+import { draftApplyMeetingHandler } from "./refine/apply-meeting.ts";
 import { ensureLibraryCleanupSchedule, libraryCleanupHandler } from "./library/cleanup.ts";
 import { checkUpdatesHandler, enqueueLibrarySourceSeeds, enqueueLibraryUpdateChecks, libraryBlobRead, libraryBlobs, seedSourcesHandler } from "./library/library.ts";
 import { handleDraftEndpoint } from "./runner-http/draft.ts";
@@ -145,6 +146,7 @@ import { createSlackStatusUpdater } from "./slack/status-updater.ts";
 import { ensureSlackTokenCheckSchedule, slackTokenCheckHandler } from "./slack/token-refresh.ts";
 import { ensureMeetingsPollSchedule, pollConferenceHandler, pollSourcesHandler } from "./meetings/poller.ts";
 import type { MeetingPollerDeps } from "./meetings/poller.ts";
+import { startMeetingRefineTask } from "./meetings/refine-start.ts";
 
 import { runnerNpm } from "./gateway/runner-npm.ts";
 import { CORE_VERSION } from "./version.ts";
@@ -674,6 +676,12 @@ export const startCore = async (
       serverVersion: CORE_VERSION,
     },
     apiBaseUrlOverride: settings.connectors.googleApiUrl,
+    onAutoRefine: async (input) => {
+      await startMeetingRefineTask(
+        { db, jobs, notices, audit: postgresAuditLog, clock: systemClock, blobs, logger },
+        { organizationId: input.organizationId, projectId: input.projectId, meetingNoteId: input.meetingNoteId, memberId: null },
+      );
+    },
   };
   await jobs.work("meetings.poll-sources", pollSourcesHandler(meetingsPollerDeps), { localConcurrency: 1 });
   await jobs.work("meetings.poll-conference", pollConferenceHandler(meetingsPollerDeps), { localConcurrency: 2 });
@@ -859,6 +867,20 @@ export const startCore = async (
         const read = await blobs.read(organizationId, blobIdSchema.parse(blobId));
         return read.ok ? read.value.bytes : null;
       },
+    }),
+    { localConcurrency: 2 },
+  );
+  await jobs.work(
+    "draft.apply-meeting",
+    draftApplyMeetingHandler({
+      db,
+      trackers,
+      jobs,
+      notices,
+      audit: postgresAuditLog,
+      clock: systemClock,
+      publicUrl: settings.publicUrl,
+      logger,
     }),
     { localConcurrency: 2 },
   );

@@ -238,7 +238,7 @@ export const saveDraft: SaveDraft = async (deps, input) => {
   }
   const task = await tx.task.findUniqueOrThrow({
     where: { id: input.taskId },
-    select: { id: true, kind: true, projectId: true },
+    select: { id: true, kind: true, source: true, projectId: true },
   });
   if (task.kind !== "refine") {
     return { ok: false, error: "wrong-kind", message: "Only a refine task hands in a draft" };
@@ -246,6 +246,9 @@ export const saveDraft: SaveDraft = async (deps, input) => {
   const draft = refineDraftSchema.safeParse(input.draft);
   if (!draft.success) {
     return { ok: false, error: "invalid", message: "The draft doesn't fit the draft's shape" };
+  }
+  if (task.source === "meeting_note" && (draft.data.proposedTickets === undefined || draft.data.proposedTickets.length === 0)) {
+    return { ok: false, error: "invalid", message: "A meeting refine draft must include proposedTickets" };
   }
   const version = await nextVersionInTx(tx, task.id);
   if (version > DRAFT_VERSIONS_MAX) {

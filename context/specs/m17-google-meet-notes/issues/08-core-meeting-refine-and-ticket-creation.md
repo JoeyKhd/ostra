@@ -1,6 +1,6 @@
 # 08: Core: meeting refine start, multi-ticket `submit_draft`, decision memory proposals and idempotent ticket creation
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 01, 02, 05, 07
 Features: F-181 (c4), F-183 (c1, c2, c3, c5)
@@ -25,8 +25,10 @@ Wire meeting-sourced refine tasks (`kind: "refine"`, `source: "meeting_note"`) a
 
 ## Done when
 
-- [ ] Tests prove: manual **Draft tickets** starts a read-only refine task with `.ostra/meetings/` attached (`F-183/c1`); auto-refine triggers at most once per `(projectId, googleDocId)` and never on `Outside attendees` (`F-183/c2`); `submit_draft` with `proposedTickets` moves the task to `needs you` without touching any tracker (`F-183/c3`); `draft.apply-meeting` creates tickets across Linear, Jira and GitHub Issues fakes (with priority, type and assignee), skips already-created items on retry/double-click with zero duplicates, links created tickets back to `MeetingNote`, and shows already-created items on reopen (`F-183/c5`); aligned decision creates a scanned `MemoryProposal` without touching `MemoryNote` (`F-181/c4`).
-- [ ] Whole-repo checks pass.
-- [ ] Committed as `✨ add meeting refine tasks and idempotent multi-ticket creation`.
+- [x] Tests prove: manual **Draft tickets** starts a read-only refine task with `.ostra/meetings/` attached (`F-183/c1`); auto-refine triggers at most once per `(projectId, googleDocId)` and never on `Outside attendees` (`F-183/c2`); `submit_draft` with `proposedTickets` moves the task to `needs you` without touching any tracker (`F-183/c3`); `draft.apply-meeting` creates tickets across Linear, Jira and GitHub Issues fakes (with priority, type and assignee), skips already-created items on retry/double-click with zero duplicates, links created tickets back to `MeetingNote`, and shows already-created items on reopen (`F-183/c5`); aligned decision creates a scanned `MemoryProposal` without touching `MemoryNote` (`F-181/c4`).
+- [x] Whole-repo checks pass.
+- [x] Committed as `✨ refine meeting notes into reviewable tickets`.
 
 ## Comments
+
+- **2026-12-11:** Implemented meeting-sourced refine task start & reopen prompt builder (`apps/core/src/meetings/refine-start.ts`), multi-ticket `submit_draft` persistence into `RefineDraft.proposedTickets` (`packages/domain/src/use-cases/refine-drafts.ts`, `apps/runner/src/sidecar/mcp-tools.ts`), IDs-only `draft.apply-meeting` job (`packages/domain/src/jobs.ts`, `packages/jobs/src/definitions.ts`), idempotent multi-ticket creation across Linear, Jira, and GitHub Issues with marker-based partial-failure retry safety and `MeetingNoteTicketLink` back-linking (`apps/core/src/refine/apply-meeting.ts`), scanned `Aligned` decision → `MemoryProposal` helper (`apps/core/src/meetings/decision-memory.ts`), and core wiring (`apps/core/src/core.ts`). Verified with keyed Postgres tests (`apps/core/src/meetings/refine-and-apply.test.ts`), typecheck, and lint across touched packages.
