@@ -41,7 +41,7 @@ import {
   messageIntentSupportedAt,
   planTextSchema,
 } from "../events/agent-events.ts";
-import { messageBoxFilesSchema } from "../task/files.ts";
+import { isMeetingFilePath, messageBoxFilesSchema, messageBoxFilesSchemaV12 } from "../task/files.ts";
 import {
   checkoutDirSchema,
   gitPersonSchema,
@@ -245,6 +245,28 @@ export const steerBodySchemaV7 = steerBodySchemaV1.extend({
  * and its own, until the next list. Missing means unchanged. A minor-7 peer's codec drops it, so
  * there a member credited mid-session gets their trailer from the task's next dispatch.
  */
+export const steerBodySchemaV12 = steerBodySchemaV1
+  .extend({
+    /** Minor 8: may be empty when the message carries files. */
+    text: z.string().max(runnerLimits.steerTextMaxChars),
+    /** Minor 2: why the message was written, for the thread's marker. Missing means `message`. */
+    intent: messageIntentSchema.optional(),
+    /** Minor 5: the turn is an automatic round: the runner answers its questions with the neutral reply. */
+    automatic: z.boolean().optional(),
+    /** Minor 8 to 12: the message's own files, in its order (no `meetings/` paths). */
+    files: messageBoxFilesSchemaV12.optional(),
+    /** Minor 8: the IDs of the message's files that go to the agent as images too. */
+    images: z.array(messageFileIdSchema).max(runnerLimits.promptImagesMax).optional(),
+    /** Minor 8 (F-078): the task's `Co-authored-by` trailers from this message on, as the spec's `coAuthors`. Never logged. */
+    coAuthors: z.array(gitPersonSchema).optional(),
+  })
+  .refine((body) => body.text.length > 0 || (body.files?.length ?? 0) > 0, "a message has text or files")
+  .refine((body) => new Set(body.images ?? []).size === (body.images ?? []).length, "each image once")
+  .refine(
+    (body) => (body.images ?? []).every((id) => (body.files ?? []).some((file) => file.fileId === id && file.kind === "image")),
+    "an image is one of the message's image files",
+  );
+
 export const steerBodySchema = steerBodySchemaV1
   .extend({
     /** Minor 8: may be empty when the message carries files. */
@@ -253,7 +275,7 @@ export const steerBodySchema = steerBodySchemaV1
     intent: messageIntentSchema.optional(),
     /** Minor 5: the turn is an automatic round: the runner answers its questions with the neutral reply. */
     automatic: z.boolean().optional(),
-    /** Minor 8: the message's own files, in its order. */
+    /** Minor 8 (minor 13 adds `meetings/`): the message's own files, in its order. */
     files: messageBoxFilesSchema.optional(),
     /** Minor 8: the IDs of the message's files that go to the agent as images too. */
     images: z.array(messageFileIdSchema).max(runnerLimits.promptImagesMax).optional(),
@@ -641,6 +663,7 @@ const snapshotBuildV11 = z.strictObject({ ...envelope, kind: z.literal("snapshot
 const resume = z.strictObject({ ...envelope, kind: z.literal("resume"), body: resumeBodySchema });
 
 const steerV7 = z.strictObject({ ...envelope, kind: z.literal("steer"), body: steerBodySchemaV7 });
+const steerV12 = z.strictObject({ ...envelope, kind: z.literal("steer"), body: steerBodySchemaV12 });
 const steer = z.strictObject({ ...envelope, kind: z.literal("steer"), body: steerBodySchema });
 
 /** Minor 7's new commands, with every carrier's: `preview.input` is the HTTP carrier's only. */
@@ -653,10 +676,10 @@ const minor7CommandOptions = [
 ] as const;
 const previewInput = z.strictObject({ ...envelope, kind: z.literal("preview.input"), body: previewInputBodySchema });
 
-/** Minor 8's commands on every carrier but the dispatch: minor 7's, with the steer's files (ADR 0070). No `preview.input`. */
+/** Minor 8's commands on every carrier but the dispatch: minor 7's, with the steer's files (ADR 0070, no `meetings/`). No `preview.input`. */
 const minor8OtherOptions = [
   ...sharedCommandOptions,
-  steer,
+  steerV12,
   approvalAnswer,
   release,
   questionAnswer,
@@ -679,8 +702,22 @@ const minor11CommandOptions = [
   z.strictObject({ ...envelope, kind: z.literal("credentials.changed"), body: credentialsChangedBodySchema }),
 ] as const;
 
-/** Minor 11's commands on every carrier but the dispatch: minor 8's, with the snapshot build's agent. No `preview.input`. */
-const minor11OtherOptions = [
+/** Minor 11 and 12's commands on every carrier but the dispatch: minor 8's, with the snapshot build's agent (no `meetings/` steer files). No `preview.input`. */
+const minor12OtherOptions = [
+  ...sharedCommandOptions,
+  steerV12,
+  approvalAnswer,
+  release,
+  questionAnswer,
+  planAnswer,
+  snapshotBuildV11,
+  setEffort,
+  resume,
+  ...minor7CommandOptions,
+] as const;
+
+/** Minor 13's commands on every carrier but the dispatch: minor 12's, with `meetings/` steer files. No `preview.input`. */
+const minor13OtherOptions = [
   ...sharedCommandOptions,
   steer,
   approvalAnswer,
@@ -694,16 +731,22 @@ const minor11OtherOptions = [
 ] as const;
 
 /**
- * Commands at the current minor (11): minor 8's, with `agent.prepare` and `credentials.changed`,
- * the dispatch's agent and the snapshot build's (F-018). `preview.input` is in the type, and only
- * the HTTP carrier's codec reads it (`httpDownFrameCodec`).
+ * Commands at the current minor (13): minor 11's, with `.ostra/meetings/` files on `steer`
+ * (F-182). `preview.input` is in the type, and only the HTTP carrier's codec reads it
+ * (`httpDownFrameCodec`).
  */
-export const commandSchema = z.discriminatedUnion("kind", [dispatch, ...minor11OtherOptions, previewInput, ...minor11CommandOptions]);
+export const commandSchema = z.discriminatedUnion("kind", [dispatch, ...minor13OtherOptions, previewInput, ...minor11CommandOptions]);
 export type Command = z.infer<typeof commandSchema>;
 export type CommandOf<K extends CommandKind> = Extract<Command, { kind: K }>;
 
-/** Minor 11's commands on the WebSocket: every kind but `preview.input`, which rides the preview connection there. */
-export const commandSchemaV11WebSocket = z.discriminatedUnion("kind", [dispatch, ...minor11OtherOptions, ...minor11CommandOptions]);
+/** Minor 13's commands on the WebSocket: every kind but `preview.input`, which rides the preview connection there. */
+export const commandSchemaV13WebSocket = z.discriminatedUnion("kind", [dispatch, ...minor13OtherOptions, ...minor11CommandOptions]);
+
+/** Minors 11 and 12's commands on the HTTP carrier: `preview.input` included, no `meetings/` steer files. */
+export const commandSchemaV12 = z.discriminatedUnion("kind", [dispatch, ...minor12OtherOptions, previewInput, ...minor11CommandOptions]);
+
+/** Minors 11 and 12's commands on the WebSocket: every kind but `preview.input`, no `meetings/` steer files. */
+export const commandSchemaV11WebSocket = z.discriminatedUnion("kind", [dispatch, ...minor12OtherOptions, ...minor11CommandOptions]);
 
 /** Minors 8 to 10's commands on the HTTP carrier: `preview.input` included, no minor-11 kind. */
 export const commandSchemaV10 = z.discriminatedUnion("kind", [...minor8CommandOptions, previewInput]);
@@ -794,6 +837,40 @@ export const commandSchemaV0 = z.discriminatedUnion("kind", [...sharedCommandOpt
 export const canSendFiles = (peerMinor: number): boolean => peerMinor >= 8;
 
 /**
+ * Whether a peer at `minor` may be sent `.ostra/meetings/` files (milestone 17, F-182, ADR 0080):
+ * a minor-13 one.
+ */
+export const canSendMeetingFiles = (peerMinor: number): boolean => peerMinor >= 13;
+
+/**
+ * A steer as a minor-12 peer reads it: omits any `meetings/` files (and removes them from
+ * `images`). A steer that carries only meeting files and no text is refused: core never sends one
+ * below minor 13 (`canSendMeetingFiles`).
+ */
+const steerForMinor12 = (body: CommandOf<"steer">["body"]): CommandOf<"steer">["body"] => {
+  const files = body.files;
+  if (files?.some((file) => isMeetingFilePath(file.path)) !== true) {
+    return body;
+  }
+  const removedIds = new Set<string>(files.filter((file) => isMeetingFilePath(file.path)).map((file) => file.fileId));
+  const keptFiles = files.filter((file) => !removedIds.has(file.fileId));
+  if (keptFiles.length === 0 && body.text.length === 0) {
+    throw new Error("a steer with only meeting files can't be sent below protocol minor 13: check canSendMeetingFiles first");
+  }
+  const minor12 = { ...body };
+  if (keptFiles.length === 0) {
+    Reflect.deleteProperty(minor12, "files");
+    Reflect.deleteProperty(minor12, "images");
+  } else {
+    minor12.files = keptFiles;
+    if (body.images !== undefined) {
+      minor12.images = body.images.filter((id) => !removedIds.has(id));
+    }
+  }
+  return minor12;
+};
+
+/**
  * A steer as a minor-7 peer reads it: without `files`, `images` and `coAuthors`, and a
  * `ticket-update` intent read as `message`. A steer that carries files is refused: core never sends
  * one below minor 8 (`canSendFiles`), and dropping them would lose the member's files without a
@@ -826,15 +903,19 @@ const steerForMinor7 = (body: CommandOf<"steer">["body"]): CommandOf<"steer">["b
  * and that peer refuses it: the outbox checks `commandKindSupportedAt` first.
  */
 export const encodeCommandForMinor = (latest: Command, minor: number): Command => {
-  if (minor >= 11) {
+  if (minor >= 13) {
     return latest;
   }
+  const at12: Command = latest.kind === "steer" ? { ...latest, body: steerForMinor12(latest.body) } : latest;
+  if (minor >= 11) {
+    return at12;
+  }
   const current: Command =
-    latest.kind === "dispatch"
-      ? { ...latest, body: dispatchBodyStripV7.parse(latest.body) }
-      : latest.kind === "snapshot-build"
-        ? { ...latest, body: snapshotBuildBodyStripV10.parse(latest.body) }
-        : latest;
+    at12.kind === "dispatch"
+      ? { ...at12, body: dispatchBodyStripV7.parse(at12.body) }
+      : at12.kind === "snapshot-build"
+        ? { ...at12, body: snapshotBuildBodyStripV10.parse(at12.body) }
+        : at12;
   if (minor >= 8) {
     return current;
   }

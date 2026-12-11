@@ -15,6 +15,8 @@ import {
   draftIdSchema,
   effortChangeIdSchema,
   environmentProposalIdSchema,
+  meetingNoteIdSchema,
+  meetingSourceIdSchema,
   memberIdSchema,
   messageFileIdSchema,
   modelIdSchema,
@@ -77,6 +79,10 @@ import type {
 } from "../runner/http.ts";
 import type {
   EnvironmentProposal,
+  MeetingNotesReadInput,
+  MeetingNotesReadResponse,
+  MeetingNotesSearchInput,
+  MeetingNotesSearchResponse,
   ProposeEnvironmentInput,
   RecordAppInput,
   RecordStep,
@@ -190,6 +196,12 @@ export const fixtureIds = {
   oauthGrant: oauthGrantIdSchema.parse("0196f1a0-0000-7000-8000-000000000036"),
   linkedDocFile: messageFileIdSchema.parse("0196f1a0-0000-7000-8000-000000000037"),
   linkedDocBlob: blobIdSchema.parse("0196f1a0-0000-7000-8000-000000000038"),
+  // Minor 13 (milestone 17, F-180..F-183, ADR 0080).
+  meetingNote: meetingNoteIdSchema.parse("0196f1a0-0000-7000-8000-000000000039"),
+  otherMeetingNote: meetingNoteIdSchema.parse("0196f1a0-0000-7000-8000-00000000003a"),
+  meetingSource: meetingSourceIdSchema.parse("0196f1a0-0000-7000-8000-00000000003b"),
+  meetingNoteFile: messageFileIdSchema.parse("0196f1a0-0000-7000-8000-00000000003c"),
+  meetingNoteBlob: blobIdSchema.parse("0196f1a0-0000-7000-8000-00000000003d"),
 } as const;
 
 const ids = fixtureIds;
@@ -2119,4 +2131,111 @@ export const linkedDocFileFixture: TaskSpecMessageFile = {
   contentType: "text/markdown",
   path: "docs/acme-architecture-spec.md",
   text: null,
+};
+
+// ---------- minor 13 (milestone 17, F-182, F-183, ADR 0080) ----------
+
+/** A fenced meeting note snapshot staged under `.ostra/meetings/` (minor 13, F-182). */
+export const meetingNoteFileFixture: TaskSpecMessageFile = {
+  fileId: ids.meetingNoteFile,
+  blobId: ids.meetingNoteBlob,
+  size: 4096,
+  sha256: fixtureDigests.sha256,
+  kind: "text",
+  contentType: "text/markdown",
+  path: "meetings/2026-12-11-sprint-planning.md",
+  text: null,
+};
+
+/** Sidecar meeting notes MCP tool inputs and responses (minor 13, F-182). Every value is fake. */
+export const meetingNotesMcpFixtures = {
+  searchRequest: { query: "oauth refresh", limit: 10 },
+  searchResponse: {
+    notes: [
+      {
+        id: ids.meetingNote,
+        title: "Sprint planning: OAuth broker & Meet notes",
+        meetingStartedAt: 1_900_000_000_000,
+        attendanceTrust: "internal_only",
+        sourceKind: "gemini_notes",
+        snippet: "Decided to serialize OAuth refresh per grant and ship Google Meet notes before launch.",
+        linkedTicketKeys: [ids.ticketKey],
+      },
+    ],
+  },
+  readRequest: { meetingNoteIds: [ids.meetingNote, ids.otherMeetingNote] },
+  readResponse: {
+    notes: [
+      {
+        id: ids.meetingNote,
+        status: "ok",
+        title: "Sprint planning: OAuth broker & Meet notes",
+        meetingStartedAt: 1_900_000_000_000,
+        attendanceTrust: "internal_only",
+        markdown: "```\n# Sprint planning\nDecided to serialize OAuth refresh.\n```",
+      },
+      {
+        id: ids.otherMeetingNote,
+        status: "not_found",
+      },
+    ],
+  },
+} as const satisfies {
+  readonly searchRequest: MeetingNotesSearchInput;
+  readonly searchResponse: MeetingNotesSearchResponse;
+  readonly readRequest: MeetingNotesReadInput;
+  readonly readResponse: MeetingNotesReadResponse;
+};
+
+/** A multi-ticket meeting refine draft, as `submit_draft` takes it (minor 13, F-183). */
+export const meetingRefineDraftFixture: RefineDraft = {
+  description: "Drafted 2 tickets from Sprint planning (2026-12-11).",
+  acceptanceCriteria: [],
+  edgeCases: [],
+  openQuestions: ["Should auto-drafting be enabled on the backend project by default?"],
+  subTickets: [],
+  proposedTickets: [
+    {
+      draftItemKey: "add-meeting-files-box-path",
+      title: "Stage attached meeting notes under .ostra/meetings/",
+      description: "Write each attached meeting note snapshot under `.ostra/meetings/<safe-name>.md` outside repos.",
+      acceptanceCriteria: ["Meeting files are written outside repos with SHA-256 verification."],
+      edgeCases: ["Windows reserved names are rejected before reaching disk."],
+      openQuestions: [],
+      sourceActionItem: "@Ana to stage meeting notes under .ostra/meetings/ before task start.",
+      suggestedAssigneeEmail: "ana@example.com",
+      priority: 2,
+      type: "Feature",
+    },
+    {
+      draftItemKey: "add-meeting-search-mcp-tool",
+      title: "Expose project-scoped meeting_notes_search and meeting_notes_read MCP tools",
+      description: "Forward meeting search and batch read from the sidecar to core using the task token.",
+      acceptanceCriteria: ["Foreign project IDs always answer not_found."],
+      edgeCases: ["More than 10 IDs in one batch is rejected."],
+      openQuestions: ["Should snippets highlight matched terms?"],
+      sourceActionItem: "Expose meeting_notes_search and meeting_notes_read on the sidecar MCP server.",
+      suggestedAssigneeEmail: null,
+      priority: null,
+      type: null,
+    },
+  ],
+};
+
+/** A task spec carrying a staged `.ostra/meetings/` file and the `"meetings"` tool set (minor 13, F-182). */
+export const taskSpecMeetingFilesFixture: TaskSpec = {
+  ...taskSpecFixture,
+  files: [meetingNoteFileFixture],
+  promptFiles: { fileIds: [ids.meetingNoteFile], images: [] },
+  tools: ["pr-text", "memory", "meetings"],
+};
+
+/** A meeting-sourced refine task spec (minor 13, F-183). */
+export const taskSpecMeetingRefineFixture: TaskSpec = {
+  ...taskSpecFixture,
+  kind: "refine",
+  meetingNoteId: ids.meetingNote,
+  files: [meetingNoteFileFixture],
+  promptFiles: { fileIds: [ids.meetingNoteFile], images: [] },
+  tools: ["draft", "memory", "meetings"],
 };

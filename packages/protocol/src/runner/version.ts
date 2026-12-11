@@ -107,8 +107,18 @@ export const PROTOCOL_MAJOR = 1;
  * minor-11 peer still works inside the window: `encodeTaskCredentialsForMinor` strips `refreshable`
  * and `expiresAt` so its strict credentials schema accepts the payload, and it never calls the new
  * refresh endpoint. A minor-10 peer is outside the window.
+ * Milestone 17 ships minor 13 (F-182, F-183, ADR 0080): Google Meet meeting notes. Branded
+ * `MeetingNoteId` and `MeetingSourceId`, `.ostra/meetings/<safe-name>.md` workspace files and the
+ * `meeting` file origin, the `"meetings"` sidecar MCP tool set (`meeting_notes_search` and
+ * `meeting_notes_read` via `POST /runner/v1/tasks/:taskId/meetings/{search,read}`), multi-ticket
+ * `submit_draft` (`proposedTickets` on `refineDraftSchema`), `meetingNoteId` on meeting-sourced
+ * refine specs, and `untrustedMeetingDataBanner`. A minor-12 peer still works inside the window:
+ * it is never offered tasks requiring meeting files (`meeting-files`), meeting tools
+ * (`meeting-tools`) or meeting refine drafts (`meeting-refine`), and down-encoding omits
+ * `meetings/` files, strips `"meetings"` from `tools`, strips `meetingNoteId`, and drops
+ * `proposedTickets` (`encodeDraftRequestForMinor`). A minor-11 peer is outside the window.
  */
-export const PROTOCOL_MINOR = 12;
+export const PROTOCOL_MINOR = 13;
 
 /** The URL prefix of every runner endpoint. */
 export const RUNNER_PATH_PREFIX = `/runner/v${String(PROTOCOL_MAJOR)}`;

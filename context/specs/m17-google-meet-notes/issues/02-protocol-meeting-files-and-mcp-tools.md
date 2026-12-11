@@ -1,6 +1,6 @@
 # 02: Protocol: `.ostra/meetings/` files, sidecar MCP tools and multi-ticket `submit_draft`
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: none
 Features: F-182 (c3, c4), F-183 (c3)
@@ -23,10 +23,12 @@ Bump `PROTOCOL_MINOR` by 1 above the current minor on `main`, keeping full down-
 
 ## Done when
 
-- [ ] Unit tests cover `fileBoxPathSchema` for `meetings/<safe-name>.md` (refusing `..`, path separators, Windows reserved names) (`F-182/c3`).
-- [ ] Schema tests cover `meeting_notes_search`, `meeting_notes_read` (1..10 cap, unknown-field rejection) (`F-182/c4`) and `submit_draft` `proposedTickets` (duplicate key rejection, byte caps) (`F-183/c3`).
-- [ ] Version-matrix and recorded-minor tests pass across the compatibility window.
-- [ ] Whole-repo checks pass.
+- [x] Unit tests cover `fileBoxPathSchema` for `meetings/<safe-name>.md` (refusing `..`, path separators, Windows reserved names) (`F-182/c3`).
+- [x] Schema tests cover `meeting_notes_search`, `meeting_notes_read` (1..10 cap, unknown-field rejection) (`F-182/c4`) and `submit_draft` `proposedTickets` (duplicate key rejection, byte caps) (`F-183/c3`).
+- [x] Version-matrix and recorded-minor tests pass across the compatibility window.
+- [x] Whole-repo checks pass.
 - [ ] Committed as `✨ add meeting files, MCP tools and multi-ticket drafts to protocol`.
 
 ## Comments
+
+- *2026-12-11:* Bumped `PROTOCOL_MINOR` from 12 to 13, recorded `testing/recorded/minor-14.json` (window 12..14), added branded `MeetingNoteId` and `MeetingSourceId`, `.ostra/meetings/<safe-name>.md` (`MEETING_FILES_FOLDER`, `FileBoxPlace`, `fileBoxPathSchema`, `"meeting"` origin, `messageFilesBlock`, `boxPathFor`), `"meetings"` `OstraToolSet`, strict schemas and runner HTTP paths for `meeting_notes_search` and `meeting_notes_read`, multi-ticket `submit_draft` `proposedTickets` with duplicate-key rejection and UTF-8 byte caps, `untrustedMeetingDataBanner`, and full minor-12 down-encoding + `isTaskOfferable` gating (`meeting-files`, `meeting-tools`, `meeting-refine`). Verified with `packages/protocol/src/runner/minor-13.test.ts` (`F-182/c3`, `F-182/c4`, `F-183/c3`), `packages/protocol/src/runner/version-matrix.test.ts`, `packages/protocol/src/memory/quote.test.ts`, and `minor-3`..`minor-12` tests (13 test files, 209 tests passed), plus `@ostra/protocol` & `@ostra/domain` lint/typecheck, `@ostra/api`, `@ostra/core`, `@ostra/runner` typechecks, and `pnpm check:licenses`. Left unstaged for lead commit.

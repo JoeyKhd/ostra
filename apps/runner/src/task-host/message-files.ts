@@ -3,6 +3,7 @@ import type { AgentPromptImage, AgentPromptInput, Logger } from "@ostra/adapter-
 import {
   DOCS_FILES_FOLDER,
   isPromptImageContentType,
+  MEETING_FILES_FOLDER,
   MESSAGE_FILES_FOLDER,
   messageFilesBlock,
   parseFileBoxPath,
@@ -200,6 +201,8 @@ export const createMessageFiles = (deps: MessageFilesDeps): MessageFiles => {
         return "ticket";
       case DOCS_FILES_FOLDER:
         return "linked_doc";
+      case MEETING_FILES_FOLDER:
+        return "meeting";
       case MESSAGE_FILES_FOLDER:
         return "member";
       default:
@@ -252,7 +255,7 @@ export const createMessageFiles = (deps: MessageFilesDeps): MessageFiles => {
     const imagesNotSent: ImagesNotSent | null = !input.modelTakesImages ? "model" : !input.sessionTakesImages ? "agent" : null;
     const root = input.workspaceDir.replaceAll("\\", "/");
     const blocksOf = (message: PromptMessage): string[] =>
-      (["member", "ticket", "linked_doc"] as const).map((origin) => {
+      (["member", "ticket", "linked_doc", "meeting"] as const).map((origin) => {
         const files: MessageFilesBlockFile[] = [];
         const notSaved: FileNotSaved[] = [];
         for (const file of filesOf(message).filter((each) => originOf(each) === origin)) {

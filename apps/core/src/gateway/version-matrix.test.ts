@@ -131,6 +131,8 @@ describe("the version window on both carriers (F-061)", () => {
       [12, "http", "refused"],
       [13, "websocket", "refused"],
       [13, "http", "refused"],
+      [14, "websocket", "refused"],
+      [14, "http", "refused"],
     ]);
   });
 

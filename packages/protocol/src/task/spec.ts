@@ -5,6 +5,7 @@ import {
   blobIdSchema,
   checkIdSchema,
   clientMessageIdSchema,
+  meetingNoteIdSchema,
   modelIdSchema,
   noteIdSchema,
   organizationIdSchema,
@@ -37,7 +38,7 @@ import { networkRulesSchema } from "../config/network-rule.ts";
 import { utf8ByteLength } from "../json.ts";
 import { runnerLimits } from "../runner/limits.ts";
 import { appLabelSchema, appPathSchema, appPortSchema, appProcessNameSchema, screenshotWidthSchema } from "./app.ts";
-import { inputModalitySchema, promptFilesSchema, taskSpecMessageFileSchema } from "./files.ts";
+import { inputModalitySchema, isMeetingFilePath, promptFilesSchema, taskSpecMessageFileSchema, taskSpecMessageFileSchemaV12 } from "./files.ts";
 
 // The task spec: what a dispatch hands the runner, fetched from
 // `GET /runner/v1/tasks/:taskId/spec` once the runner has accepted the offer (ADR 0034). It holds
@@ -786,13 +787,17 @@ export type TaskSpecReview = z.infer<typeof taskSpecReviewSchema>;
 /** ostra's MCP tool sets at minors 5 and 6. */
 export const ostraToolSetSchemaV6 = z.enum(["pr-text", "memory", "draft", "review", "environment"]);
 
+/** ostra's MCP tool sets at minors 7 to 12: minor 5's plus `app` (no `meetings`). */
+export const ostraToolSetSchemaV12 = z.enum([...ostraToolSetSchemaV6.options, "app"]);
+
 /**
- * ostra's MCP tools the sidecar serves one task (ADR 0028, ADR 0038, ADR 0044, ADR 0068): the PR's
- * text (`set_pull_request_text`), the memory tools, a refine draft (`submit_draft`), a review
- * (`submit_review`), an environment proposal (`propose_environment`) and, from minor 7, the app
- * tools (`start_app`, `show_preview`, `take_screenshot` and `record_app`).
+ * ostra's MCP tools the sidecar serves one task (ADR 0028, ADR 0038, ADR 0044, ADR 0068, ADR 0080):
+ * the PR's text (`set_pull_request_text`), the memory tools, a refine draft (`submit_draft`), a
+ * review (`submit_review`), an environment proposal (`propose_environment`), from minor 7 the app
+ * tools (`start_app`, `show_preview`, `take_screenshot` and `record_app`), and from minor 13 the
+ * project-scoped meeting notes tools (`meeting_notes_search`, `meeting_notes_read`).
  */
-export const ostraToolSetSchema = z.enum([...ostraToolSetSchemaV6.options, "app"]);
+export const ostraToolSetSchema = z.enum([...ostraToolSetSchemaV12.options, "meetings"]);
 export type OstraToolSet = z.infer<typeof ostraToolSetSchema>;
 
 /** The tool sets a spec without `tools` gets: milestone 4's. */
@@ -851,10 +856,10 @@ const taskSpecShapeV7 = {
   environment: taskSpecEnvironmentSchema,
   /** Minor 2; minor 7 adds each service's preview. */
   services: z.array(taskSpecServiceSchema).max(runnerLimits.servicesMax).optional(),
-  /** Minor 5; minor 7 adds the `app` tools. Missing means `defaultOstraToolSets`. */
+  /** Minor 5; minor 7 adds the `app` tools (no `meetings` until minor 13). Missing means `defaultOstraToolSets`. */
   tools: z
-    .array(ostraToolSetSchema)
-    .max(ostraToolSetSchema.options.length)
+    .array(ostraToolSetSchemaV12)
+    .max(ostraToolSetSchemaV12.options.length)
     .refine((tools) => new Set(tools).size === tools.length, "each tool set once")
     .optional(),
 };
@@ -870,7 +875,7 @@ const promptedFileIds = (spec: {
   readonly restore?: { readonly pendingMessages: readonly { readonly files?: { readonly fileIds: readonly string[] } | undefined }[] } | undefined;
 }): readonly string[] => [...(spec.promptFiles?.fileIds ?? []), ...(spec.restore?.pendingMessages ?? []).flatMap((message) => message.files?.fileIds ?? [])];
 
-/** Minor 8's spec fields, shared by minors 9 and 10's shapes. */
+/** Minor 8's spec fields, shared by minors 9, 10, 11 and 12's shapes (no `meetings/` files or `meetings` tools). */
 const taskSpecShapeV8 = {
   ...taskSpecShapeV7,
   /** Minor 8: the model's input modalities. */
@@ -878,16 +883,31 @@ const taskSpecShapeV8 = {
   /** Minor 1; minor 8 adds each pending message's files. */
   restore: taskSpecRestoreSchema.optional(),
   /** Minor 8: every sent file of the task, oldest first, within `taskFilesMax` and `taskFilesTotalBytes`. Missing means none. */
-  files: z.array(taskSpecMessageFileSchema).max(runnerLimits.taskFilesMax).optional(),
+  files: z.array(taskSpecMessageFileSchemaV12).max(runnerLimits.taskFilesMax).optional(),
   /** Minor 8: the first prompt's files. Missing means none. */
   promptFiles: promptFilesSchema.optional(),
 };
 
-/** The current spec's fields: minor 10's, with minor 11's agent section (its options and who pays). */
-const taskSpecCurrentShape = {
+/** Minor 11 and 12's spec fields: minor 10's, with minor 11's agent section (its options and who pays). */
+const taskSpecShapeV12 = {
   ...taskSpecShapeV8,
   /** Minor 11: the profile's options and who pays (F-018). */
   agent: taskSpecAgentSchema,
+};
+
+/** The current spec's fields (minor 13): minor 12's, with `.ostra/meetings/` files, `meetings` tools, and optional `meetingNoteId`. */
+const taskSpecCurrentShape = {
+  ...taskSpecShapeV12,
+  /** Minor 13: adds `.ostra/meetings/<safe-name>.md` files (F-182). */
+  files: z.array(taskSpecMessageFileSchema).max(runnerLimits.taskFilesMax).optional(),
+  /** Minor 13: adds the `meetings` tool set (`meeting_notes_search`, `meeting_notes_read`). Missing means `defaultOstraToolSets`. */
+  tools: z
+    .array(ostraToolSetSchema)
+    .max(ostraToolSetSchema.options.length)
+    .refine((tools) => new Set(tools).size === tools.length, "each tool set once")
+    .optional(),
+  /** Minor 13: source meeting note for a meeting-sourced refine task (`source: "meeting_note"`, F-183). */
+  meetingNoteId: meetingNoteIdSchema.nullable().optional(),
 };
 
 /** The files' rules, which a spec of minor 10 and later holds to: each file once, within the cap, and every prompt's file one of them. */
@@ -941,11 +961,22 @@ export const taskSpecSchemaV10 = z
 export type TaskSpecV10 = z.infer<typeof taskSpecSchemaV10>;
 
 /**
- * The task spec at the current minor (11). Every field added since minor 0 is optional, so a spec
- * of any earlier minor parses. A minor-10 runner is sent minor 10's shape, a minor-9 runner minor
- * 9's, a minor-7 runner minor 7's, a minor-6 runner minor 6's, a minor-5 runner minor 5's and a
- * minor-4 runner minor 3's (`encodeTaskSpecForMinor`), and core never offers a runner a task that
- * needs a later minor than its own (`isTaskOfferable`).
+ * Minor 11 and 12's task spec, kept for the spec endpoint's answer to a minor-11 or minor-12
+ * runner: minor 13's without `.ostra/meetings/` files, the `"meetings"` tool set, or
+ * `meetingNoteId`.
+ */
+export const taskSpecSchemaV12 = z
+  .strictObject(taskSpecShapeV12)
+  .superRefine(checkSpecFiles)
+  .describe("The task spec a dispatch hands a minor-11 or minor-12 runner. It holds no secret.");
+export type TaskSpecV12 = z.infer<typeof taskSpecSchemaV12>;
+
+/**
+ * The task spec at the current minor (13). Every field added since minor 0 is optional, so a spec
+ * of any earlier minor parses. A minor-12 or minor-11 runner is sent minor 12's shape, a minor-10
+ * runner minor 10's, a minor-9 runner minor 9's, a minor-7 runner minor 7's, a minor-6 runner
+ * minor 6's, a minor-5 runner minor 5's and a minor-4 runner minor 3's (`encodeTaskSpecForMinor`),
+ * and core never offers a runner a task that needs a later minor than its own (`isTaskOfferable`).
  *
  * Minor 8 (ADR 0070): every sent file of the task (`files`), written under the workspace root's
  * `.ostra/` before a session starts and again on every fresh box; the first prompt's files
@@ -957,6 +988,9 @@ export type TaskSpecV10 = z.infer<typeof taskSpecSchemaV10>;
  *
  * Minor 11 (F-018, ADR 0062): the agent section's `options` and `paidBy`; with
  * `member-subscription`, no provider and no ostra model.
+ *
+ * Minor 13 (F-182, F-183, ADR 0080): `.ostra/meetings/<safe-name>.md` files, the `"meetings"` MCP
+ * tool set, and `meetingNoteId` for meeting-sourced refine tasks.
  */
 export const taskSpecSchema = z
   .strictObject(taskSpecCurrentShape)
@@ -1007,10 +1041,14 @@ const agentForMinor1 = (agent: z.infer<typeof taskSpecAgentSchemaV1>): z.infer<t
  * (`taskSpecNeedsMinor2`, `taskSpecNeedsMinor3`, `isTaskOfferable`), so nothing it needs is lost.
  */
 export const encodeTaskSpecForMinor = (current: TaskSpec, minor: number): TaskSpec => {
-  if (minor >= 11) {
+  if (minor >= 13) {
     return current;
   }
-  const at10 = specForMinor10(current);
+  const at12 = specForMinor12(current);
+  if (minor >= 11) {
+    return at12;
+  }
+  const at10 = specForMinor10(at12);
   const at9 = minor >= 10 ? at10 : specForMinor9(at10);
   if (minor >= 8) {
     return at9;
@@ -1056,6 +1094,61 @@ export const encodeTaskSpecForMinor = (current: TaskSpec, minor: number): TaskSp
     coAuthors: spec.coAuthors,
     limits: { turnMaxMinutes: spec.limits.turnMaxMinutes },
   };
+};
+
+/**
+ * The spec without minor 13's fields: omits `meetings/` files (and removes their IDs from
+ * `promptFiles` and `restore.pendingMessages`), removes `"meetings"` from `tools`, and drops
+ * `meetingNoteId`. Core never offers a task requiring meeting files, meeting tools or a meeting
+ * refine draft to a runner below minor 13 (`isTaskOfferable`).
+ */
+const specForMinor12 = (current: TaskSpec): TaskSpec => {
+  const hasMeetingFiles = (current.files ?? []).some((file) => isMeetingFilePath(file.path));
+  const hasMeetingTools = (current.tools ?? []).includes("meetings");
+  const hasMeetingNoteId = "meetingNoteId" in current;
+  if (!hasMeetingFiles && !hasMeetingTools && !hasMeetingNoteId) {
+    return current;
+  }
+  const spec: Record<string, unknown> = { ...current };
+  Reflect.deleteProperty(spec, "meetingNoteId");
+  if (current.tools !== undefined) {
+    spec["tools"] = current.tools.filter((tool) => tool !== "meetings");
+  }
+  if (hasMeetingFiles && current.files !== undefined) {
+    const removedIds = new Set<string>(current.files.filter((file) => isMeetingFilePath(file.path)).map((file) => file.fileId));
+    spec["files"] = current.files.filter((file) => !removedIds.has(file.fileId));
+    if (current.promptFiles !== undefined) {
+      const fileIds = current.promptFiles.fileIds.filter((id) => !removedIds.has(id));
+      const images = current.promptFiles.images.filter((id) => !removedIds.has(id));
+      if (fileIds.length === 0) {
+        Reflect.deleteProperty(spec, "promptFiles");
+      } else {
+        spec["promptFiles"] = { fileIds, images };
+      }
+    }
+    if (current.restore !== undefined) {
+      spec["restore"] = {
+        ...current.restore,
+        pendingMessages: current.restore.pendingMessages.flatMap((message) => {
+          if (message.files === undefined) {
+            return [message];
+          }
+          const fileIds = message.files.fileIds.filter((id) => !removedIds.has(id));
+          const images = message.files.images.filter((id) => !removedIds.has(id));
+          if (fileIds.length > 0) {
+            return [{ ...message, files: { fileIds, images } }];
+          }
+          if (message.text.length === 0) {
+            return [];
+          }
+          const withoutFiles = { ...message };
+          Reflect.deleteProperty(withoutFiles, "files");
+          return [withoutFiles];
+        }),
+      };
+    }
+  }
+  return taskSpecSchemaV12.parse(spec);
 };
 
 /**
@@ -1191,6 +1284,12 @@ export const taskSpecNeedsMinor6 = (spec: TaskSpec): boolean => spec.agent.repoS
  * in the dispatch note's words (`taskNotOfferableWords`).
  */
 export const taskNotOfferableReasonSchema = z.enum([
+  /** Attached meeting notes under `.ostra/meetings/` (minor 13, F-182): a minor-12 runner would never write them. */
+  "meeting-files",
+  /** Project-scoped meeting notes MCP tools (minor 13, F-182): a minor-12 runner does not serve them. */
+  "meeting-tools",
+  /** A meeting-sourced refine task (minor 13, F-183): multi-ticket `submit_draft` needs a minor-13 runner. */
+  "meeting-refine",
   /** An agent other than OpenCode (minor 11, F-018): a minor-10 runner has OpenCode only (Q264). */
   "other-agent",
   /** A profile that names who pays (minor 11, F-018): a minor-10 runner would never read it. */
@@ -1310,8 +1409,32 @@ const taskNeedsMinor11Reason = (spec: TaskSpec): TaskNotOfferableReason | null =
 /** Whether a spec needs a minor-11 runner: any agent but OpenCode, a `paidBy`, or options (F-018). */
 export const taskSpecNeedsMinor11 = (spec: TaskSpec): boolean => taskNeedsMinor11Reason(spec) !== null;
 
+/**
+ * The first reason a spec needs minor 13 (milestone 17, F-182, F-183, ADR 0080), or `null`: a
+ * meeting-sourced refine task (multi-ticket `submit_draft`), `.ostra/meetings/` task files, or the
+ * `"meetings"` sidecar MCP tool set.
+ */
+const taskNeedsMinor13Reason = (spec: TaskSpec): TaskNotOfferableReason | null => {
+  if (spec.kind === "refine" && (spec.meetingNoteId ?? null) !== null) {
+    return "meeting-refine";
+  }
+  if ((spec.files ?? []).some((file) => isMeetingFilePath(file.path))) {
+    return "meeting-files";
+  }
+  if (spec.kind === "refine" && (spec.tools ?? []).includes("meetings")) {
+    return "meeting-refine";
+  }
+  return (spec.tools ?? []).includes("meetings") ? "meeting-tools" : null;
+};
+
+/** Whether a spec uses anything a runner below minor 13 can't do (milestone 17, F-182, F-183). */
+export const taskSpecNeedsMinor13 = (spec: TaskSpec): boolean => taskNeedsMinor13Reason(spec) !== null;
+
 /** The lowest runner minor a spec needs (ADR 0034). */
 export const taskSpecMinMinor = (spec: TaskSpec): number => {
+  if (taskSpecNeedsMinor13(spec)) {
+    return 13;
+  }
   if (taskSpecNeedsMinor11(spec)) {
     return 11;
   }
@@ -1352,6 +1475,9 @@ export const isTaskOfferable = (spec: TaskSpec, peerMinor: number): TaskOffer =>
   if (peerMinor >= minMinor) {
     return { offerable: true };
   }
+  if (minMinor === 13) {
+    return { offerable: false, reason: taskNeedsMinor13Reason(spec) ?? "meeting-files", minMinor };
+  }
   if (minMinor === 11) {
     return { offerable: false, reason: taskNeedsMinor11Reason(spec) ?? "other-agent", minMinor };
   }
@@ -1377,6 +1503,12 @@ export const isTaskOfferable = (spec: TaskSpec, peerMinor: number): TaskOffer =>
 export const taskNotOfferableWords = (reason: TaskNotOfferableReason, minMinor: number): string => {
   const needs = `a runner at protocol 1.${String(minMinor)} or later: update the runner`;
   switch (reason) {
+    case "meeting-files":
+      return `A task with meeting notes needs ${needs}.`;
+    case "meeting-tools":
+      return `The meeting notes tools need ${needs}.`;
+    case "meeting-refine":
+      return `A meeting refine task needs ${needs}.`;
     case "other-agent":
       return `This task's agent needs ${needs}.`;
     case "paid-by":
@@ -1416,6 +1548,7 @@ export const taskSpecResponseSchemaFor = (
   minor: number,
 ):
   | typeof taskSpecSchema
+  | typeof taskSpecSchemaV12
   | typeof taskSpecSchemaV10
   | typeof taskSpecSchemaV9
   | typeof taskSpecSchemaV7
@@ -1425,8 +1558,11 @@ export const taskSpecResponseSchemaFor = (
   | typeof taskSpecSchemaV2
   | typeof taskSpecSchemaV1
   | typeof taskSpecSchemaV0 => {
-  if (minor >= 11) {
+  if (minor >= 13) {
     return taskSpecSchema;
+  }
+  if (minor >= 11) {
+    return taskSpecSchemaV12;
   }
   if (minor >= 10) {
     return taskSpecSchemaV10;

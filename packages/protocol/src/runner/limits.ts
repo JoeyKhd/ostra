@@ -312,6 +312,38 @@ export const runnerLimits = {
   ticketCommentsMax: 100,
   /** F-149: the most links one read of a ticket carries. */
   ticketLinksMax: 100,
+
+  // ---- milestone 17, protocol minor 13 (spec section 5.2, ADR 0080) ----
+  /** F-182: a meeting notes search query, in characters. */
+  meetingQueryMaxChars: 500,
+  /** F-182: the most results one `meeting_notes_search` call returns. */
+  meetingSearchResultsMax: 20,
+  /** F-182: default result count for `meeting_notes_search` when `limit` is omitted. */
+  meetingSearchDefaultLimit: 10,
+  /** F-182: the most notes one `meeting_notes_read` call reads in a batch. */
+  meetingReadNotesMax: 10,
+  /** F-182: a meeting note's title in MCP search/read responses, in characters. */
+  meetingNoteTitleMaxChars: 500,
+  /** F-182: a meeting note's search snippet in MCP search responses, in characters. */
+  meetingNoteSnippetMaxChars: 1000,
+  /** F-182: the most linked ticket keys returned for one meeting note in search results. */
+  meetingLinkedTicketKeysMax: 100,
+  /** F-182: the rendered fenced Markdown returned for one note by `meeting_notes_read`, in UTF-8 bytes. */
+  meetingNoteMarkdownMaxBytes: 512 * KiB,
+  /** F-183: the most proposed tickets one meeting-sourced `submit_draft` hands in. */
+  meetingDraftTicketsMax: 25,
+  /** F-183: a proposed meeting ticket's title, in characters. */
+  meetingDraftTicketTitleMaxChars: 200,
+  /** F-183: a proposed meeting ticket's description, in UTF-8 bytes. */
+  meetingDraftTicketDescriptionMaxBytes: 32 * KiB,
+  /** F-183: all proposed tickets in one `submit_draft` together, in UTF-8 bytes of their JSON. */
+  meetingDraftProposedTicketsMaxBytes: 512 * KiB,
+  /** F-183: a proposed ticket's verbatim `sourceActionItem` quote, in characters. */
+  meetingDraftSourceActionItemMaxChars: 1000,
+  /** F-183: a proposed ticket's `suggestedAssigneeEmail`, in characters. */
+  meetingDraftEmailMaxChars: 320,
+  /** F-183: a proposed ticket's optional tracker `type`, in characters. */
+  meetingDraftTypeMaxChars: 100,
 } as const;
 
 export type RunnerLimits = typeof runnerLimits;

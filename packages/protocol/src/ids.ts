@@ -459,3 +459,13 @@ export type SlackTaskThreadId = z.infer<typeof slackTaskThreadIdSchema>;
 /** The ID of an organization's OAuth grant for a remote MCP connector (`OAuthGrant`, F-174). */
 export const oauthGrantIdSchema = idBase.brand<"OAuthGrantId">();
 export type OAuthGrantId = z.infer<typeof oauthGrantIdSchema>;
+
+// ---- milestone 17 (F-180..F-183, ADR 0080): Google Meet meeting notes ----
+
+/** The ID of a project-scoped meeting note ingested from Google Meet or a Google Doc (`MeetingNote`, F-181). */
+export const meetingNoteIdSchema = idBase.brand<"MeetingNoteId">();
+export type MeetingNoteId = z.infer<typeof meetingNoteIdSchema>;
+
+/** The ID of a project-scoped Google Meet source: a Drive folder or recurring Meet space (`MeetingSource`, F-180). */
+export const meetingSourceIdSchema = idBase.brand<"MeetingSourceId">();
+export type MeetingSourceId = z.infer<typeof meetingSourceIdSchema>;

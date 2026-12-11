@@ -28,7 +28,14 @@ import {
   memoryProposalRefSchema,
   memoryScopeSchema,
 } from "../memory/notes.ts";
-import { environmentProposalSchema, findingSchema, refineDraftSchema, reviewSummarySchema } from "../mcp/tools.ts";
+import {
+  environmentProposalSchema,
+  findingSchema,
+  meetingNotesReadInputSchema,
+  meetingNotesSearchInputSchema,
+  refineDraftSchema,
+  reviewSummarySchema,
+} from "../mcp/tools.ts";
 import { mcpHeaderValueSchema, snapshotCredentialsSchema, taskCredentialsSchema } from "../task/credentials.ts";
 import { taskSpecSchema } from "../task/spec.ts";
 import { errorFrameSchema, helloSchema, httpDownFrameCodec, protocolErrorCodeSchema, upFrameCodec } from "./messages.ts";
@@ -110,6 +117,13 @@ export const runnerPaths = {
   /** `POST`/`GET`/`DELETE`: core's built-in Streamable HTTP MCP endpoint (`google-docs`, `notion-rest`), authenticated by `mcpToken`. */
   taskBuiltinMcp: (taskId: string, name: string): string =>
     `${RUNNER_PATH_PREFIX}/tasks/${encodeURIComponent(taskId)}/mcp-builtin/${encodeURIComponent(name)}`,
+  // Minor 13 (milestone 17, F-182, ADR 0080): project-scoped meeting notes tools, with the task token.
+  /** `POST`: search this project's meeting notes (F-182). */
+  taskMeetingsSearch: (taskId: string): string =>
+    `${RUNNER_PATH_PREFIX}/tasks/${encodeURIComponent(taskId)}/meetings/search`,
+  /** `POST`: batch-read up to 10 meeting notes of this project (F-182). */
+  taskMeetingsRead: (taskId: string): string =>
+    `${RUNNER_PATH_PREFIX}/tasks/${encodeURIComponent(taskId)}/meetings/read`,
 } as const;
 
 /** Headers the HTTP carrier uses (ADR 0034). */
@@ -806,3 +820,13 @@ export const taskMcpRefreshRefusalSchema = z.strictObject({
   }),
 });
 export type TaskMcpRefreshRefusal = z.infer<typeof taskMcpRefreshRefusalSchema>;
+
+// ---------- meeting notes tools (minor 13, milestone 17, F-182, ADR 0080) ----------
+
+/** `POST /runner/v1/tasks/:taskId/meetings/search`'s body: project-scoped meeting notes search. Never logged. */
+export const meetingNotesSearchRequestSchema = meetingNotesSearchInputSchema;
+export type MeetingNotesSearchRequest = z.infer<typeof meetingNotesSearchRequestSchema>;
+
+/** `POST /runner/v1/tasks/:taskId/meetings/read`'s body: batch-read 1 to 10 meeting notes of this project. */
+export const meetingNotesReadRequestSchema = meetingNotesReadInputSchema;
+export type MeetingNotesReadRequest = z.infer<typeof meetingNotesReadRequestSchema>;

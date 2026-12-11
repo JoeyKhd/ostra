@@ -27,6 +27,9 @@ export const TICKET_FILES_FOLDER = "ticket";
 /** The folder under `FILES_ROOT_DIR` pre-fetched linked documents go to (milestone 16, F-178): `docs/`. */
 export const DOCS_FILES_FOLDER = "docs";
 
+/** The folder under `FILES_ROOT_DIR` attached Google Meet meeting notes go to (milestone 17, F-182, ADR 0080): `meetings/`. */
+export const MEETING_FILES_FOLDER = "meetings";
+
 /** What a document's text adds to its file's path: `spec.docx` has its text in `spec.docx.md`. */
 export const FILE_TEXT_SUFFIX = ".md";
 
@@ -120,11 +123,12 @@ export const safeFileName = (raw: string, fallbackExtension: string | null): Saf
 
 // ---------- a file's place in the box ----------
 
-/** A file's place, as `fileBoxPathSchema` reads it: a message's folder by its number, the ticket's, or pre-fetched linked docs. */
+/** A file's place, as `fileBoxPathSchema` reads it: a message's folder by its number, the ticket's, pre-fetched linked docs, or meeting notes. */
 export type FileBoxPlace =
   | { readonly folder: typeof MESSAGE_FILES_FOLDER; readonly seq: number; readonly name: SafeFileName }
   | { readonly folder: typeof TICKET_FILES_FOLDER; readonly name: SafeFileName }
-  | { readonly folder: typeof DOCS_FILES_FOLDER; readonly name: SafeFileName };
+  | { readonly folder: typeof DOCS_FILES_FOLDER; readonly name: SafeFileName }
+  | { readonly folder: typeof MEETING_FILES_FOLDER; readonly name: SafeFileName };
 
 /** The number of a message's folder: its event's number in the task's log, from 1. */
 const FOLDER_SEQ = /^[1-9][0-9]{0,15}$/;
@@ -146,10 +150,17 @@ export const parseFileBoxPath = (path: string): FileBoxPlace | null => {
     const name = safeFileNameSchema.safeParse(parts[1]);
     return name.success && name.data.endsWith(FILE_TEXT_SUFFIX) ? { folder: DOCS_FILES_FOLDER, name: name.data } : null;
   }
+  if (parts.length === 2 && parts[0] === MEETING_FILES_FOLDER) {
+    const name = safeFileNameSchema.safeParse(parts[1]);
+    return name.success && name.data.endsWith(FILE_TEXT_SUFFIX) ? { folder: MEETING_FILES_FOLDER, name: name.data } : null;
+  }
   return null;
 };
 
-/** A file's path from its place: `attachments/<n>/<name>`, `ticket/<name>`, or `docs/<slug>.md`. */
+/** Whether a box path points inside `.ostra/meetings/` (minor 13, F-182). */
+export const isMeetingFilePath = (path: string): boolean => parseFileBoxPath(path)?.folder === MEETING_FILES_FOLDER;
+
+/** A file's path from its place: `attachments/<n>/<name>`, `ticket/<name>`, `docs/<slug>.md`, or `meetings/<safe-name>.md`. */
 export const fileBoxPathOf = (place: FileBoxPlace): string => {
   switch (place.folder) {
     case MESSAGE_FILES_FOLDER:
@@ -158,25 +169,35 @@ export const fileBoxPathOf = (place: FileBoxPlace): string => {
       return `${TICKET_FILES_FOLDER}/${place.name}`;
     case DOCS_FILES_FOLDER:
       return `${DOCS_FILES_FOLDER}/${place.name}`;
+    case MEETING_FILES_FOLDER:
+      return `${MEETING_FILES_FOLDER}/${place.name}`;
     default:
       return place satisfies never;
   }
 };
 
 /**
- * A file's path under the workspace root's `FILES_ROOT_DIR` (ADR 0070, ADR 0079):
+ * A file's path under the workspace root's `FILES_ROOT_DIR` (ADR 0070, ADR 0079, ADR 0080):
  * `attachments/<n>/<name>` for a message's, where `<n>` is the message's number in the task's log,
- * `ticket/<name>` for a ticket's, or `docs/<slug>.md` for a pre-fetched linked document. Each name
- * is a `safeFileNameSchema`, so no part is `..` and none holds a separator. Never logged: it holds
- * the file's name.
+ * `ticket/<name>` for a ticket's, `docs/<slug>.md` for a pre-fetched linked document, or
+ * `meetings/<safe-name>.md` for an attached meeting note. Each name is a `safeFileNameSchema`, so
+ * no part is `..` and none holds a separator. Never logged: it holds the file's name.
  */
 export const fileBoxPathSchema = z
   .string()
   .min(1)
   .max(MESSAGE_FILES_FOLDER.length + 18 + SAFE_FILE_NAME_MAX_CHARS)
-  .refine((path) => parseFileBoxPath(path) !== null, "attachments/<n>/<name>, ticket/<name> or docs/<slug>.md, each name a safe one")
+  .refine(
+    (path) => parseFileBoxPath(path) !== null,
+    "attachments/<n>/<name>, ticket/<name>, docs/<slug>.md or meetings/<safe-name>.md, each name a safe one",
+  )
   .describe("A file's place under .ostra/. Never logged: it holds the file's name.");
 export type FileBoxPath = z.infer<typeof fileBoxPathSchema>;
+
+/** Minor 12's file path schema: `attachments/<n>/<name>`, `ticket/<name>` or `docs/<slug>.md` (no `meetings/`). */
+export const fileBoxPathSchemaV12 = fileBoxPathSchema
+  .refine((path) => !isMeetingFilePath(path), "attachments/<n>/<name>, ticket/<name> or docs/<slug>.md, each name a safe one")
+  .describe("A file's place under .ostra/ at minor 12 (no meetings/). Never logged.");
 
 /** A document's text's path: its file's, with `.md` added (`spec.docx` → `spec.docx.md`). */
 export const fileTextPathOf = (path: string): string => `${path}${FILE_TEXT_SUFFIX}`;
@@ -188,6 +209,11 @@ export const fileTextPathSchema = z
   .max(MESSAGE_FILES_FOLDER.length + 18 + SAFE_FILE_NAME_MAX_CHARS + FILE_TEXT_SUFFIX.length)
   .refine((path) => path.endsWith(FILE_TEXT_SUFFIX) && parseFileBoxPath(path.slice(0, -FILE_TEXT_SUFFIX.length)) !== null, "a file's path with .md added")
   .describe("A document's text's place under .ostra/. Never logged.");
+
+/** Minor 12's document text path schema (no `meetings/`). */
+export const fileTextPathSchemaV12 = fileTextPathSchema
+  .refine((path) => !isMeetingFilePath(path.slice(0, -FILE_TEXT_SUFFIX.length)), "a file's path with .md added (no meetings/)")
+  .describe("A document's text's place under .ostra/ at minor 12 (no meetings/). Never logged.");
 
 // ---------- the vocabularies ----------
 
@@ -207,8 +233,11 @@ export type PromptImageContentType = (typeof promptImageContentTypes)[number];
 export const isPromptImageContentType = (contentType: string): contentType is PromptImageContentType =>
   promptImageContentTypes.some((type) => type === contentType);
 
-/** Whose file it is: a member's, attached to a message; a ticket's, fetched from the tracker; or a linked doc pre-fetched by core (F-178). */
-export const messageFileOriginSchema = z.enum(["member", "ticket", "linked_doc"]);
+/** Whose file it is at minor 12: a member's, a ticket's, or a pre-fetched linked doc. */
+export const messageFileOriginSchemaV12 = z.enum(["member", "ticket", "linked_doc"]);
+
+/** Whose file it is: a member's, attached to a message; a ticket's, fetched from the tracker; a linked doc (F-178); or a meeting note (F-182). */
+export const messageFileOriginSchema = z.enum([...messageFileOriginSchemaV12.options, "meeting"]);
 export type MessageFileOrigin = z.infer<typeof messageFileOriginSchema>;
 
 /**
@@ -260,6 +289,9 @@ export const taskSpecFileTextSchema = z.strictObject({
 });
 export type TaskSpecFileText = z.infer<typeof taskSpecFileTextSchema>;
 
+/** A document's text at minor 12 (no `meetings/` paths). Never logged. */
+export const taskSpecFileTextSchemaV12 = taskSpecFileTextSchema.extend({ path: fileTextPathSchemaV12 });
+
 /**
  * A file the runner writes into the box (ADR 0070), at `FILES_ROOT_DIR/<path>` under the workspace's
  * root, checked against its size and SHA-256 from the bulk path, never executable; and its text
@@ -284,9 +316,33 @@ export const taskSpecMessageFileSchema = z
   .describe("A file for the box. Its name, its content and its text are never logged.");
 export type TaskSpecMessageFile = z.infer<typeof taskSpecMessageFileSchema>;
 
+/** Minor 12's box file schema: refuses `meetings/` paths. Never logged. */
+export const taskSpecMessageFileSchemaV12 = z
+  .strictObject({
+    fileId: messageFileIdSchema,
+    blobId: blobIdSchema,
+    size: z.number().int().nonnegative().max(runnerLimits.messageFileMaxBytes),
+    sha256: sha256HexSchema,
+    kind: messageFileKindSchema,
+    contentType: contentTypeSchema,
+    path: fileBoxPathSchemaV12,
+    text: taskSpecFileTextSchemaV12.nullable(),
+  })
+  .refine((file) => file.kind !== "image" || isPromptImageContentType(file.contentType), "an image is a PNG, JPEG, GIF or WebP")
+  .refine((file) => file.text === null || file.text.path === fileTextPathOf(file.path), "a text's path is its file's with .md added")
+  .describe("A file for a minor-12 box (no meetings/). Its name, its content and its text are never logged.");
+
 /** The files of one message as the box gets them: at most a ticket read's count, each once by its ID and its place. */
 export const messageBoxFilesSchema = z
   .array(taskSpecMessageFileSchema)
+  .min(1)
+  .max(runnerLimits.ticketContextFilesMax)
+  .refine((files) => eachOnce(files.map((file) => file.fileId)), "each file once")
+  .refine((files) => eachOnce(files.map((file) => file.path)), "each place once");
+
+/** Minor 12's message box files schema: refuses `meetings/` paths. */
+export const messageBoxFilesSchemaV12 = z
+  .array(taskSpecMessageFileSchemaV12)
   .min(1)
   .max(runnerLimits.ticketContextFilesMax)
   .refine((files) => eachOnce(files.map((file) => file.fileId)), "each file once")

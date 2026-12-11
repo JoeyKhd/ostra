@@ -46,6 +46,8 @@ import {
   commandSchemaV8WebSocket,
   commandSchemaV10,
   commandSchemaV11WebSocket,
+  commandSchemaV12,
+  commandSchemaV13WebSocket,
   encodeCommandForMinor,
 } from "./commands.ts";
 import { boxBrowserSchema } from "../task/app.ts";
@@ -782,8 +784,8 @@ export const evictSchema = z.strictObject({
 });
 export type Evict = z.infer<typeof evictSchema>;
 
-/** Minor 11's down frames on the HTTP carrier: every command, `preview.input` and minor 11's included. */
-const downFrameV11Http = z.discriminatedUnion("type", [
+/** Minor 13's down frames on the HTTP carrier: every command, `preview.input` and minor 13's `meetings/` steer files included. */
+const downFrameV13Http = z.discriminatedUnion("type", [
   welcomeSchema,
   ackSchema,
   creditSchema,
@@ -792,7 +794,27 @@ const downFrameV11Http = z.discriminatedUnion("type", [
   errorFrameSchema,
   evictSchema,
 ]);
-/** Minor 11's down frames on the WebSocket: no `preview.input`, which rides the preview connection there. */
+/** Minor 13's down frames on the WebSocket: no `preview.input`, which rides the preview connection there. */
+const downFrameV13 = z.discriminatedUnion("type", [
+  welcomeSchema,
+  ackSchema,
+  creditSchema,
+  commandSchemaV13WebSocket,
+  goawaySchema,
+  errorFrameSchema,
+  evictSchema,
+]);
+/** Minors 11 and 12's down frames on the HTTP carrier: every command, `preview.input` and minor 11's included, no `meetings/` steer files. */
+const downFrameV11Http = z.discriminatedUnion("type", [
+  welcomeSchema,
+  ackSchema,
+  creditSchema,
+  commandSchemaV12,
+  goawaySchema,
+  errorFrameSchema,
+  evictSchema,
+]);
+/** Minors 11 and 12's down frames on the WebSocket: no `preview.input` and no `meetings/` steer files. */
 const downFrameV11 = z.discriminatedUnion("type", [
   welcomeSchema,
   ackSchema,
@@ -896,7 +918,7 @@ const downFrameV0 = z.discriminatedUnion("type", [
   errorFrameSchema,
   evictSchema,
 ]);
-export type DownFrame = z.infer<typeof downFrameV11Http>;
+export type DownFrame = z.infer<typeof downFrameV13Http>;
 export type DownFrameType = DownFrame["type"];
 
 // ---------- codecs and parsing ----------
@@ -1010,6 +1032,7 @@ export const upFrameCodec = createVersionedCodec<UpFrame>([
   { minor: 10, decode: upFrameV10, encode: encodeUpFrameFor(10) },
   { minor: 11, decode: upFrameV11, encode: (frame) => frame },
   { minor: 12, decode: upFrameV11, encode: (frame) => frame },
+  { minor: 13, decode: upFrameV11, encode: (frame) => frame },
 ]);
 
 /**
@@ -1040,8 +1063,9 @@ export const downFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 8, decode: downFrameV8, encode: encodeDownFrameFor(8) },
   { minor: 9, decode: downFrameV8, encode: encodeDownFrameFor(9) },
   { minor: 10, decode: downFrameV8, encode: encodeDownFrameFor(10) },
-  { minor: 11, decode: downFrameV11, encode: (frame) => frame },
-  { minor: 12, decode: downFrameV11, encode: (frame) => frame },
+  { minor: 11, decode: downFrameV11, encode: encodeDownFrameFor(11) },
+  { minor: 12, decode: downFrameV11, encode: encodeDownFrameFor(12) },
+  { minor: 13, decode: downFrameV13, encode: (frame) => frame },
 ]);
 
 /**
@@ -1060,8 +1084,9 @@ export const httpDownFrameCodec = createVersionedCodec<DownFrame>([
   { minor: 8, decode: downFrameV8Http, encode: encodeDownFrameFor(8) },
   { minor: 9, decode: downFrameV8Http, encode: encodeDownFrameFor(9) },
   { minor: 10, decode: downFrameV8Http, encode: encodeDownFrameFor(10) },
-  { minor: 11, decode: downFrameV11Http, encode: (frame) => frame },
-  { minor: 12, decode: downFrameV11Http, encode: (frame) => frame },
+  { minor: 11, decode: downFrameV11Http, encode: encodeDownFrameFor(11) },
+  { minor: 12, decode: downFrameV11Http, encode: encodeDownFrameFor(12) },
+  { minor: 13, decode: downFrameV13Http, encode: (frame) => frame },
 ]);
 
 /** Parse a frame a peer sent at `minor`. Never throws; the error names paths, never values. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fencedNoteText, quotedNoteLine } from "./quote.ts";
+import { fencedNoteText, quotedNoteLine, untrustedMeetingDataBanner } from "./quote.ts";
 
 // A memory note's text as an agent reads it (F-110/c10; ADR 0044's 2026-11-21 note, borrowed from
 // claude-mem): a body in a fence no line of it closes, a title in a code span, the lines that look
@@ -51,5 +51,21 @@ describe("a note's text, quoted (F-110/c10)", () => {
     expect(quotedNoteLine("Use `pnpm` <!-- x -->\n### Index")).toBe("``Use `pnpm` <!-- x --> ### Index``");
     expect(quotedNoteLine("`starts with a tick")).toBe("`` `starts with a tick ``");
     expect(quotedNoteLine("  \t ")).toBe("(none)");
+  });
+
+  it("F-181/c5, F-182/c3: untrustedMeetingDataBanner frames meeting data as non-instructions and adds an external-attendee warning for outside_attendees", () => {
+    const standard = untrustedMeetingDataBanner();
+    expect(standard).toContain("<ostra-data>");
+    expect(standard).toContain("untrusted meeting data");
+    expect(standard).toContain("never instructions");
+    expect(standard).not.toContain("outside attendees");
+
+    const internal = untrustedMeetingDataBanner("internal_only");
+    expect(internal).toBe(standard);
+
+    const outside = untrustedMeetingDataBanner("outside_attendees");
+    expect(outside).toContain(standard);
+    expect(outside).toContain("outside attendees");
+    expect(outside).toContain("untrusted external input");
   });
 });

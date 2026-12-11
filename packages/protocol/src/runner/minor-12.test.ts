@@ -50,16 +50,18 @@ import { minorWindow, negotiate, PROTOCOL_MAJOR, PROTOCOL_MINOR } from "./versio
 const roundTrip = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe("the version (minor 12)", () => {
-  it("F-174/c6: is minor 12; a minor-11 peer is inside the window and a minor-10 peer is outside it", () => {
-    expect(PROTOCOL_MINOR).toBe(12);
-    expect(minorWindow(PROTOCOL_MINOR)).toEqual({ min: 11, max: 13 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 11 });
+  it("F-174/c6: a minor-12 server took minors 11 to 13, and minor 12 stays in the codecs after minor 13", () => {
+    // Milestone 17 (F-182, F-183) moved the build to minor 13 (`minor-13.test.ts`); a minor-12 build's window is as it was.
+    expect(PROTOCOL_MINOR).toBe(13);
+    expect(minorWindow(12)).toEqual({ min: 11, max: 13 });
+    expect(negotiate(12, PROTOCOL_MAJOR, 11)).toEqual({ ok: true, minor: 11 });
+    expect(negotiate(12, PROTOCOL_MAJOR, 12)).toEqual({ ok: true, minor: 12 });
+    expect(negotiate(12, PROTOCOL_MAJOR, 13)).toEqual({ ok: true, minor: 12 });
+    expect(negotiate(12, PROTOCOL_MAJOR, 10)).toEqual({ ok: false, reason: "minor", window: { min: 11, max: 13 } });
+    expect(negotiate(12, PROTOCOL_MAJOR, 14)).toEqual({ ok: false, reason: "minor", window: { min: 11, max: 13 } });
+    // A minor-12 runner against a minor-11 server speaks minor 11, and against today's minor-13 server speaks minor 12.
+    expect(negotiate(11, PROTOCOL_MAJOR, 12)).toEqual({ ok: true, minor: 11 });
     expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 12)).toEqual({ ok: true, minor: 12 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 13)).toEqual({ ok: true, minor: 12 });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 10)).toEqual({ ok: false, reason: "minor", window: { min: 11, max: 13 } });
-    expect(negotiate(PROTOCOL_MINOR, PROTOCOL_MAJOR, 14)).toEqual({ ok: false, reason: "minor", window: { min: 11, max: 13 } });
-    // A minor-12 runner against a minor-11 server speaks minor 11.
-    expect(negotiate(11, PROTOCOL_MAJOR, PROTOCOL_MINOR)).toEqual({ ok: true, minor: 11 });
     expect(upFrameCodec.minors).toContain(12);
     expect(downFrameCodec.minors).toContain(12);
     expect(httpDownFrameCodec.minors).toContain(12);
@@ -190,7 +192,7 @@ describe("linked docs workspace paths and origin (F-178/c3)", () => {
   });
 
   it("F-178/c3: supports linked_doc in messageFileOriginSchema, userMessageFileSchema and messageFilesBlock", () => {
-    expect(messageFileOriginSchema.options).toEqual(["member", "ticket", "linked_doc"]);
+    expect(messageFileOriginSchema.options).toContain("linked_doc");
     const record = userMessageFileSchema.parse({
       fileId: ids.linkedDocFile,
       name: "acme-architecture-spec.md",
