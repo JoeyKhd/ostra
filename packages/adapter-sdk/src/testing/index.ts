@@ -62,3 +62,6 @@ export { TinyTracker } from "../test-adapters/tiny-adapters.ts";
 export * from "./fake-oauth-mcp-server.ts";
 export * from "./fake-notion-server.ts";
 export * from "./fake-google-docs-server.ts";
+// Milestone 17 (ticket 03, ADR 0080): Google Meet REST v2, Drive folder/shortcut/changes, and Gemini Docs fixtures.
+export * from "./fake-google-meet.ts";
+export * from "./fake-google-meet-fixtures.ts";

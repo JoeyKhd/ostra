@@ -5,13 +5,54 @@ import { promisify } from "node:util";
 
 import { z } from "zod";
 
-// Milestone 16 (F-177, ADR 0079): loopback HTTP fake for Google OAuth (3LO Web OAuth enforcing
-// `access_type=offline` & `prompt=consent` + RS256 Service Account JWT cryptographic verification
-// with zero DWD), Docs REST v1 (`includeTabsContent=true`, `PREVIEW_WITHOUT_SUGGESTIONS`, multi-tab
-// + recursive `childTabs`, `documents.create`, `documents.batchUpdate`), Drive REST v3
-// (`supportsAllDrives=true&includeItemsFromAllDrives=true` enforcement on Shared Drives,
-// `files.export?mimeType=text/markdown`, mandatory `fields` on `comments.list`), and optional
-// hosted `*mcp.googleapis.com/mcp/v1self` answering HTTP 200 on unauthenticated `tools/list`.
+import {
+  compileDriveFilesQuery,
+  compileMeetConferenceFilter,
+  consumeMatchingFault,
+  FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS,
+  GOOGLE_MIME_DOCUMENT,
+  GOOGLE_SCOPE_DRIVE_MEET_READONLY,
+  GOOGLE_SCOPE_DRIVE_METADATA_READONLY,
+  GOOGLE_SCOPE_MEET_CREATED,
+  GOOGLE_SCOPE_MEET_READONLY,
+  parseOffsetPagination,
+  serializeConferenceRecord,
+  serializeDriveFile,
+  serializeParticipant,
+  serializeSmartNote,
+  serializeTranscript,
+  serializeTranscriptEntry,
+  slicePage,
+  toMutableConferenceRecord,
+  toMutableDriveFile,
+} from "./fake-google-meet.ts";
+import type {
+  ActiveFault,
+  DriveChangeEntry,
+  FakeGoogleDriveFile,
+  FakeGoogleFault,
+  FakeGoogleParagraphElement,
+  FakeGooglePersonChip,
+  FakeGoogleRichLink,
+  FakeMeetArtifactState,
+  FakeMeetConferenceRecord,
+  FakeMeetDocsDestination,
+  FakeMeetTranscriptEntry,
+  MutableConferenceRecord,
+  MutableDriveFile,
+} from "./fake-google-meet.ts";
+
+// Milestone 16 (F-177, ADR 0079) & Milestone 17 (F-180, F-181, ADR 0080): loopback HTTP fake for
+// Google OAuth (3LO Web OAuth enforcing `access_type=offline` & `prompt=consent` + RS256 Service
+// Account JWT cryptographic verification with zero DWD), Docs REST v1 (`includeTabsContent=true`,
+// `PREVIEW_WITHOUT_SUGGESTIONS`, multi-tab + recursive `childTabs`, `Person` & `RichLink` elements,
+// `documents.create`, `documents.batchUpdate`), Drive REST v3 (`supportsAllDrives=true` &
+// `includeItemsFromAllDrives=true` enforcement on Shared Drives, folder & shortcut queries,
+// `changes/startPageToken` & `changes`, `files.export?mimeType=text/markdown`, mandatory `fields`
+// on `comments.list`), Meet REST v2 (`conferenceRecords` with EBNF filter and 30-day `expireTime`
+// deletion, `smartNotes`, `transcripts`, `transcripts.entries`, `participants`), fault injection,
+// and optional hosted `*mcp.googleapis.com/mcp/v1self` answering HTTP 200 on unauthenticated
+// `tools/list`.
 
 export const GOOGLE_SCOPE_DOCS_READONLY = "https://www.googleapis.com/auth/documents.readonly";
 export const GOOGLE_SCOPE_DOCS_RW = "https://www.googleapis.com/auth/documents";
@@ -29,6 +70,12 @@ export type FakeGoogleParagraph = {
   readonly linkUrl?: string;
   /** Optional suggested insertion text (omitted when `suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`). */
   readonly suggestedText?: string;
+  /** Optional inline elements (`text`, `person` smart chips, `richLink`). Overrides `text`/`person`/`richLink` shorthands when set. */
+  readonly elements?: readonly FakeGoogleParagraphElement[];
+  /** Shorthand `@Person` smart chip prepended before `text` when `elements` is omitted. */
+  readonly person?: FakeGooglePersonChip;
+  /** Shorthand `RichLink` element appended after `text` when `elements` is omitted. */
+  readonly richLink?: FakeGoogleRichLink;
 };
 
 export type FakeGoogleTable = {
@@ -48,14 +95,22 @@ export type FakeGoogleDoc = {
   readonly title: string;
   readonly revisionId?: string;
   readonly tabs: readonly FakeGoogleDocTab[];
+  /** Drive parent folder IDs (e.g. `["folder-meet-project-a"]`). */
+  readonly parents?: readonly string[];
+  /** When true, marked trashed in Drive v3 (`trashed = true`). */
+  readonly trashed?: boolean;
+  /** When true, reads return 404 Not Found (simulates a deleted Doc). */
+  readonly deleted?: boolean;
   /** When true, file lives in a Shared Drive: Drive v3 returns 404 / omits it unless `supportsAllDrives=true`. */
   readonly sharedDrive?: boolean;
   readonly driveId?: string;
   readonly modifiedTime?: string;
   /** Optional allowlist of emails (service accounts or OAuth users) allowed to read/write this doc. */
   readonly allowedPrincipals?: readonly string[];
-  /** When true, reads return 403 Forbidden. */
+  /** When true, reads return 403 Forbidden (simulates an unshared Doc). */
   readonly forbidden?: boolean;
+  /** Optional unknown extra vendor fields attached to Docs v1 / Drive v3 payloads. */
+  readonly extraFields?: Readonly<Record<string, unknown>>;
 };
 
 export type FakeGoogleComment = {
@@ -92,7 +147,18 @@ export type FakeGoogleDocsOptions = {
   readonly oauthClients?: readonly FakeGoogleOAuthClient[];
   readonly serviceAccounts?: readonly FakeGoogleServiceAccount[];
   readonly documents?: readonly FakeGoogleDoc[];
+  readonly driveFiles?: readonly FakeGoogleDriveFile[];
+  readonly conferenceRecords?: readonly FakeMeetConferenceRecord[];
   readonly comments?: readonly FakeGoogleComment[];
+  readonly faults?: readonly FakeGoogleFault[];
+  /** Virtual clock ISO timestamp or epoch ms for 30-day Meet `expireTime` simulation. */
+  readonly now?: string | number;
+  /** Enforce `expireTime <= now` on Meet v2 conference records (auto-enabled when `now` is provided). */
+  readonly enforceExpireTime?: boolean;
+  /** Attach unknown extra vendor fields to Meet/Docs/Drive payloads to prove tolerant Zod schemas. */
+  readonly injectUnknownVendorFields?: boolean;
+  /** Reject plain Service Account JWT tokens on Meet REST v2 endpoints (matches Google Meet API §4). Default: `true`. */
+  readonly forbidServiceAccountOnMeet?: boolean;
   /** Enforce `access_type=offline` & `prompt=consent` on `/o/oauth2/v2/auth`. Default: `true`. */
   readonly requireOfflineConsent?: boolean;
   /** Reject Service Account JWT assertions that include `sub` (Domain-Wide Delegation). Default: `true`. */
@@ -118,13 +184,50 @@ export type FakeGoogleDocsServer = {
   readonly requests: readonly FakeGoogleRequestRecord[];
   readonly registerServiceAccount: (account: FakeGoogleServiceAccount) => void;
   readonly upsertDocument: (doc: FakeGoogleDoc) => void;
+  readonly deleteDocument: (documentId: string) => void;
+  readonly upsertDriveFile: (file: FakeGoogleDriveFile) => void;
+  readonly deleteDriveFile: (fileId: string) => void;
+  readonly upsertConferenceRecord: (record: FakeMeetConferenceRecord) => void;
+  readonly setSmartNoteState: (
+    conferenceId: string,
+    smartNoteId: string,
+    update: {
+      readonly state: FakeMeetArtifactState;
+      readonly endTime?: string;
+      readonly docsDestination?: FakeMeetDocsDestination;
+    },
+  ) => void;
+  readonly setTranscriptState: (
+    conferenceId: string,
+    transcriptId: string,
+    update: {
+      readonly state: FakeMeetArtifactState;
+      readonly endTime?: string;
+      readonly docsDestination?: FakeMeetDocsDestination;
+      readonly entries?: readonly FakeMeetTranscriptEntry[];
+    },
+  ) => void;
+  readonly expireConference: (conferenceId: string, expired?: boolean) => void;
+  readonly setNow: (isoOrMs: string | number | null) => void;
+  readonly advanceTimeByDays: (days: number) => void;
+  readonly setEnforceExpireTime: (enforce: boolean) => void;
+  readonly injectFault: (fault: FakeGoogleFault) => void;
+  readonly clearFaults: () => void;
+  readonly setInjectUnknownVendorFields: (enabled: boolean) => void;
   readonly revokeAllGrants: () => void;
-  readonly issueTestToken: (options?: { readonly scopes?: readonly string[]; readonly principal?: string }) => {
+  readonly issueTestToken: (options?: {
+    readonly scopes?: readonly string[];
+    readonly principal?: string;
+    readonly isServiceAccount?: boolean;
+  }) => {
     readonly accessToken: string;
     readonly refreshToken: string;
   };
   readonly close: () => Promise<void>;
 };
+
+export type FakeGoogleMeetOptions = FakeGoogleDocsOptions;
+export type FakeGoogleMeetServer = FakeGoogleDocsServer;
 
 type AuthCodeRecord = {
   readonly code: string;
@@ -140,6 +243,7 @@ type TokenGrant = {
   readonly principal: string;
   readonly clientId: string;
   readonly scopes: readonly string[];
+  readonly isServiceAccount: boolean;
   accessToken: string;
   refreshToken: string | null;
   expiresAt: number;
@@ -159,11 +263,15 @@ type MutableDoc = {
   readonly title: string;
   revisionId: string;
   readonly tabs: MutableTab[];
+  readonly parents: readonly string[];
+  readonly trashed: boolean;
+  deleted: boolean;
   readonly sharedDrive: boolean;
   readonly driveId: string | null;
   modifiedTime: string;
   readonly allowedPrincipals: readonly string[] | null;
   readonly forbidden: boolean;
+  readonly extraFields: Readonly<Record<string, unknown>> | null;
 };
 
 const jwtHeaderSchema = z.looseObject({
@@ -233,32 +341,130 @@ const toMutableDoc = (doc: FakeGoogleDoc): MutableDoc => ({
   title: doc.title,
   revisionId: doc.revisionId ?? "rev-1",
   tabs: doc.tabs.map(toMutableTab),
+  parents: [...(doc.parents ?? [])],
+  trashed: doc.trashed ?? false,
+  deleted: doc.deleted ?? false,
   sharedDrive: doc.sharedDrive ?? false,
   driveId: doc.sharedDrive === true ? (doc.driveId ?? "0ADriveSharedFake") : null,
   modifiedTime: doc.modifiedTime ?? "2026-12-11T00:00:00.000Z",
   allowedPrincipals: doc.allowedPrincipals ?? null,
   forbidden: doc.forbidden ?? false,
+  extraFields: doc.extraFields ?? null,
+});
+
+const serializeDocAsDriveFile = (doc: MutableDoc, injectUnknownVendorFields: boolean): Record<string, unknown> => ({
+  id: doc.documentId,
+  name: doc.title,
+  mimeType: GOOGLE_MIME_DOCUMENT,
+  modifiedTime: doc.modifiedTime,
+  webViewLink: `https://docs.google.com/document/d/${doc.documentId}/edit`,
+  trashed: doc.trashed,
+  ...(doc.parents.length > 0 ? { parents: [...doc.parents] } : {}),
+  ...(doc.driveId === null ? {} : { driveId: doc.driveId }),
+  ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+  ...(doc.extraFields ?? {}),
 });
 
 const buildDocsBody = (tab: MutableTab, omitSuggestions: boolean): Record<string, unknown> => {
   const content: Record<string, unknown>[] = [];
   let cursor = 1;
-  for (const para of tab.paragraphs) {
-    const elements: Record<string, unknown>[] = [];
-    const baseText = `${para.text}\n`;
+  let personCounter = 0;
+  let richLinkCounter = 0;
+
+  const pushPersonElement = (elements: Record<string, unknown>[], person: FakeGooglePersonChip): void => {
+    personCounter += 1;
+    elements.push({
+      startIndex: cursor,
+      endIndex: cursor + 1,
+      person: {
+        personId: person.personId ?? `kix.person.${String(personCounter)}`,
+        personProperties: {
+          name: person.name,
+          email: person.email,
+        },
+      },
+    });
+    cursor += 1;
+  };
+
+  const pushRichLinkElement = (elements: Record<string, unknown>[], richLink: FakeGoogleRichLink): void => {
+    richLinkCounter += 1;
+    elements.push({
+      startIndex: cursor,
+      endIndex: cursor + 1,
+      richLink: {
+        richLinkId: richLink.richLinkId ?? `kix.richlink.${String(richLinkCounter)}`,
+        richLinkProperties: {
+          title: richLink.title,
+          uri: richLink.uri,
+          ...(richLink.mimeType === undefined ? {} : { mimeType: richLink.mimeType }),
+        },
+      },
+    });
+    cursor += 1;
+  };
+
+  const pushTextElement = (elements: Record<string, unknown>[], text: string, linkUrl?: string): void => {
     const textStyle: Record<string, unknown> = {};
-    if (para.linkUrl !== undefined) {
-      textStyle["link"] = { url: para.linkUrl };
+    if (linkUrl !== undefined) {
+      textStyle["link"] = { url: linkUrl };
     }
     elements.push({
       startIndex: cursor,
-      endIndex: cursor + baseText.length,
+      endIndex: cursor + text.length,
       textRun: {
-        content: baseText,
+        content: text,
         ...(Object.keys(textStyle).length > 0 ? { textStyle } : {}),
       },
     });
-    cursor += baseText.length;
+    cursor += text.length;
+  };
+
+  for (const para of tab.paragraphs) {
+    const paraStart = cursor;
+    const elements: Record<string, unknown>[] = [];
+
+    if (para.elements !== undefined) {
+      let endsWithNewline = false;
+      for (const el of para.elements) {
+        switch (el.kind) {
+          case "text":
+            pushTextElement(elements, el.text, el.linkUrl);
+            endsWithNewline = el.text.endsWith("\n");
+            break;
+          case "person":
+            pushPersonElement(elements, el.person);
+            endsWithNewline = false;
+            break;
+          case "richLink":
+            pushRichLinkElement(elements, el.richLink);
+            endsWithNewline = false;
+            break;
+          default: {
+            el satisfies never;
+          }
+        }
+      }
+      if (!endsWithNewline) {
+        pushTextElement(elements, "\n");
+      }
+    } else {
+      if (para.person !== undefined) {
+        pushPersonElement(elements, para.person);
+      }
+      if (para.richLink !== undefined) {
+        if (para.text !== "") {
+          pushTextElement(elements, para.person !== undefined ? ` ${para.text} ` : `${para.text} `, para.linkUrl);
+        } else if (para.person !== undefined) {
+          pushTextElement(elements, " ");
+        }
+        pushRichLinkElement(elements, para.richLink);
+        pushTextElement(elements, "\n");
+      } else {
+        const prefix = para.person !== undefined && para.text !== "" ? " " : "";
+        pushTextElement(elements, `${prefix}${para.text}\n`, para.linkUrl);
+      }
+    }
 
     if (!omitSuggestions && para.suggestedText !== undefined) {
       const suggestion = `${para.suggestedText}\n`;
@@ -280,7 +486,7 @@ const buildDocsBody = (tab: MutableTab, omitSuggestions: boolean): Record<string
     if (para.bullet === true) {
       paragraph["bullet"] = { listId: "list-1", nestingLevel: 0 };
     }
-    content.push({ startIndex: cursor - baseText.length, endIndex: cursor, paragraph });
+    content.push({ startIndex: paraStart, endIndex: cursor, paragraph });
   }
 
   for (const table of tab.tables) {
@@ -339,19 +545,53 @@ const collectAllTabs = (tabs: readonly MutableTab[]): MutableTab[] => {
   return out;
 };
 
+const renderParagraphText = (para: FakeGoogleParagraph): string => {
+  if (para.elements !== undefined) {
+    return para.elements
+      .map((el) => {
+        switch (el.kind) {
+          case "text":
+            return el.text;
+          case "person":
+            return el.person.name;
+          case "richLink":
+            return `[${el.richLink.title}](${el.richLink.uri})`;
+          default: {
+            el satisfies never;
+            return "";
+          }
+        }
+      })
+      .join("")
+      .trimEnd();
+  }
+  const parts: string[] = [];
+  if (para.person !== undefined) {
+    parts.push(para.person.name);
+  }
+  if (para.text !== "") {
+    parts.push(para.text);
+  }
+  if (para.richLink !== undefined) {
+    parts.push(`[${para.richLink.title}](${para.richLink.uri})`);
+  }
+  return parts.join(" ");
+};
+
 const renderSingleTabMarkdown = (tab: MutableTab): string => {
   const lines: string[] = [];
   for (const para of tab.paragraphs) {
+    const text = renderParagraphText(para);
     if (para.heading === "HEADING_1") {
-      lines.push(`# ${para.text}`);
+      lines.push(`# ${text}`);
     } else if (para.heading === "HEADING_2") {
-      lines.push(`## ${para.text}`);
+      lines.push(`## ${text}`);
     } else if (para.heading === "HEADING_3") {
-      lines.push(`### ${para.text}`);
+      lines.push(`### ${text}`);
     } else if (para.bullet === true) {
-      lines.push(`- ${para.text}`);
+      lines.push(`- ${text}`);
     } else {
-      lines.push(para.text);
+      lines.push(text);
     }
   }
   return `${lines.join("\n\n")}\n`;
@@ -438,12 +678,13 @@ export const generateTestGoogleServiceAccountKey = async (
 };
 
 /**
- * Starts a loopback fake Google OAuth + Docs REST v1 + Drive REST v3 + optional hosted
- * `/mcp/v1self` test server (F-177, ADR 0079).
+ * Starts a loopback fake Google OAuth + Docs REST v1 + Drive REST v3 + Meet REST v2 + optional
+ * hosted `/mcp/v1self` test server (M16 F-177 ADR 0079 & M17 F-180/F-181 ADR 0080).
  */
 export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions = {}): Promise<FakeGoogleDocsServer> => {
   const requireOfflineConsent = options.requireOfflineConsent ?? true;
   const forbidDwd = options.forbidDwd ?? true;
+  const forbidServiceAccountOnMeet = options.forbidServiceAccountOnMeet ?? true;
   const enableHostedMcp = options.enableHostedMcp ?? true;
   const oauthUserEmail = options.oauthUserEmail ?? "docs-bot@acme.example";
 
@@ -461,6 +702,48 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
   for (const doc of options.documents ?? []) {
     docs.set(doc.documentId, toMutableDoc(doc));
   }
+
+  const driveFiles = new Map<string, MutableDriveFile>();
+  for (const file of options.driveFiles ?? []) {
+    driveFiles.set(file.id, toMutableDriveFile(file));
+  }
+
+  const conferences = new Map<string, MutableConferenceRecord>();
+  for (const rec of options.conferenceRecords ?? []) {
+    conferences.set(rec.id, toMutableConferenceRecord(rec));
+  }
+
+  const activeFaults: ActiveFault[] = (options.faults ?? []).map((fault) => ({
+    fault,
+    remaining: fault.times ?? 1,
+  }));
+
+  const parseClockValue = (value: string | number): number => {
+    if (typeof value === "number") {
+      return value;
+    }
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? Date.now() : parsed;
+  };
+
+  let nowMs: number | null = options.now === undefined ? null : parseClockValue(options.now);
+  let enforceExpireTime = options.enforceExpireTime ?? options.now !== undefined;
+  let injectUnknownVendorFields = options.injectUnknownVendorFields ?? false;
+
+  const getNowMs = (): number => nowMs ?? Date.now();
+  const getNowIso = (): string => new Date(getNowMs()).toISOString();
+
+  const driveChanges: DriveChangeEntry[] = [];
+  let nextChangeSeq = 1;
+
+  const recordDriveChange = (entry: Omit<DriveChangeEntry, "seq" | "time">): void => {
+    driveChanges.push({
+      ...entry,
+      seq: nextChangeSeq,
+      time: getNowIso(),
+    });
+    nextChangeSeq += 1;
+  };
 
   const comments: FakeGoogleComment[] = [...(options.comments ?? [])];
   const authCodes = new Map<string, AuthCodeRecord>();
@@ -485,6 +768,21 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
 
   const hasAnyScope = (grant: TokenGrant, allowed: readonly string[]): boolean => allowed.some((scope) => grant.scopes.includes(scope));
 
+  const DRIVE_READ_SCOPES: readonly string[] = [
+    GOOGLE_SCOPE_DRIVE_READONLY,
+    GOOGLE_SCOPE_DRIVE_FILE,
+    GOOGLE_SCOPE_DRIVE_RW,
+    GOOGLE_SCOPE_DRIVE_METADATA_READONLY,
+    GOOGLE_SCOPE_DRIVE_MEET_READONLY,
+  ];
+
+  const DRIVE_CONTENT_READ_SCOPES: readonly string[] = [
+    GOOGLE_SCOPE_DRIVE_READONLY,
+    GOOGLE_SCOPE_DRIVE_FILE,
+    GOOGLE_SCOPE_DRIVE_RW,
+    GOOGLE_SCOPE_DRIVE_MEET_READONLY,
+  ];
+
   const canAccessDoc = (grant: TokenGrant, doc: MutableDoc): boolean => {
     if (doc.forbidden) {
       return false;
@@ -493,6 +791,78 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
       return false;
     }
     return true;
+  };
+
+  const canAccessDriveFile = (grant: TokenGrant, file: MutableDriveFile): boolean => {
+    if (file.forbidden) {
+      return false;
+    }
+    if (file.allowedPrincipals !== null && !file.allowedPrincipals.includes(grant.principal)) {
+      return false;
+    }
+    return true;
+  };
+
+  const canAccessConference = (grant: TokenGrant, record: MutableConferenceRecord): boolean => {
+    if (record.allowedPrincipals !== null && !record.allowedPrincipals.includes(grant.principal)) {
+      return false;
+    }
+    return true;
+  };
+
+  const isConferenceExpired = (record: MutableConferenceRecord): boolean => {
+    if (record.expired) {
+      return true;
+    }
+    if (!enforceExpireTime) {
+      return false;
+    }
+    const expireMs = Date.parse(record.expireTime);
+    return !Number.isNaN(expireMs) && expireMs <= getNowMs();
+  };
+
+  const authenticateMeet = (headers: Readonly<Record<string, string>>, response: ServerResponse): TokenGrant | null => {
+    const grant = authenticate(headers);
+    if (grant === null) {
+      sendJson(response, 401, { error: { code: 401, message: "Unauthenticated", status: "UNAUTHENTICATED" } });
+      return null;
+    }
+    if (forbidServiceAccountOnMeet && grant.isServiceAccount) {
+      sendJson(response, 403, {
+        error: {
+          code: 403,
+          message: "Meet REST API requires user authentication (service accounts without DWD are not permitted)",
+          status: "PERMISSION_DENIED",
+        },
+      });
+      return null;
+    }
+    if (!hasAnyScope(grant, [GOOGLE_SCOPE_MEET_READONLY, GOOGLE_SCOPE_MEET_CREATED])) {
+      sendJson(response, 403, { error: { code: 403, message: "Insufficient Meet scope", status: "PERMISSION_DENIED" } });
+      return null;
+    }
+    return grant;
+  };
+
+  const resolveAccessibleConference = (
+    conferenceId: string,
+    grant: TokenGrant,
+    response: ServerResponse,
+  ): MutableConferenceRecord | null => {
+    const record = conferences.get(conferenceId);
+    if (record === undefined || isConferenceExpired(record)) {
+      sendJson(response, 404, {
+        error: { code: 404, message: "Conference record not found or expired", status: "NOT_FOUND" },
+      });
+      return null;
+    }
+    if (!canAccessConference(grant, record)) {
+      sendJson(response, 403, {
+        error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" },
+      });
+      return null;
+    }
+    return record;
   };
 
   const handleToken = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -532,6 +902,7 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
         principal: oauthUserEmail,
         clientId,
         scopes: record.scopes,
+        isServiceAccount: false,
         accessToken,
         refreshToken,
         expiresAt: Date.now() + 3600_000,
@@ -643,6 +1014,7 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
         principal: sa.clientEmail,
         clientId: sa.clientEmail,
         scopes,
+        isServiceAccount: true,
         accessToken,
         refreshToken: null,
         expiresAt: Date.now() + 3600_000,
@@ -753,6 +1125,35 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
       }
       requests.push({ method, pathname, query, headers });
 
+      // Fault injection (403, 404, 429 with Retry-After, malformed payloads)
+      const matchedFault = consumeMatchingFault(activeFaults, method, pathname);
+      if (matchedFault !== null) {
+        const faultHeaders: Record<string, string> = {};
+        if (matchedFault.retryAfter !== undefined) {
+          faultHeaders["retry-after"] = matchedFault.retryAfter;
+        }
+        if (matchedFault.rawBody !== undefined) {
+          response.writeHead(matchedFault.status, { "content-type": "application/json", ...faultHeaders });
+          response.end(matchedFault.rawBody);
+          return;
+        }
+        const defaultBody = {
+          error: {
+            code: matchedFault.status,
+            message:
+              matchedFault.status === 429
+                ? "Quota exceeded"
+                : matchedFault.status === 403
+                  ? "The caller does not have permission"
+                  : matchedFault.status === 404
+                    ? "Requested entity was not found"
+                    : "Injected fault",
+          },
+        };
+        sendJson(response, matchedFault.status, matchedFault.body ?? defaultBody, faultHeaders);
+        return;
+      }
+
       // Hosted Google MCP RFC 9728 / RFC 8414 discovery
       if (
         enableHostedMcp &&
@@ -849,6 +1250,253 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
           }
         }
         sendJson(response, 200, {});
+        return;
+      }
+
+      // Meet REST v2
+      if (method === "GET" && pathname === "/v2/conferenceRecords") {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const compiled = compileMeetConferenceFilter(url.searchParams.get("filter") ?? "");
+        if (!compiled.ok) {
+          sendJson(response, 400, { error: { code: 400, message: compiled.message, status: "INVALID_ARGUMENT" } });
+          return;
+        }
+        const pageParams = parseOffsetPagination(url.searchParams, { defaultSize: 25, maxSize: 100 });
+        if (!pageParams.ok) {
+          sendJson(response, 400, { error: { code: 400, message: pageParams.message, status: "INVALID_ARGUMENT" } });
+          return;
+        }
+        const visible = [...conferences.values()]
+          .filter((rec) => !isConferenceExpired(rec))
+          .filter((rec) => canAccessConference(grant, rec))
+          .filter((rec) => compiled.matches(rec))
+          .sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime));
+        const page = slicePage(visible, pageParams.offset, pageParams.pageSize);
+        sendJson(response, 200, {
+          conferenceRecords: page.items.map((rec) => serializeConferenceRecord(rec, injectUnknownVendorFields)),
+          ...(page.nextPageToken === undefined ? {} : { nextPageToken: page.nextPageToken }),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
+        return;
+      }
+
+      const smartNoteGetMatch = /^\/v2\/conferenceRecords\/([^/]+)\/smartNotes\/([^/]+)$/.exec(pathname);
+      if (method === "GET" && smartNoteGetMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(smartNoteGetMatch[1] ?? "");
+        const noteId = decodeURIComponent(smartNoteGetMatch[2] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const note = rec.smartNotes.get(noteId);
+        if (note === undefined) {
+          sendJson(response, 404, { error: { code: 404, message: "SmartNote not found", status: "NOT_FOUND" } });
+          return;
+        }
+        sendJson(response, 200, serializeSmartNote(rec.id, note, injectUnknownVendorFields));
+        return;
+      }
+
+      const smartNotesListMatch = /^\/v2\/conferenceRecords\/([^/]+)\/smartNotes$/.exec(pathname);
+      if (method === "GET" && smartNotesListMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(smartNotesListMatch[1] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const pageParams = parseOffsetPagination(url.searchParams, { defaultSize: 10, maxSize: 100 });
+        if (!pageParams.ok) {
+          sendJson(response, 400, { error: { code: 400, message: pageParams.message, status: "INVALID_ARGUMENT" } });
+          return;
+        }
+        const ordered = [...rec.smartNotes.values()].sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+        const page = slicePage(ordered, pageParams.offset, pageParams.pageSize);
+        sendJson(response, 200, {
+          smartNotes: page.items.map((note) => serializeSmartNote(rec.id, note, injectUnknownVendorFields)),
+          ...(page.nextPageToken === undefined ? {} : { nextPageToken: page.nextPageToken }),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
+        return;
+      }
+
+      const transcriptEntryGetMatch = /^\/v2\/conferenceRecords\/([^/]+)\/transcripts\/([^/]+)\/entries\/([^/]+)$/.exec(pathname);
+      if (method === "GET" && transcriptEntryGetMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(transcriptEntryGetMatch[1] ?? "");
+        const transcriptId = decodeURIComponent(transcriptEntryGetMatch[2] ?? "");
+        const entryId = decodeURIComponent(transcriptEntryGetMatch[3] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const transcript = rec.transcripts.get(transcriptId);
+        const entry = transcript?.entries.find((item) => item.id === entryId);
+        if (transcript === undefined || entry === undefined) {
+          sendJson(response, 404, { error: { code: 404, message: "TranscriptEntry not found", status: "NOT_FOUND" } });
+          return;
+        }
+        sendJson(response, 200, serializeTranscriptEntry(rec.id, transcript.id, entry, injectUnknownVendorFields));
+        return;
+      }
+
+      const transcriptEntriesListMatch = /^\/v2\/conferenceRecords\/([^/]+)\/transcripts\/([^/]+)\/entries$/.exec(pathname);
+      if (method === "GET" && transcriptEntriesListMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(transcriptEntriesListMatch[1] ?? "");
+        const transcriptId = decodeURIComponent(transcriptEntriesListMatch[2] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const transcript = rec.transcripts.get(transcriptId);
+        if (transcript === undefined) {
+          sendJson(response, 404, { error: { code: 404, message: "Transcript not found", status: "NOT_FOUND" } });
+          return;
+        }
+        const pageParams = parseOffsetPagination(url.searchParams, { defaultSize: 10, maxSize: 100 });
+        if (!pageParams.ok) {
+          sendJson(response, 400, { error: { code: 400, message: pageParams.message, status: "INVALID_ARGUMENT" } });
+          return;
+        }
+        const ordered = [...transcript.entries].sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+        const page = slicePage(ordered, pageParams.offset, pageParams.pageSize);
+        sendJson(response, 200, {
+          transcriptEntries: page.items.map((entry) =>
+            serializeTranscriptEntry(rec.id, transcript.id, entry, injectUnknownVendorFields),
+          ),
+          ...(page.nextPageToken === undefined ? {} : { nextPageToken: page.nextPageToken }),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
+        return;
+      }
+
+      const transcriptGetMatch = /^\/v2\/conferenceRecords\/([^/]+)\/transcripts\/([^/]+)$/.exec(pathname);
+      if (method === "GET" && transcriptGetMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(transcriptGetMatch[1] ?? "");
+        const transcriptId = decodeURIComponent(transcriptGetMatch[2] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const transcript = rec.transcripts.get(transcriptId);
+        if (transcript === undefined) {
+          sendJson(response, 404, { error: { code: 404, message: "Transcript not found", status: "NOT_FOUND" } });
+          return;
+        }
+        sendJson(response, 200, serializeTranscript(rec.id, transcript, injectUnknownVendorFields));
+        return;
+      }
+
+      const transcriptsListMatch = /^\/v2\/conferenceRecords\/([^/]+)\/transcripts$/.exec(pathname);
+      if (method === "GET" && transcriptsListMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(transcriptsListMatch[1] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const pageParams = parseOffsetPagination(url.searchParams, { defaultSize: 10, maxSize: 100 });
+        if (!pageParams.ok) {
+          sendJson(response, 400, { error: { code: 400, message: pageParams.message, status: "INVALID_ARGUMENT" } });
+          return;
+        }
+        const ordered = [...rec.transcripts.values()].sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+        const page = slicePage(ordered, pageParams.offset, pageParams.pageSize);
+        sendJson(response, 200, {
+          transcripts: page.items.map((transcript) => serializeTranscript(rec.id, transcript, injectUnknownVendorFields)),
+          ...(page.nextPageToken === undefined ? {} : { nextPageToken: page.nextPageToken }),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
+        return;
+      }
+
+      const participantGetMatch = /^\/v2\/conferenceRecords\/([^/]+)\/participants\/([^/]+)$/.exec(pathname);
+      if (method === "GET" && participantGetMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(participantGetMatch[1] ?? "");
+        const participantId = decodeURIComponent(participantGetMatch[2] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const participant = rec.participants.get(participantId);
+        if (participant === undefined) {
+          sendJson(response, 404, { error: { code: 404, message: "Participant not found", status: "NOT_FOUND" } });
+          return;
+        }
+        sendJson(response, 200, serializeParticipant(rec.id, participant, injectUnknownVendorFields));
+        return;
+      }
+
+      const participantsListMatch = /^\/v2\/conferenceRecords\/([^/]+)\/participants$/.exec(pathname);
+      if (method === "GET" && participantsListMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(participantsListMatch[1] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        const pageParams = parseOffsetPagination(url.searchParams, { defaultSize: 100, maxSize: 250 });
+        if (!pageParams.ok) {
+          sendJson(response, 400, { error: { code: 400, message: pageParams.message, status: "INVALID_ARGUMENT" } });
+          return;
+        }
+        const ordered = [...rec.participants.values()].sort(
+          (a, b) => Date.parse(a.earliestStartTime ?? rec.startTime) - Date.parse(b.earliestStartTime ?? rec.startTime),
+        );
+        const page = slicePage(ordered, pageParams.offset, pageParams.pageSize);
+        sendJson(response, 200, {
+          participants: page.items.map((participant) =>
+            serializeParticipant(rec.id, participant, injectUnknownVendorFields),
+          ),
+          ...(page.nextPageToken === undefined ? {} : { nextPageToken: page.nextPageToken }),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
+        return;
+      }
+
+      const conferenceGetMatch = /^\/v2\/conferenceRecords\/([^/]+)$/.exec(pathname);
+      if (method === "GET" && conferenceGetMatch !== null) {
+        const grant = authenticateMeet(headers, response);
+        if (grant === null) {
+          return;
+        }
+        const confId = decodeURIComponent(conferenceGetMatch[1] ?? "");
+        const rec = resolveAccessibleConference(confId, grant, response);
+        if (rec === null) {
+          return;
+        }
+        sendJson(response, 200, serializeConferenceRecord(rec, injectUnknownVendorFields));
         return;
       }
 
@@ -979,22 +1627,27 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
         }
         const docId = decodeURIComponent(getDocMatch[1] ?? "");
         const doc = docs.get(docId);
-        if (doc === undefined) {
-          sendJson(response, 404, { error: { code: 404, message: "Document not found" } });
+        if (doc === undefined || doc.deleted) {
+          sendJson(response, 404, { error: { code: 404, message: "Document not found", status: "NOT_FOUND" } });
           return;
         }
         if (!canAccessDoc(grant, doc)) {
-          sendJson(response, 403, { error: { code: 403, message: "The caller does not have permission" } });
+          sendJson(response, 403, { error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } });
           return;
         }
         const includeTabs = url.searchParams.get("includeTabsContent") === "true";
         const omitSuggestions = url.searchParams.get("suggestionsViewMode") === "PREVIEW_WITHOUT_SUGGESTIONS";
+        const vendorExtras = {
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+          ...(doc.extraFields ?? {}),
+        };
         if (includeTabs) {
           sendJson(response, 200, {
             documentId: doc.documentId,
             title: doc.title,
             revisionId: doc.revisionId,
             tabs: doc.tabs.map((tab, idx) => serializeTab(tab, idx, 0, omitSuggestions)),
+            ...vendorExtras,
           });
           return;
         }
@@ -1004,40 +1657,186 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
           title: doc.title,
           revisionId: doc.revisionId,
           body: primary === undefined ? { content: [] } : buildDocsBody(primary, omitSuggestions),
+          ...vendorExtras,
         });
         return;
       }
 
       // Drive REST v3
+      if (method === "GET" && pathname === "/drive/v3/changes/startPageToken") {
+        const grant = authenticate(headers);
+        if (grant === null) {
+          sendJson(response, 401, { error: { code: 401, message: "Unauthenticated" } });
+          return;
+        }
+        if (!hasAnyScope(grant, DRIVE_READ_SCOPES)) {
+          sendJson(response, 403, { error: { code: 403, message: "Insufficient Drive scope" } });
+          return;
+        }
+        sendJson(response, 200, {
+          kind: "drive#startPageToken",
+          startPageToken: String(nextChangeSeq),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/drive/v3/changes") {
+        const grant = authenticate(headers);
+        if (grant === null) {
+          sendJson(response, 401, { error: { code: 401, message: "Unauthenticated" } });
+          return;
+        }
+        if (!hasAnyScope(grant, DRIVE_READ_SCOPES)) {
+          sendJson(response, 403, { error: { code: 403, message: "Insufficient Drive scope" } });
+          return;
+        }
+        const rawPageToken = url.searchParams.get("pageToken");
+        if (rawPageToken === null || !/^\d+$/.test(rawPageToken)) {
+          sendJson(response, 400, { error: { code: 400, message: "Missing or invalid pageToken parameter" } });
+          return;
+        }
+        const startSeq = Number(rawPageToken);
+        if (startSeq < 1) {
+          sendJson(response, 400, { error: { code: 400, message: "Invalid pageToken value" } });
+          return;
+        }
+        const rawSize = url.searchParams.get("pageSize");
+        let pageSize = 100;
+        if (rawSize !== null && rawSize !== "") {
+          const parsedSize = Number(rawSize);
+          if (!Number.isInteger(parsedSize) || parsedSize <= 0) {
+            sendJson(response, 400, { error: { code: 400, message: "Invalid pageSize parameter" } });
+            return;
+          }
+          pageSize = Math.min(parsedSize, 1000);
+        }
+        const supportsAllDrives = url.searchParams.get("supportsAllDrives") === "true";
+        const includeItemsFromAllDrives = url.searchParams.get("includeItemsFromAllDrives") === "true";
+
+        const visibleChanges = driveChanges
+          .filter((entry) => entry.seq >= startSeq)
+          .filter((entry) => !entry.sharedDrive || (supportsAllDrives && includeItemsFromAllDrives))
+          .filter((entry) => entry.allowedPrincipals === null || entry.allowedPrincipals.includes(grant.principal));
+
+        const pageItems = visibleChanges.slice(0, pageSize);
+        const hasMore = visibleChanges.length > pageSize;
+        const lastInPage = pageItems[pageItems.length - 1];
+        const nextPageToken = hasMore && lastInPage !== undefined ? String(lastInPage.seq + 1) : undefined;
+
+        sendJson(response, 200, {
+          kind: "drive#changeList",
+          ...(nextPageToken === undefined ? { newStartPageToken: String(nextChangeSeq) } : { nextPageToken }),
+          changes: pageItems.map((entry) => ({
+            kind: "drive#change",
+            changeType: "file",
+            time: entry.time,
+            removed: entry.removed,
+            fileId: entry.fileId,
+            ...(entry.fileSnapshot === null ? {} : { file: entry.fileSnapshot }),
+          })),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
+        return;
+      }
+
       if (method === "GET" && pathname === "/drive/v3/files") {
         const grant = authenticate(headers);
         if (grant === null) {
           sendJson(response, 401, { error: { code: 401, message: "Unauthenticated" } });
           return;
         }
-        if (!hasAnyScope(grant, [GOOGLE_SCOPE_DRIVE_READONLY, GOOGLE_SCOPE_DRIVE_FILE, GOOGLE_SCOPE_DRIVE_RW])) {
+        if (!hasAnyScope(grant, DRIVE_READ_SCOPES)) {
           sendJson(response, 403, { error: { code: 403, message: "Insufficient Drive scope" } });
           return;
         }
         const supportsAllDrives = url.searchParams.get("supportsAllDrives") === "true";
         const includeItemsFromAllDrives = url.searchParams.get("includeItemsFromAllDrives") === "true";
-        const q = url.searchParams.get("q") ?? "";
-        const nameMatch = /name\s+contains\s+'([^']*)'/i.exec(q);
-        const nameNeedle = (nameMatch?.[1] ?? "").toLowerCase();
+        const compiledQuery = compileDriveFilesQuery(url.searchParams.get("q") ?? "");
+        if (!compiledQuery.ok) {
+          sendJson(response, 400, { error: { code: 400, message: compiledQuery.message } });
+          return;
+        }
+        const pageParams = parseOffsetPagination(url.searchParams, { defaultSize: 100, maxSize: 1000 });
+        if (!pageParams.ok) {
+          sendJson(response, 400, { error: { code: 400, message: pageParams.message } });
+          return;
+        }
 
-        const visible = [...docs.values()]
-          .filter((doc) => canAccessDoc(grant, doc))
-          .filter((doc) => !doc.sharedDrive || (supportsAllDrives && includeItemsFromAllDrives))
-          .filter((doc) => nameNeedle === "" || doc.title.toLowerCase().includes(nameNeedle))
-          .map((doc) => ({
-            id: doc.documentId,
+        type Candidate = {
+          readonly name: string;
+          readonly modifiedTime: string;
+          readonly payload: Record<string, unknown>;
+        };
+        const candidates: Candidate[] = [];
+
+        for (const doc of docs.values()) {
+          if (doc.deleted || !canAccessDoc(grant, doc)) {
+            continue;
+          }
+          if (doc.sharedDrive && !(supportsAllDrives && includeItemsFromAllDrives)) {
+            continue;
+          }
+          if (
+            !compiledQuery.matches({
+              id: doc.documentId,
+              name: doc.title,
+              mimeType: GOOGLE_MIME_DOCUMENT,
+              parents: doc.parents,
+              trashed: doc.trashed,
+            })
+          ) {
+            continue;
+          }
+          candidates.push({
             name: doc.title,
-            mimeType: "application/vnd.google-apps.document",
             modifiedTime: doc.modifiedTime,
-            webViewLink: `https://docs.google.com/document/d/${doc.documentId}/edit`,
-            ...(doc.driveId === null ? {} : { driveId: doc.driveId }),
-          }));
-        sendJson(response, 200, { files: visible });
+            payload: serializeDocAsDriveFile(doc, injectUnknownVendorFields),
+          });
+        }
+
+        for (const file of driveFiles.values()) {
+          if (!canAccessDriveFile(grant, file)) {
+            continue;
+          }
+          if (file.sharedDrive && !(supportsAllDrives && includeItemsFromAllDrives)) {
+            continue;
+          }
+          if (
+            !compiledQuery.matches({
+              id: file.id,
+              name: file.name,
+              mimeType: file.mimeType,
+              parents: file.parents,
+              trashed: file.trashed,
+            })
+          ) {
+            continue;
+          }
+          candidates.push({
+            name: file.name,
+            modifiedTime: file.modifiedTime,
+            payload: serializeDriveFile(file, injectUnknownVendorFields),
+          });
+        }
+
+        const orderBy = (url.searchParams.get("orderBy") ?? "").trim().toLowerCase();
+        if (orderBy === "modifiedtime desc") {
+          candidates.sort((a, b) => Date.parse(b.modifiedTime) - Date.parse(a.modifiedTime));
+        } else if (orderBy === "modifiedtime" || orderBy === "modifiedtime asc") {
+          candidates.sort((a, b) => Date.parse(a.modifiedTime) - Date.parse(b.modifiedTime));
+        } else if (orderBy === "name" || orderBy === "name asc") {
+          candidates.sort((a, b) => a.name.localeCompare(b.name));
+        } else if (orderBy === "name desc") {
+          candidates.sort((a, b) => b.name.localeCompare(a.name));
+        }
+
+        const page = slicePage(candidates, pageParams.offset, pageParams.pageSize);
+        sendJson(response, 200, {
+          files: page.items.map((item) => item.payload),
+          ...(page.nextPageToken === undefined ? {} : { nextPageToken: page.nextPageToken }),
+          ...(injectUnknownVendorFields ? FAKE_GOOGLE_UNKNOWN_VENDOR_FIELDS : {}),
+        });
         return;
       }
 
@@ -1048,7 +1847,7 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
           sendJson(response, 401, { error: { code: 401, message: "Unauthenticated" } });
           return;
         }
-        if (!hasAnyScope(grant, [GOOGLE_SCOPE_DRIVE_READONLY, GOOGLE_SCOPE_DRIVE_FILE, GOOGLE_SCOPE_DRIVE_RW])) {
+        if (!hasAnyScope(grant, DRIVE_CONTENT_READ_SCOPES)) {
           sendJson(response, 403, { error: { code: 403, message: "Insufficient Drive scope" } });
           return;
         }
@@ -1058,7 +1857,7 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
         }
         const fileId = decodeURIComponent(exportMatch[1] ?? "");
         const doc = docs.get(fileId);
-        if (doc === undefined || (doc.sharedDrive && url.searchParams.get("supportsAllDrives") !== "true")) {
+        if (doc === undefined || doc.deleted || (doc.sharedDrive && url.searchParams.get("supportsAllDrives") !== "true")) {
           sendJson(response, 404, { error: { code: 404, message: "File not found" } });
           return;
         }
@@ -1157,28 +1956,34 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
           sendJson(response, 401, { error: { code: 401, message: "Unauthenticated" } });
           return;
         }
-        if (!hasAnyScope(grant, [GOOGLE_SCOPE_DRIVE_READONLY, GOOGLE_SCOPE_DRIVE_FILE, GOOGLE_SCOPE_DRIVE_RW])) {
+        if (!hasAnyScope(grant, DRIVE_READ_SCOPES)) {
           sendJson(response, 403, { error: { code: 403, message: "Insufficient Drive scope" } });
           return;
         }
         const fileId = decodeURIComponent(fileGetMatch[1] ?? "");
         const doc = docs.get(fileId);
-        if (doc === undefined || (doc.sharedDrive && url.searchParams.get("supportsAllDrives") !== "true")) {
-          sendJson(response, 404, { error: { code: 404, message: "File not found" } });
+        if (doc !== undefined) {
+          if (doc.deleted || (doc.sharedDrive && url.searchParams.get("supportsAllDrives") !== "true")) {
+            sendJson(response, 404, { error: { code: 404, message: "File not found", status: "NOT_FOUND" } });
+            return;
+          }
+          if (!canAccessDoc(grant, doc)) {
+            sendJson(response, 403, { error: { code: 403, message: "Forbidden", status: "PERMISSION_DENIED" } });
+            return;
+          }
+          sendJson(response, 200, serializeDocAsDriveFile(doc, injectUnknownVendorFields));
           return;
         }
-        if (!canAccessDoc(grant, doc)) {
-          sendJson(response, 403, { error: { code: 403, message: "Forbidden" } });
+        const driveFile = driveFiles.get(fileId);
+        if (driveFile === undefined || (driveFile.sharedDrive && url.searchParams.get("supportsAllDrives") !== "true")) {
+          sendJson(response, 404, { error: { code: 404, message: "File not found", status: "NOT_FOUND" } });
           return;
         }
-        sendJson(response, 200, {
-          id: doc.documentId,
-          name: doc.title,
-          mimeType: "application/vnd.google-apps.document",
-          modifiedTime: doc.modifiedTime,
-          webViewLink: `https://docs.google.com/document/d/${doc.documentId}/edit`,
-          ...(doc.driveId === null ? {} : { driveId: doc.driveId }),
-        });
+        if (!canAccessDriveFile(grant, driveFile)) {
+          sendJson(response, 403, { error: { code: 403, message: "Forbidden", status: "PERMISSION_DENIED" } });
+          return;
+        }
+        sendJson(response, 200, serializeDriveFile(driveFile, injectUnknownVendorFields));
         return;
       }
 
@@ -1199,7 +2004,141 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
       serviceAccounts.set(account.clientEmail, account);
     },
     upsertDocument: (doc) => {
-      docs.set(doc.documentId, toMutableDoc(doc));
+      const mutable = toMutableDoc(doc);
+      docs.set(doc.documentId, mutable);
+      recordDriveChange({
+        fileId: mutable.documentId,
+        removed: mutable.deleted,
+        sharedDrive: mutable.sharedDrive,
+        allowedPrincipals: mutable.allowedPrincipals,
+        fileSnapshot: mutable.deleted ? null : serializeDocAsDriveFile(mutable, injectUnknownVendorFields),
+      });
+    },
+    deleteDocument: (documentId) => {
+      const existing = docs.get(documentId);
+      if (existing !== undefined) {
+        existing.deleted = true;
+        recordDriveChange({
+          fileId: existing.documentId,
+          removed: true,
+          sharedDrive: existing.sharedDrive,
+          allowedPrincipals: existing.allowedPrincipals,
+          fileSnapshot: null,
+        });
+      }
+    },
+    upsertDriveFile: (file) => {
+      const mutable = toMutableDriveFile(file);
+      driveFiles.set(file.id, mutable);
+      recordDriveChange({
+        fileId: mutable.id,
+        removed: false,
+        sharedDrive: mutable.sharedDrive,
+        allowedPrincipals: mutable.allowedPrincipals,
+        fileSnapshot: serializeDriveFile(mutable, injectUnknownVendorFields),
+      });
+    },
+    deleteDriveFile: (fileId) => {
+      const existing = driveFiles.get(fileId);
+      if (existing !== undefined) {
+        driveFiles.delete(fileId);
+        recordDriveChange({
+          fileId: existing.id,
+          removed: true,
+          sharedDrive: existing.sharedDrive,
+          allowedPrincipals: existing.allowedPrincipals,
+          fileSnapshot: null,
+        });
+      }
+    },
+    upsertConferenceRecord: (record) => {
+      conferences.set(record.id, toMutableConferenceRecord(record));
+    },
+    setSmartNoteState: (conferenceId, smartNoteId, update) => {
+      const rec = conferences.get(conferenceId);
+      if (rec === undefined) {
+        throw new Error(`Unknown conferenceRecord: ${conferenceId}`);
+      }
+      const existing = rec.smartNotes.get(smartNoteId);
+      if (existing === undefined) {
+        rec.smartNotes.set(smartNoteId, {
+          id: smartNoteId,
+          state: update.state,
+          startTime: rec.startTime,
+          endTime: update.endTime ?? rec.endTime,
+          docsDestination: update.docsDestination ?? null,
+          extraFields: null,
+        });
+        return;
+      }
+      existing.state = update.state;
+      if (update.endTime !== undefined) {
+        existing.endTime = update.endTime;
+      }
+      if (update.docsDestination !== undefined) {
+        existing.docsDestination = update.docsDestination;
+      }
+    },
+    setTranscriptState: (conferenceId, transcriptId, update) => {
+      const rec = conferences.get(conferenceId);
+      if (rec === undefined) {
+        throw new Error(`Unknown conferenceRecord: ${conferenceId}`);
+      }
+      const existing = rec.transcripts.get(transcriptId);
+      if (existing === undefined) {
+        rec.transcripts.set(transcriptId, {
+          id: transcriptId,
+          state: update.state,
+          startTime: rec.startTime,
+          endTime: update.endTime ?? rec.endTime,
+          docsDestination: update.docsDestination ?? null,
+          entries: [...(update.entries ?? [])],
+          extraFields: null,
+        });
+        return;
+      }
+      existing.state = update.state;
+      if (update.endTime !== undefined) {
+        existing.endTime = update.endTime;
+      }
+      if (update.docsDestination !== undefined) {
+        existing.docsDestination = update.docsDestination;
+      }
+      if (update.entries !== undefined) {
+        existing.entries = [...update.entries];
+      }
+    },
+    expireConference: (conferenceId, expired = true) => {
+      const rec = conferences.get(conferenceId);
+      if (rec === undefined) {
+        throw new Error(`Unknown conferenceRecord: ${conferenceId}`);
+      }
+      rec.expired = expired;
+    },
+    setNow: (isoOrMs) => {
+      if (isoOrMs === null) {
+        nowMs = null;
+        return;
+      }
+      nowMs = parseClockValue(isoOrMs);
+      enforceExpireTime = true;
+    },
+    advanceTimeByDays: (days) => {
+      const base = nowMs ?? Date.now();
+      nowMs = base + days * 86_400_000;
+      enforceExpireTime = true;
+    },
+    setEnforceExpireTime: (enforce) => {
+      enforceExpireTime = enforce;
+    },
+    injectFault: (fault) => {
+      activeFaults.push({ fault, remaining: fault.times ?? 1 });
+    },
+    clearFaults: () => {
+      activeFaults.length = 0;
+    },
+    setInjectUnknownVendorFields: (enabled) => {
+      injectUnknownVendorFields = enabled;
     },
     revokeAllGrants: () => {
       for (const grant of grants.values()) {
@@ -1215,6 +2154,7 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
         principal: tokenOptions.principal ?? oauthUserEmail,
         clientId: options.oauthClients?.[0]?.clientId ?? "test-google-client",
         scopes: tokenOptions.scopes ?? [GOOGLE_SCOPE_DOCS_READONLY, GOOGLE_SCOPE_DRIVE_READONLY],
+        isServiceAccount: tokenOptions.isServiceAccount ?? false,
         accessToken,
         refreshToken,
         expiresAt: Date.now() + 3600_000,
@@ -1225,3 +2165,9 @@ export const startFakeGoogleDocsServer = async (options: FakeGoogleDocsOptions =
     close: () => closeServer(server),
   };
 };
+
+/**
+ * Alias for `startFakeGoogleDocsServer` emphasizing Milestone 17's Google Meet REST v2, Docs v1
+ * and Drive v3 fake harness (F-180, F-181, ADR 0080).
+ */
+export const startFakeGoogleMeetServer = startFakeGoogleDocsServer;
