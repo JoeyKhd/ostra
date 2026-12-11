@@ -22,24 +22,28 @@ import { formatAge } from "@/lib/format";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
+import { CONNECTOR_GALLERY, isGalleryConnectorSlug } from "@ostra/domain";
+
 import { AddFromSourceSheet } from "./add-from-source-sheet";
 import type { InstallKind, SheetOrigin } from "./add-from-source-sheet";
+import { ConnectConnectorSheet } from "./connect-connector-sheet";
+import { ConnectorMark } from "./connector-icons";
+import { ConnectorsGalleryView, ConnectorsPropertiesPanel } from "./connectors-gallery";
 import { bandsOf, callsOutTo, descriptionOf, libraryTabs, matchesFilter, onProfile, pinText, ruleMarkedText, searchOffText, searchSendsText, sizeText, sourceEntryText, sourceRules, sourceRuleText, sourceText, sourceTitle, statusOf, suggestionKind, tabCounts, tabOf, usedByOf, usedByText } from "./library-model";
 import type { Band, LibraryItem, LibraryTab, SourceRule, Suggestion } from "./library-model";
-import { EveryProfileChip, KindIcon, KindSquare, StatusCell } from "./library-parts";
+import { EveryProfileChip, KindSquare, StatusCell } from "./library-parts";
 import { SourcesSheet } from "./sources-sheet";
 import { SuggestSheet } from "./suggest-sheet";
 
-// Organization › Skills and MCP (F-145; app-targets/m8/library.md): every skill and MCP server the
-// organization installed, each once, with its source, pin, who uses it and what waits on an admin
-// (an update, a member's suggestion: never amber). Org admins add from a source and browse the
-// marketplace; any other member reads it and suggests (`?suggest=1`). The install sheet opens over
-// the page from `?add=skill|mcp` (and `&source=` from a suggestion or a marketplace result).
+// Organization › Skills and MCP (F-145, F-173; app-targets/m16-connectors-and-docs/library-connectors-gallery.md):
+// Connectors tab active first ahead of Skills, MCP servers and Updates. Every skill, connector and
+// custom MCP server the organization installed, each once. Org admins connect from the curated
+// gallery, add from a source, or browse the marketplace; members read and suggest (`?suggest=1`).
 
 const columns = "lg:grid-cols-[232px_178px_74px_102px_minmax(0,1fr)]";
 
-const tabLabel: Readonly<Record<LibraryTab, "library.tabs.all" | "library.tabs.skills" | "library.tabs.mcp" | "library.tabs.updates">> = {
-  all: "library.tabs.all",
+const tabLabel: Readonly<Record<LibraryTab, "library.tabs.connectors" | "library.tabs.skills" | "library.tabs.mcp" | "library.tabs.updates">> = {
+  connectors: "library.tabs.connectors",
   skills: "library.tabs.skills",
   mcp: "library.tabs.mcp",
   updates: "library.tabs.updates",
@@ -67,7 +71,7 @@ const moveBetweenRows = (event: KeyboardEvent<HTMLElement>): void => {
 };
 
 /** One installed item: the whole row is a link to its page. */
-const ItemRow = ({ item }: { readonly item: LibraryItem }) => {
+const ItemRow = ({ item, gallerySlug }: { readonly item: LibraryItem; readonly gallerySlug?: string | null }) => {
   const usedBy = usedByOf(item);
   return (
     <Link
@@ -78,7 +82,7 @@ const ItemRow = ({ item }: { readonly item: LibraryItem }) => {
       className={cn("grid min-h-[60px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line px-1 hover:bg-hover lg:min-h-[52px]", columns)}
     >
       <span className="flex min-w-0 items-center gap-2.5">
-        <KindSquare kind={item.kind} />
+        {item.kind === "mcp_server" ? <ConnectorMark gallerySlug={gallerySlug} name={item.name} size="sm" /> : <KindSquare kind={item.kind} />}
         <span className="min-w-0">
           <span className="block truncate font-mono text-ui font-medium text-text">{item.name}</span>
           <span className="hidden truncate text-sm text-muted lg:block">{descriptionOf(item, item.kind === "skill" ? `${plural(item.files.length, "library.row.filesOne", "library.row.filesMany")} · ${sizeText(item.files.reduce((total, file) => total + file.size, 0))}` : null)}</span>
@@ -141,6 +145,9 @@ export const LibraryPage = () => {
   const admin = me.data?.organization?.role === "admin";
   const organization = me.data?.organization?.name ?? "";
   const items = useQuery(trpc.library.list.queryOptions());
+  const connectorCatalog = useQuery(trpc.library.connectors.catalog.queryOptions());
+  const installedConnectors = useQuery(trpc.library.connectors.list.queryOptions());
+  const projects = useQuery(trpc.projects.list.queryOptions(undefined, { enabled: admin }));
   const counts = useQuery(trpc.library.counts.queryOptions(undefined, { enabled: admin }));
   const suggestions = useQuery(trpc.library.suggestions.list.queryOptions(undefined, { enabled: admin }));
   const mine = useQuery(trpc.library.suggestions.mine.queryOptions(undefined, { enabled: me.data !== undefined && !admin }));
@@ -166,10 +173,13 @@ export const LibraryPage = () => {
   const addKind: InstallKind | null = add === "skill" || add === "mcp" ? add : null;
   const addSource = params.get("source");
   const fromSuggestion = params.get("suggestion");
+  const connectParam = params.get("connect");
+  const oauthError = params.get("error");
   // A sheet closes at once, and the address follows: the address it was closed at keeps it shut.
   const [closedAt, setClosedAt] = useState<string | null>(null);
   const shut = closedAt !== null && closedAt === params.toString();
   const suggestOpen = params.get("suggest") === "1" && !shut;
+  const connectSlug = connectParam !== null && isGalleryConnectorSlug(connectParam) && !shut ? connectParam : null;
   const [filter, setFilter] = useState("");
   const [profileId, setProfileId] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<"skills" | "mcp">>(new Set());
@@ -187,11 +197,15 @@ export const LibraryPage = () => {
   };
 
   const all = items.data ?? [];
+  const catalogEntries = connectorCatalog.data?.connectors ?? CONNECTOR_GALLERY.map((entry) => ({ ...entry, connectedCount: 0 }));
+  const connectorsList = installedConnectors.data ?? [];
+  const gallerySlugByItemId = new Map<string, string | null>(connectorsList.map((entry) => [entry.itemId, entry.gallerySlug]));
+  const connectEntry = connectSlug === null ? null : (catalogEntries.find((entry) => entry.slug === connectSlug) ?? null);
   const shown = all.filter((item) => matchesFilter(item, filter) && onProfile(item, profileId));
   const bands = bandsOf(shown, tab, opened);
   const open = (suggestions.data ?? []).filter((suggestion) => suggestion.state === "open");
   const mineOpen = (mine.data ?? []).filter((suggestion) => suggestion.state === "open");
-  const countsOf = tabCounts(all);
+  const countsOf = tabCounts(all, catalogEntries.length);
   const searchOn = searchState.data?.enabled === true;
   const suggestion = open.find((entry) => entry.suggestionId === fromSuggestion) ?? null;
   const origin: SheetOrigin = suggestion !== null ? { kind: "suggestion", suggestionId: suggestion.suggestionId, member: suggestion.suggestedBy.name ?? t("library.someone") } : params.get("from") === "marketplace" ? { kind: "marketplace", host: params.get("host") ?? "" } : null;
@@ -200,8 +214,7 @@ export const LibraryPage = () => {
   const empty = items.data !== undefined && all.length === 0 && open.length === 0 && mineOpen.length === 0;
   const bandFor = (band: Band) => (
     <div key={band.kind} data-band={band.kind}>
-      {tab === "all" ? <BandHead icon={<KindIcon kind={band.kind === "skills" ? "skill" : "mcp_server"} />} label={band.kind === "skills" ? t("library.band.skills") : t("library.band.mcp")} count={band.items.length} /> : null}
-      {band.items.slice(0, band.shown).map((item) => <ItemRow key={item.itemId} item={item} />)}
+      {band.items.slice(0, band.shown).map((item) => <ItemRow key={item.itemId} item={item} gallerySlug={gallerySlugByItemId.get(item.itemId) ?? null} />)}
       {band.shown < band.items.length ? (
         <button type="button" className="flex h-[34px] items-center gap-1.5 px-1 text-[13.5px] text-muted hover:text-text" onClick={() => { setOpened((current) => new Set([...current, band.kind])); }}>
           <ChevronDownIcon aria-hidden className="size-[14px]" />
@@ -218,13 +231,19 @@ export const LibraryPage = () => {
           <Link href="/organization/skills/marketplace"><StoreIcon aria-hidden /><span className="hidden sm:inline">{t("library.browse")}</span></Link>
         </Button>
       ) : null}
-      <Button variant="primary" onClick={() => { setClosedAt(null); go({ add: "skill", source: null, suggestion: null }); }} aria-label={t("library.addFromSource")} aria-haspopup="dialog" data-action="add-from-source">
+      <Button
+        variant={tab === "connectors" ? "outline" : "primary"}
+        onClick={() => { setClosedAt(null); go({ add: "skill", source: null, suggestion: null }); }}
+        aria-label={t("library.addFromSource")}
+        aria-haspopup="dialog"
+        data-action="add-from-source"
+      >
         <PlusIcon aria-hidden /><span className="hidden sm:inline">{t("library.addFromSource")}</span>
       </Button>
     </>
   ) : (
-    <Button onClick={() => { setClosedAt(null); go({ suggest: "1" }); }} aria-label={t("library.suggest.button")} aria-haspopup="dialog" data-action="suggest">
-      <MessageSquarePlusIcon aria-hidden /><span className="hidden sm:inline">{t("library.suggest.button")}</span>
+    <Button onClick={() => { setClosedAt(null); go({ suggest: "1" }); }} aria-label={t("library.connectors.suggestButton")} aria-haspopup="dialog" data-action="suggest">
+      <MessageSquarePlusIcon aria-hidden /><span className="hidden sm:inline">{t("library.connectors.suggestButton")}</span>
     </Button>
   );
 
@@ -233,132 +252,180 @@ export const LibraryPage = () => {
       crumbs={[{ label: t("shell.organization") }, { label: t("shell.skills") }]}
       actions={actions}
       properties={
-        <LibraryProperties
-          admin={admin}
-          items={items.data}
-          counts={counts.data}
-          searchState={searchState.data}
-          searchError={setSearch.error === null ? null : errorText(setSearch.error)}
-          sources={sources.data}
-          rule={sourceRule.data?.rule}
-          ruleError={setRule.error === null ? null : errorText(setRule.error)}
-          onRule={(rule) => { setRule.mutate({ rule }); }}
-          rulePending={setRule.isPending}
-          onSearch={(enabled) => { setSearch.mutate({ enabled }); }}
-          onEdit={() => { setSourcesOpen(true); }}
-          searchPending={setSearch.isPending}
-        />
+        tab === "connectors" ? (
+          <ConnectorsPropertiesPanel items={connectorsList} loading={installedConnectors.isPending} />
+        ) : (
+          <LibraryProperties
+            admin={admin}
+            items={items.data}
+            counts={counts.data}
+            searchState={searchState.data}
+            searchError={setSearch.error === null ? null : errorText(setSearch.error)}
+            sources={sources.data}
+            rule={sourceRule.data?.rule}
+            ruleError={setRule.error === null ? null : errorText(setRule.error)}
+            onRule={(rule) => { setRule.mutate({ rule }); }}
+            rulePending={setRule.isPending}
+            onSearch={(enabled) => { setSearch.mutate({ enabled }); }}
+            onEdit={() => { setSourcesOpen(true); }}
+            searchPending={setSearch.isPending}
+          />
+        )
       }
     >
       <div data-testid="library-page">
         <PageHeading title={t("library.title")} lede={t("library.lede", { organization })} />
+        {oauthError !== null && oauthError.trim() !== "" ? (
+          <div role="alert" className="mt-3 flex items-center gap-2 border-l-2 border-red py-1 pl-3 text-ui text-muted" data-testid="connector-oauth-error">
+            <CircleAlertIcon aria-hidden className="size-[15px] shrink-0 text-red" />
+            <span className="min-w-0 flex-1">{oauthError}</span>
+            <Button variant="ghost" size="sm" onClick={() => { go({ error: null }); }}>{t("library.connectors.oauthErrorDismiss")}</Button>
+          </div>
+        ) : null}
         <UnderlineTabs
           className="mt-4"
           label={t("library.tabs.label")}
           idPrefix={id}
           selected={tab}
-          onSelect={(next) => { go({ tab: next === "all" ? null : next }); }}
-          tabs={libraryTabs.map((entry) => ({ id: entry, label: t(tabLabel[entry]), extra: <span className="font-mono text-[12px] font-normal text-faint">{items.data === undefined ? "" : countsOf[entry]}</span> }))}
+          onSelect={(next) => { go({ tab: next === "connectors" ? null : next }); }}
+          tabs={libraryTabs.map((entry) => ({
+            id: entry,
+            label: t(tabLabel[entry]),
+            extra: (
+              <span className="font-mono text-[12px] font-normal text-faint">
+                {entry === "connectors" ? countsOf.connectors : items.data === undefined ? "" : countsOf[entry]}
+              </span>
+            ),
+          }))}
         />
         <div role="tabpanel" id={`${id}-panel-${tab}`} aria-labelledby={`${id}-tab-${tab}`}>
-          <div className="mt-3.5 flex flex-wrap items-center gap-2">
-            <label className="relative w-full sm:w-[280px]">
-              <span className="sr-only">{t("library.filter")}</span>
-              <SearchIcon aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-[14px] -translate-y-1/2 text-faint" />
-              <Input value={filter} onChange={(event) => { setFilter(event.target.value); }} placeholder={t("library.filter")} className="h-[44px] pl-8 text-ui sm:h-[30px]" data-testid="library-filter" />
-            </label>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="h-[44px] sm:h-[30px]">
-                  <SlidersHorizontalIcon aria-hidden />
-                  {t("library.profileFilter", { profile: profiles.data?.find((profile) => profile.id === profileId)?.name ?? t("library.anyProfile") })}
-                  <ChevronDownIcon aria-hidden className="!size-3" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuRadioGroup value={profileId ?? ""} onValueChange={(value) => { setProfileId(value === "" ? null : value); }}>
-                  <DropdownMenuRadioItem value="">{t("library.anyProfile")}</DropdownMenuRadioItem>
-                  {(profiles.data ?? []).map((profile) => <DropdownMenuRadioItem key={profile.id} value={profile.id}>{profile.name}</DropdownMenuRadioItem>)}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          {items.error !== null ? (
-            <div className="mt-6 flex flex-wrap items-center gap-3 text-ui" role="alert">
-              <CircleAlertIcon aria-hidden className="size-[15px] text-red" />
-              {t("library.loadFailed")}
-              <Button onClick={() => { void items.refetch(); }}>{t("library.tryAgain")}</Button>
-            </div>
-          ) : empty ? (
-            <div className="mt-10 flex max-w-[520px] flex-col items-start gap-2" data-testid="library-empty">
-              <BlocksIcon aria-hidden className="size-7 stroke-[1.5] text-faint" />
-              <p className="text-[16px] font-semibold text-text">{t("library.empty.title")}</p>
-              <p className="text-ui text-muted">{admin ? t("library.empty.body") : t("library.empty.memberBody")}</p>
-              {admin ? (
-                <div className="mt-2 flex gap-2">
-                  {searchOn ? <Button asChild><Link href="/organization/skills/marketplace">{t("library.browse")}</Link></Button> : null}
-                  <Button variant="primary" onClick={() => { go({ add: "skill" }); }}>{t("library.addFromSource")}</Button>
-                </div>
-              ) : null}
-            </div>
+          {tab === "connectors" ? (
+            <ConnectorsGalleryView
+              connectors={catalogEntries}
+              installed={connectorsList}
+              admin={admin}
+              loading={connectorCatalog.isPending}
+              onConnect={(slug) => { setClosedAt(null); go({ connect: slug }); }}
+              onSuggest={() => { setClosedAt(null); go({ suggest: "1" }); }}
+            />
           ) : (
-            <div className="mt-3" data-testid="library-table">
-              <div className={cn("hidden h-8 items-center gap-x-3 border-b border-line px-1 text-[12.5px] font-medium text-faint lg:grid", columns)}>
-                <span>{t("library.col.name")}</span>
-                <span>{t("library.col.source")}</span>
-                <span>{t("library.col.pinned")}</span>
-                <span>{t("library.col.usedBy")}</span>
-                <span />
+            <>
+              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                <label className="relative w-full sm:w-[280px]">
+                  <span className="sr-only">{t("library.filter")}</span>
+                  <SearchIcon aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-[14px] -translate-y-1/2 text-faint" />
+                  <Input value={filter} onChange={(event) => { setFilter(event.target.value); }} placeholder={t("library.filter")} className="h-[44px] pl-8 text-ui sm:h-[30px]" data-testid="library-filter" />
+                </label>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" className="h-[44px] sm:h-[30px]">
+                      <SlidersHorizontalIcon aria-hidden />
+                      {t("library.profileFilter", { profile: profiles.data?.find((profile) => profile.id === profileId)?.name ?? t("library.anyProfile") })}
+                      <ChevronDownIcon aria-hidden className="!size-3" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuRadioGroup value={profileId ?? ""} onValueChange={(value) => { setProfileId(value === "" ? null : value); }}>
+                      <DropdownMenuRadioItem value="">{t("library.anyProfile")}</DropdownMenuRadioItem>
+                      {(profiles.data ?? []).map((profile) => <DropdownMenuRadioItem key={profile.id} value={profile.id}>{profile.name}</DropdownMenuRadioItem>)}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
-              {items.data === undefined ? <LoadingRows /> : null}
-              {tab === "all" && admin && open.length > 0 ? (
-                <div data-band="suggested">
-                  <BandHead icon={<MessageSquarePlusIcon aria-hidden />} label={t("library.band.suggested")} count={open.length} end={<Link href="/organization/skills/suggestions" className="text-sm text-teal hover:underline">{t("library.band.allSuggestions")}</Link>} />
-                  {open.map((entry) => (
-                    <SuggestionRow
-                      key={entry.suggestionId}
-                      suggestion={entry}
-                      dismissing={dismiss.isPending}
-                      onDismiss={() => { dismiss.mutate({ suggestionId: entry.suggestionId, decision: { kind: "dismissed" } }, { onSuccess: () => { announce(t("library.suggestions.dismissedToast", { name: entry.suggestedBy.name ?? t("library.someone") })); } }); }}
-                      onInstall={() => { setClosedAt(null); go({ add: suggestionKind(entry.reference) === "skill" ? "skill" : "mcp", source: entry.reference, suggestion: entry.suggestionId }); }}
-                    />
-                  ))}
+
+              {items.error !== null ? (
+                <div className="mt-6 flex flex-wrap items-center gap-3 text-ui" role="alert">
+                  <CircleAlertIcon aria-hidden className="size-[15px] text-red" />
+                  {t("library.loadFailed")}
+                  <Button onClick={() => { void items.refetch(); }}>{t("library.tryAgain")}</Button>
                 </div>
-              ) : null}
-              {tab === "all" && !admin && mineOpen.length > 0 ? (
-                <div data-band="suggested">
-                  <BandHead icon={<MessageSquarePlusIcon aria-hidden />} label={t("library.band.suggested")} count={mineOpen.length} />
-                  {mineOpen.map((entry) => (
-                    <div key={entry.suggestionId} className={cn("grid min-h-[52px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line px-1", columns)} data-suggestion={entry.reference}>
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <KindSquare kind={suggestionKind(entry.reference)} />
-                        <span className="min-w-0">
-                          <span className="block truncate font-mono text-ui font-medium text-text">{entry.reference}</span>
-                          <span className="block truncate text-sm text-muted">{t("library.row.youSuggested", { age: formatAge(entry.createdAt) })}</span>
-                        </span>
-                      </span>
-                      <span className="hidden truncate font-mono text-sm text-muted lg:block">{entry.reference}</span>
-                      <span className="hidden text-faint lg:block">—</span>
-                      <span className="hidden text-faint lg:block">—</span>
-                      <span />
+              ) : empty ? (
+                <div className="mt-10 flex max-w-[520px] flex-col items-start gap-2" data-testid="library-empty">
+                  <BlocksIcon aria-hidden className="size-7 stroke-[1.5] text-faint" />
+                  <p className="text-[16px] font-semibold text-text">{t("library.empty.title")}</p>
+                  <p className="text-ui text-muted">{admin ? t("library.empty.body") : t("library.empty.memberBody")}</p>
+                  {admin ? (
+                    <div className="mt-2 flex gap-2">
+                      {searchOn ? <Button asChild><Link href="/organization/skills/marketplace">{t("library.browse")}</Link></Button> : null}
+                      <Button variant="primary" onClick={() => { go({ add: "skill" }); }}>{t("library.addFromSource")}</Button>
                     </div>
-                  ))}
+                  ) : null}
                 </div>
-              ) : null}
-              {items.data !== undefined && shown.length === 0 && all.length > 0 ? (
-                <p className="mt-5 text-ui text-muted">
-                  {t("library.noMatch", { query: filter })}{" "}
-                  <button type="button" className="text-teal hover:underline" onClick={() => { setFilter(""); setProfileId(null); }}>{t("library.clearFilter")}</button>
-                </p>
               ) : (
-                bands.map(bandFor)
+                <div className="mt-3" data-testid="library-table">
+                  <div className={cn("hidden h-8 items-center gap-x-3 border-b border-line px-1 text-[12.5px] font-medium text-faint lg:grid", columns)}>
+                    <span>{t("library.col.name")}</span>
+                    <span>{t("library.col.source")}</span>
+                    <span>{t("library.col.pinned")}</span>
+                    <span>{t("library.col.usedBy")}</span>
+                    <span />
+                  </div>
+                  {items.data === undefined ? <LoadingRows /> : null}
+                  {tab === "skills" && admin && open.length > 0 ? (
+                    <div data-band="suggested">
+                      <BandHead icon={<MessageSquarePlusIcon aria-hidden />} label={t("library.band.suggested")} count={open.length} end={<Link href="/organization/skills/suggestions" className="text-sm text-teal hover:underline">{t("library.band.allSuggestions")}</Link>} />
+                      {open.map((entry) => (
+                        <SuggestionRow
+                          key={entry.suggestionId}
+                          suggestion={entry}
+                          dismissing={dismiss.isPending}
+                          onDismiss={() => { dismiss.mutate({ suggestionId: entry.suggestionId, decision: { kind: "dismissed" } }, { onSuccess: () => { announce(t("library.suggestions.dismissedToast", { name: entry.suggestedBy.name ?? t("library.someone") })); } }); }}
+                          onInstall={() => { setClosedAt(null); go({ add: suggestionKind(entry.reference) === "skill" ? "skill" : "mcp", source: entry.reference, suggestion: entry.suggestionId }); }}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                  {tab === "skills" && !admin && mineOpen.length > 0 ? (
+                    <div data-band="suggested">
+                      <BandHead icon={<MessageSquarePlusIcon aria-hidden />} label={t("library.band.suggested")} count={mineOpen.length} />
+                      {mineOpen.map((entry) => (
+                        <div key={entry.suggestionId} className={cn("grid min-h-[52px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 border-b border-line px-1", columns)} data-suggestion={entry.reference}>
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <KindSquare kind={suggestionKind(entry.reference)} />
+                            <span className="min-w-0">
+                              <span className="block truncate font-mono text-ui font-medium text-text">{entry.reference}</span>
+                              <span className="block truncate text-sm text-muted">{t("library.row.youSuggested", { age: formatAge(entry.createdAt) })}</span>
+                            </span>
+                          </span>
+                          <span className="hidden truncate font-mono text-sm text-muted lg:block">{entry.reference}</span>
+                          <span className="hidden text-faint lg:block">—</span>
+                          <span className="hidden text-faint lg:block">—</span>
+                          <span />
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {items.data !== undefined && shown.length === 0 && all.length > 0 ? (
+                    <p className="mt-5 text-ui text-muted">
+                      {t("library.noMatch", { query: filter })}{" "}
+                      <button type="button" className="text-teal hover:underline" onClick={() => { setFilter(""); setProfileId(null); }}>{t("library.clearFilter")}</button>
+                    </p>
+                  ) : (
+                    bands.map(bandFor)
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
         </div>
       </div>
 
+      {admin ? (
+        <ConnectConnectorSheet
+          open={connectEntry !== null}
+          entry={connectEntry}
+          organization={organization}
+          callbackUrl={connectorCatalog.data?.callbackUrl ?? "/api/oauth/mcp/callback"}
+          cimdAvailable={connectorCatalog.data?.cimdAvailable ?? false}
+          projects={(projects.data ?? []).map((project) => ({ id: project.id, name: project.name, access: project.access }))}
+          {...(connectSlug === null ? {} : { returnFocusTo: `[data-action='connect-${connectSlug}']` })}
+          onClose={() => { setClosedAt(params.toString()); go({ connect: null }); }}
+          onConnected={(itemId) => {
+            setClosedAt(params.toString());
+            router.push(`/organization/skills/${itemId}`);
+          }}
+        />
+      ) : null}
       {admin ? (
         <AddFromSourceSheet
           open={addKind !== null && !shut}
@@ -379,7 +446,7 @@ export const LibraryPage = () => {
               );
             }
             setClosedAt(params.toString());
-            go({ add: null, source: null, suggestion: null, from: null, host: null });
+            go({ tab: addKind === "mcp" ? "mcp" : "skills", add: null, source: null, suggestion: null, from: null, host: null });
           }}
         />
       ) : null}

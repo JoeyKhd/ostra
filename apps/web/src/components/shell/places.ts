@@ -286,6 +286,8 @@ export const pagePlaces: readonly { readonly pattern: string; readonly place: Pl
   { pattern: "/organization/skills/marketplace", place: organization("skills") },
   { pattern: "/organization/skills/suggestions", place: organization("skills") },
   { pattern: "/organization/skills/[item-id]", place: organization("skills") },
+  { pattern: "/organization/library", place: organization("skills") },
+  { pattern: "/organization/library/connectors/[item-id]", place: organization("skills") },
   { pattern: "/organization/models", place: organization("models") },
   { pattern: "/organization/github", place: organization("github") },
   // Linear's old address leads to its first connection's page, or to Trackers (choice 13).

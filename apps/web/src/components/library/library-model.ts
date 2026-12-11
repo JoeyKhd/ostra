@@ -161,12 +161,13 @@ export const descriptionOf = (item: Pick<LibraryItem, "kind" | "server" | "files
 
 // ---------- the list: tabs, the filter, bands ----------
 
-export const libraryTabs = ["all", "skills", "mcp", "updates"] as const;
+export const libraryTabs = ["connectors", "skills", "mcp", "updates"] as const;
 export type LibraryTab = (typeof libraryTabs)[number];
 
-export const tabOf = (value: string | null): LibraryTab => libraryTabs.find((tab) => tab === value) ?? "all";
+export const tabOf = (value: string | null): LibraryTab => libraryTabs.find((tab) => tab === value) ?? "connectors";
 
-export const tabCounts = (items: readonly LibraryItem[]): Readonly<Record<LibraryTab, number>> => ({
+export const tabCounts = (items: readonly LibraryItem[], connectorCount = 24): Readonly<Record<LibraryTab | "all", number>> => ({
+  connectors: connectorCount,
   all: items.length,
   skills: items.filter((item) => item.kind === "skill").length,
   mcp: items.filter((item) => item.kind === "mcp_server").length,
@@ -190,7 +191,8 @@ export type Band = { readonly kind: "skills" | "mcp"; readonly items: readonly L
 export const BAND_FIRST_ROWS = { skills: 4, mcp: 3 } as const;
 
 /** The table's bands for a tab: `Skills` then `MCP servers`, each cut to its first rows on `All` unless opened. */
-export const bandsOf = (items: readonly LibraryItem[], tab: LibraryTab, opened: ReadonlySet<"skills" | "mcp">): readonly Band[] => {
+export const bandsOf = (items: readonly LibraryItem[], tab: LibraryTab | "all", opened: ReadonlySet<"skills" | "mcp">): readonly Band[] => {
+  if (tab === "connectors") return [];
   const inTab = tab === "updates" ? items.filter((item) => item.update !== null) : items;
   const bands: Band[] = [];
   for (const kind of ["skills", "mcp"] as const) {

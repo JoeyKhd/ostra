@@ -158,7 +158,7 @@ describe("the library's table (F-145)", () => {
     expect(statusOf(skillItem({ update }))).toEqual({ kind: "update", text: "Update · 3 files" });
     expect(statusOf(serverItem({ update: { ...update, commitSha: null, registryVersion: "0.22.0", files: [] } }))).toEqual({ kind: "update", text: "v0.22.0" });
     expect(statusOf(skillItem())).toEqual({ kind: "up-to-date" });
-    expect(tabCounts([skillItem({ update }), serverItem()])).toEqual({ all: 2, skills: 1, mcp: 1, updates: 1 });
+    expect(tabCounts([skillItem({ update }), serverItem()])).toEqual({ connectors: 24, all: 2, skills: 1, mcp: 1, updates: 1 });
     expect(itemTabOf(skillItem({ update }), null)).toBe("update");
     expect(itemTabOf(skillItem(), null)).toBe("skill");
     expect(itemTabOf(serverItem(), "update")).toBe("server");

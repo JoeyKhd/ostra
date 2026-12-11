@@ -72,6 +72,7 @@ const baseTask = (slackThread: Task["slackThread"]): Task => ({
   needsYou: [],
   ticket: null,
   contextFiles: [],
+  linkedDocs: [],
   sync: [],
   sessions: [],
   box: null,
