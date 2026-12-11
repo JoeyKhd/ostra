@@ -825,12 +825,16 @@ export const createFakeIssues = (
     }
     const commentReactionRoute = /^\/issues\/comments\/(\d+)\/reactions$/.exec(rest);
     if (commentReactionRoute !== null && method === "POST") {
+      // Only claim reactions on comments owned by `fakeIssues`; PR conversation comments live under
+      // the same REST path in GitHub and fall through to `fake-github.ts`'s `reactionRoute`.
+      const comment = comments.find((candidate) => candidate.id === Number(commentReactionRoute[1]) && byId(candidate.issueId)?.repo === fullName);
+      if (comment === undefined) {
+        return false;
+      }
       if (!writes()) {
         input.forbid();
         return true;
       }
-      const comment = comments.find((candidate) => candidate.id === Number(commentReactionRoute[1]) && byId(candidate.issueId)?.repo === fullName);
-      if (comment === undefined) return notFound(input);
       const parentIssue = byId(comment.issueId);
       if (parentIssue?.locked === true) return lockedError(input);
       const body = reactionSchema.safeParse(await deps.readBody(input.request));
