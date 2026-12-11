@@ -186,9 +186,16 @@ model Organization {
   libraryItems          LibraryItem[]
   librarySources        LibrarySource[]
   librarySuggestions    LibrarySuggestion[]
-  // Post-v1 (F-057, ADR 0074): Slack, one install per organization and each member's matched user.
-  slackInstallation     SlackInstallation?
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078): Slack, one install per (organization, workspace),
+  // verified member links, cached email matches, bound project channels, task threads and inbound inbox.
+  slackInstallations    SlackInstallation[]
   slackIdentities       SlackIdentity[]
+  slackLinks            SlackLink[]
+  slackLinkStates       SlackLinkState[]
+  slackProjectChannels  SlackProjectChannel[]
+  slackTaskThreads      SlackTaskThread[]
+  slackThreadCards      SlackThreadCard[]
+  slackInboundEvents    SlackInboundEvent[]
   // The pre-launch security review's L-2: a personal runner's one-time registration grants.
   runnerRegistrationGrants RunnerRegistrationGrant[]
   // Milestone 12 (F-018, ADR 0062): members' Claude subscriptions, their sign-ins, agent images.
@@ -227,8 +234,10 @@ model Member {
   cliSessions             CliSession[]
   // ---- milestone 8 (F-142) ----
   previewAccess           PreviewAccessMember[]
-  // ---- post-v1 (F-057, ADR 0074) ----
+  // ---- milestone 15 (F-057, F-168, ADR 0078) ----
   slackIdentities         SlackIdentity[]
+  slackLinks              SlackLink[]
+  slackLinkStates         SlackLinkState[]
   // ---- milestone 12 (F-018, ADR 0062) ----
   claudeSubscriptions     ClaudeSubscription[]
   claudeSignIns           ClaudeSignIn[]
@@ -1079,6 +1088,10 @@ model Project {
   // ---- milestone 12 (F-018) ----
   claudeSubscriptionProjects ClaudeSubscriptionProject[]
   usageLimitHeldTurns        UsageLimitHeldTurn[]
+  // ---- milestone 15 (F-169, F-170, F-172, ADR 0078) ----
+  slackChannels              SlackProjectChannel[]
+  slackTaskThreads           SlackTaskThread[]
+  slackThreadCards           SlackThreadCard[]
 
   // The target of every project record's composite foreign key (ADR 0026).
   @@unique([id, organizationId])
@@ -2157,6 +2170,8 @@ model Task {
   ticketReads          TaskTicketRead[]
   // ---- milestone 12 ----
   usageLimitHeldTurns  UsageLimitHeldTurn[]
+  // ---- milestone 15 ----
+  slackThread          SlackTaskThread?
 
   @@unique([id, projectId])
   /// One active code task per ticket per project (spec section 11, item 12).
@@ -2592,7 +2607,9 @@ model NeedsYouItem {
   resolvedAt         DateTime?
   resolvedByMemberId String?
 
-  notifications Notification[]
+  notifications    Notification[]
+  // ---- milestone 15 (F-172, ADR 0078) ----
+  slackThreadCards SlackThreadCard[]
 
   @@unique([id, projectId])
   @@index([projectId, state])
@@ -2978,69 +2995,256 @@ model NotificationDelivery {
   @@map("notification_delivery")
 }
 
-/// One organization's Slack app and its install (F-057, ADR 0074): one row per organization, made
-/// when an admin starts the OAuth install and reused by a reinstall. Every secret column holds a
-/// `SecretRef`, never a value.
+/// One organization's Slack app installed in one Slack workspace (F-057, F-167, ADR 0078): one
+/// row per `(organizationId, teamId)`, over Socket Mode by default or HTTP mode over HTTPS. Every
+/// secret column holds a `SecretRef`, never a value.
 model SlackInstallation {
-  id                    String            @id @default(uuid(7))
-  /// One Slack installation per organization (ADR 0074): mail is one per install, and Slack is its analogue.
-  organizationId        String            @unique
-  organization          Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  state                 SlackInstallState @default(pending)
-  /// The Slack app's client ID. Not a secret, so the page shows it.
-  clientId              String
-  /// The app's client secret, in the secret store: a reference, never the value.
-  clientSecretSecretRef String
-  /// The bot token, in the secret store: a reference, never the value. `null` while `pending`.
-  botTokenSecretRef     String?
+  id                       String            @id @default(uuid(7))
+  organizationId           String
+  organization             Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  state                    SlackInstallState @default(pending)
+  /// How ostra talks to Slack: outbound Socket Mode by default, or HTTP mode over HTTPS (F-167).
+  transport                SlackTransport    @default(socket_mode)
+  /// The Slack app's client ID (OAuth v2). Not a secret; null for Socket Mode manual token paste.
+  clientId                 String?
+  /// The app's client secret, in the secret store: a reference, never the value. Null for Socket Mode manual token paste.
+  clientSecretSecretRef    String?
+  /// The bot token (`xoxb-…`), in the secret store: a reference, never the value. `null` while `pending`.
+  botTokenSecretRef        String?
   /// The token-rotation refresh token, in the secret store: a reference, never the value. `null`
   /// when the app has rotation off, and once `revoked`.
-  refreshTokenSecretRef String?
-  teamId                String?
-  teamName              String?
-  botUserId             String?
-  appId                 String?
-  /// The bot scopes Slack granted, as `oauth.v2.access` read them back.
-  scopes                String[]          @default([])
+  refreshTokenSecretRef    String?
+  /// The app-level token (`xapp-…`, `connections:write`), in the secret store: a reference, never the value.
+  appTokenSecretRef        String?
+  /// The rotating app-level refresh token, in the secret store: a reference, never the value.
+  appTokenRefreshSecretRef String?
+  /// When the rotating app-level token expires; `null` when rotation is off or HTTP mode is used.
+  appTokenExpiresAt        DateTime?
+  /// The HTTP mode signing secret, in the secret store: a reference, never the value.
+  signingSecretSecretRef   String?
+  teamId                   String?
+  teamName                 String?
+  botUserId                String?
+  appId                    String?
+  /// The bot scopes Slack granted, as `oauth.v2.access` or `auth.test` read them back.
+  scopes                   String[]          @default([])
   /// When the access token expires: `null` when the app has token rotation off, so it never does.
-  tokenExpiresAt        DateTime?
-  lastCheckedAt         DateTime?
+  tokenExpiresAt           DateTime?
+  /// Whether Slack agent-session calls (`agents.sessions.setStatus`, `rename`) are enabled; flipped
+  /// `false` automatically on `feature_disabled`, `missing_scope` or `not_allowed_token_type` (F-170).
+  agentSessionsEnabled     Boolean           @default(true)
+  /// When Socket Mode last completed `hello` for this installation.
+  socketConnectedAt        DateTime?
+  /// The Socket Mode connection's last error, in words and IDs only: never a token or message body.
+  socketLastError          String?
+  lastCheckedAt            DateTime?
   /// The last check's or refresh's words and IDs: never a token, a code or a secret's value.
-  lastError             String?
+  lastError                String?
   /// The SHA-256 of the install-in-progress's state nonce: the nonce itself is never stored.
-  oauthStateHash        String?
-  oauthStateExpiresAt   DateTime?
+  oauthStateHash           String?
+  oauthStateExpiresAt      DateTime?
   /// The admin who started it. No foreign key: the audit entry keeps the actor, and the row outlives a membership.
-  installedByMemberId   String
+  installedByMemberId      String
   /// When an admin disconnected it: its secrets are gone and its name stays for history.
-  revokedAt             DateTime?
-  createdAt             DateTime          @default(now())
-  updatedAt             DateTime          @updatedAt
+  revokedAt                DateTime?
+  createdAt                DateTime          @default(now())
+  updatedAt                DateTime          @updatedAt
 
+  identities      SlackIdentity[]
+  links           SlackLink[]
+  linkStates      SlackLinkState[]
+  projectChannels SlackProjectChannel[]
+  taskThreads     SlackTaskThread[]
+  inboundEvents   SlackInboundEvent[]
+
+  @@unique([id, organizationId])
+  /// One Slack installation per `(organization, Slack workspace)` (Q396, F-167).
+  @@unique([organizationId, teamId], where: raw("\"teamId\" IS NOT NULL"), map: "slack_installation_organization_team_unique")
+  @@index([organizationId])
   @@map("slack_installation")
 }
 
-/// One member's workspace user, matched by email (F-057, ADR 0074): a row means matched, no row
-/// means not matched, so a user added to the workspace later is found at the next moment.
+/// One member's workspace user, matched by confirmed email (F-057, ADR 0078): fallback for one-way
+/// notification DMs only when a member has no verified `SlackLink`; never authorizes inbound actions.
 model SlackIdentity {
-  id             String       @id @default(uuid(7))
+  id             String             @id @default(uuid(7))
   organizationId String
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// The installation this cached email match belongs to; `null` on pre-milestone-15 rows.
+  installationId String?
+  installation   SlackInstallation? @relation(fields: [installationId, organizationId], references: [id, organizationId], onDelete: Cascade)
   memberId       String
-  member         Member       @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  member         Member             @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
   /// The workspace's user ID (`U…`): what a DM is posted to. Not a secret.
   slackUserId    String
   /// The workspace the match was made in: an identity of another installation is no match.
   slackTeamId    String
   /// The address the match was made on, kept to see a changed one.
   matchedEmail   String
+  /// Whether Slack reported `is_email_confirmed: true` when the match was recorded (Q398).
+  emailConfirmed Boolean            @default(true)
   checkedAt      DateTime
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 
-  @@unique([organizationId, memberId])
+  @@unique([organizationId, installationId, memberId], where: raw("\"installationId\" IS NOT NULL"), map: "slack_identity_org_installation_member_unique")
+  @@unique([organizationId, memberId], where: raw("\"installationId\" IS NULL"), map: "slack_identity_org_member_legacy_unique")
   @@index([organizationId, slackUserId])
   @@map("slack_identity")
+}
+
+/// Verified binding between a Slack user in an installation and an ostra member (F-168, ADR 0078).
+/// Required for every inbound Slack action (starting, steering, stopping, reopening, answering).
+model SlackLink {
+  id               String            @id @default(uuid(7))
+  organizationId   String
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  installationId   String
+  installation     SlackInstallation @relation(fields: [installationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  memberId         String
+  member           Member            @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// The workspace's user ID (`U…`), verified by standardized app auth or panel hand-off.
+  slackUserId      String
+  /// Untrusted display label from Slack; shown in UI only, never trusted as identity or logged.
+  slackDisplayName String?
+  linkedAt         DateTime          @default(now())
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([installationId, slackUserId])
+  @@unique([installationId, memberId])
+  @@index([organizationId, memberId])
+  @@map("slack_link")
+}
+
+/// Single-use signed auth hand-off state for linking a Slack account (F-168, ADR 0078). 10-minute
+/// TTL; only the SHA-256 hash of the state nonce is stored, never the raw nonce.
+model SlackLinkState {
+  id             String            @id @default(uuid(7))
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  installationId String
+  installation   SlackInstallation @relation(fields: [installationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// Set for Slack-initiated standardized app authentication (`user_connection`).
+  slackUserId    String?
+  /// Set for panel-initiated hand-off from Account › Slack.
+  memberId       String?
+  member         Member?           @relation(fields: [memberId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// SHA-256 of the single-use state nonce; the raw nonce is never stored or logged.
+  stateHash      String            @unique
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  createdAt      DateTime          @default(now())
+
+  @@index([organizationId, installationId])
+  @@index([expiresAt])
+  @@map("slack_link_state")
+}
+
+/// A Slack channel bound by a project admin to an ostra project (F-169, ADR 0078). Private
+/// channels may bind only to restricted projects with admin confirmation (Q399).
+model SlackProjectChannel {
+  id                               String            @id @default(uuid(7))
+  organizationId                   String
+  organization                     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId                        String
+  project                          Project           @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  installationId                   String
+  installation                     SlackInstallation @relation(fields: [installationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  slackChannelId                   String
+  channelName                      String
+  isPrivate                        Boolean           @default(false)
+  /// When a project admin confirmed every member of the restricted project may read tasks started from this private channel (Q399).
+  privateAccessConfirmedAt         DateTime?
+  /// No foreign key: kept by ID if the confirming admin leaves.
+  privateAccessConfirmedByMemberId String?
+  /// No foreign key: kept by ID if the binding admin leaves.
+  boundByMemberId                  String
+  createdAt                        DateTime          @default(now())
+  updatedAt                        DateTime          @updatedAt
+
+  @@unique([installationId, slackChannelId])
+  @@index([organizationId, projectId])
+  @@map("slack_project_channel")
+}
+
+/// One Slack channel or DM thread tied to a task (F-170, F-171, F-172, ADR 0078), holding its
+/// single milestone-edited status message and optional Slack agent-session tracking.
+model SlackTaskThread {
+  id                      String            @id @default(uuid(7))
+  organizationId          String
+  organization            Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId               String
+  project                 Project           @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  taskId                  String            @unique
+  task                    Task              @relation(fields: [taskId, projectId], references: [id, projectId], onDelete: Cascade)
+  installationId          String
+  installation            SlackInstallation @relation(fields: [installationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  slackChannelId          String
+  threadTs                String
+  originKind              SlackThreadOrigin
+  /// The `ts` of ostra's single milestone-edited status card in this thread.
+  statusMessageTs         String?
+  lastStatusUpdatedAt     DateTime?
+  /// Latest Slack message `ts` caught up on reconnect via `conversations.replies`.
+  lastCaughtUpTs          String?
+  /// Last `agents.sessions.setStatus` state sent (`processing`, `suspended`, `active`, `closed`).
+  agentSessionStatus      String?
+  /// When `processing` was last refreshed (45-minute heartbeat before Slack's 1-hour timeout).
+  agentSessionHeartbeatAt DateTime?
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+
+  cards SlackThreadCard[]
+
+  @@unique([id, projectId])
+  @@unique([taskId, projectId])
+  @@unique([installationId, slackChannelId, threadTs])
+  @@index([organizationId, installationId])
+  @@map("slack_task_thread")
+}
+
+/// Tracks a needs-you Block Kit card posted in a `SlackTaskThread` so answers edit it in place (F-172).
+model SlackThreadCard {
+  id             String               @id @default(uuid(7))
+  organizationId String
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projectId      String
+  project        Project              @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  taskThreadId   String
+  taskThread     SlackTaskThread      @relation(fields: [taskThreadId, projectId], references: [id, projectId], onDelete: Cascade)
+  needsYouItemId String
+  needsYouItem   NeedsYouItem         @relation(fields: [needsYouItemId, projectId], references: [id, projectId], onDelete: Cascade)
+  slackChannelId String
+  messageTs      String
+  state          SlackThreadCardState @default(open)
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@unique([taskThreadId, needsYouItemId])
+  @@index([organizationId, needsYouItemId])
+  @@map("slack_thread_card")
+}
+
+/// Durable dedupe inbox saved before acknowledging a Socket Mode envelope or HTTP event (F-167,
+/// ADR 0011). Holds no raw message body column, keeping Slack retention to the minimum necessary.
+model SlackInboundEvent {
+  id             String            @id @default(uuid(7))
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  installationId String
+  installation   SlackInstallation @relation(fields: [installationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  /// Slack's `event_id` or `interactive:<trigger_id|action_ts>` delivery key.
+  deliveryKey    String
+  eventType      String
+  receivedAt     DateTime          @default(now())
+  processedAt    DateTime?
+  /// Words and IDs only: never a token, secret or Slack message body.
+  error          String?
+
+  @@unique([installationId, deliveryKey])
+  @@index([organizationId, receivedAt])
+  @@map("slack_inbound_event")
 }
 
 /// A member's choice for one moment and channel (F-036, F-115). No row means the default (ADR 0050).
@@ -3799,13 +4003,33 @@ enum NotificationChannel {
   slack
 }
 
-/// A Slack installation's state (F-057, ADR 0074): `pending` holds no bot token, `active` a token
+/// A Slack installation's state (F-057, ADR 0078): `pending` holds no bot token, `active` a token
 /// and a workspace, `failed` one Slack refused, and `revoked` none because an admin disconnected it.
 enum SlackInstallState {
   pending
   active
   failed
   revoked
+}
+
+/// How ostra talks to an organization's Slack app (F-167, ADR 0078): outbound Socket Mode by
+/// default (no public HTTPS URL needed), or HTTP mode verified by `X-Slack-Signature`.
+enum SlackTransport {
+  socket_mode
+  http
+}
+
+/// Where a task's Slack thread started (F-169, F-170, ADR 0078): a bound project channel or a DM.
+enum SlackThreadOrigin {
+  channel
+  dm
+}
+
+/// State of a needs-you Block Kit card posted in a `SlackTaskThread` (F-172, ADR 0078).
+enum SlackThreadCardState {
+  open
+  answered
+  dismissed
 }
 
 enum NotificationState {

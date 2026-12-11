@@ -124,9 +124,15 @@ export const isolationModelList = [
   "EnvironmentRepoDraft",
   // Post-v1 (F-052, ADR 0073).
   "EnvironmentNetworkRule",
-  // Post-v1 (F-057, ADR 0074).
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078).
   "SlackInstallation",
   "SlackIdentity",
+  "SlackLink",
+  "SlackLinkState",
+  "SlackProjectChannel",
+  "SlackTaskThread",
+  "SlackThreadCard",
+  "SlackInboundEvent",
   // The pre-launch security review's L-2.
   "RunnerRegistrationGrant",
   // Milestone 12 (F-018, ADR 0062).
@@ -530,18 +536,111 @@ export const isolationModels: Readonly<Record<IsolationModelName, FixtureBuilder
         data: { organizationId, projectId, environmentId: await ensure("Environment"), kind: "host", value: `registry-${tag()}.example.com`, ports: [443] },
       })
     ).id,
-  // Post-v1 (F-057, ADR 0074): one install and one matched member per organization. The secret
-  // columns hold references, as the domain writes them.
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078): Socket Mode installation, cached email match,
+  // verified member link, auth hand-off state, bound project channel, task thread, thread card and
+  // inbound event inbox. Secret columns hold references, as the domain writes them.
   SlackInstallation: async ({ db, organizationId, memberId }) =>
     (
       await db.slackInstallation.create({
-        data: { organizationId, clientId: `client-${tag()}`, clientSecretSecretRef: `secret:${id()}`, installedByMemberId: memberId },
+        data: {
+          organizationId,
+          transport: "socket_mode",
+          teamId: `T${tag().toUpperCase()}`,
+          teamName: `Workspace ${tag()}`,
+          botTokenSecretRef: `secret:${id()}`,
+          appTokenSecretRef: `secret:${id()}`,
+          installedByMemberId: memberId,
+        },
       })
     ).id,
-  SlackIdentity: async ({ db, organizationId, memberId }) =>
+  SlackIdentity: async ({ db, organizationId, memberId }, ensure) =>
     (
       await db.slackIdentity.create({
-        data: { organizationId, memberId, slackUserId: `U${tag().toUpperCase()}`, slackTeamId: `T${tag().toUpperCase()}`, matchedEmail: `slack-${tag()}@example.com`, checkedAt: new Date() },
+        data: {
+          organizationId,
+          installationId: await ensure("SlackInstallation"),
+          memberId,
+          slackUserId: `U${tag().toUpperCase()}`,
+          slackTeamId: `T${tag().toUpperCase()}`,
+          matchedEmail: `slack-${tag()}@example.com`,
+          emailConfirmed: true,
+          checkedAt: new Date(),
+        },
+      })
+    ).id,
+  SlackLink: async ({ db, organizationId, memberId }, ensure) =>
+    (
+      await db.slackLink.create({
+        data: {
+          organizationId,
+          installationId: await ensure("SlackInstallation"),
+          memberId,
+          slackUserId: `U${tag().toUpperCase()}`,
+          slackDisplayName: `Slack ${tag()}`,
+        },
+      })
+    ).id,
+  SlackLinkState: async ({ db, organizationId, memberId }, ensure) =>
+    (
+      await db.slackLinkState.create({
+        data: {
+          organizationId,
+          installationId: await ensure("SlackInstallation"),
+          memberId,
+          stateHash: randomBytes(32).toString("hex"),
+          expiresAt: new Date(Date.now() + 600_000),
+        },
+      })
+    ).id,
+  SlackProjectChannel: async ({ db, organizationId, projectId, memberId }, ensure) =>
+    (
+      await db.slackProjectChannel.create({
+        data: {
+          organizationId,
+          projectId,
+          installationId: await ensure("SlackInstallation"),
+          slackChannelId: `C${tag().toUpperCase()}`,
+          channelName: `chan-${tag()}`,
+          boundByMemberId: memberId,
+        },
+      })
+    ).id,
+  SlackTaskThread: async ({ db, organizationId, projectId }, ensure) =>
+    (
+      await db.slackTaskThread.create({
+        data: {
+          organizationId,
+          projectId,
+          taskId: await ensure("Task"),
+          installationId: await ensure("SlackInstallation"),
+          slackChannelId: `C${tag().toUpperCase()}`,
+          threadTs: `${String(Math.floor(Date.now() / 1000))}.${tag()}`,
+          originKind: "channel",
+        },
+      })
+    ).id,
+  SlackThreadCard: async ({ db, organizationId, projectId }, ensure) =>
+    (
+      await db.slackThreadCard.create({
+        data: {
+          organizationId,
+          projectId,
+          taskThreadId: await ensure("SlackTaskThread"),
+          needsYouItemId: await ensure("NeedsYouItem"),
+          slackChannelId: `C${tag().toUpperCase()}`,
+          messageTs: `${String(Math.floor(Date.now() / 1000))}.${tag()}`,
+        },
+      })
+    ).id,
+  SlackInboundEvent: async ({ db, organizationId }, ensure) =>
+    (
+      await db.slackInboundEvent.create({
+        data: {
+          organizationId,
+          installationId: await ensure("SlackInstallation"),
+          deliveryKey: `Ev${tag().toUpperCase()}`,
+          eventType: "app_mention",
+        },
       })
     ).id,
   RunnerRegistrationGrant: async ({ db, organizationId, userId }) =>
@@ -693,6 +792,10 @@ export const isolationProjectModels: ReadonlySet<IsolationModelName> = new Set<I
   // Milestone 12.
   "ClaudeSubscriptionProject",
   "UsageLimitHeldTurn",
+  // Milestone 15.
+  "SlackProjectChannel",
+  "SlackTaskThread",
+  "SlackThreadCard",
 ]);
 
 export const isolationModelNames = (): readonly IsolationModelName[] => isolationModelList;

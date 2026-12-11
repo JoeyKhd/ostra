@@ -489,9 +489,15 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   EnvironmentRepoDraft: ["environments.repoDrafts"],
   // Post-v1 (F-052): the Network tab's readers are ticket 04's; until then no procedure reads them.
   EnvironmentNetworkRule: [],
-  // Post-v1 (F-057): Organization › Slack's readers are ticket 06's; until then no procedure reads them.
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078): Slack's readers are ticket 07's; until then no procedure reads them.
   SlackInstallation: [],
   SlackIdentity: [],
+  SlackLink: [],
+  SlackLinkState: [],
+  SlackProjectChannel: [],
+  SlackTaskThread: [],
+  SlackThreadCard: [],
+  SlackInboundEvent: [],
   // The security review's L-2: only core reads a registration grant, at a runner's register.
   RunnerRegistrationGrant: [],
   // Milestone 12 (F-018): Account › Claude reads a member's own subscriptions and their projects

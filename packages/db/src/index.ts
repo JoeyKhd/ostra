@@ -95,4 +95,13 @@ export type {
   NotificationPreference,
   EmailSettings,
   CliSession,
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078).
+  SlackInstallation,
+  SlackIdentity,
+  SlackLink,
+  SlackLinkState,
+  SlackProjectChannel,
+  SlackTaskThread,
+  SlackThreadCard,
+  SlackInboundEvent,
 } from "./generated/prisma/client.ts";

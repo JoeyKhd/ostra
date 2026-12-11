@@ -435,3 +435,21 @@ export type ClaudeSignInId = z.infer<typeof claudeSignInIdSchema>;
 /** An agent image a runner built or uses (`AgentImage`, F-018). */
 export const agentImageIdSchema = idBase.brand<"AgentImageId">();
 export type AgentImageId = z.infer<typeof agentImageIdSchema>;
+
+// ---- milestone 15 (F-057, F-167..F-172, ADR 0078): talking to ostra in Slack ----
+
+/** The ID of an organization's Slack installation (`SlackInstallation`). */
+export const slackInstallationIdSchema = idBase.brand<"SlackInstallationId">();
+export type SlackInstallationId = z.infer<typeof slackInstallationIdSchema>;
+
+/** The ID of a member's verified Slack link (`SlackLink`, F-168). */
+export const slackLinkIdSchema = idBase.brand<"SlackLinkId">();
+export type SlackLinkId = z.infer<typeof slackLinkIdSchema>;
+
+/** The ID of a Slack channel bound to a project (`SlackProjectChannel`, F-169). */
+export const slackProjectChannelIdSchema = idBase.brand<"SlackProjectChannelId">();
+export type SlackProjectChannelId = z.infer<typeof slackProjectChannelIdSchema>;
+
+/** The ID of a task's Slack thread (`SlackTaskThread`, F-170). */
+export const slackTaskThreadIdSchema = idBase.brand<"SlackTaskThreadId">();
+export type SlackTaskThreadId = z.infer<typeof slackTaskThreadIdSchema>;

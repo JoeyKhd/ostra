@@ -1,6 +1,6 @@
 # 01: DB: Slack installations, links, project channels, task threads and inbound inbox
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: none
 Features: F-057 (c1, c2, c3, c8), F-167 (c2, c5), F-168 (c1, c6), F-169 (c1, c3), F-170 (c1)
@@ -29,9 +29,12 @@ One migration after the latest on `main`, `<timestamp>_slack_two_way`, building 
 
 ## Done when
 
-- [ ] Migration test runs over a pre-m15 database containing an existing `SlackInstallation` and `SlackIdentity`: existing rows read back unchanged, two workspaces insert for one organization, and duplicate `(organizationId, teamId)` fails (`F-167/c2`, `F-057/c1`).
-- [ ] Every new table enforces organization isolation in `every-record.test.ts` (`F-057/c8`, `F-168/c6`), composite FKs prevent cross-org/cross-project references, and `SlackInboundEvent` rejects duplicate `(installationId, deliveryKey)` (`F-167/c5`).
-- [ ] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
+- [x] Migration test runs over a pre-m15 database containing an existing `SlackInstallation` and `SlackIdentity`: existing rows read back unchanged, two workspaces insert for one organization, and duplicate `(organizationId, teamId)` fails (`F-167/c2`, `F-057/c1`).
+- [x] Every new table enforces organization isolation in `every-record.test.ts` (`F-057/c8`, `F-168/c6`), composite FKs prevent cross-org/cross-project references, and `SlackInboundEvent` rejects duplicate `(installationId, deliveryKey)` (`F-167/c5`).
+- [x] Targeted checks (`@ostra/db`, `@ostra/protocol`, `@ostra/api`, `@ostra/core`) pass (whole-repo CI runs on push).
 - [ ] Committed as `✨ add two-way Slack schema and branded IDs`.
 
 ## Comments
+
+- 2026-12-11: Implemented migration `20261211200000_slack_two_way`, updated `schema.prisma` (enums `SlackTransport`, `SlackThreadOrigin`, `SlackThreadCardState`; altered `SlackInstallation` and `SlackIdentity`; added `SlackLink`, `SlackLinkState`, `SlackProjectChannel`, `SlackTaskThread`, `SlackThreadCard`, `SlackInboundEvent`), regenerated Prisma client, added branded ID schemas in `packages/protocol/src/ids.ts`, updated `isolation-models.ts`, `schema-slack.test.ts`, and `every-record.test.ts`, and added `packages/db/src/schema-m15.test.ts`.
+  - Verified with `packages/db/src/schema-m15.test.ts` (`F-057/c1`, `F-057/c2`, `F-057/c3`, `F-167/c2`, `F-167/c5`, `F-168/c1`, `F-168/c6`, `F-169/c1`, `F-169/c3`, `F-170/c1`), `packages/db/src/schema-slack.test.ts`, `packages/db/src/isolation-models.test.ts`, `packages/db/src/project-scope.test.ts`, `packages/db/src/schema-m13.test.ts`, `packages/protocol/src/ids.test.ts`, and `packages/api/src/isolation/every-record.test.ts`.

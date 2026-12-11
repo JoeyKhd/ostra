@@ -72,7 +72,14 @@ const enumValues = async (client: pg.Client, name: string): Promise<readonly str
   (await rowsOf(client, `SELECT unnest(enum_range(NULL::"${name}"))::text AS value`)).map((row) => String(row["value"]));
 
 describe("the Slack migration (F-057/c2)", () => {
-  const secretColumns = ["botTokenSecretRef", "clientSecretSecretRef", "refreshTokenSecretRef"];
+  const secretColumns = [
+    "appTokenRefreshSecretRef",
+    "appTokenSecretRef",
+    "botTokenSecretRef",
+    "clientSecretSecretRef",
+    "refreshTokenSecretRef",
+    "signingSecretSecretRef",
+  ];
 
   it("F-057/c2: adds only: one enum value and two tables, with no DROP, no backfill and nothing renamed", async () => {
     const names = await migrationNames();
@@ -94,9 +101,10 @@ describe("the Slack migration (F-057/c2)", () => {
   });
 
   it("F-057/c2: applies on a fresh database, and the schema then has nothing of it left to migrate", async () => {
-    const url = await emptyDatabase();
-    await apply(url, await migrationNames());
-    await withClient(url, async (client) => {
+    const names = await migrationNames();
+    const preM15Url = await emptyDatabase();
+    await apply(preM15Url, names.filter((name) => name <= slackMigration));
+    await withClient(preM15Url, async (client) => {
       expect((await tablesOf(client, "slack_installation")).map((column) => column["column_name"])).toEqual([
         "id",
         "organizationId",
@@ -135,7 +143,9 @@ describe("the Slack migration (F-057/c2)", () => {
       expect(await enumValues(client, "NotificationChannel")).toEqual(["panel", "tracker", "email", "slack"]);
       expect(await enumValues(client, "SlackInstallState")).toEqual(["pending", "active", "failed", "revoked"]);
     });
-    // `prisma migrate diff` from the migrated database to the schema holds nothing of this migration.
+    const url = await emptyDatabase();
+    await apply(url, names);
+    // `prisma migrate diff` from the migrated database to the schema holds nothing of the Slack migrations.
     // Its only statements are older partial indexes whose `IN` lists Postgres keeps as
     // `= ANY (ARRAY[...])` (the same noise `schema-m11.test.ts` records).
     const diff = await runPrisma(["migrate", "diff", "--from-config-datasource", "--to-schema", "prisma/schema.prisma", "--script"], { databaseUrl: url });
@@ -144,7 +154,7 @@ describe("the Slack migration (F-057/c2)", () => {
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => /^(CREATE|DROP|ALTER)\b/.test(line));
-    expect(statements.some((line) => /slack_installation|slack_identity|SlackInstallState/.test(line))).toBe(false);
+    expect(statements.some((line) => /slack_|SlackInstallState|SlackTransport|SlackThreadOrigin|SlackThreadCardState/.test(line))).toBe(false);
   }, 120_000);
 
   it("F-057/c2: the secret columns are references by name and by value, and nothing else can hold a token", async () => {
@@ -154,31 +164,43 @@ describe("the Slack migration (F-057/c2)", () => {
       const installation = await tablesOf(client, "slack_installation");
       const names = installation.map((column) => String(column["column_name"]));
       expect(names.filter((name) => /secret/i.test(name)).sort()).toEqual([...secretColumns].sort());
-      // The one other column whose name says token is the date it expires, never a token.
-      expect(names.filter((name) => /token|secret/i.test(name) && !name.endsWith("SecretRef"))).toEqual(["tokenExpiresAt"]);
+      // The only other columns whose names say token are expiry timestamps, never tokens.
+      expect(names.filter((name) => /token|secret/i.test(name) && !name.endsWith("SecretRef")).sort()).toEqual(["appTokenExpiresAt", "tokenExpiresAt"]);
       expect(installation.find((column) => column["column_name"] === "tokenExpiresAt")?.["data_type"]).toBe("timestamp without time zone");
+      expect(installation.find((column) => column["column_name"] === "appTokenExpiresAt")?.["data_type"]).toBe("timestamp without time zone");
       for (const column of installation.filter((each) => /secret/i.test(String(each["column_name"])))) {
         expect(column["data_type"], String(column["column_name"])).toBe("text");
       }
-      // `refreshTokenSecretRef` is nullable for rotation off; the client's is always set.
-      expect(installation.find((column) => column["column_name"] === "refreshTokenSecretRef")?.["is_nullable"]).toBe("YES");
-      expect(installation.find((column) => column["column_name"] === "clientSecretSecretRef")?.["is_nullable"]).toBe("NO");
+      // Every secret ref column is nullable: Socket Mode needs no OAuth client secret and HTTP mode needs no app token.
+      for (const col of secretColumns) {
+        expect(installation.find((column) => column["column_name"] === col)?.["is_nullable"], col).toBe("YES");
+      }
 
       const organizationId = randomUUID();
       await client.query(`INSERT INTO "organization" ("id", "name", "slug", "createdAt") VALUES ($1, 'Calc', 'calc', now())`, [organizationId]);
       // `secretRefSchema`'s shape (`<store>:<opaque>`, adapter-sdk): a reference holds no part of a value.
       const ref = (store: string): string => `${store}:${randomBytes(16).toString("base64url")}`;
-      const secretsWritten = { client: ref("builtin"), bot: ref("builtin"), refresh: ref("builtin") };
+      const secretsWritten = {
+        client: ref("builtin"),
+        bot: ref("builtin"),
+        refresh: ref("builtin"),
+        app: ref("builtin"),
+        appRefresh: ref("builtin"),
+        signing: ref("builtin"),
+      };
       for (const value of Object.values(secretsWritten)) {
         expect(value).toMatch(/^[a-z][a-z0-9-]*:\S+$/);
       }
       await client.query(
-        `INSERT INTO "slack_installation" ("id", "organizationId", "clientId", "clientSecretSecretRef", "botTokenSecretRef", "refreshTokenSecretRef", "installedByMemberId", "updatedAt") VALUES ($1, $2, '1234.5678', $3, $4, $5, $6, now())`,
-        [randomUUID(), organizationId, secretsWritten.client, secretsWritten.bot, secretsWritten.refresh, randomUUID()],
+        `INSERT INTO "slack_installation" ("id", "organizationId", "clientId", "clientSecretSecretRef", "botTokenSecretRef", "refreshTokenSecretRef", "appTokenSecretRef", "appTokenRefreshSecretRef", "signingSecretSecretRef", "installedByMemberId", "updatedAt") VALUES ($1, $2, '1234.5678', $3, $4, $5, $6, $7, $8, $9, now())`,
+        [randomUUID(), organizationId, secretsWritten.client, secretsWritten.bot, secretsWritten.refresh, secretsWritten.app, secretsWritten.appRefresh, secretsWritten.signing, randomUUID()],
       );
-      expect(await rowsOf(client, `SELECT "clientSecretSecretRef" AS "client", "botTokenSecretRef" AS "bot", "refreshTokenSecretRef" AS "refresh" FROM "slack_installation"`)).toEqual([
-        secretsWritten,
-      ]);
+      expect(
+        await rowsOf(
+          client,
+          `SELECT "clientSecretSecretRef" AS "client", "botTokenSecretRef" AS "bot", "refreshTokenSecretRef" AS "refresh", "appTokenSecretRef" AS "app", "appTokenRefreshSecretRef" AS "appRefresh", "signingSecretSecretRef" AS "signing" FROM "slack_installation"`,
+        ),
+      ).toEqual([secretsWritten]);
     });
   }, 120_000);
 
@@ -272,13 +294,19 @@ describe("Slack's one install and one identity (F-057/c8)", () => {
     }
   });
 
-  it("F-057/c8: a second installation for one organization is refused by Postgres", async () => {
+  it("F-057/c8, F-167/c2: one organization may hold multiple Slack workspaces, and duplicate (organizationId, teamId) is refused by Postgres", async () => {
     const { a } = fixture;
-    const data = { organizationId: a.organization.id, clientId: "client-1", clientSecretSecretRef: "builtin:one", installedByMemberId: a.admin.id };
-    await test.db.slackInstallation.create({ data });
-    await expect(test.db.slackInstallation.create({ data: { ...data, clientId: "client-2", clientSecretSecretRef: "builtin:two" } })).rejects.toThrow(
-      /slack_installation_organizationId_key/,
-    );
+    await test.db.slackInstallation.create({
+      data: { organizationId: a.organization.id, teamId: "T_ONE", botTokenSecretRef: "builtin:bot-1", appTokenSecretRef: "builtin:app-1", installedByMemberId: a.admin.id },
+    });
+    await test.db.slackInstallation.create({
+      data: { organizationId: a.organization.id, teamId: "T_TWO", botTokenSecretRef: "builtin:bot-2", appTokenSecretRef: "builtin:app-2", installedByMemberId: a.admin.id },
+    });
+    await expect(
+      test.db.slackInstallation.create({
+        data: { organizationId: a.organization.id, teamId: "T_ONE", botTokenSecretRef: "builtin:bot-3", appTokenSecretRef: "builtin:app-3", installedByMemberId: a.admin.id },
+      }),
+    ).rejects.toThrow(/slack_installation_organization_team_unique/);
   });
 
   it("F-057/c8: a Slack identity of another organization's member is refused by the composite relation", async () => {
@@ -289,26 +317,36 @@ describe("Slack's one install and one identity (F-057/c8)", () => {
     );
     await test.db.slackIdentity.create({ data: { ...identity, organizationId: a.organization.id, memberId: a.admin.id } });
     await expect(test.db.slackIdentity.create({ data: { ...identity, organizationId: a.organization.id, memberId: a.admin.id } })).rejects.toThrow(
-      /slack_identity_organizationId_memberId_key/,
+      /slack_identity_org_member_legacy_unique/,
     );
   });
 
-  it("F-057/c8: the generated isolation suite covers both tables, built in two organizations", async () => {
-    // The tests above made one install and one identity in A: the builder makes its own.
-    await test.db.slackInstallation.deleteMany({});
+  it("F-057/c8, F-168/c6: the generated isolation suite covers all eight Slack tables, built in two organizations", async () => {
+    // The tests above made installs and an identity in A: the builder makes its own.
     await test.db.slackIdentity.deleteMany({});
-    expect(isolationModelNames()).toContain("SlackInstallation");
-    expect(isolationModelNames()).toContain("SlackIdentity");
-    expect(isolationProjectModels.has("SlackInstallation")).toBe(false);
-    expect(isolationProjectModels.has("SlackIdentity")).toBe(false);
+    await test.db.slackInstallation.deleteMany({});
+    const orgModels = ["SlackInstallation", "SlackIdentity", "SlackLink", "SlackLinkState", "SlackInboundEvent"] as const;
+    const projectModels = ["SlackProjectChannel", "SlackTaskThread", "SlackThreadCard"] as const;
+    for (const model of [...orgModels, ...projectModels]) {
+      expect(isolationModelNames()).toContain(model);
+    }
+    for (const model of orgModels) {
+      expect(isolationProjectModels.has(model), model).toBe(false);
+    }
+    for (const model of projectModels) {
+      expect(isolationProjectModels.has(model), model).toBe(true);
+    }
     const { a, b } = fixture;
     const rowsA = await buildIsolationRows(test.db, { organizationId: a.organization.id, memberId: a.admin.id, userId: a.admin.userId }, [a.openProject.id]);
     const rowsB = await buildIsolationRows(test.db, { organizationId: b.organization.id, memberId: b.admin.id, userId: b.admin.userId }, [b.project.id]);
+    for (const model of [...orgModels, ...projectModels]) {
+      expect(rowsA.get(a.openProject.id)?.get(model), `A:${model}`).toBeDefined();
+      expect(rowsB.get(b.project.id)?.get(model), `B:${model}`).toBeDefined();
+    }
     const installationA = rowsA.get(a.openProject.id)?.get("SlackInstallation");
     const installationB = rowsB.get(b.project.id)?.get("SlackInstallation");
     const identityA = rowsA.get(a.openProject.id)?.get("SlackIdentity");
     const identityB = rowsB.get(b.project.id)?.get("SlackIdentity");
-    expect([installationA, installationB, identityA, identityB].every((value) => value !== undefined)).toBe(true);
     const installations = await test.db.slackInstallation.findMany({ where: { id: { in: [installationA ?? "", installationB ?? ""] } }, select: { organizationId: true } });
     expect(new Set(installations.map((row) => row.organizationId))).toEqual(new Set([a.organization.id, b.organization.id]));
     const identities = await test.db.slackIdentity.findMany({ where: { id: { in: [identityA ?? "", identityB ?? ""] } }, select: { organizationId: true } });
