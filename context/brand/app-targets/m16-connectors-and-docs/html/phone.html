@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- Milestone 16's targets on a phone (390×844), dark and light:
+       ?scene=gallery  library-connectors-gallery-phone: Connectors tab stacked cards with local SVGs.
+       ?scene=detail   connector-detail-scoping-phone: Notion — Acme detail, ADR 0065 project access
+                       checklist with 44px touch targets, Read-only toggle, folded Details & Disconnect.
+       &theme=light    light theme variant of either scene.
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m16 · phone</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m16.css">
+</head>
+<body class="phone">
+<div class="ph" id="ph" style="position:relative"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="m16.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme");
+  const scene = q.get("scene") ?? "gallery";
+  const { ic } = T;
+  const { box, cb, CONNECTORS } = M16;
+  const bar = (left, title, right = "") =>
+    `<div class="pbar"><span class="ib">${ic(left)}</span><span class="tt">${title}</span><span class="r">${right}</span></div>`;
+
+  let html = "";
+
+  if (scene === "gallery") {
+    const cards = CONNECTORS.slice(0, 5).map((c) => `
+      <div class="cn-ph-card">
+        <div class="top">
+          ${box(c.slug, "", 18)}
+          <div style="min-width:0">
+            <div class="nm">${c.name}</div>
+            <div class="cat">${c.cat}</div>
+          </div>
+          ${c.connected ? `<span class="cn-conn-badge" style="margin-left:auto"><span class="dot green"></span>${c.connected} connected</span>` : ""}
+        </div>
+        <div class="desc">${c.desc}</div>
+        <div class="foot">
+          <span class="cn-auth">${c.auth}</span>
+          <span class="btn sm">${c.connected ? "Add another" : "Connect"}</span>
+        </div>
+      </div>`).join("");
+
+    html = `${bar("menu", "Skills and MCP", '<span class="ib"><i data-lucide="plus"></i></span>')}
+      <div class="pbody" style="padding-top:10px">
+        <div class="tabs" style="gap:16px">
+          <span class="tab on" style="height:34px">Connectors <span class="n">24</span></span>
+          <span class="tab" style="height:34px">Skills <span class="n">9</span></span>
+          <span class="tab" style="height:34px">MCP <span class="n">5</span></span>
+        </div>
+        <div style="margin-top:10px">
+          <span class="field" style="width:100%;height:38px">${ic("search")}Search 24 connectors…</span>
+        </div>
+        <div class="cn-cats" style="margin-top:8px">
+          <span class="cn-cat on">All</span>
+          <span class="cn-cat">Docs</span>
+          <span class="cn-cat">Issues</span>
+          <span class="cn-cat">Code</span>
+          <span class="cn-cat">Cloud</span>
+        </div>
+        <div style="margin-top:10px">${cards}</div>
+      </div>`;
+  }
+
+  if (scene === "detail") {
+    html = `${bar("arrow-left", "Notion — Acme", '<span class="btn xs">Check</span>')}
+      <div class="pbody" style="padding-top:12px">
+        <div style="display:flex;align-items:center;gap:11px">
+          ${box("notion", "lg", 22)}
+          <div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font:700 19px var(--title)">Notion — Acme</span>
+              <span class="cn-status"><span class="dot green"></span>Connected</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Acme Engineering · <span class="mono" style="font-size:12px">ostra-bot@acme.dev</span></div>
+          </div>
+        </div>
+
+        <div style="margin-top:16px;font:600 14px var(--sans)">Project access</div>
+        <p class="cn-help" style="margin-top:2px;margin-bottom:8px">Scoped to 2 of 4 projects. Other projects never see this connection.</p>
+        <div class="cn-scope-box">
+          <div class="cn-scope-opt" style="padding:10px 12px">
+            <span class="cn-srad"></span>
+            <div><div class="t1">All projects</div></div>
+          </div>
+          <div class="cn-scope-opt on" style="padding:10px 12px">
+            <span class="cn-srad"></span>
+            <div>
+              <div class="t1">Selected projects</div>
+              <div class="cn-plist" style="margin-top:8px">
+                <div class="cn-prow" style="height:44px">${cb(true)}<span class="pdot" style="background:#6FB8AA"></span><span class="nm">calculator</span></div>
+                <div class="cn-prow" style="height:44px">${cb(true)}<span class="pdot" style="background:#D9826B"></span><span class="nm">web-storefront</span></div>
+                <div class="cn-prow" style="height:44px">${cb(false)}<span class="pdot" style="background:#8C7CF0"></span><span class="nm">billing-platform</span></div>
+                <div class="cn-prow" style="height:44px">${cb(false)}<span class="pdot" style="background:#5FA8E8"></span><span class="nm">northwind-portal</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cn-swrow" style="margin-top:14px">
+          <span class="sw"></span>
+          <div>
+            <b>Allow agents to edit Notion pages</b>
+            <p>Off (read-only). Plan mode always stays read-only.</p>
+          </div>
+        </div>
+
+        <div class="cn-dtl" style="margin-top:12px">
+          <div class="dh" style="height:40px">${ic("chevron-right")}<span>Details</span><span class="hint">OAuth · scopes · tool hash</span></div>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-top:14px">
+          <span class="btn danger" style="flex:1;height:40px">Disconnect</span>
+          <span class="btn primary" style="flex:1;height:40px">Save access</span>
+        </div>
+      </div>`;
+  }
+
+  document.getElementById("ph").innerHTML = html;
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.body.dataset.ready = "1";
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,283 @@
+<!doctype html>
+<!-- Targets 5 & 6: Installed connector detail, ADR 0065 project scoping, health & tools-changed diff:
+       (default)        connector-detail-scoping (Connected status, workspace/account identity,
+                        who connected & when, All projects vs Selected projects checklist,
+                        Read-only / Write opt-in toggle, folded Details, Disconnect)
+       ?view=attention  connector-health-and-tools-diff (Needs reconnect amber banner with
+                        step-up scope union note & non-blocking note; Tools changed diff with
+                        Accept/Dismiss and "Only your list" pause note)
+       &theme=light     light theme variant
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m16 · connector detail &amp; health</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="m16.css">
+</head>
+<body data-space="org" data-panel="org" data-active="skills">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar" id="bar"></div>
+    <div class="content">
+      <div class="page" id="page"></div>
+      <aside class="props" id="props"></aside>
+    </div>
+  </section>
+</div>
+<script src="m16.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const view = q.get("view") ?? "scoping";
+  const { box, cb } = M16;
+  const ic = (name) => `<i data-lucide="${name}"></i>`;
+
+  if (view === "scoping") {
+    document.getElementById("bar").innerHTML = `
+      <span>Organization</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<span>Skills and MCP</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<b>Notion — Acme</b>
+      <div class="right">
+        <span class="btn">${ic("refresh-cw")} Check health</span>
+        <span class="btn">Reconnect</span>
+        <span class="btn danger">Disconnect</span>
+      </div>`;
+
+    document.getElementById("page").innerHTML = `
+      <div class="cn-head">
+        ${box("notion", "lg", 22)}
+        <div>
+          <div class="title-row">
+            <h1>Notion — Acme</h1>
+            <span class="cn-status"><span class="dot green"></span>Connected</span>
+          </div>
+          <div class="sub">Acme Engineering Workspace · signed in as <span class="mono">ostra-bot@acme.dev</span> · connected by Alex Kim on 11 Dec 2026</div>
+        </div>
+      </div>
+
+      <div class="tabs" style="margin-top:16px">
+        <span class="tab on">Access &amp; settings</span>
+        <span class="tab">Tools <span class="n">12</span></span>
+        <span class="tab">Used by <span class="n">2</span></span>
+      </div>
+
+      <div class="cn-sec">
+        <div class="cn-sec-h">
+          <h3>Project access</h3>
+          <span class="f">Team or client projects</span>
+          <span class="r">Scoped to 2 of 4 projects</span>
+        </div>
+        <p class="cn-help" style="margin-top:0;margin-bottom:8px">Choose which projects may call this connector and pre-fetch its linked pages. Other projects never see its tools or credentials.</p>
+        <div class="cn-scope-box">
+          <div class="cn-scope-opt">
+            <span class="cn-srad"></span>
+            <div>
+              <div class="t1">All projects</div>
+              <div class="t2">Every project whose agent profile attaches Notion — Acme.</div>
+            </div>
+          </div>
+          <div class="cn-scope-opt on">
+            <span class="cn-srad"></span>
+            <div>
+              <div class="t1">Selected projects</div>
+              <div class="t2">Only checked projects can reach Acme Engineering Workspace.</div>
+              <div class="cn-plist">
+                <div class="cn-prow lg">${cb(true)}<span class="pdot" style="background:#6FB8AA"></span><span class="nm">calculator</span><span class="sub">2 profiles · 12 tasks this month</span></div>
+                <div class="cn-prow lg">${cb(true)}<span class="pdot" style="background:#D9826B"></span><span class="nm">web-storefront</span><span class="sub">1 profile · 4 tasks this month</span></div>
+                <div class="cn-prow lg">${cb(false)}<span class="pdot" style="background:#8C7CF0"></span><span class="nm">billing-platform</span><span class="sub">Uses Notion — Globex</span></div>
+                <div class="cn-prow lg">${cb(false)}<span class="pdot" style="background:#5FA8E8"></span><span class="nm">northwind-portal</span><span class="sub">No Notion access</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cn-note" style="margin-top:9px">
+          ${ic("info")}
+          <span>Removing a project releases its idle task boxes immediately, and running turns release their box after the current turn finishes.</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:10px">
+          <span class="btn primary">Save project access</span>
+          <span class="faint" style="font-size:12.5px">Changes apply on the next turn.</span>
+        </div>
+      </div>
+
+      <div class="cn-sec" style="padding-top:14px;border-top:1px solid var(--line)">
+        <div class="cn-sec-h"><h3>Permissions</h3></div>
+        <div class="cn-swrow flat">
+          <span class="sw"></span>
+          <div>
+            <b>Allow agents to edit Notion pages</b>
+            <p>Off (read-only). Agents can search and read pages and comments. Turning this on enables write tools subject to each profile's approval rules; plan mode always stays read-only.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="cn-sec" style="margin-top:12px">
+        <div class="cn-dtl">
+          <div class="dh">${ic("chevron-right")}<span>Details</span><span class="hint">OAuth issuer, scopes, CIMD mode and tool-list hash</span></div>
+        </div>
+      </div>`;
+
+    document.getElementById("props").innerHTML = `
+      <div class="group">
+        <h5>Connection</h5>
+        <div class="prop"><span class="k">Status</span><span class="v"><span class="dot green"></span>Connected</span></div>
+        <div class="prop"><span class="k">Workspace</span><span class="v">Acme Engineering</span></div>
+        <div class="prop"><span class="k">Account</span><span class="v mono" style="font-size:12.5px">ostra-bot@acme.dev</span></div>
+        <div class="prop"><span class="k">Connected by</span><span class="v"><span class="av">AK</span>Alex Kim</span></div>
+        <div class="prop"><span class="k">Connected</span><span class="v mono" style="font-size:12.5px">11 Dec 2026</span></div>
+        <div class="prop"><span class="k">Last check</span><span class="v mono" style="font-size:12.5px">14 min ago</span></div>
+      </div>
+      <div class="group">
+        <h5>Used by <span class="n">2</span></h5>
+        <div class="prop"><span class="k">Every profile</span><span class="v"><span class="sw"></span>Off</span></div>
+        <div class="uline">${ic("sliders-horizontal")}<span>Careful</span><span class="f">2 projects</span></div>
+        <div class="uline">${ic("sliders-horizontal")}<span>Frontend</span><span class="f">1 project</span></div>
+        <div style="margin-top:6px"><span class="link" style="font-size:13px">${ic("plus")} Attach to a profile</span></div>
+      </div>
+      <div class="group">
+        <h5>Other Notion connections</h5>
+        <div class="cn-inst-row" style="padding:4px 0">
+          ${box("notion", "sm", 14)}
+          <div style="min-width:0"><div class="t1">Notion — Globex</div><div class="t2">billing-platform only</div></div>
+          <span class="st-pill green"><span class="dot green"></span></span>
+        </div>
+      </div>
+      <div class="group">
+        <h5>Technical details</h5>
+        <div class="prop"><span class="k">Auth</span><span class="v">OAuth 2.1 · CIMD</span></div>
+        <div class="prop"><span class="k">Issuer</span><span class="v mono" style="font-size:12px">mcp.notion.com</span></div>
+        <div class="prop"><span class="k">Tokens</span><span class="v">${ic("lock")}In secret store</span></div>
+        <div class="prop"><span class="k">Tool hash</span><span class="v mono" style="font-size:12px">sha256 8a4f…c21e</span></div>
+      </div>`;
+  } else {
+    // Target 6: connector-health-and-tools-diff
+    document.getElementById("bar").innerHTML = `
+      <span>Organization</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<span>Skills and MCP</span>${ic("chevron-right").replace("<i ", '<i class="chev" ')}<b>Notion — Acme</b>
+      <div class="right">
+        <span class="btn">${ic("refresh-cw")} Check health</span>
+        <span class="btn danger">Disconnect</span>
+      </div>`;
+
+    document.getElementById("page").innerHTML = `
+      <div class="cn-head">
+        ${box("notion", "lg", 22)}
+        <div>
+          <div class="title-row">
+            <h1>Notion — Acme</h1>
+            <span class="cn-status amber"><span class="dot amber"></span>Needs reconnect</span>
+            <span class="cn-status teal">Tools changed · 3</span>
+          </div>
+          <div class="sub">Acme Engineering Workspace · scoped to <span class="mono">calculator</span>, <span class="mono">web-storefront</span> · last healthy 10 Dec 2026</div>
+        </div>
+      </div>
+
+      <div class="tabs" style="margin-top:14px">
+        <span class="tab on">Attention <span class="n">2</span></span>
+        <span class="tab">Access &amp; settings</span>
+        <span class="tab">Tools <span class="n">13</span></span>
+        <span class="tab">Used by <span class="n">2</span></span>
+      </div>
+
+      <div class="cn-needs">
+        <div class="top">
+          <span class="ny">${ic("hand")} Needs you · Org admins</span>
+          <span class="faint" style="font-size:12px;margin-left:auto">Recorded 11 Dec at 13:18</span>
+        </div>
+        <div class="ttl" style="margin-top:4px">Reconnect Notion — Acme</div>
+        <p class="body">
+          Notion rejected the saved refresh token (<span class="mono" style="font-size:12.5px">invalid_grant</span>), so ostra cleared the old tokens and stopped retrying. A task also met a missing permission when reading page comments.
+        </p>
+        <p class="body" style="margin-top:6px">
+          Reconnecting requests the combined scopes: <span class="scope-pill">read:content</span> <span class="scope-pill">read:users</span> <span class="scope-pill new">+ read:comments</span>
+        </p>
+        <div class="acts">
+          <span class="btn amber">Reconnect Notion ${ic("external-link")}</span>
+          <span class="btn ghost">Check again</span>
+          <span class="calm">Tasks keep running with Notion skipped until an admin reconnects.</span>
+        </div>
+      </div>
+
+      <div class="cn-diff-head">
+        <div class="tx">
+          <div class="l1">
+            ${ic("shield-alert")}
+            <span>Tools changed on Notion — Acme</span>
+            <span class="faint" style="font:400 12.5px var(--sans)">· detected 11 Dec at 13:40</span>
+          </div>
+          <div class="l2">
+            The server's tool list changed since it was last approved. Review the diff below before agents receive the updated tools.
+          </div>
+        </div>
+        <div class="acts">
+          <span class="btn sm">Dismiss</span>
+          <span class="btn sm primary">${ic("check")} Accept new tools</span>
+        </div>
+      </div>
+
+      <div class="cn-note" style="margin-top:8px;max-width:740px">
+        ${ic("pause-circle")}
+        <span><b>Paused on new tasks</b> because Acme Corp's library policy is <b>Only your list</b>. Tasks keep starting without this connector until an admin accepts these changes.</span>
+      </div>
+
+      <div class="cn-diff-frame">
+        <div class="cn-diff-bar">
+          <span>Tool-list hash</span>
+          <span class="mono">sha256 8a4f…c21e → 3d91…b04a</span>
+          <span class="r"><span class="green">+1</span><span class="teal">~1</span><span class="red">−1</span></span>
+        </div>
+        <div class="cn-trow add">
+          <span class="sgn">+</span>
+          <span class="tnm">notion-create-comment</span>
+          <span class="tdsc">Create a comment on a Notion page or discussion thread.</span>
+          <span class="tag">Added</span>
+        </div>
+        <div class="cn-trow chg">
+          <span class="sgn">~</span>
+          <span class="tnm">notion-fetch</span>
+          <span class="tdsc">Input schema changed: added optional <code>include_transcript</code> boolean.</span>
+          <span class="tag">Schema changed</span>
+        </div>
+        <div class="cn-trow del">
+          <span class="sgn">−</span>
+          <span class="tnm">notion-legacy-search</span>
+          <span class="tdsc">Removed from server; replaced by <code>notion-search</code>.</span>
+          <span class="tag">Removed</span>
+        </div>
+        <div class="cn-trow same">
+          ${ic("chevron-right")}
+          <span>11 unchanged tools (<code>notion-search</code>, <code>notion-get-comments</code>, <code>notion-get-self</code> and 8 more)</span>
+        </div>
+      </div>`;
+
+    document.getElementById("props").innerHTML = `
+      <div class="group">
+        <h5>Health</h5>
+        <div class="prop"><span class="k">Status</span><span class="v amber-t"><span class="dot amber"></span>Needs reconnect</span></div>
+        <div class="prop"><span class="k">Last error</span><span class="v mono" style="font-size:12.5px">invalid_grant</span></div>
+        <div class="prop"><span class="k">Dispatch</span><span class="v">Omitted, non-blocking</span></div>
+        <div class="prop"><span class="k">Tool check</span><span class="v teal">3 changes waiting</span></div>
+        <div class="prop"><span class="k">Source rule</span><span class="v">Only your list (paused)</span></div>
+      </div>
+      <div class="group">
+        <h5>Project access <span class="n">2</span></h5>
+        <div class="uline"><span class="psq" style="background:#6FB8AA"></span><span class="mono">calculator</span><span class="f">selected</span></div>
+        <div class="uline"><span class="psq" style="background:#D9826B"></span><span class="mono">web-storefront</span><span class="f">selected</span></div>
+      </div>
+      <div class="group">
+        <h5>Details</h5>
+        <div class="prop"><span class="k">Registration</span><span class="v">CIMD (public HTTPS)</span></div>
+        <div class="prop"><span class="k">Issuer</span><span class="v mono" style="font-size:12px">mcp.notion.com</span></div>
+        <div class="prop"><span class="k">Saved hash</span><span class="v mono" style="font-size:12px">8a4f…c21e</span></div>
+        <div class="prop"><span class="k">Pending hash</span><span class="v mono" style="font-size:12px">3d91…b04a</span></div>
+        <div class="prop"><span class="k">Audit</span><span class="v">Logged (IDs only)</span></div>
+      </div>`;
+  }
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>

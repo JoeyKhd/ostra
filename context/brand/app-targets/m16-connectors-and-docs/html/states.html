@@ -1,0 +1,170 @@
+<!doctype html>
+<!-- State board for milestone 16 (connectors-and-docs-states):
+       1. All 24 curated connectors — bundled local SVG marks (zero third-party image fetches, ADR 0021)
+       2. Custom MCP servers with local monogram tiles & non-admin member "Suggest a connector" bar
+       3. Notion Connect alternate tabs: Business/Enterprise static MCP token & Internal REST ntn_... token
+       4. Google Docs Connect alternate tab: Google Workspace OAuth (Internal audience + Testing 7-day warning)
+       5. Generic Connect pre-fallback clean OAuth & EU region preset (Intercom)
+       6. Health, policy & audit variants: "Any source" warn-only Tools changed, Home › Needs you item,
+          and IDs-only audit log entries
+     Dark theme, 1440 wide, fullPage. Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m16 · connectors &amp; docs states</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m16.css">
+<style>
+  body { width: 1440px; height: auto; overflow: visible; }
+  .colw { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .gframe.pp { padding: 14px 16px; }
+  .audit-r {
+    display: grid;
+    grid-template-columns: 44px 268px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: baseline;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12.5px;
+  }
+  .audit-r:last-child { border-bottom: 0; }
+  .audit-r .mono { font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="gsheet" id="sheet"></div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="m16.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { box, mono, CONNECTORS } = M16;
+  const cell = (title, note, body, cls = "pp") =>
+    `<div class="gcell"><h4>${title} <span class="w">${note}</span></h4><div class="gframe ${cls}">${body}</div></div>`;
+
+  const all24 = `
+    <div class="cn-spec-grid">
+      ${CONNECTORS.map((c) => `
+        <div class="cn-spec-item">
+          ${box(c.slug, "sm", 15)}
+          <div style="min-width:0">
+            <div class="nm">${c.name}</div>
+            <div class="auth">${c.auth}</div>
+          </div>
+        </div>`).join("")}
+    </div>`;
+
+  document.getElementById("sheet").innerHTML = `
+    <div class="ghead">
+      <h2>Connectors gallery, OAuth &amp; Docs: all 24 local marks &amp; states</h2>
+      <span>Zero third-party browser fetches (ADR 0021). Amber only for real Needs reconnect; all tokens stay in core's secret store.</span>
+    </div>
+
+    ${cell("All 24 curated remote connectors — bundled local SVG marks", "Notion & Google Docs first; served solely by ostra (F-173/c1, c2; Q408)", all24)}
+
+    <div class="ggrid two" style="margin-top:20px">
+      <div class="colw">
+        ${cell("Notion Connect: Business/Enterprise MCP token & REST token tabs", "zero-OAuth headless options (F-176/c2)", `
+          <div class="cn-seg">
+            <span>Sign in with Notion</span>
+            <span class="on">MCP token</span>
+            <span>REST token</span>
+          </div>
+          <div class="cn-lb"><span>Notion MCP token</span><span class="hint">Business or Enterprise workspace owner</span></div>
+          <div class="cn-in mono">ntn_mcp_••••••••••••••••••••••<span class="end">${ic("lock")} secret</span></div>
+          <p class="cn-help">Sent as a Bearer token to <span class="mono">https://mcp.notion.com/mcp</span> with no browser OAuth sign-in.</p>
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)">
+            <div style="font:500 12.5px var(--sans);color:var(--text);margin-bottom:4px">REST token tab (<span class="mono" style="font-size:12px">ntn_…</span> internal integration)</div>
+            <div class="cn-in mono">ntn_4928••••••••••••••••••••••<span class="end">${ic("lock")} secret</span></div>
+            <p class="cn-help">Served through ostra's built-in Notion REST MCP (<span class="mono">Notion-Version: 2026-03-11</span>). Share individual pages with the integration in Notion.</p>
+          </div>`)}
+
+        ${cell("Google Docs Connect: Google Workspace OAuth tab", "Internal Workspace app (no verification, no 7-day expiry) + Testing warning (F-177/c1)", `
+          <div class="cn-seg">
+            <span>Service Account JSON</span>
+            <span class="on">Google Workspace OAuth</span>
+          </div>
+          <div class="cn-lb"><span>Callback URI</span><span class="hint">Add to Google Auth Platform › Web client</span></div>
+          <div class="cn-copy">
+            <span class="val">https://ostra.acme.dev/api/oauth/mcp/callback</span>
+            <span class="cp">${ic("copy")} Copy</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:2px">
+            <div><div class="cn-lb"><span>OAuth Client ID</span></div><div class="cn-in mono">482910384-a9x….apps.google…</div></div>
+            <div><div class="cn-lb"><span>Client secret</span></div><div class="cn-in mono">••••••••••••••<span class="end">${ic("lock")}</span></div></div>
+          </div>
+          <div class="cn-note" style="margin-top:10px">
+            ${ic("info")}
+            <div><b>Choose Audience = Internal</b> in Google Auth Platform for Workspace orgs — no Google verification and no 7-day expiry. External apps left in <b>Testing</b> expire refresh tokens after 7 days.</div>
+          </div>`)}
+
+        ${cell("Custom MCP servers (local monograms) & member view", "non-admins see Suggest a connector instead of Connect (F-173/c2, c5)", `
+          <div class="cn-inst-row">${mono("IN", "sm")}<div style="min-width:0"><div class="t1 mono" style="font-size:13px">incidents</div><div class="t2 mono" style="font-size:11.5px">https://mcp.globex.dev/eu/mcp · 6 tools</div></div><span class="cn-status"><span class="dot green"></span>Active</span></div>
+          <div class="cn-inst-row">${mono("CR", "sm")}<div style="min-width:0"><div class="t1 mono" style="font-size:13px">crm-internal</div><div class="t2 mono" style="font-size:11.5px">https://crm.acme.internal/mcp · OAuth</div></div><span class="cn-status"><span class="dot green"></span>Active</span></div>
+          <div class="cn-inst-row">${mono("BI", "sm")}<div style="min-width:0"><div class="t1 mono" style="font-size:13px">billing-rpc</div><div class="t2 mono" style="font-size:11.5px">https://rpc.acme.dev/mcp · 1 secret</div></div><span class="cn-status"><span class="dot green"></span>Active</span></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
+            <span class="muted" style="font-size:13px">Viewing as member (Sam Rivera): read-only list</span>
+            <span class="btn sm" style="margin-left:auto">${ic("message-square-plus")} Suggest a connector</span>
+          </div>`)}
+      </div>
+
+      <div class="colw">
+        ${cell("Generic Connect: regional URL preset & one-click OAuth", "clean CIMD / DCR path before any fallback (F-174/c3)", `
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            ${box("intercom", "", 18)}
+            <div><div style="font:600 14.5px var(--sans)">Connect Intercom</div><div style="font-size:12.5px;color:var(--muted)">Search customer conversations and help articles.</div></div>
+          </div>
+          <div class="cn-lb" style="margin-top:6px"><span>Data region</span><span class="hint">Streamable HTTP endpoint</span></div>
+          <div class="cn-seg">
+            <span>US · mcp.intercom.com</span>
+            <span class="on">EU · mcp.eu.intercom.com</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:12px">
+            <span class="btn primary">Sign in with Intercom ${ic("external-link")}</span>
+            <span class="btn ghost">Use an API token instead</span>
+          </div>
+          <p class="cn-help" style="margin-top:6px">ostra discovers OAuth settings automatically and signs in over PKCE S256.</p>`)}
+
+        ${cell("Tools changed under \"Any source\" policy (warn-only)", "existing attachments keep running while an admin reviews (Q407)", `
+          <div class="cn-diff-head" style="margin-top:0">
+            <div class="tx">
+              <div class="l1">${ic("shield-alert")}<span>Tools changed on Linear — Read-only</span></div>
+              <div class="l2">2 tools added since 9 Dec. Under <b>Any source</b>, tasks keep using this connector while you review.</div>
+            </div>
+            <div class="acts"><span class="btn xs">Dismiss</span><span class="btn xs primary">Accept</span></div>
+          </div>
+          <div class="cn-diff-frame" style="margin-top:8px">
+            <div class="cn-trow add" style="grid-template-columns:20px 170px minmax(0,1fr) auto"><span class="sgn">+</span><span class="tnm">list_cycles</span><span class="tdsc">List team cycles and active sprint window.</span><span class="tag">Added</span></div>
+            <div class="cn-trow add" style="grid-template-columns:20px 170px minmax(0,1fr) auto"><span class="sgn">+</span><span class="tnm">get_initiative</span><span class="tdsc">Read initiative goals and linked projects.</span><span class="tag">Added</span></div>
+          </div>`)}
+
+        ${cell("Home › Needs you row (org admins) & IDs-only audit entries", "F-179/c1, c4: zero tokens, secrets or document text ever logged", `
+          <div class="cn-needs" style="margin-top:0;padding:10px 12px 10px 14px">
+            <div class="top">
+              ${box("sentry", "xs", 13)}
+              <span class="ttl" style="font-size:13.5px">Sentry — Acme needs reconnect</span>
+              <span class="btn xs amber" style="margin-left:auto">Reconnect</span>
+            </div>
+            <div class="body" style="font-size:12.5px;margin-top:3px">Refresh token expired (<span class="mono" style="font-size:11.5px">invalid_grant</span>). Tasks keep running without Sentry until reconnected.</div>
+          </div>
+          <div style="margin-top:10px;border:1px solid var(--line);border-radius:7px;background:var(--surface)">
+            <div class="audit-r"><span class="mono faint">14:12</span><span class="mono">library.connector_connected</span><span class="muted">item=<span class="mono">lib_8f2a</span> slug=<span class="mono">notion</span> mode=<span class="mono">oauth_cimd</span></span></div>
+            <div class="audit-r"><span class="mono faint">14:15</span><span class="mono">library.connector_scope_changed</span><span class="mono muted">item=lib_8f2a scope=selected projects=2</span></div>
+            <div class="audit-r"><span class="mono faint">14:19</span><span class="mono red">library.connector_credentials_refused</span><span class="muted">task=<span class="mono">tsk_91d</span> project=<span class="mono">prj_glbx</span> reason=<span class="mono">connector-not-allowed</span></span></div>
+          </div>`)}
+      </div>
+    </div>`;
+
+  window.addEventListener("load", () => {
+    lucide.createIcons();
+    document.body.dataset.ready = "1";
+  });
+})();
+</script>
+</body>
+</html>

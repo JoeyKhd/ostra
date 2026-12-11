@@ -1,0 +1,163 @@
+<!doctype html>
+<!-- Target 7: "What the agent got" with Linked documents (what-the-agent-got-linked-docs).
+     Expanded ticket context bubble on calculator › Tasks › CALC-204 showing pre-fetched Notion
+     and Google Docs snapshots in .ostra/docs/<slug>.md with local mini-logos, Google Docs tab
+     badge ("Tab: API design"), truncation badge ("Truncated at 256 KiB"), and quiet skip note
+     ("Skipped: no access on this project's connectors"), plus live MCP connectors in Properties.
+       (default)     what-the-agent-got-linked-docs
+       ?theme=light  what-the-agent-got-linked-docs-light
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m16 · what the agent got (linked docs)</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m9/html/m9.css">
+<link rel="stylesheet" href="../../m10-thread/html/m10.css">
+<link rel="stylesheet" href="../../task-review-simpler/html/rb.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="../../m13-github-issues/html/gi.css">
+<link rel="stylesheet" href="../../m14-github-issues-complete/html/m14.css">
+<link rel="stylesheet" href="m16.css">
+<style>
+  .chat { -webkit-mask-image: none; mask-image: none; padding-top: 2px; }
+  .key { display: inline-flex; align-items: center; gap: 6px; }
+  .um:first-child { margin-top: 4px; margin-bottom: 12px; }
+  .bubble.got.open { width: 94%; max-width: 94%; padding: 11px 14px 10px; }
+  .bubble.got.open .tt { font-size: 15px; margin-bottom: 2px; }
+  .bubble.got.open .desc2 { font-size: 13.5px; line-height: 1.5; color: var(--text-2); margin-top: 5px; }
+  .bubble.got.open .gsec { margin-top: 10px; }
+  .bubble.got.open .gfoot2 { margin-top: 10px; padding-top: 8px; }
+  .cn-skip-note { margin-top: 6px; font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
+  .cn-skip-note svg.lucide { width: 13px; height: 13px; flex: none; }
+</style>
+</head>
+<body data-space="projects" data-panel="project" data-active="tasks" data-live="calc-192">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main">
+    <div class="bar">
+      <span>calculator</span><i data-lucide="chevron-right" class="chev"></i><span>Tasks</span><i data-lucide="chevron-right" class="chev"></i><b>CALC-204</b>
+      <div class="right" id="bar-right"></div>
+    </div>
+    <div class="content" id="content"></div>
+  </section>
+</div>
+<script src="../../m11-trackers/html/tr.js"></script>
+<script src="../../m13-github-issues/html/gi.js"></script>
+<script src="../../m14-github-issues-complete/html/m14.js"></script>
+<script src="m16.js"></script>
+<script>
+(() => {
+  const { ic } = T;
+  const { box, icon } = M16;
+  document.getElementById("bar-right").innerHTML = H.barRight();
+
+  const thread = `
+    <div class="um">
+      <div class="by"><b>Alex Kim</b><span class="mono">14:16</span><span class="tag">· started from Inbox</span></div>
+      <div class="bubble got open">
+        <div class="src">${icon("linear", 13)}<span class="mono">CALC-204</span>from Linear · what the agent got<span class="tlink2" style="margin-left:auto">Open in Linear ${ic("arrow-up-right")}</span></div>
+        <div class="tt">Add multi-currency rounding rules to checkout</div>
+        <div class="facts">
+          ${H.ttype("Feature")}
+          <span class="pri">${H.pmk(2)}High</span>
+          ${H.st("In progress")}
+          <span class="who3">${H.pas(["ak"])}Alex Kim</span>
+        </div>
+        <p class="desc2">Implement currency-specific rounding (JPY 0 decimals, KWD 3 decimals, banker's rounding for EUR/USD). Follow the Notion spec and the API design tab of the Q1 Billing &amp; Tax PRD.</p>
+
+        <div class="gsec">
+          <div class="gl2">${ic("file-text")}Linked documents<span class="faint">· 2 saved in .ostra/docs/ · 1 skipped</span></div>
+          <div class="cn-docs-list">
+            <div class="cn-doc-row">
+              <div class="r1">
+                ${box("notion", "xs", 13)}
+                <span class="dtitle">Checkout rounding specification</span>
+                <span class="cn-doc-meta">42 KB · Notion — Acme</span>
+              </div>
+              <div class="r2">
+                <span class="cn-doc-path">.ostra/docs/checkout-rounding-spec.md</span>
+              </div>
+            </div>
+            <div class="cn-doc-row">
+              <div class="r1">
+                ${box("google-docs", "xs", 13)}
+                <span class="dtitle">Q1 Billing &amp; Tax PRD</span>
+                <span class="cn-doc-tab">Tab: API design</span>
+                <span class="cn-doc-trunc" style="margin-left:auto">Truncated at 256 KiB</span>
+              </div>
+              <div class="r2">
+                <span class="cn-doc-path">.ostra/docs/q1-billing-and-tax-prd.md</span>
+                <span class="cn-doc-meta">Google Docs — Acme</span>
+              </div>
+            </div>
+            <div class="cn-doc-row skip">
+              <i data-lucide="minus-circle" style="width:14px;height:14px;color:var(--faint);flex:none"></i>
+              <span class="dtitle">Globex pricing matrix</span>
+              <span class="cn-doc-meta">Skipped: no access on this project's connectors</span>
+            </div>
+          </div>
+          <div class="cn-skip-note">${ic("shield")}<span>Saved as untrusted data. Full docs and sibling tabs stay reachable live through this project's Notion and Google Docs connectors.</span></div>
+        </div>
+
+        <div class="gsec">
+          <div class="gl2">${ic("message-square")}Comments<span class="faint">2</span></div>
+          <div class="gcm">${H.pa("sr")}<span class="tx2"><b>Sam Rivera</b><span class="mono">2h</span>See the edge-case table at the bottom of the Notion spec for JPY refunds.</span></div>
+          <div class="gcm">${H.pa("ar")}<span class="tx2"><b>Ana Ruiz</b><span class="mono">45m</span>Keep existing USD snapshot tests passing without precision drift.</span></div>
+        </div>
+
+        <div class="gfoot2">${ic("paperclip")}<span>Saved for OpenCode with 2 linked docs (fenced as untrusted data) and 2 comments</span><span class="r tlink2">Show full prompt ${ic("chevron-down")}</span></div>
+      </div>
+    </div>
+    <div class="fold" role="button" aria-expanded="false"><span class="tx">Read <span class="mono">.ostra/docs/checkout-rounding-spec.md</span> and 3 files</span><i data-lucide="chevron-right" class="chev"></i><span class="at">14:17</span></div>
+    <div class="livestep" role="button" aria-expanded="false"><span class="spin"></span><span class="now">Reading tab "Edge cases" via Google Docs MCP</span><span class="m">· 4 steps done · <span class="mono">0:48</span></span><i data-lucide="chevron-right" class="chev"></i></div>`;
+
+  const props = `
+    <div class="prop"><span class="k">Ticket</span><span class="v">${icon("linear", 14)}<span class="teal">CALC-204${ic("arrow-up-right")}</span></span></div>
+    <div class="prop"><span class="k">Priority</span><span class="v">${H.pmk(2)}High</span></div>
+    <div class="prop"><span class="k">Driven by</span><span class="v">${H.pa("ak", "s22")}<span>Alex Kim</span><span class="f">· you</span></span></div>
+    <div class="prop"><span class="k">Agent</span><span class="v">OpenCode<span class="tag">Sonnet 5.5</span></span></div>
+    <div class="prop"><span class="k">Time</span><span class="v mono">2 min</span></div>
+    <div class="group cn-pg">
+      <h5>Connectors active <span class="n">2</span></h5>
+      <div class="cn-inst-row" style="padding:5px 0">
+        ${box("notion", "sm", 14)}
+        <div style="min-width:0"><div class="t1">Notion — Acme</div><div class="t2">Read-only · proxied</div></div>
+        <span class="st-pill green"><span class="dot green"></span></span>
+      </div>
+      <div class="cn-inst-row" style="padding:5px 0">
+        ${box("google-docs", "sm", 14)}
+        <div style="min-width:0"><div class="t1">Google Docs — Acme</div><div class="t2">Read-only · built-in MCP</div></div>
+        <span class="st-pill green"><span class="dot green"></span></span>
+      </div>
+      <div class="prop" style="margin-top:4px"><span class="k">Linked docs</span><span class="v mono" style="font-size:12.5px">2 saved · 1 skipped</span></div>
+    </div>
+    <div class="tp-details"><div class="tp-dt" role="button" aria-expanded="false">${ic("chevron-right")}Details</div></div>`;
+
+  document.getElementById("content").innerHTML = `
+    <div class="page">
+      <div class="key">${icon("linear", 13)}CALC-204 · from Linear</div>
+      <h1>Add multi-currency rounding rules to checkout</h1>
+      <p class="doing"><span class="st"><span class="dot green"></span><span>Running</span></span></p>
+      <div class="tabs"><span class="tab on">Activity</span><span class="tab">Changes <span class="n">2</span></span><span class="tab">Checks</span><span class="tab">Event log <span class="n">9</span></span></div>
+      <div class="chatwrap"><div class="chat"><div class="col">${thread}</div></div></div>
+      ${H.composer("Message OpenCode…", "Send reaches OpenCode at its next step.")}
+    </div>
+    <aside class="props tp">${props}</aside>`;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+<script>
+(() => {
+  const first = document.querySelector(".ctx .live.on");
+  if (first) {
+    first.querySelector(".t").textContent = "Add multi-currency rounding…";
+    first.querySelector(".d").textContent = "CALC-204 · Reading Google Doc";
+  }
+})();
+</script>
+</body>
+</html>

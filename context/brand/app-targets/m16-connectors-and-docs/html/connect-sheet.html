@@ -1,0 +1,280 @@
+<!doctype html>
+<!-- Targets 2, 3, 4: Connect sheets over the Connectors gallery (560px right Sheet, matching m8/library-install):
+       ?kind=notion       connect-notion-sheet (OAuth w/ service-account guidance, MCP token & REST token tabs,
+                          ADR 0065 project scoping, Read-only default)
+       ?kind=google-docs  connect-google-docs-sheet (Direct-shared Service Account JSON recommended + zero-DWD
+                          note vs Workspace OAuth tab, project scoping, Read-only default)
+       ?kind=generic      connect-generic-oauth-sheet (Neon read-only URL preset, automatic OAuth button +
+                          inline DCR-refusal fallback to own OAuth client with copyable callback URI or API token)
+       &theme=light       light theme variant of any sheet
+     Demo data. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ostra · m16 · connect sheet</title>
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<link rel="stylesheet" href="../../m8/html/m8.css">
+<link rel="stylesheet" href="../../m10-gaps/html/gaps.css">
+<link rel="stylesheet" href="../../m11-trackers/html/tr.css">
+<link rel="stylesheet" href="m16.css">
+</head>
+<body data-space="org" data-panel="org" data-active="skills">
+<div class="app">
+  <nav class="rail" aria-label="Spaces"></nav>
+  <aside class="ctx"></aside>
+  <section class="main" id="backdrop"></section>
+  <div class="scrim"></div>
+  <aside class="cn-sheet" id="sheet" role="dialog" aria-label="Connect a connector"></aside>
+</div>
+<script src="m16.js"></script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const kind = q.get("kind") ?? "notion";
+  const { box, cb, galleryBackdrop } = M16;
+  const ic = (name) => `<i data-lucide="${name}"></i>`;
+
+  document.getElementById("backdrop").innerHTML = galleryBackdrop();
+
+  const notionSheet = `
+    <span class="x">${ic("x")}</span>
+    <div class="sh">
+      <div class="sh-top">
+        ${box("notion", "lg", 22)}
+        <div>
+          <h2>Connect Notion</h2>
+          <p>Shared with your team. Agents pre-fetch linked pages and search via Notion MCP.</p>
+        </div>
+      </div>
+    </div>
+    <div class="sb">
+      <div class="cn-lb"><span>Connection name</span><span class="hint">Supports multiple workspaces</span></div>
+      <div class="cn-in">Notion — Acme</div>
+      <p class="cn-help">Use one connection per workspace or client (for example <span class="mono">Notion — Globex</span>).</p>
+
+      <div class="cn-lb"><span>How to sign in</span></div>
+      <div class="cn-seg">
+        <span class="on">Sign in with Notion</span>
+        <span>MCP token</span>
+        <span>REST token</span>
+      </div>
+      <div class="cn-note">
+        ${ic("shield-check")}
+        <div>
+          <b>Use a dedicated Notion service account.</b> Sign in with a bot user (such as <span class="mono">ostra-bot@acme.dev</span>) shared only on the pages and databases agents should read — not a personal account.
+        </div>
+      </div>
+      <div class="cn-dtl">
+        <div class="dh">${ic("chevron-right")}<span>Details</span><span class="hint">OAuth 2.1 · mcp.notion.com · rotating refresh</span></div>
+      </div>
+
+      <div class="cn-lb"><span>Project access</span><span class="hint">Who can use this connection</span></div>
+      <div class="cn-scope-box">
+        <div class="cn-scope-opt">
+          <span class="cn-srad"></span>
+          <div>
+            <div class="t1">All projects</div>
+            <div class="t2">Every project whose agent profile attaches this connector.</div>
+          </div>
+        </div>
+        <div class="cn-scope-opt on">
+          <span class="cn-srad"></span>
+          <div>
+            <div class="t1">Selected projects <span class="chip" style="height:19px;font-size:11px">2 picked</span></div>
+            <div class="t2">Limit this workspace to one team or client's projects.</div>
+            <div class="cn-plist">
+              <div class="cn-prow">${cb(true)}<span class="pdot" style="background:#6FB8AA"></span><span class="nm">calculator</span><span class="sub">Acme internal</span></div>
+              <div class="cn-prow">${cb(true)}<span class="pdot" style="background:#D9826B"></span><span class="nm">web-storefront</span><span class="sub">Acme internal</span></div>
+              <div class="cn-prow">${cb(false)}<span class="pdot" style="background:#8C7CF0"></span><span class="nm">billing-platform</span><span class="sub">Globex client</span></div>
+              <div class="cn-prow">${cb(false)}<span class="pdot" style="background:#5FA8E8"></span><span class="nm">northwind-portal</span><span class="sub">Northwind client</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cn-swrow">
+        <span class="sw on"></span>
+        <div>
+          <b>Read-only by default</b>
+          <p>Agents can search and read pages and comments. You can opt in to edits later on the connector page; plan mode always stays read-only.</p>
+        </div>
+      </div>
+    </div>
+    <div class="sf">
+      <p>${ic("lock")}Tokens stay encrypted in ostra's secret store and never enter the agent's box.</p>
+      <div class="row">
+        <span class="why">Or use an MCP or REST token.</span>
+        <span class="btn ghost">Cancel</span>
+        <span class="btn primary">Sign in with Notion ${ic("external-link")}</span>
+      </div>
+    </div>`;
+
+  const googleDocsSheet = `
+    <span class="x">${ic("x")}</span>
+    <div class="sh">
+      <div class="sh-top">
+        ${box("google-docs", "lg", 22)}
+        <div>
+          <h2>Connect Google Docs</h2>
+          <p>Read multi-tab Google Docs, Shared Drives and comments through ostra's built-in connector.</p>
+        </div>
+      </div>
+    </div>
+    <div class="sb">
+      <div class="cn-lb"><span>Connection name</span><span class="hint">Supports multiple accounts</span></div>
+      <div class="cn-in">Google Docs — Acme</div>
+
+      <div class="cn-lb"><span>Authentication</span></div>
+      <div class="cn-seg">
+        <span class="on">Service Account JSON <span class="rec">Recommended</span></span>
+        <span>Google Workspace OAuth</span>
+      </div>
+
+      <div class="cn-drop">
+        <div class="cn-drop-top">
+          ${ic("check-circle-2")}
+          <span class="fn">acme-ostra-docs-sa.json</span>
+          <span class="ok">Valid key</span>
+          <span class="r">Replace file</span>
+        </div>
+        <div class="cn-drop-sa">
+          <span>ostra-docs@acme-prod.iam.gserviceaccount.com</span>
+          <span class="cp">${ic("copy")} Copy email</span>
+        </div>
+      </div>
+
+      <div class="cn-note">
+        ${ic("share-2")}
+        <div>
+          <b>Share specific Docs, folders or Shared Drives with this email.</b> No Domain-Wide Delegation, no 7-day token expiry, and no Workspace super-admin required. Agents only reach files you share with it.
+        </div>
+      </div>
+
+      <div class="cn-lb"><span>Project access</span><span class="hint">Shared with your team</span></div>
+      <div class="cn-scope-box">
+        <div class="cn-scope-opt on">
+          <span class="cn-srad"></span>
+          <div>
+            <div class="t1">All projects</div>
+            <div class="t2">Available to every project whose agent profile attaches Google Docs.</div>
+          </div>
+        </div>
+        <div class="cn-scope-opt">
+          <span class="cn-srad"></span>
+          <div>
+            <div class="t1">Selected projects</div>
+            <div class="t2">Restrict this Google account to one client's projects.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cn-swrow">
+        <span class="sw on"></span>
+        <div>
+          <b>Read-only by default</b>
+          <p>Requests read-only Docs and Drive access. Agents read every tab and comment; editing tools stay off until an admin enables writes.</p>
+        </div>
+      </div>
+
+      <div class="cn-dtl">
+        <div class="dh">${ic("chevron-right")}<span>Details</span><span class="hint">Docs v1 (all tabs) · Drive v3 (Shared Drives) · RS256 JWT on core</span></div>
+      </div>
+    </div>
+    <div class="sf">
+      <p>${ic("lock")}Private key stays in the secret store; core mints short-lived tokens per turn.</p>
+      <div class="row">
+        <span class="why">Or switch to Google Workspace OAuth.</span>
+        <span class="btn ghost">Cancel</span>
+        <span class="btn primary">${ic("check")} Verify and connect</span>
+      </div>
+    </div>`;
+
+  const genericSheet = `
+    <span class="x">${ic("x")}</span>
+    <div class="sh">
+      <div class="sh-top">
+        ${box("neon", "lg", 22)}
+        <div>
+          <h2>Connect Neon</h2>
+          <p>Inspect Postgres branches, schemas and queries over Neon's remote MCP server.</p>
+        </div>
+      </div>
+    </div>
+    <div class="sb">
+      <div class="cn-lb"><span>Connection name</span><span class="hint">Shown in library &amp; profiles</span></div>
+      <div class="cn-in">Neon — Acme Prod</div>
+
+      <div class="cn-lb"><span>Endpoint preset</span><span class="hint">Streamable HTTP</span></div>
+      <div class="cn-in" style="justify-content:space-between">
+        <span>Read-only queries <span class="mono faint" style="font-size:12px;margin-left:6px">mcp.neon.tech/mcp?readonly=true</span></span>
+        <span class="end">${ic("chevron-down")}</span>
+      </div>
+
+      <div class="cn-lb"><span>Sign-in</span><span class="hint">Automatic OAuth tried first</span></div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span class="btn" style="flex:1;justify-content:center">${ic("external-link")} Sign in with Neon (OAuth)</span>
+      </div>
+
+      <div class="cn-note" style="margin-top:9px">
+        ${ic("info")}
+        <div>
+          <b>Automatic registration wasn't accepted for this callback address.</b> Use your own OAuth client from Neon below, or switch to a Neon API token.
+        </div>
+      </div>
+
+      <div class="cn-seg" style="margin-top:9px">
+        <span class="on">Use your own OAuth client</span>
+        <span>Use an API token</span>
+      </div>
+
+      <div class="cn-lb"><span>Callback URI</span><span class="hint">Paste into your Neon OAuth app</span></div>
+      <div class="cn-copy">
+        <span class="val">https://ostra.acme.dev/api/oauth/mcp/callback</span>
+        <span class="cp">${ic("copy")} Copy</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:2px">
+        <div>
+          <div class="cn-lb"><span>Client ID</span></div>
+          <div class="cn-in mono">neon_cli_01J9XK84M2</div>
+        </div>
+        <div>
+          <div class="cn-lb"><span>Client secret</span><span class="hint">Optional</span></div>
+          <div class="cn-in mono">••••••••••••••<span class="end">${ic("lock")}</span></div>
+        </div>
+      </div>
+
+      <div class="cn-lb"><span>Project access</span></div>
+      <div class="cn-scope-box">
+        <div class="cn-scope-opt on">
+          <span class="cn-srad"></span>
+          <div>
+            <div class="t1">All projects</div>
+            <div class="t2">Available to every project whose agent profile attaches Neon.</div>
+          </div>
+        </div>
+        <div class="cn-scope-opt">
+          <span class="cn-srad"></span>
+          <div>
+            <div class="t1">Selected projects</div>
+            <div class="t2">Restrict to one client's or team's projects.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="sf">
+      <p>${ic("lock")}OAuth tokens and client secrets stay in ostra's secret store.</p>
+      <div class="row">
+        <span class="why">Read-only preset active</span>
+        <span class="btn ghost">Cancel</span>
+        <span class="btn primary">Continue to Neon ${ic("external-link")}</span>
+      </div>
+    </div>`;
+
+  const map = { notion: notionSheet, "google-docs": googleDocsSheet, generic: genericSheet };
+  document.getElementById("sheet").innerHTML = map[kind] ?? notionSheet;
+})();
+</script>
+<script src="../../m8/html/shell.js"></script>
+</body>
+</html>
