@@ -3,6 +3,8 @@
 import { Check, Copy, Play } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { languageLabel, tokenizeCode } from "@/lib/syntax";
+
 /** A copy button: `check` and an announced `Copied` for 2 s. */
 export const CopyButton = ({ text, className = "copy-button" }: { readonly text: string; readonly className?: string }) => {
   const [copied, setCopied] = useState(false);
@@ -37,11 +39,12 @@ export const CopyButton = ({ text, className = "copy-button" }: { readonly text:
 };
 
 /** The languages drawn as commands, without line numbers. */
-const shellLanguages = new Set(["sh", "bash", "shell", "console", "text", "powershell"]);
+const shellLanguages = new Set(["sh", "bash", "shell", "console", "text", "powershell", "ps1"]);
 
 /**
  * A code block (docs-guide.md, "Code block"): the language strip, the `run` marker on blocks ostra
- * runs before each release, the copy button, and a body that scrolls sideways and never wraps.
+ * runs before each release, the copy button, subtle graphite syntax highlighting, and a body that
+ * scrolls sideways and never wraps.
  */
 export const CodeBlock = ({ code, lang, run }: { readonly code: string; readonly lang: string; readonly run: boolean }) => {
   const tipId = useId();
@@ -63,11 +66,15 @@ export const CodeBlock = ({ code, lang, run }: { readonly code: string; readonly
     };
   }, []);
   const text = code.replace(/\n$/, "");
-  const numbered = !shellLanguages.has(lang);
+  const numbered = !shellLanguages.has(lang.trim().toLowerCase());
+  const lines = tokenizeCode(text, lang);
+  const label = languageLabel(lang);
   return (
-    <div className="code-block" data-run={run ? "true" : undefined}>
+    <div className="code-block" data-lang={lang} data-run={run ? "true" : undefined}>
       <div className="code-strip">
-        <span className="code-lang">{lang}</span>
+        <span className="code-lang" title={lang}>
+          {label}
+        </span>
         <span className="code-actions">
           {run ? (
             <span className="run-chip" tabIndex={0} aria-describedby={tipId}>
@@ -83,14 +90,20 @@ export const CodeBlock = ({ code, lang, run }: { readonly code: string; readonly
       </div>
       <pre ref={body} className={overflows ? "code-body is-overflowing" : "code-body"} tabIndex={overflows ? 0 : undefined}>
         <code>
-          {numbered
-            ? text.split("\n").map((line, index) => (
-                <span className="code-line numbered" key={`${String(index)}-${line}`}>
-                  {line}
-                  {"\n"}
-                </span>
-              ))
-            : text}
+          {lines.map((tokens, lineIndex) => (
+            <span className={numbered ? "code-row is-numbered" : "code-row"} key={lineIndex}>
+              {tokens.map((token, tokenIndex) =>
+                token.kind === "plain" ? (
+                  token.text
+                ) : (
+                  <span className={`tok-${token.kind}`} key={tokenIndex}>
+                    {token.text}
+                  </span>
+                ),
+              )}
+              {lineIndex < lines.length - 1 ? "\n" : null}
+            </span>
+          ))}
         </code>
       </pre>
     </div>

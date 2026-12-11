@@ -160,7 +160,9 @@ describe("Milestone 15 Slack documentation", () => {
     for (const page of touchedPages) {
       const prose = stripCodeFences(await readDoc(page));
       expect(prose, `${page} must not say open source`).not.toMatch(/\bopen[\s-]source\b/i);
-      const withoutCallouts = prose.replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/g, "");
+      const withoutCallouts = prose
+        .replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/g, "")
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "");
       expect(withoutCallouts, `${page} must not use exclamation marks`).not.toContain("!");
     }
   });

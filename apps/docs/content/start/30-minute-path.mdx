@@ -3,26 +3,45 @@ title: "The 30-minute path"
 description: "From docker compose up to your first agent-made pull request."
 ---
 
-A team new to ostra gets from `docker compose up` to its first agent-made pull request in under 30 minutes, following these pages and nothing else. If a step here doesn't work as written, that's a bug in the docs: [open an issue](https://github.com/JoeyKhd/ostra/issues).
+A team new to ostra can go from `docker compose up` (or a one-file Dokploy deploy) to its first agent-made pull request in under 30 minutes using these four pages and nothing else. If a step here does not work as written, that is a bug in the docs: [open an issue](https://github.com/JoeyKhd/ostra/issues).
+
+| Step | Time | What you do | Expected result |
+|---|---|---|---|
+| **1. Start** | ~10 min | Run the release `compose.yaml` locally or deploy `docker-compose.yml` in Dokploy ([Install with Docker Compose](/docs/install/docker-compose)) | Postgres, server and pool runner start; `/healthz` responds and `/sign-in` opens |
+| **2. Sign in** | ~1 min | Sign in as `demo` / `demo` and set a new password, or sign in with your pre-set `OSTRA_ADMIN_PASSWORD` ([First sign-in](/docs/install/first-sign-in)) | **Home** opens with the **Set up ostra** checklist |
+| **3. Setup in the panel** | ~15 min | Add a model provider, connect GitHub, create a project and save its drafted environment ([Setup in the panel](/docs/install/setup)) | Default model selected, GitHub App installed, project environment saved and runner online |
+| **4. First task → PR** | ~4 min | Open **New task**, pick your project, enter a focused prompt and click **Start task** | Agent streams its plan and edits, checks pass and a GitHub PR link appears on the task |
 
 ## Start ostra
 
-About ten minutes. [Install with Docker Compose](/docs/install/docker-compose): download the compose file, start it, and open the panel. The compose file brings up the server, Postgres and a pool runner, which registers on its own.
+About ten minutes. Follow [Install with Docker Compose](/docs/install/docker-compose) to download the compose file, start the stack and check that ports `8787` (core) and `3000` (panel) answer. The compose file starts Postgres, the server and a `docker` pool runner that registers itself automatically.
+
+Deploying to a VPS with **Dokploy**? Use the repository's root `docker-compose.yml`, set `OSTRA_ADMIN_PASSWORD`, `OSTRA_PUBLIC_URL` and `OSTRA_CORE_PUBLIC_URL` in Dokploy's **Environment** tab, and deploy once.
 
 ## Sign in
 
-A minute. [First sign-in](/docs/install/first-sign-in): sign in as `demo` with the password `demo`, and choose your own password.
+About one minute. Follow [First sign-in](/docs/install/first-sign-in):
+
+1. Open the panel (`http://localhost:3000` locally, or your `OSTRA_PUBLIC_URL`).
+2. On a default local install, sign in with `demo` and password `demo`, then set your own 12-character password on **Choose a new password**.
+3. On a public or Dokploy install where you set `OSTRA_ADMIN_PASSWORD` up front, sign in directly with those credentials.
 
 ## Set it up in the panel
 
-About fifteen minutes. [Setup in the panel](/docs/install/setup): Home shows a checklist, and each row opens the screen it needs.
+About fifteen minutes. Follow [Setup in the panel](/docs/install/setup). **Home** shows the **Set up ostra** checklist, where each row highlights the next action and opens the exact screen you need.
 
-1. Add a model provider: its base URL and token.
-2. Connect GitHub: create the App, or connect an existing one, and install it on your organization.
-3. Skip the tracker for now: Linear, Jira or GitHub Issues, per client, comes later ([Trackers](/docs/install/trackers)).
-4. Create a project from one of your repos, and save the environment ostra drafts for it.
-5. The runner is online already: the compose file's pool runner joined at the first start.
+![Set up ostra checklist on Home showing seven onboarding steps, highlighted next action and docs links](/screenshots/setup-checklist.webp "Home tracks setup step by step, highlighting the next open row and linking directly to the right screen and guide.")
+
+1. **Add a model provider:** open **Organization › Models**, enter your base URL and token, click **Test connection**, save and choose a default model.
+2. **Connect GitHub:** open **Organization › GitHub**, create a new GitHub App (or connect an existing one) and install it on your organization.
+3. **Skip the tracker for now:** click **Skip for now** on step 4 — [Linear](/docs/install/linear), [Jira Cloud](/docs/install/jira), [GitHub Issues](/docs/install/github-issues), [Slack](/docs/install/slack), [Notion](/docs/install/notion), [Google Docs](/docs/install/google-docs) and [Google Meet notes](/docs/install/google-meet-notes) can all be added later.
+4. **Create a project:** click **Create a project**, pick one of your repos, review the environment ostra drafts from its files, fill in any dev secrets and click **Save environment**.
+5. **Check the runner:** the compose file's pool runner joins the default pool at first start, so step 6 ticks automatically once it is online.
 
 ## Start a task
 
-The rest. Choose **New task**, pick the project, type a prompt such as "Add a test for the parser's empty input", and start it. Read the task's thread as the agent works; when its checks pass it opens a pull request, linked from the task.
+The final few minutes. Click **New task**, pick your project, enter a concrete prompt — such as `"Add a test for the parser's empty input"` — and click **Start task**.
+
+![New task screen showing the prompt box, project selector, agent profile, runner choice and What happens next summary](/screenshots/task-new.webp "New task confirms the project, agent profile, runner and branch before the agent starts.")
+
+Watch the task thread as the agent forms a plan, edits files and runs your project's checks. Send a message to steer it or answer any **Needs you** prompt; once checks pass, ostra pushes the branch and opens a pull request, linked at the top of the task.

@@ -5,6 +5,8 @@ import { Children, isValidElement } from "react";
 import type { ComponentProps, ReactNode } from "react";
 
 import type { CalloutKind } from "../../markdown/remark-plugins";
+import { LIGHT_SCREENSHOTS } from "@/lib/screenshots";
+import { basePath } from "@/lib/site";
 
 import { CodeBlock } from "./code-block";
 import { HeadingAnchor } from "./heading-anchor";
@@ -43,7 +45,7 @@ export const Callout = ({ kind, children }: { readonly kind: CalloutKind; readon
 
 const Blockquote = ({ children, ...props }: ComponentProps<"blockquote">) => {
   const kind = calloutKindOf(Object.entries(props).find(([name]) => name === "data-callout")?.[1]);
-  return kind === null ? <blockquote>{children}</blockquote> : <Callout kind={kind}>{children}</Callout>;
+  return kind === null ? <blockquote className="doc-quote">{children}</blockquote> : <Callout kind={kind}>{children}</Callout>;
 };
 
 /** A code element's text: without a highlighter it is a string, or strings in an array. */
@@ -86,10 +88,50 @@ const heading =
 const Anchor = ({ href, children }: ComponentProps<"a">) =>
   href?.startsWith("/") === true ? <Link href={href}>{children}</Link> : <a href={href}>{children}</a>;
 
+const withBasePath = (src: string): string =>
+  src.startsWith("/") && !src.startsWith(`${basePath}/`) ? `${basePath}${src}` : src;
+
+/**
+ * A framed product screenshot rendered from standard Markdown `![alt](/screenshots/foo.webp "Caption")`.
+ * Uses `<span>` with `display: block` so it remains valid inside Markdown `<p>` with zero hydration warnings,
+ * prefixes `basePath` for GitHub Pages, and swaps automatically to its `-light` variant in light mode.
+ */
+const DocImage = ({ src, alt, title }: ComponentProps<"img">) => {
+  if (typeof src !== "string" || src === "") {
+    return null;
+  }
+  const lightSrc = LIGHT_SCREENSHOTS[src];
+  const caption = typeof title === "string" && title.trim() !== "" ? title.trim() : null;
+  return (
+    <span className="doc-figure">
+      <span className="doc-figure-frame">
+        <img
+          src={withBasePath(src)}
+          alt={alt ?? ""}
+          loading="lazy"
+          className={lightSrc === undefined ? "doc-img" : "doc-img doc-img-dark"}
+        />
+        {lightSrc === undefined ? null : (
+          <img src={withBasePath(lightSrc)} alt={alt ?? ""} loading="lazy" className="doc-img doc-img-light" />
+        )}
+      </span>
+      {caption === null ? null : <span className="doc-caption">{caption}</span>}
+    </span>
+  );
+};
+
+const DocTable = ({ children, ...props }: ComponentProps<"table">) => (
+  <div className="doc-table-wrap">
+    <table {...props}>{children}</table>
+  </div>
+);
+
 export const mdxComponents: MDXComponents = {
   blockquote: Blockquote,
   pre: Pre,
   h2: heading("h2"),
   h3: heading("h3"),
   a: Anchor,
+  img: DocImage,
+  table: DocTable,
 };

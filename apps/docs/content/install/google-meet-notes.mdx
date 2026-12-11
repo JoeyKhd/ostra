@@ -4,110 +4,101 @@ description: "Sync Gemini meeting notes and transcripts into projects, stage the
 summary: "Reuse an Internal Google Workspace OAuth client with zero Pub/Sub or CASA review, isolate notes per project, snapshot before Meet's 30-day expiry, and draft tickets across Linear, Jira and GitHub Issues."
 ---
 
-With Google Meet notes connected, ostra brings Gemini `"Take notes for me"` documents and Google Meet transcripts into your projects. Notes auto-link to matching tickets, reach agents through `.ostra/meetings/` files and read-only MCP search tools, and feed a human-reviewed **Draft tickets** workflow that creates follow-up tickets across Linear, Jira and GitHub Issues.
+Connecting Google Meet notes brings Gemini `"Take notes for me"` documents and Meet transcripts straight into your projects so agents start with real meeting context instead of secondhand summaries. Notes stay isolated per project, snapshot permanently before Google's 30-day Meet expiry and feed a human-reviewed **Draft tickets** flow across Linear, Jira and GitHub Issues.
+
+| Stage | What happens |
+|---|---|
+| **1. Sync or import** | Poll a project Drive folder or recurring Meet code automatically, or paste any Google Doc URL or pick recent calls on demand |
+| **2. Snapshot & link** | Core saves the note, transcript and roster before Meet's 30-day expiry and auto-links any mentioned ticket keys |
+| **3. Agent context** | Linked notes stage into `.ostra/meetings/<slug>.md`, and agents can search project notes with read-only MCP tools |
+| **4. Tickets & memory** | Review proposed tickets in **Draft tickets** across Linear, Jira or GitHub Issues, and propose **Aligned** decisions to [Memory](/docs/using-ostra/memory) |
+
+![Project Meetings list showing synced calls, attendance badges and linked tickets](/screenshots/meetings-list.webp "A project's Meetings page lists synced calls, Outside attendees badges, linked tickets and one-click Draft tickets.")
 
 Every meeting note stays scoped to its project and separate from project [Memory](/docs/using-ostra/memory). Google OAuth tokens stay encrypted in your organization's secret store inside core and never enter a runner box, a log line or an audit entry.
 
 ## 1. Google Workspace setup
 
-Google Meet notes builds on the same Google Workspace OAuth connection used for Google Docs and Drive under **Organization › Skills and MCP**.
+Google Meet notes builds on the same **Internal** Google Workspace OAuth connection used for Google Docs and Drive under **Organization › Skills and MCP**.
 
-### Reuse an `Internal` Google Workspace OAuth client
-
-Create a single **Internal** OAuth 2.0 Web application client in your Google Cloud project (OAuth consent screen set to **Internal**, accessible only to accounts in your Google Workspace organization):
-
-- **Zero Google verification and zero CASA assessment.** Google requires app verification and paid CASA Tier 2 security assessments only for **External** apps requesting sensitive or restricted scopes. An **Internal** Workspace app is exempt from both, even when requesting `drive.readonly`.
-- **No Domain-Wide Delegation (DWD).** ostra never asks for domain-wide impersonation. Standard 3-legged OAuth (`access_type=offline` and `prompt=consent`) reads only the meetings, folders and Docs the connected Workspace user can already open. Note that Meet REST v2 requires a Workspace user OAuth grant; a bare Service Account cannot list Meet conference records without DWD.
-
-### APIs to enable
-
-Enable these APIs in the same Google Cloud project:
-
-- `meet.googleapis.com` — Google Meet REST API v2 (conference records, participants, smart notes and transcripts)
-- `docs.googleapis.com` — Google Docs API v1 (reads two-tab Gemini notes with `includeTabsContent=true`, plus pasted Docs)
-- `drive.googleapis.com` — Google Drive API v3 (polls linked project folders, Shared Drives and shortcuts)
-- `calendar-json.googleapis.com` — optional, Google Calendar API for calendar metadata
-
-### OAuth scopes
-
-| Scope | Required | What it reads |
-|---|---|---|
-| `https://www.googleapis.com/auth/meetings.space.readonly` | Required | Conference records, participant rosters, Gemini `smartNotes` references and `transcripts` / `transcripts.entries` |
-| `https://www.googleapis.com/auth/documents.readonly` | Required | Two-tab Gemini meeting notes (`Quick notes`, `Full notes`, `Decisions`, `Next steps` with `@Person` smart chips) and pasted Google Docs |
-| `https://www.googleapis.com/auth/drive.readonly` | Recommended (optional for Meet-code / pasted-URL only) | Linked project Drive folders, Shared Drives (`supportsAllDrives=true`), Drive shortcuts from `"Google Meet"`, and pasted non-Meet Docs |
-| `https://www.googleapis.com/auth/calendar.events.readonly` | Optional | Calendar event metadata when paired with Meet spaces |
-
-**`drive.meet.readonly` vs `drive.readonly`.** Google offers `drive.meet.readonly` for Meet-generated files alone, which cannot follow Drive shortcuts placed in a shared project folder or read pasted Docs from in-person, Zoom or Teams calls. Because an `Internal` Workspace OAuth client needs no CASA review for `drive.readonly`, ostra recommends `drive.readonly` when linking project Drive folders or pasting arbitrary Docs.
+1. In your Google Cloud project, set the OAuth consent screen User Type to **Internal** (accessible only to accounts in your Google Workspace organization) and create a Web application OAuth client.
+   - **Zero Google verification and zero CASA assessment:** Google requires app verification and paid CASA Tier 2 security assessments only for **External** apps. An **Internal** Workspace app is exempt from both, even with `drive.readonly`.
+   - **No Domain-Wide Delegation (DWD):** ostra never asks for domain-wide impersonation. Standard 3-legged OAuth reads only the meetings, folders and Docs the connected Workspace user can already open.
+2. Enable `meet.googleapis.com`, `docs.googleapis.com`, `drive.googleapis.com` (and optionally `calendar-json.googleapis.com`) in that GCP project.
+3. Connect the Workspace account in ostra and scope it to **All projects** or **Selected projects** so client Workspaces stay isolated.
 
 ### Google Workspace edition support
 
 | Workspace edition | What ostra ingests |
 |---|---|
-| **Business Standard, Business Plus, Enterprise Standard, Enterprise Plus** | Full Gemini `"Take notes for me"` Docs (`Quick notes`, `Full notes`, `Decisions` with statuses, `Next steps` with `@Person` email chips) plus speaker-attributed transcripts. |
-| **Enterprise Starter** | Gemini `"Take notes for me"` is not included; ostra falls back automatically to speaker-attributed Meet transcripts (`transcripts.entries`). |
-| **Business Starter** | Neither Gemini notes nor Meet transcripts are available from Meet REST v2. Members can still paste any Google Doc URL into a project manually. |
+| **Business Standard, Business Plus, Enterprise Standard, Enterprise Plus** | Full Gemini `"Take notes for me"` Docs (`Quick notes`, `Full notes`, `Decisions` with statuses, `Next steps` with `@Person` email chips) plus speaker-attributed transcripts |
+| **Enterprise Starter** | Gemini `"Take notes for me"` is not included; ostra falls back automatically to speaker-attributed Meet transcripts (`transcripts.entries`) |
+| **Business Starter** | Neither Gemini notes nor Meet transcripts are available from Meet REST v2; members can still paste any Google Doc URL into a project manually |
 
-### Why zero-Pub/Sub polling
+<details className="doc-details">
+<summary>Technical details: APIs, OAuth scopes and zero-Pub/Sub polling</summary>
 
-ostra polls linked Drive folders (incrementally with Drive Changes `startPageToken`) and recurring Meet spaces on Postgres's built-in `pg-boss` job queue every `OSTRA_MEETINGS_POLL_MINUTES` (default `5`, range `1` to `60`):
+- **APIs to enable:** `meet.googleapis.com` (Google Meet REST API v2 for conference records, participants, smart notes and transcripts), `docs.googleapis.com` (Google Docs API v1 reading two-tab Gemini notes with `includeTabsContent=true` plus pasted Docs), `drive.googleapis.com` (Google Drive API v3 for linked folders, Shared Drives and shortcuts) and optionally `calendar-json.googleapis.com` (Google Calendar metadata). Note that Meet REST v2 requires a Workspace user OAuth grant (`access_type=offline` and `prompt=consent`); a bare Service Account cannot list Meet conference records without Domain-Wide Delegation.
+- **OAuth scopes:**
+  - `https://www.googleapis.com/auth/meetings.space.readonly` (required): conference records, participant rosters, Gemini `smartNotes` references and `transcripts` / `transcripts.entries`.
+  - `https://www.googleapis.com/auth/documents.readonly` (required): two-tab Gemini meeting notes (`Quick notes`, `Full notes`, `Decisions`, `Next steps` with `@Person` smart chips) and pasted Google Docs.
+  - `https://www.googleapis.com/auth/drive.readonly` (recommended; optional for Meet-code or pasted-URL only): linked project Drive folders, Shared Drives (`supportsAllDrives=true`), Drive shortcuts from `"Google Meet"` and pasted non-Meet Docs.
+  - `https://www.googleapis.com/auth/calendar.events.readonly` (optional): calendar event metadata paired with Meet spaces.
+- **`drive.meet.readonly` vs `drive.readonly`:** Google's `drive.meet.readonly` covers Meet-generated files alone and cannot follow Drive shortcuts placed in a shared project folder or read pasted Docs from in-person, Zoom or Teams calls. Because an `Internal` Workspace OAuth client needs no CASA review for `drive.readonly`, ostra recommends `drive.readonly` whenever linking folders or pasting arbitrary Docs.
+- **Zero-Pub/Sub `pg-boss` polling:** ostra polls linked Drive folders (incrementally with Drive Changes `startPageToken`) and recurring Meet spaces on Postgres's built-in `pg-boss` job queue every `OSTRA_MEETINGS_POLL_MINUTES` (default `5`, range `1` to `60`). It works **behind NAT** with no public HTTPS endpoint or firewall opening, and avoids GCP **Pub/Sub** topics, IAM wiring, Pub/Sub billing and the Workspace Events API's **7-day** subscription renewal cycle.
 
-- **Works behind NAT.** No public HTTPS endpoint, tunnel or inbound firewall opening is required.
-- **No Cloud Pub/Sub or 7-day renewals.** You avoid GCP Pub/Sub topics, IAM wiring, Pub/Sub billing and the Workspace Events API's 7-day subscription renewal cycle.
+</details>
 
-## 2. Client isolation and project setup
+## 2. Connect project sources and import notes
 
-Every meeting source and ingested note belongs to one project, following the same access boundary as tasks and tickets ([Members](/docs/using-ostra/members)). An organization admin can scope each Google Workspace connection to **All projects** or **Selected projects** so one client's Workspace never crosses into another client's project.
+Every meeting source and ingested note belongs to one project, following the same access boundary as tasks and tickets ([Members](/docs/using-ostra/members)).
+
+![Project Meeting notes sources settings for Drive folders and recurring Meet codes](/screenshots/meet-sources.webp "Project › Settings › Meeting notes configures shared Drive folders, recurring Meet codes and optional Auto-draft for internal calls.")
 
 A project admin opens **Project › Settings › Meeting notes** to configure automatic sources:
 
-- **Dedicated Drive folder (recommended for team calls).** Paste a Google Drive folder URL or ID from My Drive or a Shared Drive. Because Gemini writes each call's note Doc into the host's personal `"Google Meet"` folder, members can add a Drive **shortcut** (`application/vnd.google-apps.shortcut`) from `"Google Meet"` into the project's shared folder. ostra resolves shortcuts to their target Google Doc automatically during folder polling.
-- **Recurring Meet code.** Paste a recurring Meet URL (`https://meet.google.com/abc-defg-hij`) or code (`abc-defg-hij`) so every session of a standing call (sprint planning, triage, architecture review) syncs into the project.
+- **Dedicated Drive folder (recommended for team calls):** Paste a Google Drive folder URL or ID from My Drive or a Shared Drive. Because Gemini writes each call's note Doc into the host's personal `"Google Meet"` folder, members can add a Drive **shortcut** (`application/vnd.google-apps.shortcut`) from `"Google Meet"` into the project's shared folder, and ostra resolves shortcuts to their target Google Doc automatically.
+- **Recurring Meet code:** Paste a recurring Meet URL (`https://meet.google.com/abc-defg-hij`) or code (`abc-defg-hij`) so every session of a standing call (sprint planning, triage, architecture review) syncs into the project.
 
-Any member who can open the project can also import notes on demand on the project's **Meetings** page:
+Any member who can open the project can also import notes on demand from the project's **Meetings** page:
 
-- **Paste Doc URL or Meet code.** Paste any Google Docs link — including Gemini notes taken for in-person, Zoom or Microsoft Teams meetings that have no Google Meet conference record — or a one-off Meet code.
-- **Pick recent meetings.** Open **Import from Google Meet** to browse recent conferences from the last 30 days (`conferenceRecords.list`). Browsing imports nothing; ostra ingests only the meetings you check and confirm.
+- **Paste Doc URL or Meet code:** Paste any Google Docs link — including Gemini notes taken for in-person, Zoom or Microsoft Teams meetings that have no Google Meet conference record — or a one-off Meet code.
+- **Import from Google Meet:** Browse recent conferences from the last 30 days (`conferenceRecords.list`). Browsing imports nothing until you check specific meetings and confirm.
 
-Removing a source or disconnecting Google Workspace stops future polling while keeping every already-ingested meeting note in the project.
+Removing a source or disconnecting Google Workspace stops future polling while keeping every already-ingested note intact in the project.
 
-## 3. 30-day Meet API expiry and snapshotting
+## 3. Using meeting notes with agents
 
-Google Meet REST v2 retains conference records, participant rosters, smart note metadata and transcript entries for **30 days** after a call ends (`expireTime`), after which Google deletes them from the API.
+- **Automatic and manual linking:** When an ingested note mentions a ticket key from any attached board (Linear, Jira or GitHub Issues), ostra links it automatically. Any project member can also attach or detach meeting notes on a ticket or task.
+- **Staged workspace files (`.ostra/meetings/<slug>.md`):** Linked meeting notes are staged as fenced Markdown snapshots under `.ostra/meetings/<slug>.md` outside every repository, right alongside `.ostra/ticket/` ([A ticket's files](/docs/using-ostra/ticket-files)). They appear in **What the agent got** marked as untrusted data and are never interpolated into shell commands.
+- **Read-only MCP tools:** Inside the task box, the sidecar exposes two project-scoped read-only tools: `meeting_notes_search` (ranked full-text search across the project's synced notes) and `meeting_notes_read` (returns a note's fenced Markdown snapshot and optional transcript by ID).
+- **`Outside attendees` guard:** When Meet reports an anonymous, phone or external-domain attendee, ostra flags the note with an **Outside attendees** badge. Unattended **Auto-draft** always skips `Outside attendees` calls so external participants cannot trigger autonomous agent turns; a member can still review the note and click **Draft tickets** manually.
 
-When ostra ingests a meeting — before that 30-day window closes — core snapshots three things into your database and blob store:
+<details className="doc-details">
+<summary>Technical details: 30-day Meet API expiry, snapshotting and attendance checks</summary>
 
-1. **The fenced Markdown note snapshot** (`Quick notes`, `Full notes`, `Decisions` and `Next steps`).
-2. **The speaker-attributed transcript** (`transcripts.entries` mapped to participant display names).
-3. **The participant roster and attendance trust classification.**
+- **30-day expiry and pre-expiry snapshotting:** Google Meet REST v2 retains conference records, participant rosters, smart note metadata and transcript entries for **30 days** after a call ends (`expireTime`), after which Google deletes them from the API. Before that window closes, core writes a permanent **snapshot** into your database and blob store containing: (1) the fenced Markdown note (`Quick notes`, `Full notes`, `Decisions` and `Next steps`), (2) the speaker-attributed transcript (`transcripts.entries` mapped to display names) and (3) the participant roster and attendance trust classification. Once snapshotted, notes stay searchable and attachable permanently even after Google expires the conference record.
+- **Attendance trust classification:** Notes with an `anonymousUser`, a `phoneUser` or an attendee email outside your organization's verified Workspace domains receive the `outside_attendees` classification, which blocks `meetingAutoRefine` unattended auto-draft runs.
 
-Once snapshotted, the note, participant summary and transcript stay searchable and attachable to tasks and tickets permanently, even after Google Meet expires the original conference record.
+</details>
 
-## 4. Using meeting notes with agents
-
-- **Automatic and manual linking.** When an ingested note mentions a ticket key from one of the project's attached boards (Linear, Jira or GitHub Issues), ostra links the note to that ticket automatically. Any project member can also attach or detach meeting notes on a ticket or task.
-- **Staged workspace files (`.ostra/meetings/<slug>.md`).** When a task starts from a ticket with linked meeting notes, or when a member attaches a note to a task, core stages the fenced Markdown snapshot under `.ostra/meetings/<slug>.md` outside every repository, right alongside `.ostra/ticket/` ([A ticket's files](/docs/using-ostra/ticket-files)). Meeting notes appear in **What the agent got** in the task thread, marked as untrusted data and never interpolated into shell commands.
-- **Read-only MCP tools.** Inside the task's box, the sidecar exposes two read-only tools scoped strictly to the task's organization and project:
-  - `meeting_notes_search` — ranked full-text search across the project's synced meeting notes.
-  - `meeting_notes_read` — returns a note's fenced Markdown snapshot (and optional transcript) by ID.
-- **`Outside attendees` guard.** When Meet reports an `anonymousUser`, a `phoneUser`, or an attendee email outside your organization's verified Workspace domains, ostra flags the note with an **Outside attendees** badge (`outside_attendees`). Unattended **auto-draft** (`meetingAutoRefine`) always skips `Outside attendees` calls so external participants cannot trigger autonomous agent turns. A member who has reviewed the note can still click **Draft tickets** manually.
-
-## 5. Drafting tickets and proposing memory
+## 4. Draft tickets and propose memory
 
 ### Draft tickets across Linear, Jira and GitHub Issues
 
-Click **Draft tickets** on any meeting note — or let a project admin enable **Auto-draft** on **Project › Settings › Meeting notes** for internal-only calls — to start a read-only [refine task](/docs/using-ostra/task-kinds) (`source: meeting_note`) with `.ostra/meetings/<slug>.md` staged in the workspace.
+Click **Draft tickets** on any meeting note — or enable **Auto-draft** on **Project › Settings › Meeting notes** for internal-only calls — to run a read-only [refine task](/docs/using-ostra/task-kinds) (`source: meeting_note`) with `.ostra/meetings/<slug>.md` staged beside the codebase.
 
-The agent reads the codebase and the meeting note, then hands in a multi-ticket draft listing proposed tickets with titles, descriptions, acceptance criteria, priorities and suggested assignees pre-matched from Gemini's `@Person` email chips:
+![Meeting draft review screen creating tickets across trackers](/screenshots/meeting-draft-review.webp "Reviewing proposed tickets drafted from a meeting note, with editable details, pre-matched assignees and per-ticket board selection across Linear, Jira and GitHub Issues.")
 
-1. Review each proposed ticket, check or uncheck items, and edit titles, descriptions or acceptance criteria.
-2. Pick a target board per ticket across any attached **Linear**, **Jira** or **GitHub Issues** board, and confirm the pre-matched assignee.
-3. Submit to create only the selected tickets. Each created ticket links back to the meeting note. Creation is idempotent per draft item, so retrying after a partial tracker error never creates duplicate tickets.
+1. Review the agent's proposed tickets, check or uncheck items and edit titles, descriptions, priorities or acceptance criteria.
+2. Pick a target board per ticket across any attached **Linear**, **Jira** or **GitHub Issues** board, and confirm assignees pre-matched from Gemini's `@Person` email chips.
+3. Submit to create only the selected tickets. Each created ticket links back to the meeting note, and creation is idempotent per draft item so retrying after a partial tracker error never creates duplicates.
 
 ### Propose memory on aligned decisions
 
-Meeting notes are never auto-saved into project [Memory](/docs/using-ostra/memory). On any decision Gemini marked **Aligned**, a member can click **Propose memory** to open a pending decision proposal (scanned for secrets like every memory proposal) that waits on the project's Memory page for team approval.
+Meeting notes are **never auto-saved** into project [Memory](/docs/using-ostra/memory). On any decision Gemini marked **Aligned**, a member can click **Propose memory** to open a pending decision proposal (scanned for secrets like every memory proposal) that waits on the project's Memory page for team approval.
 
-## 6. Configuration settings
+## 5. Configuration settings
 
 A fresh install keeps Google Meet polling idle until a project links a source. Related server settings live in the [Configuration reference](/docs/reference/configuration):
 

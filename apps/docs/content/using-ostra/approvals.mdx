@@ -4,28 +4,43 @@ description: "Answer what the agent asks before it goes on."
 summary: "Approvals, questions and plans wait as Needs you. Any member answers an approval; the driver answers the rest."
 ---
 
+Whenever an agent pauses for human input — a guarded command, a proposed plan, a clarifying question, a refine draft or a pull request ready for review — ostra highlights the task in amber as **Needs you** so nothing gets stuck silently.
+
 ## What needs you
 
-A task waits on a person for one of these, and shows **Needs you** in amber:
+| Waiting item | Why the task paused | Who can resolve it |
+|---|---|---|
+| **Approval** | The agent wants to edit a protected file, run a guarded command, reach a blocked address or call a gated tool ([Approval rules](/docs/agents-and-models/approval-rules)). | Any member of the project (first answer wins) |
+| **Question** | The agent asked for a decision before proceeding ([Answer a question](/docs/using-ostra/steering#answer-a-question)). | The task's driver (others can **Take over to answer**) |
+| **Plan** | The profile uses [plan first](/docs/agents-and-models/plan-first) and the agent submitted its plan before making any edits. | The task's driver |
+| **Refine draft** | A refine task finished drafting the updated ticket description, criteria and sub-tickets. | Any project member |
+| **Pull request review** | A code task opened or updated its PR and is waiting on human review. | Any reviewer on GitHub or in the panel |
+| **No changes or outside files** | The session ended with no repo changes, or left files outside every repo. | The task's driver |
+| **Safety limit** | The session stalled, reached its maximum duration or hit the task's spend cap. | Driver or admin (raise cap / **Keep working**) |
 
-- **an approval:** the agent wants to do something one of its profile's [approval rules](/docs/agents-and-models/approval-rules) holds back;
-- **a question:** the agent asks something it needs to know;
-- **a plan:** with [plan first](/docs/agents-and-models/plan-first), the plan to approve;
-- **a draft:** a refine task's draft of the ticket;
-- **a session that ended without changes**, or files the agent left outside every repo;
-- **a pull request** ready for your review;
-- **a limit:** the session stalled, ran for its maximum time, or the task reached its spend cap.
+All waiting items appear first on your home screen and grouped by project on the **Needs you** page. You can also receive them as in-panel notifications, ticket comments, emails, or in [Slack](/docs/install/slack) as a separate channel (per-member DMs and interactive thread cards), configured in your notification preferences.
 
-They're on your home screen first, and on the **Needs you** page. They also reach you as notifications, in the panel, as a comment on the ticket, by email, or in [Slack](/docs/install/slack) as a separate channel (per-member DMs and interactive thread cards), as you choose in your notification settings.
+![The Needs you inbox grouped by project, showing an inline approval card for pnpm add p-retry alongside open questions, plans, draft PRs and notification settings](/screenshots/needs-you.webp "The Needs you page groups every waiting approval, question, plan and review across your projects, with notification routing on the right.")
 
 ## Approve or refuse
 
-The approval says what the agent asks to do: the file it wants to edit, the command, the address or the tool. **Any member of the project can answer. The first answer wins.**
+An approval block names the exact rule that triggered and the exact action the agent wants to perform — file path, shell command, URL or tool call. **Any member of the project can answer, and the first answer wins.**
 
-- **Approve once.**
-- **Approve for this task:** also approves later requests on this task that match the narrow rule the panel shows.
-- **Deny**, or **Deny and send the reason:** denying ends the agent's turn, and it's prompted again with your reason. The other open approvals close as cancelled.
+1. Inspect the rule name and the command or file shown in the amber block (either directly on **Needs you** or inside the task thread).
+2. Choose one of three responses:
+   - **Approve once:** permits this single request only.
+   - **Approve for this task:** permits this request and adds the narrow task-scoped rule shown underneath so matching requests later in the same task proceed without asking again.
+   - **Deny** (or **Deny and send the reason**): stops the current turn, cancels any other open approvals on that turn, and re-prompts the agent with your explanation so it takes a different approach.
 
-Every answer is in the audit log, and the task's thread shows who answered.
+Every decision is recorded in the audit log, and the task thread keeps a permanent receipt showing who answered and which rule applied.
 
-A question is answered by the driver: **Take over to answer** when someone else is driving, then **Send answer**. See [Answer a question](/docs/using-ostra/steering#answer-a-question).
+![A task thread showing two waiting amber approval cards for editing a Prisma migration and running prisma migrate dev, with Deny and send the reason expanded](/screenshots/task-approval.webp "Inline approval cards in the task thread showing the triggered rule, Approve once, Approve for this task and Deny with a reason.")
+
+When a task uses [plan first](/docs/agents-and-models/plan-first), the agent reads the codebase without editing files and presents its numbered steps in a `Needs you · plan` card:
+
+1. Review the proposed steps in the amber block.
+2. Press **Approve plan** to start implementation, **Edit and approve** to adjust the steps directly, or **Ask for changes** (or type in the composer below) to request a revised plan before any file changes.
+
+![A task thread paused on Needs you · plan showing a five-step plan for CSV export with Approve plan, Edit and approve and Ask for changes buttons](/screenshots/task-plan.webp "A plan-first task waiting for review: nothing in the repository changes until you approve or edit the plan.")
+
+For questions from the agent, the driver answers with **Send answer** (other members press **Take over to answer** first). See [Answer a question](/docs/using-ostra/steering#answer-a-question).

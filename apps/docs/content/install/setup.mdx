@@ -4,57 +4,99 @@ description: "Add a model provider and the GitHub App, in the checklist's order.
 summary: "Sign in as demo, choose a password, then add a model provider and the GitHub App, in the checklist's order."
 ---
 
-After `docker compose up`, everything else happens in the panel. Home shows **Set up ostra**, a checklist with one row per step and how many are done. Each row's button opens the screen it needs, and the next open step's button is the highlighted one. Each row also links to its part of these docs (**Docs**), which follow the docs address the server is set to (`OSTRA_DOCS_URL`). Members who aren't admins see the checklist too, and can start the first task once an admin has done the rest. Once every step but the tracker is done, the checklist is gone for good. If no runner is online later, Home says so at the top instead: new tasks wait in the queue until one connects.
+Once ostra is running, every remaining setup step happens inside the panel. **Home** shows **Set up ostra**, a seven-step checklist with a button for the screen each step needs and a **Docs** link (`OSTRA_DOCS_URL`). Non-admin members can see the checklist too and start tasks once an admin completes the required rows.
+
+![Set up ostra checklist on Home showing completed and remaining onboarding steps with action buttons](/screenshots/setup-checklist.webp "Home highlights the next open step in Set up ostra and checks off each row as soon as it is ready.")
+
+| Step | Screen in ostra | Required | Outcome |
+|---|---|---|---|
+| **1. Create the first admin** | Sign-in screen | Done | Admin account active with your own password |
+| **2. Add a model provider** | **Organization › Models** | Yes | Default model ready for tasks |
+| **3. Connect GitHub** | **Organization › GitHub** | Yes | GitHub App installed on your repositories |
+| **4. Connect a tracker** | **Organization › Trackers** | Optional | Tickets sync automatically, or skip to use prompts |
+| **5. Create a project** | **New project** & **Environment** | Yes | Repos linked and setup script saved |
+| **6. Connect a runner** | **Organization › Runners** | Yes | Pool runner online (automatic with Compose) |
+| **7. Start the first task** | **New task** | Yes | Agent runs and opens your first pull request |
+
+Once every step except the optional tracker is done, the checklist disappears for good. If all runners go offline later, **Home** shows a banner at the top and queues new tasks until a runner reconnects.
 
 ## 1. Create the first admin
 
-Done already: the server created it at its first start, and you chose its password ([First sign-in](/docs/install/first-sign-in)).
+Done already: the server created the first admin on its first start, and you chose its password ([First sign-in](/docs/install/first-sign-in)).
 
 ## 2. Add a model provider
 
-**Add a provider** opens Organization › Models. A provider is any endpoint with an API base URL and a token.
+Click **Add a provider** (or open **Organization › Models**). Any provider with an API base URL and a bearer token works — hosted APIs, gateways or self-hosted model servers.
 
-1. Give it a **Name**, its **API base URL** (such as `https://api.example.com/v1`) and its **Token**.
-2. **Test connection.** ostra detects the API format, OpenAI-compatible or Anthropic Messages, and lists the models it serves. Correct the format if the endpoint speaks the other one.
-3. **Save provider**, then choose a model and **Use as default model**: the built-in OpenCode profile uses it.
+1. Enter a **Name**, its **API base URL** (such as `https://api.example.com/v1`) and its **Token**.
+2. Click **Test connection**. ostra detects whether the endpoint speaks OpenAI-compatible or Anthropic Messages and lists its models. Switch the format if needed.
+3. Click **Save provider**, pick a model and click **Use as default model** so the built-in OpenCode profile uses it.
 
-Why: every agent's model calls go through the runner's key proxy, which holds this token; the agent sees a fake key, so the token never reaches its container. The token goes to the secret store and is never shown again. Names, limits and prices come from the models.dev catalog, so ostra can count each task's spend.
+![Organization Models screen showing connected providers, model pricing table and the Add a model provider drawer](/screenshots/models.webp "Organization › Models tests each endpoint, loads limits and prices from models.dev and lets you choose the default model.")
 
-A base URL at a private, loopback or link-local address, such as a model server on your own network, is refused unless `OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE=true`. **Allow on personal runners** is off by default: on a member's own machine, that member could read the key the proxy holds.
+Your token goes straight to the secret store and is never shown again. Agents call models through the runner's key proxy using a placeholder key, so the real token never enters an agent's container. Model names, context limits and prices come from the models.dev catalog so ostra can track each task's spend.
+
+<details className="doc-details">
+<summary>Technical details: private model endpoints and personal runners</summary>
+
+A base URL at a private, loopback or link-local address — such as a model server on your own network — is refused unless `OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE=true` is set on the server.
+
+**Allow on personal runners** is off by default: on a member's own laptop, that member can read the key held by the local key proxy. Turn it on only for providers you want available on personal runners.
+
+</details>
 
 ## 3. Connect GitHub
 
-**Connect GitHub** opens Organization › GitHub. A GitHub App opens every pull request, as its own bot, with the member as co-author. ostra mints a token for one repo at a time and never hands it to an agent.
+Click **Connect GitHub** (or open **Organization › GitHub**). A GitHub App opens every pull request as its own bot, with the member credited as co-author. ostra mints a token for one repository at a time and never hands it to an agent.
 
-- **Create a new App:** type the **Organization on GitHub** that holds your repos (empty: your own GitHub account), then **Create the App on GitHub**. GitHub asks you to confirm, then sends you back here with the App connected.
-- **Use an existing App:** paste its **App ID**, its **Private key** (the `.pem` file), its **Webhook secret** and its **Client secret**, then **Connect the App**. The client secret is under **Client secrets** in the App's settings on GitHub (**Generate a new client secret**); ostra reads the App's client ID from GitHub itself. It's what lets members link their GitHub accounts, and you can leave it out and add it later.
+1. **Create a new App (recommended):** enter the **Organization on GitHub** that holds your repos (leave blank for your personal GitHub account) and click **Create the App on GitHub**. Confirm on GitHub and you return here with the App connected.
+2. **Or use an existing App:** paste its **App ID**, **Private key** (`.pem`), **Webhook secret** and **Client secret**, then click **Connect the App**.
+3. Click **Install on GitHub** and choose your organization — either all repositories or the specific repos tasks may change. The App requests checks and actions permissions from the start so future releases do not ask you to re-approve.
 
-Members link their GitHub accounts in their **Account**, through the App's own sign-in, so commits credit them and `/ostra` on a pull request or GitHub issue knows who asked. That sign-in needs the App's client secret. **Create a new App** gets it from GitHub. An App connected without one shows **Member linking is off until the App's client secret is added** on the GitHub page, and members' Account says an organization admin needs to add it. **Add client secret** there, or **Replace client secret** in the App's panel, keeps it in the secret store. It's never shown again.
+![Organization GitHub page showing the connected GitHub App, active installation, reachable repositories and permissions](/screenshots/github.webp "Organization › GitHub displays the connected App, its installed organizations, reachable repositories and granted permissions.")
 
-Then **Install on GitHub**, on the organization that holds your repos, for all repositories or the ones tasks may change. The App asks for checks and actions from the start, so no later release asks you to approve it again.
+<details className="doc-details">
+<summary>Technical details: member account linking and polling without webhooks</summary>
 
-An install without a public address gets an App with no webhook. ostra then checks GitHub every 5 minutes (`OSTRA_RECONCILE_MINUTES`) for what the webhook would have sent: pull request merges, closes and reopens, new comments, reviews and line comments, so `/ostra` on a pull request and "changes requested" still reach the task, within 5 minutes instead of seconds. One thing needs the webhook: a comment edited after it was posted, since only the webhook says who edited it. For changes in seconds, set `OSTRA_CORE_PUBLIC_URL` to a public https address, then give the App its webhook in its settings on GitHub.
+**Member linking and the client secret.** Members link their GitHub accounts in **Account**, through the App's own sign-in, so commits credit them and `/ostra` on a pull request or GitHub issue knows who asked. **Create a new App** receives the client secret from GitHub automatically; for an existing App, generate one under **Client secrets** (**Generate a new client secret**) in the App's settings on GitHub (ostra reads the client ID from GitHub itself). An App connected without a client secret shows **Member linking is off until the App's client secret is added** on **Organization › GitHub**, and members' **Account** page notes that an admin must add it. **Add client secret** or **Replace client secret** stores it in the secret store and never shows it again.
+
+**Running without a public webhook.** An install without a public address creates an App with no webhook. ostra then checks GitHub every 5 minutes (`OSTRA_RECONCILE_MINUTES`) for what a webhook would have sent: pull request merges, closes and reopens, new comments, reviews and line comments — so `/ostra` on a pull request and "changes requested" still reach the task within 5 minutes instead of seconds. One event still needs a webhook: a comment edited after it was posted, because only the webhook payload names who edited it. For updates in seconds, set `OSTRA_CORE_PUBLIC_URL` to a public `https` address and add the webhook URL in the App's settings on GitHub.
+
+</details>
 
 ## 4. Connect a tracker, or skip it
 
-Optional. **Connect a tracker** picks Linear, Jira or GitHub Issues, and each client can bring its own workspace, site or GitHub account: [Trackers](/docs/install/trackers). **Skip for now** sets it aside, and tasks start from prompts until you connect one; the row keeps a **Connect a tracker** link. Connecting a tracker takes a few minutes of its own: [Jira](/docs/install/jira), [Linear](/docs/install/linear) or [GitHub Issues](/docs/install/github-issues).
+Optional. Click **Connect a tracker** to connect Linear, Jira Cloud or GitHub Issues — each client can bring its own workspace, site or GitHub account ([Trackers](/docs/install/trackers)).
+
+Click **Skip for now** to keep moving: tasks start from prompts until you connect a tracker later, and the row keeps a **Connect a tracker** link. When you are ready, follow the guide for [Linear](/docs/install/linear), [Jira](/docs/install/jira) or [GitHub Issues](/docs/install/github-issues). You can also add [Slack](/docs/install/slack), [Notion](/docs/install/notion), [Google Docs](/docs/install/google-docs) and [Google Meet notes](/docs/install/google-meet-notes) later from **Organization**.
 
 ## 5. Create a project
 
-**Create a project** opens New project. Pick one or more repos the App can reach. ostra reads each repo's files, its lockfiles and setup files, and drafts the project's **environment**: the setup script every task runs before the agent starts, its tools, and its entries.
+Click **Create a project** to open **New project** and pick one or more repositories your GitHub App can reach.
 
-The setup script runs once in each repo's folder, with `OSTRA_REPO` set to that repo's name (`owner/name`). When the repos need different setups, the draft puts each repo's lines under its name in a `case "$OSTRA_REPO"`. A repo you add later, while the environment is still a draft, is read the same way and the draft is made again. Once you've saved the environment, adding a repo doesn't change it, for now: the saved script runs in the new repo's folder as it is. Add the new repo's lines yourself, or run **Test this environment** on the Environment page to have an agent propose them.
+1. ostra reads each repo's lockfiles and setup files and drafts the project's **Environment** — the setup script every task runs before the agent starts, plus detected tools, variables, secrets and services.
+2. Check the drafted script and entries, and fill in any **dev or test secrets** (never production credentials).
+3. Click **Save environment**. Every task in this project starts from the saved environment, so a setup that works once works for every task.
 
-Check the draft, fill in any secrets, and **Save environment**. Why: every task of the project starts from this environment, so a setup that works once works for every task. Variables, secrets and files each belong to one repo, and a secret reaches only its own repo's checkout. Use dev and test credentials here, never production ones.
+![Project Environment screen showing a drafted setup script, variables, secrets, detected tools and services](/screenshots/environment.webp "ostra drafts a project's setup script, tools and env entries from your repository files before you save.")
+
+<details className="doc-details">
+<summary>Technical details: multi-repo projects and per-repo secrets</summary>
+
+The setup script runs once in each repo's folder with `OSTRA_REPO` set to that repo's name (`owner/name`). When repositories need different setups, the draft puts each repo's lines under its name in a `case "$OSTRA_REPO"`. A repo added while the environment is still a draft regenerates the draft automatically. Once you have saved the environment, adding a repo leaves the saved script as it is: add the new repo's lines yourself, or run **Test this environment** on the Environment page to have an agent propose them.
+
+Variables, secrets and files each belong to one repo, and a secret reaches only its own repo's checkout.
+
+</details>
 
 ## 6. Connect a runner
 
-Done on its own with the compose file: its pool runner joined the default pool at the first start, and the row ticks once it's online. Organization › Runners shows it, with its executor, its slots and its version.
+Done on its own with the compose file: its pool runner joined the default pool at first start, and this row ticks automatically once it is online. **Organization › Runners** shows it with its executor, slots and version.
 
-To add more: a server joins a pool with a join token ([Pools and join tokens](/docs/runners/pools)), and a member's laptop joins as a personal runner ([Personal runners](/docs/runners/personal)).
+To add more capacity later: a server joins a pool with a join token ([Pools and join tokens](/docs/runners/pools)), and a member's laptop joins as a personal runner ([Personal runners](/docs/runners/personal)).
 
 ## 7. Start the first task
 
-**New task**: pick the project, type a prompt, and start it. The task's page shows the agent's work as it happens. You can steer it with a message, answer its questions and approve what its rules hold back. When its checks pass, it pushes its branch and opens a pull request for each repo it changed, linked from the task.
+Click **New task**, pick your project, enter a prompt and click **Start task**. The task page streams the agent's work live: you can steer it with a message, answer questions and approve actions held back by rules. When its checks pass, ostra pushes its branch and opens a pull request for each repo it changed, linked from the task.
 
-The checklist's last row ticks, and Home shows your projects, what needs you, and the runners. The tracker doesn't hold setup back: once every other row is done, the checklist goes, whether a tracker is connected, skipped or neither. Connect one later from Organization › Trackers.
+The checklist's last row ticks, and **Home** switches to your projects, **Needs you** items and runners. The optional tracker never blocks completion: once every other row is done, the checklist goes away whether a tracker was connected or skipped. Connect one at any time from **Organization › Trackers**.

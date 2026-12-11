@@ -4,145 +4,144 @@ description: "The app live beside the thread: the box's browser, ostra preview o
 summary: "Open a task's preview pane to use the app the agent is building, share it with a link, or serve it on your own localhost."
 ---
 
-A preview is one of the task's apps live: an [app process](/docs/using-ostra/the-running-app#app-processes) of the environment, a service marked as a preview, or a port the agent announced in this task. There are three ways to look at one, and each works without the next:
+A preview lets you interact with a task's running app — any declared [app process](/docs/using-ostra/the-running-app#app-processes), a container service marked as a preview, or a port the agent announced during the task — right beside the conversation thread.
 
-| Way | Where the app runs for you | Needs |
-|---|---|---|
-| **The browser view** | The box's own browser, streamed into the pane as pictures | Nothing: every install, every runner |
-| **`ostra preview`** | Your own browser, on `http://localhost:<port>` | The CLI, signed in |
-| **The app in your browser** | Your own browser, on the preview's own host, in the pane or a tab | A [preview domain](/docs/install/preview-domain): on by itself when ostra runs on your own machine, else set by whoever runs the install |
+Choose whichever of the three preview modes fits what you are doing; each works independently of the others:
 
-Screenshots and recordings of the app land in the thread on top of these, with no setting ([Seeing the running app](/docs/using-ostra/the-running-app#screenshots-and-recordings)).
+| Preview mode | Where the app runs | What it needs | DevTools and public assets | Best for |
+|---|---|---|---|---|
+| **Browser view in the panel** | Inside the box's own browser, streamed into the pane as images | Nothing — works on every install and every runner | No browser DevTools; box network only on `docker` | Quick checks, product reviews and watch-only sharing with zero setup |
+| **`ostra preview` locally** | In your own browser at `http://localhost:<port>` | The ostra CLI, signed in | Full local DevTools, hot reload and your machine's network | Engineers debugging a branch locally without configuring a wildcard domain |
+| **Native preview domain** | In your own browser on `<port>-<id>.<preview domain>`, inside the pane or a tab | A [preview domain](/docs/install/preview-domain) (automatic as `preview.localhost` on single-machine installs) | Full DevTools, public fonts/scripts and interactive shared links | Full-fidelity interactive previews right inside the panel for the whole team |
+
+Post-turn screenshots and recordings also appear directly in the thread with no configuration ([Seeing the running app](/docs/using-ostra/the-running-app#screenshots-and-recordings)).
+
+![A task page showing the live preview pane beside the thread, with process switcher, route bar, width selector, Share button and viewer count](/screenshots/task-preview-pane.webp "The task preview pane open beside the thread, showing the running app, route bar, viewport controls and Share menu.")
 
 ## The preview pane
 
-On a task's page, the side pane switches between **Preview** and **Properties** (`p`). The pane holds:
+On any task page, toggle the right-hand pane between **Preview** and **Properties** (`p`). The preview pane provides:
 
-- **The task's previews,** the primary first, each with its label, its port and where it comes from: declared in the environment, a service, or opened by the agent in this task. **Keep it for** the project, on one the agent opened, makes it a proposal for a project admin.
-- **The path** in the app, and **Reload the page**.
-- **Width:** Fit (the pane's own size), Desktop 1440, Tablet 834 or Phone 390.
-- **Share**, **Take a screenshot**, which lands in the thread, and **Open in a new tab**.
-- **Expand** (`f`), which widens the same pane to the page's width with no reload, and keeps a bar to message the agent at the bottom. **Back to the chat** narrows it again.
-- **A line at its foot** that says what you're looking at, such as "Live · the box's browser, streamed", and how many people are watching.
+- **Process switcher:** lists every preview for the task (primary first) with its label, port and source (declared process, service or agent-announced port). On an agent-announced port, **Keep it for** proposes saving it to the project's environment.
+- **Address bar and reload:** navigate to any path in the app and press **Reload the page**.
+- **Viewport width:** switch between Fit (pane width), Desktop 1440, Tablet 834 and Phone 390.
+- **Actions:** **Share**, **Take a screenshot** (posts straight to the thread) and **Open in a new tab**.
+- **Expand (`f`):** widens the preview across the full page without reloading while keeping a compact prompt bar at the bottom; press **Back to the chat** to return.
+- **Footer status:** shows the active mode (`Live · the box's browser, streamed`) and how many people are currently watching.
 
-Below 1024 px wide, the task's page shows the chat or the preview, one at a time.
+On viewports narrower than 1024 px, the task page shows either the chat or the preview one at a time.
 
 ## The browser view
 
-With no preview domain, the pane shows the box's own browser: ostra loads the preview at `localhost` in the box, streams the page to the pane as pictures, at up to 15 a second, and sends your clicks, scrolling and typing back to it. Pasting text into the page works; dropping files and reading your clipboard don't. Nothing of the app runs in your browser, so the pane needs no address, no DNS and no certificate.
+When no preview domain is configured (or when you choose **Use the box's browser**), ostra opens the preview on `localhost` inside the box, streams the viewport into the pane at up to 15 frames per second, and forwards your clicks, scrolling, typing and pasted text. Dropping files and reading your local clipboard are not forwarded. Because nothing executes in your browser, no wildcard DNS or TLS certificate is required.
 
-**Sharp once it's still.** While the page moves, its pictures are light, so the stream keeps up. Once it has been still for a moment (under half a second), ostra sends one sharper picture of it, at your screen's own pixel density (up to twice the page's size on a HiDPI screen), so its text reads as text. A page that keeps changing, such as one with a ticking clock, gets them less often.
+Everyone viewing a browser-view preview shares one live page (like a shared screen), and any member who can open the task can interact with it; the viewport width follows the last choice. The agent's own screenshots run in separate pages so human browsing never interferes with agent captures. A box's browser displays at most three previews simultaneously — close another preview pane to open a fourth.
 
-**One page per preview, shared.** Everyone watching a preview sees the same page in the box's browser, like a shared screen, and any member who can open the task can click and type in it. The width is the last one anyone chose. The agent's own screenshots use pages of their own, so watching never moves what the agent sees. The box's browser shows three previews at most at a time: close another preview's pane to open a fourth.
+<details className="doc-details">
+<summary>Technical details: crisp still frames on HiDPI screens</summary>
+
+While the page is animating or scrolling, ostra sends lighter frames so interaction stays responsive. Once the page stays still for under half a second, ostra sends a sharp still frame at your display's pixel density (up to 2× on HiDPI displays) so body text reads cleanly. Pages with continuous motion (such as ticking clocks) receive still refreshes less frequently.
+
+</details>
 
 ## Warm while watched
 
-A box normally stops `OSTRA_BOX_IDLE_MINUTES` (15) after its last turn. While a preview pane or a link's page is open and visible, the panel tells ostra every 30 s, and the box stays up while it heard in the last 2 minutes, for at most `OSTRA_PREVIEW_WARM_MINUTES` (60) after its last turn ended or its app started. The pictures and the app's own sockets in the box, such as a dev server's hot reload, never count, so the pane's heartbeat is what keeps the box. An open `ostra preview`, and the app in your browser while a request or a socket of it is open, count as watching too, so a forgotten tab of either holds the box until the cap.
+Normally, an idle box shuts down after `OSTRA_BOX_IDLE_MINUTES` (default 15) without a turn. While a preview pane or shared link page is open and visible, the panel sends a heartbeat every 30 s, keeping the box awake as long as it heard within the last 2 minutes — up to `OSTRA_PREVIEW_WARM_MINUTES` (default 60) after the last turn or app start.
 
-Past the cap, the box idles out as before. The compute a watched box uses isn't counted in budgets, which count model spend only.
+Internal box sockets (such as dev-server HMR) do not keep the box alive on their own, while an active `ostra preview` tunnel or open native-preview browser tab does. Once the warm cap is reached, the box idles out normally. Compute time while watching is never charged against model [budgets](/docs/using-ostra/budgets).
 
 ## Start the app
 
-When the task's box has stopped, the pane shows the last screenshot and **Start the app** (**Wake to preview** for a box that went to sleep). Any member who can open the task can press it.
+If the task's box has already stopped, the preview pane displays the last captured screenshot alongside **Start the app** (or **Wake to preview** if sleeping). Any member with access to the task can press it:
 
-- A box starts from the project's snapshot, on the task's branches and the work it saved, runs the setup script and starts the app processes. Pressed while the box runs, it starts the app processes that aren't running.
-- **No agent starts,** so it makes no model call and uses no tokens. The task's own state doesn't move.
-- It takes a runner slot like any box, and starts now or not at all: with no runner free, nothing starts, and the pane says so.
-- Each start is in the audit log.
-- A message you send while it runs starts an ordinary turn in that same box, with the agent's session restored. With no message, the box idles out as above.
+1. ostra starts a fresh box from the project snapshot on the task's saved branches and unfinished work, runs the setup script, and launches the declared app processes (or starts stopped processes if the box is already up).
+2. **No agent starts:** no model calls are made, no tokens are spent and the task's state stays unchanged.
+3. If you send a message while the app is running, a normal agent turn resumes inside that same box; otherwise the box idles out when you stop watching.
 
-**Start the app** needs an app process in the environment, and the task's runner on protocol 1.7 or later.
+**Start the app** requires at least one declared app process, a free runner slot (it starts immediately or reports none free) and a runner on protocol 1.7 or later. Every start is recorded in the audit log.
 
 ## Sharing a preview
 
-**Share** sets who can open one preview. Each preview of a task has its own setting, and any member who can open the task can change it.
+Press **Share** in the preview pane to control access for that specific preview. Any project member who can open the task can change its sharing level, and each change, link creation, revocation and first link visit is logged in the audit log.
 
-| Level | Who opens it |
-|---|---|
-| **Project members** | Everyone who can open the project. The default. In a restricted project, its members and the organization's admins. |
-| **Named people** | Only the members of the organization you pick. They see that preview alone, to watch, and nothing else of the task, even in a restricted project. |
-| **Anyone with the link** | Anyone who has the link, signed in or not, until it expires or you revoke it. |
-| **Public** | Anyone with the link, until you change it. Only where the organization allows public links. |
+| Access level | Who can open the preview | Interaction |
+|---|---|---|
+| **Project members** (default) | Everyone who can open the project (for restricted projects, listed members and org admins). | Full access inside the task page |
+| **Named people** | Specific organization members you pick — they see only that preview at `/previews/<id>`, even for restricted projects. | Watch only |
+| **Anyone with the link** | Anyone holding the link (signed in or not) until it expires (1 h, 24 h default, or 7 d, capped by `OSTRA_PREVIEW_LINK_MAX_DAYS`) or is revoked. | Watch only by default, or interactive with **Allow input** |
+| **Public** | Anyone with the link, with no expiry. Available only when **Allow public preview links** is enabled on **Organization › Previews** (and **Instance › Previews**). | Watch only or **Allow input** |
 
-**Named people are told.** Each person you name gets a notification on their **Needs you** page, and by email when your install sends mail. It names the preview, its port and who shared it. **Watch** opens the preview's own page, `/previews/<id>`: the stream alone, signed in, **watch only**, with nothing else of the task. Taking a name off tells no one, and closes their page at its next check; anyone the preview doesn't name, a stranger as much as someone whose name you took off, sees only "This preview isn't shared with you".
-
-**A link** expires in 1 hour, 24 hours (the default) or 7 days, never later than `OSTRA_PREVIEW_LINK_MAX_DAYS`. It's **watch only** unless you turn on **Allow input**, which lets whoever has it click and type in the shared page, as members do. Its address is shown once, when you make it: copy it then. A link can't be changed afterwards: make another. The share menu lists each link with who made it, its expiry, and when it was first opened, with **Revoke**.
-
-**A public link** doesn't expire. It's offered only where an admin of the organization turned on **Allow public preview links** on **Organization › Previews**, which is off by default. The instance admin sees the same switch on **Instance › Previews**. Turning it off ends every public link at once, and each change is in the audit log.
-
-**One level at a time.** Choosing **Project members** or **Named people** revokes the preview's links, and closes the view of everyone who can no longer open it.
-
-**It fails closed.** An expired or revoked link, a level the organization doesn't allow, or a runner that can't serve the preview opens nothing, and the page says why. ostra never opens a preview wider than you asked.
-
-Choosing a level, making or revoking a link, and each link's first use are in the audit log.
+- **Named people** receive a **Needs you** notification (and email when mail is enabled) naming the preview, port and sharer, with a **Watch** button. Removing a person closes their open view at the next check; unauthorized viewers see only "This preview isn't shared with you".
+- **Share links** display their URL once upon creation — copy it immediately. Links are immutable; revoke and create a new one to change expiry or input access. Switching back to **Project members** or **Named people** immediately revokes active links and disconnects viewers.
+- **Fail-closed:** expired links, revoked links, disabled public sharing or unsupported runners show why access was denied and never widen access.
 
 > [!WARNING]
-> A link is a key to the preview: anyone who has it can open it. Send it as you would a password, prefer the shortest expiry that works, and revoke it when you're done. ostra keeps only its hash, and never writes it to a log.
+> A share link acts as a bearer key to the preview. Send it privately, choose the shortest expiry you need and revoke it when done. ostra stores only a hash of the token and never logs it.
 
 ## The link's page
 
-A link opens a page of the panel that needs no sign-in. It shows the preview live and nothing else of the task: the preview's label, the organization's name, when the link expires, and whether it's watch only or open to input. Its own heartbeat keeps the box warm, as the pane's does.
+A share link opens a standalone panel view requiring no sign-in. It displays only the live preview, its label, organization name, expiry time and whether input is enabled, and sends its own warm-while-watched heartbeat.
 
-- **The app isn't running:** the page says so, and picks the preview up by itself when someone at the organization starts the app.
-- **Expired, revoked or no longer allowed:** the page says which, and shows nothing of the app.
-- **A link with input, on an install with a preview domain,** opens the app in the viewer's own browser on the preview's host, as the pane does.
+- If the app is stopped, the page says so and attaches automatically once someone in the organization starts the app.
+- If the link is expired, revoked or disallowed, nothing from the app loads.
+- Interactive links (**Allow input**) on installs with a preview domain open in the viewer's own browser on the preview host.
 
-The page sends no referrer and asks search engines not to index it. An address that tries links that open nothing waits a minute after 20 tries.
+Link pages send no `Referer` header, instruct search engines not to index them, and rate-limit repeated invalid lookups (1-minute wait after 20 misses).
 
 ## The app in your browser
 
-On an install with a [preview domain](/docs/install/preview-domain), the pane can frame the app itself, the **native preview**, served from the box on its own host, `<port>-<id>.<preview domain>`. An install on one machine (the panel and core on `localhost`) has one with no setting, `preview.localhost`, which core checks when it starts ([On one machine](/docs/install/preview-domain#on-one-machine)). It's your browser running the app, so devtools work on it, and the page loads the public fonts and scripts the box's network may not reach.
+When a [preview domain](/docs/install/preview-domain) is configured — or automatically as `preview.localhost` on single-machine installs ([On one machine](/docs/install/preview-domain#on-one-machine)) — the preview pane frames the live app directly from `<port>-<id>.<preview domain>`. Because the app runs in your own browser, browser DevTools work and public fonts or scripts load normally.
 
-- **It's the default** once the domain's check on the instance's Previews page has passed and the task's runner can carry it. **Use the box's browser** and **Open it in your browser** switch between the two, and the pane remembers your choice for each preview in this browser.
-- **The frame never reloads** when you expand the pane or come back to it; the path and reload load the preview's own host in the same frame.
-- **Open in a new tab** opens the app in a tab of its own, which signs you in on the preview's host by itself.
-- **Framing headers are replaced.** An app that sends `X-Frame-Options` or a `frame-ancestors` policy would refuse the frame, so ostra replaces both so that only the panel can frame it, and the pane says it did.
-- **Screenshots still come from the box's browser,** and someone who may only watch (a named person, a link without input) gets the browser view.
+- **Default once healthy:** after the instance Previews check passes and the runner supports tunneling, native preview becomes the default. Toggle anytime via **Use the box's browser** or **Open it in your browser** (remembered per preview in your browser).
+- **Zero-reload layout changes:** expanding the pane or switching tabs keeps the iframe alive. **Open in a new tab** signs you into the preview host automatically.
+- **Framing headers:** ostra replaces restrictive `X-Frame-Options` and `frame-ancestors` headers so the panel can frame the preview safely, and notes when it did.
+- **Watch-only views stay streamed:** named-person shares, watch-only links and automatic screenshots always use the box's browser.
 
 ## ostra preview
 
-`ostra preview` serves one of a task's previews on your own machine, so the app runs in your own browser at `http://localhost:<port>`, with its hot reload, its WebSockets and its `/api` working as they do in the box. It needs no preview domain. Sign the CLI in once, then name the task by its ticket key, its task ID or its URL:
+Use the CLI to tunnel a task's preview directly to `http://localhost:<port>` on your own machine with hot reload, WebSockets and `/api` intact — no preview domain needed:
 
 ```sh
 ostra login --server https://ostra.example.com
 ostra preview OST-12
 ```
 
-It prints where the preview is, such as "Web (the task's port 5173) is on http://localhost:5173". Open that address in a tab: Chrome won't let the panel frame a page on your own `localhost`.
+Pass a ticket key, task ID or task URL, then open the printed `http://localhost:<port>` address in a browser tab (Chrome blocks framing `localhost` inside a remote panel). Press `Ctrl+C` to stop.
 
-- **The port:** the primary preview's by default. Name another of the task's previews by its port, such as `ostra preview OST-12 3001`. Any other port is refused with the reason, before anything connects.
-- **The local port:** the preview's own when nothing on your machine uses it, else the next free one, or exactly the one `--local` names. It listens on `127.0.0.1` only, never on another network interface.
-- **No box running:** it asks "Start the app?", starts it with no agent turn if you say yes, and waits for it, up to 10 minutes. With nobody at the terminal to answer, it starts nothing.
-- **A dropped connection** is opened again with a new ticket, after 1, 2 and 4 s, and it says so; it gives up after three tries in a row. Your local port stays the same. A session that was revoked, or a view that was closed, ends it with the reason.
-- **Ctrl+C** stops it.
+- **Choosing ports:** defaults to the primary preview and binds to `127.0.0.1` on the same port (or the next free port). Pass a port number (`ostra preview OST-12 3001`) for another declared preview, or `--local <port>` to require a specific local port. Undeclared ports are refused.
+- **Stopped boxes:** if no box is running, the CLI prompts `Start the app?`, starts it with no agent turn if confirmed, and waits up to 10 minutes (non-interactive shells do not start boxes).
+- **Access:** uses your personal CLI session through `OSTRA_CORE_PUBLIC_URL` (never share links). See all flags in the [CLI reference](/docs/reference/cli#ostra-preview).
 
-It's for members who can open the task, through their own CLI session, never for a link. Each connection goes through the ostra server to the box, the way runners already connect, so it works wherever your machine reaches core's public address (`OSTRA_CORE_PUBLIC_URL`). The flags are in the [CLI reference](/docs/reference/cli#ostra-preview).
+<details className="doc-details">
+<summary>Technical details: tunnel reconnection behavior</summary>
+
+If the tunnel drops, `ostra preview` requests a fresh ticket and reconnects after 1 s, 2 s and 4 s while keeping your local port bound, stopping after three consecutive failures. Revoked CLI sessions or closed previews terminate the tunnel immediately with the reason.
+
+</details>
 
 ## Limits by network and version
 
-- **A runner on the [HTTP fallback](/docs/runners/http-fallback)** streams the browser view at 2 frames a second, and carries no tunnel: no `ostra preview` and no app in your browser for its tasks. The pane and the CLI say so.
-- **A runner below protocol 1.7** gets no app processes, no app tools and no previews. The pane says which runner needs upgrading.
+- **Runners on [HTTP fallback](/docs/runners/http-fallback):** stream the browser view at 2 frames per second and do not support tunnels (`ostra preview` and native preview domains are unavailable; both the pane and CLI explain why).
+- **Runners below protocol 1.7:** do not support app processes, capture tools or previews; the pane names which runner to upgrade.
 
 ## Webhooks into the app
 
-An app that receives webhooks, such as a payment provider calling its handler, gets them through a **forwarder that dials out** from the box:
+If the app you are building needs to receive inbound webhooks during testing (for example, Stripe or GitHub webhooks), run an outbound forwarder inside the box:
 
 ```sh
 stripe listen --forward-to localhost:4242/webhook
 gh webhook forward --repo=acme/shop --events=issues --url=http://localhost:4242/webhook
 ```
 
-smee.io and the Svix CLI work the same way. The agent can start one in the box, or the app's own dev script can. Its login or key is an environment secret, which the code under test can see, so keep it a test account's ([What the box contains](/docs/security/the-box#what-it-can-reach)).
+Tools like `smee.io` and the Svix CLI work the same way and can be started by the agent or your dev script. Store forwarder tokens as test-account environment secrets ([What the box contains](/docs/security/the-box#what-it-can-reach)).
 
-A forwarder needs public egress from the agent's container, so it runs on `kubernetes` and `host`. On `docker` the agent's container has no way out but ostra's own proxies, so a forwarder there waits for network allowlists, which come in a later release.
-
-ostra has no address that forwards the internet to a task's port, and won't add one: it would open a door from anyone on the internet into agent-written code. This is about webhooks the app being built receives. [Webhook automations](/docs/using-ostra/automations), which start a task from a request to ostra, are a different thing and never reach a task's app.
+Because forwarders need public egress, they run on `kubernetes` and `host` runners (on `docker`, agent containers can reach only ostra's proxies until network allowlists ship). ostra deliberately does not expose public inbound URLs directly to task ports; [webhook automations](/docs/using-ostra/automations) start tasks in core and never route traffic into a running task's app.
 
 ## OAuth callbacks
 
-A sign-in provider sends the browser back to an exact, registered callback address, and most allow no wildcards.
+Sign-in providers usually require exact registered callback URLs without wildcards:
 
-- **In the box's browser and through `ostra preview`,** the app is on `http://localhost:<port>`. Register one `localhost` callback, such as `http://localhost:5173/auth/callback`, and it serves every task. Through `ostra preview` it holds while your local port is the box's port, which is the default; `--local 5173` insists on it.
-- **In your browser on a preview host,** the host is the task's own, `5173-<id>.previews.example.com`, so it can't be registered task by task. Turn **Rewrite the host** off for that process, so the app sees its real host in `Host` and `X-Forwarded-Host` and builds its callback from it. Since every task's host differs, register one stable callback, and have the app send the browser on from it to the preview's host, as Auth.js's redirect proxy does. With the rewrite on, an app that builds its callback from its host builds a `localhost` one.
+- **Box browser and `ostra preview`:** the app runs on `http://localhost:<port>`, so registering one callback such as `http://localhost:5173/auth/callback` works across every task. Use `--local 5173` with `ostra preview` to guarantee that port.
+- **Native preview domain:** each task gets a unique host (`5173-<id>.previews.example.com`). Turn **Rewrite the host** off for that process so the app reads its real `Host` and `X-Forwarded-Host`, then route callbacks through a single stable redirect endpoint (such as Auth.js's redirect proxy) back to the preview host. With host rewrite left on, the app generates a `localhost` callback instead.
 
-The OAuth client's keys are an environment secret, for development and test only.
+Keep OAuth client credentials as development/test environment secrets only.

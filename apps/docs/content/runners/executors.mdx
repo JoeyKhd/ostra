@@ -3,37 +3,67 @@ title: "Executors"
 description: "Where a runner runs tasks: docker, host or kubernetes, and what each isolates."
 ---
 
-A runner's **executor** is where it runs each task. A task behaves the same on every executor, and on a pool runner or a personal one, except for the five differences at the end of this page: any other difference is a bug.
+A runner's **executor** is the runtime that executes each task. Tasks behave the same across every executor, and across pool and personal runners, with five documented exceptions at the bottom of this page. Any other difference is a bug.
+
+| Executor | Isolation | Where it runs | Services and box sizes | Browser support | Best for |
+|---|---|---|---|---|---|
+| `docker` | Per-task container box on an internal network behind the sidecar | Linux servers or VMs with Docker Engine | Full support | Bundled Chromium in base image | Default choice for self-hosted server pools |
+| `kubernetes` | Per-task pod with native sidecar containers and NetworkPolicy egress baseline | Kubernetes 1.29+ clusters via Helm | Full support | Bundled Chromium in base image | Teams running pools on an existing cluster |
+| `host` | No box (labelled **not isolated**); agent runs in a worktree as an OS user | Developer laptops (personal) or Linux/macOS host pools | No services, slots only | Machine browser or pinned Chromium | Personal runners and trusted single-purpose hosts |
 
 ## docker
 
-Each task gets its own **box**: the agent's container, a **sidecar** and the environment's services, on networks of their own. The sidecar holds the task's credentials and proxies the agent's model calls and its git, so the agent only ever sees a fake key: no model key and no GitHub token enters its container. The agent's container sits on an internal network whose only exit is the sidecar.
+Each task runs inside a dedicated **box**: the agent's container, an ostra **sidecar**, and the environment's services on private per-task networks. The sidecar holds the task's credentials and proxies model calls, git operations, and MCP requests, so no model key or GitHub token ever enters the agent's container. The agent's container sits on an internal network whose only exit is the sidecar.
 
-The runner needs the Docker Engine's socket, from `DOCKER_HOST` or the default socket, and that socket is root on the machine. Boxes start from the environment's base image, or, for one that names none, the base image of the runner's own release, under the namespace that release published its images to. The [egress baseline](/docs/runners/egress) keeps every box off private ranges, the cloud metadata address and other boxes.
+- The runner needs the Docker Engine socket (via `DOCKER_HOST` or the default socket), which grants root access on the host.
+- Boxes start from the environment's base image, or from the runner release's default base image when none is set.
+- The [egress baseline](/docs/runners/egress) keeps every box off private address ranges, the cloud metadata address, and other boxes.
+
+## kubernetes
+
+Each task's box is a pod in the runner's namespace: the agent's container, the sidecar, and any environment services running as native sidecar containers.
+
+- Requires **Kubernetes 1.29 or later** and a container registry the cluster can pull from.
+- The runner's service account only has permissions in its own namespaces.
+- Installed and upgraded through the runner's Helm chart: see [Kubernetes with Helm](/docs/install/helm).
 
 ## host
 
-No box: the runner runs the agent in a worktree on its own machine, as a process of the account it runs as. It's what a personal runner on a laptop uses, and it needs nothing but the machine.
+There is no box: the runner runs the agent directly in a git worktree on the machine as a process of the OS account. Personal runners on developer laptops use `host`, requiring nothing beyond Node and `git`.
 
 > [!CAUTION]
 > A runner on the host executor runs agents in a worktree on its own machine. Its agent can reach whatever that account can.
 
-The panel labels every `host` runner "not isolated". The key proxy and the git proxy still hold the credentials, so the agent never sees them, but nothing stops it reading the account's own files or reaching its network. A `host` pool on Linux or macOS runs its agents as a separate OS user, which the admin creates with a sudoers rule ([a pool on the host executor](/docs/runners/pools#a-pool-on-the-host-executor)). On Windows a `host` pool runner refuses to start in v1; a personal runner on Windows works as on the other systems.
+The panel labels every `host` runner **not isolated**. The key proxy and git proxy still hold the real credentials outside the agent, so the agent never sees them, but nothing prevents it from reading the account's files or reaching the machine's network.
 
-## kubernetes
-
-Each task's box is a pod in the runner's namespace: the agent's container, the sidecar, and the services as native sidecar containers. It needs Kubernetes 1.29 or later and a registry the cluster can pull from. The runner's service account has a role in its own namespaces only. It's installed with the runner's Helm chart: [Kubernetes with Helm](/docs/install/helm).
+- A `host` pool on Linux or macOS isolates agents into a separate OS user via a sudoers rule ([a pool on the host executor](/docs/runners/pools#a-pool-on-the-host-executor)).
+- On Windows, a `host` pool runner refuses to start in v1, while a personal runner works as on Linux and macOS.
 
 ## The box's browser and the app
 
-Every executor runs the app's processes and a Chromium-family browser beside them, for screenshots, recordings and the browser view: the base image's Chromium on `docker` and `kubernetes`, and the machine's own browser, or a pinned download, on `host`. A preview reaches the app at `localhost` on each, and a service by its name on `docker` and at `localhost` on `kubernetes`. What the browser can load follows what the box can reach, below. None of it is a difference of its own: the task does the same thing on each, with the same tools, pictures and views. See [Seeing the running app](/docs/using-ostra/the-running-app#the-boxs-browser).
+Every executor runs the app's preview processes alongside a Chromium-family browser for screenshots, recordings, and the live browser view:
+
+- On `docker` and `kubernetes`, tasks use the Chromium bundled in the base image.
+- On `host`, tasks use the machine's browser or a pinned download.
+- A preview reaches the app at `localhost` on every executor, and reaches environment services by service name on `docker` and at `localhost` on `kubernetes`.
+
+What the browser can load follows what the box can reach. Tasks use the same tools, screenshots, and preview views on every executor; see [Seeing the running app](/docs/using-ostra/the-running-app#the-boxs-browser).
 
 ## The allowed differences
 
-These five are the only ones:
+These five are the only allowed differences between executors:
 
-1. **No services on `host`.** The `host` executor doesn't start an environment's services, and ostra never sends it a task whose environment declares them.
-2. **No box sizes on `host`.** It counts slots only.
-3. **Weaker process containment on `host` where the machine gives no kernel unit:** always on macOS, on Linux when the runner has no cgroup of its own to write, and on Windows when the job object can't be made. A process the agent detaches may outlive its task there. The runner reports it, and the panel shows it.
-4. **On `kubernetes`, the agent's container has direct internet access.** Every container in a pod shares one network, and a NetworkPolicy selects pods, not containers. The baseline (private ranges, the metadata address, other boxes) holds on both executors, but on `kubernetes` the agent can also reach any public host without going through the sidecar. No credential is exposed, because the agent holds none, but a prompt-injected agent can send data out. The panel says so on a `kubernetes` pool: "the agent has direct internet access".
-5. **A `host` worktree is kept between sessions.** On `docker` and `kubernetes` the box goes when its session ends, and a reopen restores the task on a fresh box from its hidden ref and session archive: its tracked and untracked changes come back, its ignored files don't, and the setup script runs again. A `host` worktree stays, stopped, until the task's last PR merges or closes, or for 14 idle days, and a reopen on the runner that kept it resumes in place: ignored files such as a `.env.local` or a build's output are still there, and no setup runs. That keeps a reopen on a personal runner quick. A reopen anywhere else, or on that runner after it restarted, restores as a box does.
+1. **No services on `host`.** The `host` executor doesn't start environment services, and ostra never dispatches a task whose environment declares them to a `host` runner.
+2. **No box sizes on `host`.** A `host` runner counts task slots only rather than enforcing CPU and memory box sizes.
+3. **Weaker process containment on `host` without a kernel unit.** A detached process may outlive its task on macOS, on Linux when the runner lacks a delegated cgroup, and on Windows if a job object can't be created. The runner reports this state and the panel displays it.
+4. **Direct internet access on `kubernetes`.** Every container in a pod shares one network namespace, and Kubernetes NetworkPolicy selects pods rather than individual containers. The egress baseline (blocking private ranges, cloud metadata, and other boxes) still holds, and no credentials enter the agent container, but a prompt-injected agent can reach public hosts directly without going through the sidecar. The panel flags `kubernetes` pools with "the agent has direct internet access".
+5. **Worktree persistence between sessions on `host`.** A `host` worktree stays on disk between sessions so reopens on a personal runner resume in place without re-running setup scripts, whereas `docker` and `kubernetes` restore tasks onto a fresh box.
+
+<details className="doc-details">
+<summary>Technical details: process containment and worktree reuse</summary>
+
+On `docker` and `kubernetes`, the box is discarded when a session ends. Reopening the task creates a fresh box from its hidden git ref and session archive: tracked and untracked changes return, git-ignored files do not, and the setup script runs again.
+
+On `host`, the worktree stays on disk (stopped) until the task's last PR merges or closes, or for 14 idle days. Reopening on the same runner resumes in place so git-ignored files such as `.env.local` and build caches remain intact and setup does not re-run. Reopening on any other runner, or on the same runner after a restart, restores the task from its hidden ref and archive just as a container box does.
+
+</details>

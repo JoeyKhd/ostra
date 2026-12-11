@@ -58,18 +58,33 @@ const NavTree = ({ sections, onNavigate }: { readonly sections: readonly NavSect
             )}
             {open ? (
               <ul className="nav-pages">
-                {section.pages.map((page) => (
-                  <li key={page.url}>
-                    <Link
-                      href={page.url}
-                      className="nav-page"
-                      aria-current={page.url === current ? "page" : undefined}
-                      {...(onNavigate === undefined ? {} : { onClick: onNavigate })}
-                    >
-                      {page.title}
-                    </Link>
-                  </li>
-                ))}
+                {section.items.map((item, itemIndex) => {
+                  switch (item.kind) {
+                    case "group":
+                      return (
+                        <li key={`group-${item.title}-${String(itemIndex)}`} className="nav-group-label" role="presentation">
+                          {item.title}
+                        </li>
+                      );
+                    case "divider":
+                      return <li key={`divider-${String(itemIndex)}`} className="nav-divider" role="separator" />;
+                    case "page":
+                      return (
+                        <li key={item.url}>
+                          <Link
+                            href={item.url}
+                            className="nav-page"
+                            aria-current={item.url === current ? "page" : undefined}
+                            {...(onNavigate === undefined ? {} : { onClick: onNavigate })}
+                          >
+                            {item.title}
+                          </Link>
+                        </li>
+                      );
+                    default:
+                      return item satisfies never;
+                  }
+                })}
               </ul>
             ) : null}
           </li>

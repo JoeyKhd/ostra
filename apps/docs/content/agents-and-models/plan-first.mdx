@@ -4,20 +4,31 @@ description: "Have the agent write a plan, and approve it before it changes code
 summary: "A profile switch: the first turn reads and proposes, and the driver approves before work starts."
 ---
 
-With plan first on, a code task's first turn only proposes a plan. The agent reads the code and never writes. The task's driver approves or edits the plan, and the work starts after that.
+With **Plan first** enabled, a code task's first turn is strictly read-only: the agent inspects the codebase and proposes a step-by-step plan without editing files or touching a branch. Work starts only after the task's driver approves the plan.
 
 ## Turn it on
 
-Plan first is a switch on an [agent profile](/docs/agents-and-models/agent-profiles), off by default. Every task that starts on that profile begins with a plan turn. The profiles table shows it under **Plan first**.
+1. Open **Organization › Agent profiles** and edit an [agent profile](/docs/agents-and-models/agent-profiles) (or create a new one).
+2. Enable **Plan first** (off by default) and save.
+3. Start any code task on that profile; the profiles table marks it under **Plan first**.
 
-For OpenCode, the plan turn runs on OpenCode's own plan agent, switched with ACP's session mode, and its config makes it read-only for that turn. OpenCode sends no ACP plan, so ostra shows its todo list as the plan.
+![Task waiting in Needs you · plan with a numbered five-step plan and Approve plan, Edit and approve, and Ask for changes buttons](/screenshots/task-plan.webp "In plan-first mode, the first turn reads the codebase and pauses under Needs you · plan until the driver approves or edits the plan.")
 
 ## Review a plan
 
-When the plan is ready, the task shows **Needs you · plan**. The driver chooses:
+When the agent finishes reading and submits its proposal, the task moves to **Needs you · plan**. Any project member can read the plan, and the task's driver chooses what happens next:
 
-- **Approve plan:** the agent starts the work.
-- **Edit and approve:** change or add steps first; the agent works from your version.
-- **Ask for changes:** say what should change, and **Send to the agent**. It proposes a new plan.
+| Action | What happens next |
+|---|---|
+| **Approve plan** | The agent leaves plan mode and starts implementing the approved steps |
+| **Edit and approve** | You edit, reorder, or add steps first; the agent works from your edited plan |
+| **Ask for changes** | Describe what should change and press **Send to the agent**; the agent proposes a revised plan without editing code |
 
-The plan turn writes nothing. The work, and every change to a branch, comes after the approval. The task's other members see the plan; only the driver answers it.
+Nothing in the repository changes during the plan turn. All edits, commits, and branch changes happen only after approval.
+
+<details className="doc-details">
+<summary>Technical details: how OpenCode runs the plan turn</summary>
+
+For OpenCode, ostra runs the first turn on OpenCode's built-in plan agent using ACP session mode, configured as read-only for that turn. Because OpenCode does not emit a separate ACP plan payload, ostra renders its todo list as the proposed plan.
+
+</details>

@@ -4,77 +4,84 @@ description: "The agent answers CI, reviews and comments on its pull request."
 summary: "Failing CI, an AI review's findings, changes requested and /ostra comments go back to the agent."
 ---
 
-Once a code task's pull request is open, what happens to it can send the task back to its agent. Each time is a round.
+Once a code task opens a pull request, feedback on that pull request — failing CI jobs, AI review findings, GitHub "Request changes" reviews and `/ostra` comments — can send the task straight back to its agent. Each cycle is a **round**.
 
 ## The rounds
 
-| What happens | What ostra does | Cap |
+| Trigger | What ostra sends the agent | Round cap |
 |---|---|---|
-| **CI fails** on the pull request | Reopens the task with the failing CI jobs and their logs | 2 rounds |
-| **An AI review** finds blocking findings | Sends them to the agent as one prompt. Nits are only listed. | 2 rounds while automatic review is on |
-| **A member requests changes** in a GitHub review | Reopens the task with that review's comments as one prompt | none: a person asked |
+| **CI fails on the pull request** | Reopens the task with the failing CI jobs and their log tails | 2 rounds |
+| **AI review finds blocking issues** | Sends all blocking findings together as one prompt (nits are listed only) | 2 rounds while automatic AI review is on |
+| **Member requests changes on GitHub** | Reopens the task with that review's comments combined into one prompt | None (human-triggered) |
 
-CI and findings rounds are automatic turns. A task gets at most 4 of them, counted since a person last acted on it, and then it goes to **Needs you**. Every round also stops at the task's spend cap and at the budget. A question the agent asks in an automatic turn gets a fixed, neutral reply.
+CI rounds and AI-review findings rounds count as **automatic turns**. A task runs at most **4 automatic turns** since a person last acted on it, then pauses in **Needs you** so loops never burn budget unchecked. Every round also respects the task's spend cap and project monthly budget. If an agent asks a question during an automatic turn, ostra gives a fixed neutral reply instead of blocking.
 
-A CI round opens in the thread as ostra's own bubble, outlined: `ostra · automatic`, `CI round 1 of 2` with ` · automatic turn 1 of 4` beside it. Each failing job is a row inside it: the job's name, how it ended (`failed`, `timed out`, `cancelled`), and a `log ›` that opens its tail. When the failing jobs weren't recorded, the bubble says so.
+In the thread, a CI round opens in an outlined bubble (`ostra · automatic`, `CI round 1 of 2 · automatic turn 1 of 4`) listing each failing job, how it ended (`failed`, `timed out`, `cancelled`) and a `log ›` disclosure for its tail.
 
 ## Ask for an AI review
 
-An AI review is a read-only agent that reads every open pull request of a task, posts its findings on GitHub as comments, and sends the blocking ones back to the agent. It never approves.
+An AI review is a read-only agent that inspects every open pull request of a task against the ticket's acceptance criteria, posts findings as GitHub line comments, and sends blocking findings back to the coding agent. It never approves a pull request.
 
-It's off by default. While it's off, the end of a code task's thread says `No AI review of PR #483 yet.` once CI on the pull request has finished and the agent rests, with **Review with AI** beside it. Hover it to see the review profile and model it uses.
+AI review is off by default. Once CI finishes and the coding agent rests, the bottom of the thread shows `No AI review of PR #483 yet.` beside **Review with AI** (hover to see the review profile and model).
 
-- **Who can press it:** the driver, or any member who could take the task over. Pressing it doesn't take the task over.
-- **What it does:** it starts the review at once, on the project's review profile. It counts as you acting, so the **Rounds** group counts again from then, as after **Keep working**.
-- **While it runs,** the line says `AI review: running, asked by Sam Rivera`, and the review task's first message says who asked.
-- **Its blocking findings** go back to the agent once, as one findings round. ostra doesn't review the fix by itself: the line counts the pushes since, `AI review round 1: 1 blocking · 2 pushes since`, and **Review again** asks for the next review.
-- **When it can't start,** for example because the pull request was merged meanwhile or the budget is reached, the line says why.
+1. Press **Review with AI** (available to the driver or any member who could take over — pressing it does not transfer driving).
+2. Because a person asked for it, the automatic-turn counter resets from this point (just like **Keep working**).
+3. While running, the line reads `AI review: running, asked by Sam Rivera`. Any blocking findings trigger one findings round on the coding task.
+4. After the coding agent pushes fixes, ostra counts commits since the review (`AI review round 1: 1 blocking · 2 pushes since`) and offers **Review again** so you decide when to run the next pass.
+
+If a review cannot start (for example, the PR was merged or the monthly budget was reached), the line explains why.
 
 ### Automatic AI review
 
-A project admin can turn on **Automatic AI review** in the project's **Review** settings. Then every task's pull request gets a review after CI passes, and the rounds and their caps above apply. **Review again** still shows after a round, so a member can ask past the review round limit.
-
-Turning it off lets a review already running finish. Open pull requests then go straight to their reviewers after CI.
+A project admin can turn on **Automatic AI review** under **Project › Settings › Review**. Every pull request then gets an AI review automatically after CI passes, subject to the 2-round and 4-automatic-turn caps above. **Review again** remains available whenever a member wants an extra pass manually. Turning the setting off lets any in-flight review finish while sending future PRs directly to human reviewers after CI.
 
 ## Checks, then CI
 
-Two different things run tests, and the panel keeps a word for each:
+ostra keeps two distinct terms for tests so you always know where a failure happened:
 
-- **Checks** are the project's environment checks. ostra runs them in the box after every turn that changes the code, before the push, and counts them as checks: `3 checks passed in the box`. A failing check makes the pull request a draft.
-- **CI** is the code host's, on the pull request, after the push. It's counted in **jobs**: `CI on GitHub: running, 2 of 4 jobs done`, `CI on GitHub passed · 4 jobs`, `CI on GitHub failed: unit-tests`, `No CI on GitHub`.
+| Term | Where it runs | How it's reported | On failure |
+|---|---|---|---|
+| **Checks** | Inside the task's box after every code-changing turn, before pushing | Counted in checks (`3 checks passed in the box`) | Pull request opens as a draft; use **Ask the agent to fix** on the **Checks** tab |
+| **CI** | On GitHub after the push | Counted in jobs (`CI on GitHub passed · 4 jobs`, `CI on GitHub failed: unit-tests`, `No CI on GitHub`) | Can start an automatic CI fix round |
 
-The thread, the push's line, the PR card, the properties panel's **Code** group and the **Checks** tab use each word for its own thing. The Checks tab holds both: each turn's checks with their output and **Ask the agent to fix**, and each pull request's CI jobs. Its marker follows whichever runs now: it spins while either runs, turns green when both passed, and turns red with a count when one failed.
+The **Checks** tab holds both — every turn's box checks with output, plus every pull request's CI jobs. Its tab indicator spins while either runs, turns green when both pass, and turns red with a failure count if either fails.
 
 ## A review task's page
 
-An AI review runs as a task of its own. Its page has only the **Activity** and **Event log** tabs, and its top bar holds **Open the code task** and `PR #483`: a review task has no branch, no diff and no checks of its own, so there's no **Take it local**, **Changes** or **Checks**, and no saved-work or PR result line in its thread.
+Each AI review runs as its own read-only task. Its header links back to **Open the code task** and the pull request (`PR #483`), and it shows only **Activity** and **Event log** (no branch, no diff, no **Take it local**, **Changes** or **Checks** tabs).
 
-Its first message is ostra's, outlined: `AI review of PR #483, round 1 of 2` (`round 1, asked by Sam Rivera` when a member asked), then the size it read, `12 files, +240 −86 · the PR's commits, OST-12 and its criteria`, and **What the agent got ›** for the prompt it built. What it found is its prose, then a result line: `Review posted on PR #483 · 2 blocking, 1 nit`, with **Open the review**.
+Its opening outlined bubble summarizes the scope (`AI review of PR #483, round 1 of 2` or `round 1, asked by Sam Rivera`, diff stats such as `12 files, +240 −86 · the PR's commits, OST-12 and its criteria`, and **What the agent got ›**). Below its prose sits the result line: `Review posted on PR #483 · 2 blocking, 1 nit`, with **Open the review**.
 
 ## Ask it to review again
 
-Message the review task to look again, or to confirm what it posted. While the pull request hasn't moved, a second hand-in in the same round is a success and changes nothing: the thread says `Review on PR #483 confirmed · already posted this round, unchanged`, nothing turns red, and no review is posted twice.
+You can message a review task directly to re-check or confirm what it posted. If the pull request head has not moved, a second submission in the same round succeeds without duplicating comments: the thread records `Review on PR #483 confirmed · already posted this round, unchanged`.
 
 ## Comment on the pull request
 
-Comment on the lines of a task's diff in the panel's **Changes** tab. Your comments stay drafts until you send them together, as one prompt. A comment shows as outdated when a later turn changes its line.
+Review the diff directly in the panel's **Changes** tab (or review screen) alongside the ticket's acceptance criteria and AI review findings:
 
-On GitHub, a review that requests changes reopens the task, as above. Reviews from people ostra can't match to a member are ignored.
+1. Click any line in the diff to add a draft comment, or press **Fix this** / **Remember this** on an AI review finding.
+2. Draft comments stay grouped across files until you press **Send to agent**, delivering every note together as one prompt. Comments whose lines change on a later turn are marked outdated automatically.
+3. When ready to approve or merge, press **Open on GitHub to approve** — ostra never approves or merges pull requests itself.
+
+![The panel review screen showing multi-repo PR diffs, inline AI review findings with Fix this and Remember this actions, draft human comments, acceptance criteria and Send to agent](/screenshots/review-screen.webp "Reviewing a task's pull requests in the panel: inspect AI findings alongside acceptance criteria, batch draft comments and send them to the agent together.")
+
+On GitHub, a review that requests changes reopens the task automatically with all of that review's comments combined. Reviews from GitHub accounts that ostra cannot match to a verified member are ignored.
 
 ## Comment /ostra
 
-A comment on a task's pull request — in its conversation or on a line of its diff — that starts with `/ostra` or holds `/ostra` on a line of its own, followed by a prompt, sends that prompt to the task (queuing it while a session runs, or reopening a finished task):
+Leave a comment on a task's pull request — in the main conversation or on a specific diff line — starting with `/ostra ` (or placing `/ostra` on its own line) followed by instructions to queue a message on a running task or reopen a finished one:
 
 ```text
 /ostra rename the helper to parseConfig and update its callers
 ```
 
-ostra reacts 👀 on the comment and matches the commenter to a member through their verified GitHub link, which each member sets up in their **Account**, provided they can open the task's project. Comments from anyone else, and commands inside a code fence or mid-sentence, are ignored.
+ostra reacts with 👀 on the comment and matches the author to a member through their verified GitHub link (configured in **Account**), provided that member has access to the task's project. Comments from unmatched or outside users, as well as `/ostra` inside code fences or mid-sentence, are ignored.
 
-`@ostra` still works on pull requests, so existing habits keep working, but prefer `/ostra`: a real GitHub user named `ostra` exists on github.com, so writing `@ostra` on a public repository notifies that GitHub user.
+`@ostra` still works on pull requests so existing habits keep working, but prefer `/ostra`: a real GitHub user named `ostra` exists on github.com, so writing `@ostra` on a public repository notifies that GitHub user.
 
-With the GitHub App's webhook connected, `/ostra` reaches the task in seconds; without a webhook, ostra checks open task pull requests every 5 minutes (`OSTRA_RECONCILE_MINUTES`). Editing an existing comment after posting needs the webhook.
+With the GitHub App webhook connected, `/ostra` reaches the task within seconds (and edited comments are picked up too). Without a webhook, ostra polls open task pull requests every 5 minutes (`OSTRA_RECONCILE_MINUTES`).
 
 ## Update the branch
 
-**Update branch** on the task page asks the agent, as a new turn, to merge the base branch into the task's branch in each repo that needs it, and fix any conflicts.
+Press **Update branch** on the task page to start a turn asking the agent to merge the base branch into the task's branch across every repo that is behind and resolve any merge conflicts.

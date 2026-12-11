@@ -1,34 +1,64 @@
 ---
 title: "Linear (optional)"
 description: "Connect a Linear workspace, so its tickets become tasks."
+summary: "Connect a Linear workspace in three steps so tickets start tasks, statuses stay in step, pull requests link back and Linear agent mode works out of the box."
 ---
 
-With a Linear connection, a ticket becomes a task, and ostra keeps the ticket's status in step, writes one comment on it, and links the pull request back. Each connection is one Linear workspace, through its own Linear app, with its own token and webhook; an organization can hold several ([Trackers](/docs/install/trackers)). The app's tokens stay on your server in the secret store and never reach an agent. ostra fetches a ticket's files with them from Linear's own file host, and hands the agent the files ([A ticket's files](/docs/using-ostra/ticket-files)). You need to be an admin of the Linear workspace and of the organization.
+Connecting a Linear workspace lets your team turn Linear tickets into tasks directly from the Inbox, an automation or Linear's own agent mode. ostra keeps each ticket's status in step, writes one progress comment, links pull requests back and brings every attached file into the task.
+
+![Linear tracker connection settings in ostra](/screenshots/connection-linear.webp "A connected Linear workspace in ostra, showing its sync mode, agent mode toggle and attached boards.")
+
+Each connection links one Linear workspace through its own Linear app, and an organization can hold several workspaces for different clients ([Trackers](/docs/install/trackers)). You need to be an admin of both the Linear workspace and your ostra organization.
+
+| Requirement | Detail |
+|---|---|
+| Who can connect | Organization admin in ostra and admin of the Linear workspace |
+| Public URL required | Optional: webhooks work over HTTPS, polling works behind NAT |
+| Sync features | Two-way status sync, one progress comment, PR links, all ticket files, optional agent mode |
 
 ## 1. Create the app in Linear
 
-Organization › Trackers, **Connect a tracker**, Linear, then **Create the app in Linear**. ostra fills in the app's name, its callback and its webhook; you press Create in Linear.
+1. Open **Organization › Trackers**, click **Connect a tracker** and choose **Linear**.
+2. Click **Create the app in Linear**. ostra pre-fills the app's name, callback URL and webhook URL.
+3. Review the pre-filled form in Linear and click **Create**.
 
 ## 2. Paste the app's values
 
-From the app's page in Linear: the **Client ID**, the **Client secret** and the **Webhook signing secret**. They go to the secret store and are never shown again. Polling needs no signing secret.
+1. Copy the **Client ID**, **Client secret** and **Webhook signing secret** from the new app's page in Linear.
+2. Paste them into ostra and save. If your install uses polling instead of webhooks, no signing secret is needed.
+
+All credentials go straight to your server's secret store and are never shown again.
 
 ## 3. Authorize
 
-**Authorize in Linear.** Linear asks you to install the app on the workspace, then sends you back to ostra, and the connection shows **Connected**. A workspace another connection of the organization already holds is refused at this point, naming that connection.
+1. Click **Authorize in Linear**.
+2. Install the app on the target workspace in Linear and confirm.
+3. Linear returns you to ostra, where the connection switches to **Connected**.
 
-## Webhooks or polling
-
-With a public https address in `OSTRA_CORE_PUBLIC_URL`, Linear sends each change to ostra as it happens, to `/webhooks/linear/<id>`. Without one, the app gets no webhook, and ostra asks Linear for changes every 60 seconds (`OSTRA_TRACKER_POLL_SECONDS`). Either way a webhook that's missed is caught by a regular check, so nothing is lost.
+If another connection in your organization already holds that Linear workspace, ostra refuses the duplicate and names the existing connection.
 
 ## Choose the teams
 
-A project's **Boards** attach Linear teams to it. Its intake rules say which tickets start a task by themselves; any other ticket waits in the Inbox, where a member starts it. Attaching a team of a pending or failed connection pauses the board.
+After connecting, open a project's **Boards** settings to attach one or more Linear teams.
+
+- **Intake rules** decide which tickets start a task automatically.
+- **Project Inbox** holds every other open ticket on those teams so any member can start a task with one click.
+- **Paused boards** appear if you attach a team from a pending or failed connection; the board resumes as soon as the connection recovers.
 
 ## Agent mode is Linear's
 
-On a Linear connection, agent mode hands a delegation from Linear to ostra and shows the task's progress there as an agent session. It's Linear-only: a Jira connection declares no agent sessions, and its page says so ([Jira](/docs/install/jira)). Each connection turns agent mode on or off for itself.
+With agent mode enabled on a Linear connection, members can delegate a ticket to ostra directly inside Linear and follow its progress there as a Linear agent session. Each Linear connection turns agent mode on or off independently. Agent mode is specific to Linear: [Jira](/docs/install/jira) connections declare no agent sessions and say so on their connection page.
 
 ## Skip it for now
 
-On the setup checklist, **Skip for now** sets every tracker aside. Tasks start from prompts until you connect one, and the row keeps a **Connect a tracker** link.
+On the setup checklist, click **Skip for now** to skip tracker setup. Tasks start from prompts until you connect a tracker, and the checklist keeps a **Connect a tracker** link ready whenever you want it.
+
+<details className="doc-details">
+<summary>Technical details: credentials, ticket files, webhooks and polling</summary>
+
+- **Credential and file handling:** The Linear app's OAuth tokens stay encrypted in your server's secret store and never enter a runner box. ostra fetches a ticket's files from Linear's file host on the server and hands the files to the agent ([A ticket's files](/docs/using-ostra/ticket-files)).
+- **Webhooks over public HTTPS:** When `OSTRA_CORE_PUBLIC_URL` is a public HTTPS address, Linear sends every change as it happens to `/webhooks/linear/<id>`.
+- **Polling behind NAT:** Without a public HTTPS address, the app registers no webhook and ostra polls Linear every 60 seconds (`OSTRA_TRACKER_POLL_SECONDS`).
+- **Missed-event reconciliation:** In both modes, a regular reconciliation check catches any missed webhook delivery so ticket states stay in step.
+
+</details>

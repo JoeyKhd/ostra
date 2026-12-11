@@ -164,7 +164,9 @@ describe("GitHub Issues and /ostra docs", () => {
       const prose = stripCodeFences(await readDoc(page));
       expect(prose, `${page} must not say open source`).not.toMatch(/\bopen[\s-]source\b/i);
       // Exclude GitHub callout syntax (`> [!NOTE]`) if any appears.
-      const withoutCallouts = prose.replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/g, "");
+      const withoutCallouts = prose
+        .replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/g, "")
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, "");
       expect(withoutCallouts, `${page} must not use exclamation marks`).not.toContain("!");
     }
   });

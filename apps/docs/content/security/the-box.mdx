@@ -4,39 +4,50 @@ description: "What a task's box isolates, and what it doesn't: the agent, the bo
 summary: "On docker and kubernetes, each task gets its own box, and only the box contains the agent."
 ---
 
-Ticket text, pull request comments, CI logs and agent output are untrusted. They come from anyone with access to the tracker or the repo, and they reach an agent that runs commands. ostra treats them as data, and the box is what holds the agent when they trick it.
+Ticket text, pull request comments, CI logs, and agent output are untrusted input: they come from anyone with access to the tracker or repo and reach an agent that executes shell commands. ostra passes them as data, and the **box** is the boundary that contains the agent if untrusted input tricks it.
+
+### Inside the box vs outside the box
+
+| Surface | Inside the agent's container | Outside the box (sidecar and host) |
+|---|---|---|
+| **Code and shell execution** | Runs here on the task's branches as a non-root user | Task workspace is isolated; nothing on the host filesystem is mounted |
+| **Model keys, GitHub tokens, MCP secrets** | Never present; agent sees only a fake per-task key | Held by the sidecar's [key, git, and MCP proxies](/docs/security/proxies) |
+| **Private networks and cloud metadata** | Blocked by the [egress baseline](/docs/runners/egress) | Sidecar reaches only core and explicitly allowed private endpoints |
+| **Other tasks' boxes** | Blocked; every task gets a fresh, unshared box | Each box runs on its own networks (`docker`) or pod (`kubernetes`) |
+| **App previews and panel session** | Isolated on task ports only; never sees panel cookies | Browser view renders frames; live previews use a separate preview domain |
+| **Docker socket and Kubernetes API** | Never mounted; no service account token | Docker socket stays on the pool runner host only |
 
 ## The box
 
-On the `docker` and `kubernetes` executors, every task gets a fresh box, never reused for another task. A box is:
+On the `docker` and `kubernetes` executors, every task starts in a fresh box that is never reused for another task. Each box consists of three parts:
 
-- **the agent's container,** where the agent runs, with the task's workspace: the project's repos side by side, on the task's branches;
-- **the sidecar,** ostra's own container, which holds the task's credentials, runs the [key and git proxies](/docs/security/proxies) and the MCP proxy, and drives the agent;
-- **the environment's services,** such as a database for the tests.
+- **The agent's container:** runs the coding agent with the task's repositories checked out side by side on the task's branches.
+- **The sidecar:** ostra's own container, which holds the task's real credentials, runs the [key, git, and MCP proxies](/docs/security/proxies), and drives the agent.
+- **Environment services:** supporting services such as a database for tests.
 
-On `docker` a box is a set of containers; on `kubernetes` it's a pod. A box can be thrown away at any time: everything worth keeping is pushed or uploaded after every turn.
+On `docker`, a box is a dedicated group of containers; on `kubernetes`, it's a pod. A box can be discarded at any time because everything worth keeping is pushed or uploaded after every turn.
 
-**Only a box contains the agent.** An agent's own settings bound its file tools, not its shell, and a third of an agent's tool calls are shell commands. [Approval rules](/docs/agents-and-models/approval-rules) keep a person in the loop; they don't contain anything.
+**Only the box contains the agent.** An agent's own settings restrict its file tools, not its shell — and roughly a third of an agent's tool calls are shell commands. [Approval rules](/docs/agents-and-models/approval-rules) keep a human in the loop, but they are not a containment boundary.
 
 > [!NOTE]
-> Run boxes under gVisor where you can. ostra recommends it as the container runtime, and runs every box check with it as well. It isn't required: a one-machine install must work on plain Docker.
+> Run boxes under gVisor where you can. ostra recommends it as the container runtime and runs every box check under it as well, though plain Docker remains supported for single-machine installs.
 
 ## What it can reach
 
-Inside the agent's container:
+**Blocked from the agent's container:**
 
-- **No credential.** No model key, no GitHub token, no task token. The agent gets a fake key, valid for one task, and the proxies add the real credentials outside its reach.
-- **No way to point the sidecar elsewhere.** The sidecar shares the task's folder with the agent, but it never follows a link the agent plants there: whatever it reads, writes or removes there, it refuses a link, so the agent can't turn the sidecar's own reads into a read of its task token. ostra's git on the agent's repo runs in the agent's container as the agent, with the repo's hooks off.
-- **No Docker socket,** no host folder but the workspace, and a non-root user. On `kubernetes`, the pod mounts no service account token.
-- **No private network.** The egress baseline blocks private address ranges, the cloud metadata address and other boxes. The one exception is the ostra server's own address and port, which the sidecar needs, plus a private endpoint an admin names, such as a model server on your network. On `docker` the baseline is host rules you apply as root on each pool machine, which the runner probes for at start and won't take a box without; on `kubernetes` it's a NetworkPolicy, which only a network plugin that enforces NetworkPolicy applies, and the runner can't tell whether yours does ([The egress baseline](/docs/runners/egress)).
+- **No real credentials:** no model key, GitHub token, MCP secret, or task token enters the container. The agent gets a fake single-task key while the sidecar proxies inject real credentials outside its reach.
+- **No symlink escape into the sidecar:** although the sidecar shares the task folder with the agent, it refuses symlinks on every read, write, and delete so the agent cannot trick it into reading its task token. ostra runs git inside the agent's container as the agent, with repo git hooks disabled.
+- **No host access:** no Docker socket, no host folders outside the workspace, a non-root user, and on `kubernetes` no mounted service account token.
+- **No private network:** the [egress baseline](/docs/runners/egress) blocks private IP ranges, the cloud metadata address, and other boxes. Only core's address and any admin-configured private endpoint (such as an internal model server) are reachable by the sidecar. On `docker`, the runner probes host firewall rules at startup and refuses tasks without them; on `kubernetes`, enforcement depends on a CNI plugin that enforces NetworkPolicy, which the runner cannot verify.
 
-What it can reach:
+**Reachable by the agent's container:**
 
-- **On `docker`,** the agent's container sits on an internal network whose only exit is the sidecar. All of its traffic goes through the proxies.
-- **On `kubernetes`,** every container of a pod shares one network, and a network policy applies to the pod. So the agent's container also reaches public hosts directly, without the sidecar. It still holds no credential. This is a recorded difference between executors.
-- **The environment's own secrets,** which the code under test reads, and so can anything that tricks the agent. Keep environments to development and test credentials, never production ones.
+- **On `docker`:** sits on an internal network whose only exit is the sidecar, so all traffic goes through the proxies.
+- **On `kubernetes`:** all containers in a pod share one network namespace and NetworkPolicy applies per pod, so the agent can reach public hosts directly without going through the sidecar (still with no credentials). This is a documented executor difference.
+- **Environment secrets:** any secret passed into the task's environment for running code or tests is readable by the agent. Keep environment secrets to development and test credentials, never production ones.
 
-Everything the agent does is on record: the task's event log saves every tool call's input in full, the command and its folder, the paths it read or wrote, the URLs it fetched. A record and a box are two controls, and neither replaces the other.
+Every tool call the agent makes is recorded in full in the task's event log — command, working directory, paths read or written, and URLs fetched. Recording and containment are complementary controls; neither replaces the other.
 
 > [!WARNING]
 > The `docker` executor needs the Docker socket, which is root on its machine. Run pool runners on machines that do nothing else.
@@ -46,40 +57,61 @@ Everything the agent does is on record: the task's event log saves every tool ca
 
 ## The box's browser
 
-The screenshots, the recordings and the browser view come from a Chromium-family browser beside the app, in the box ([Seeing the running app](/docs/using-ostra/the-running-app#the-boxs-browser)). It holds nothing worth stealing: each box's browser starts with a fresh profile in a temporary folder, removed with the box, with no cookie, password or token of ostra's, and never the system's keychain. The agent can't attach to it: the box's init (on `host`, the runner) holds its one DevTools connection, over a pipe, not a port.
+Screenshots, recordings, and the live browser view come from a Chromium-family browser running beside the app ([Seeing the running app](/docs/using-ostra/the-running-app#the-boxs-browser)).
 
-On `docker` and `kubernetes` it runs without Chromium's own sandbox. That sandbox needs an unprivileged user namespace or a setuid helper, and a box allows neither, since granting one would loosen the box for every process in it, the agent's shell included. A page that escaped its renderer would be the agent's user in the agent's container, which the agent's shell already is: the box is the sandbox. On `host`, the machine's browser keeps its own.
+- **Nothing worth stealing:** each box launches the browser with a fresh temporary profile removed with the box, holding no ostra cookie, password, token, or system keychain access.
+- **No DevTools access for the agent:** the box's init process (or the runner on `host`) holds the single DevTools connection over a pipe rather than an open port.
+- **Same network boundary:** what the browser can load matches what the box can reach — the box's network on `docker`, public hosts too on `kubernetes`, and the machine's network on `host`.
 
-What the browser can load is what the box can reach: on `docker` the box's network only, on `kubernetes` public hosts too, on `host` what the machine reaches.
+<details className="doc-details">
+<summary>Technical details: why Chromium runs without its own sandbox inside a box</summary>
+
+On `docker` and `kubernetes`, Chromium runs without its internal renderer sandbox. That sandbox requires either unprivileged user namespaces or a setuid helper, and a box grants neither because doing so would weaken isolation for every process in the container, including the agent's shell. A page escaping Chromium's renderer would only land as the non-root agent user inside the agent's container, which the agent's shell already occupies: the container box is the sandbox. On `host`, the machine's browser keeps its own sandbox enabled.
+
+</details>
 
 ## What a preview may reach
 
-A preview, through the browser view, `ostra preview` or the preview domain, reaches only the ports that belong to its task:
+Any preview — through the browser view, `ostra preview`, or the preview domain — can dial only the ports belonging to its task:
 
 - the environment's app processes;
-- the ports the agent announced in the task;
-- the services marked as previews.
+- ports the agent explicitly announced for the task;
+- services marked as previews.
 
-It never reaches the sidecar's ports (the key proxy, the git proxy, the MCP proxy, ostra's own MCP server and the sidecar's control port), the agent's own, or any port below 1024. The box checks every connection before it dials anything, the same way on every executor. In the browser view, a click that would take the shared page to one of the box's own ports is blocked before the request leaves, so neither a member nor a link with input can reach them.
+It can never reach the sidecar's ports (key proxy, git proxy, MCP proxy, ostra's built-in MCP server, or sidecar control port), the agent's own ports, or any port below 1024. The box checks every destination before dialing on every executor. In the browser view, clicking a link pointing at a blocked internal port is stopped before the request leaves.
 
 ## The preview's origin and the panel's cookie
 
 Agent-written code never runs on the panel's origin:
 
-- **The browser view** draws pictures in the pane. Nothing of the app runs in the member's browser.
+- **Browser view** streams rendered frames into the pane; none of the app's JavaScript executes in the member's browser.
 - **`ostra preview`** serves the app on the member's own `localhost`, which the panel never frames.
-- **The app in your browser** runs on its own host under the [preview domain](/docs/install/preview-domain), never the panel's.
+- **Open in browser** serves the app on a separate host under the [preview domain](/docs/install/preview-domain), never the panel's domain.
 
-The panel keeps its own defences either way. Its session cookie is kept to the panel's exact host, so no preview host ever gets it, and nothing that signs a member in is scoped to a parent domain. It refuses a change, to its API or its sign-in, from any other origin. Every WebSocket core serves refuses an upgrade that names an `Origin`. The panel can't be framed, and frames only the preview hosts, only while a preview domain is set. The preview's own cookie is a `__Host-` cookie, kept to its one host, set by a code used once, and never sent to the box: the app sees no member's identity. These follow from Gitpod's CVE-2023-0957 and CVE-2024-21583 and Coder's GHSA-5g4w-3vw9-478w.
+A preview hostname is not a secret — its ID only identifies the preview, and every request still requires a valid preview cookie.
 
-A preview's host isn't a secret: its ID only names the task's preview, and every request on it still needs the cookie.
+<details className="doc-details">
+<summary>Technical details: cookie isolation, WebSocket checks and CVE references</summary>
+
+The panel enforces defense-in-depth on origins and cookies:
+
+- The panel's session cookie is host-only on the panel's exact origin (never scoped to a parent domain), so no preview subdomain ever receives it.
+- State-changing API and sign-in requests reject cross-origin callers, and every WebSocket served by core rejects upgrades that include an `Origin` header.
+- The panel cannot be framed, and only frames preview hosts while a preview domain is configured.
+- Each preview uses a `__Host-` cookie bound to its single preview host, minted via a one-time code and stripped before forwarding to the box so the previewed app never sees a member's identity.
+
+These defenses follow lessons from Gitpod's `CVE-2023-0957` and `CVE-2024-21583` and Coder's `GHSA-5g4w-3vw9-478w`.
+
+</details>
 
 ## Preview links are bearer secrets
 
-Anyone who has a preview link can open it, signed in or not, until it expires or someone revokes it. It's watch only unless it allows input. ostra shows a link's address once, keeps only its hash, and writes it to no log line. Its page shows the preview and nothing else of the task. Public links, which don't expire, exist only where an organization admin allowed them. See [Sharing a preview](/docs/using-ostra/previews#sharing-a-preview).
+Anyone holding a preview link can open it without signing in until it expires or is revoked. Links are watch-only unless created with input enabled. ostra displays a link's URL once, stores only its hash, never logs it, and restricts the page to the preview itself. Non-expiring public links exist only where an organization admin enabled them ([Sharing a preview](/docs/using-ostra/previews#sharing-a-preview)).
 
 ## Library items are untrusted text
 
-A skill is text the agent reads, and a skill can tell the agent to run the scripts it carries. The marketplaces review nothing ostra relies on: the MCP Registry tells its users to "assume minimal-to-no moderation", and scans of skill registries have found malicious skills. So the [library](/docs/agents-and-models/library) pins each item to what an admin read, shows the files that look like scripts, and makes every update wait for an admin, with its diff. It installs from any source by default, and an organization admin can limit it to the sources on the organization's list. A changed skill can't arrive unseen. Once it's there, the box is what contains an agent it tricks.
+A skill is text the agent reads, and it can instruct the agent to run scripts bundled inside it. Public marketplaces offer no security guarantee ostra relies on — the MCP Registry advises users to "assume minimal-to-no moderation", and scans of skill registries have turned up malicious skills.
 
-A library MCP server's secret headers stay in the sidecar, out of the agent's container, as a profile's own server's do. A new server isn't trusted as read-only, so plan mode leaves its tools alone.
+- The [library](/docs/agents-and-models/library) pins every item to the exact commit or registry version an admin reviewed, flags script-like files before install, and holds every update for admin review with a diff.
+- Organizations can lock installs to an allowlist (**Only your list**), and any agent tricked by a skill still remains contained by the box.
+- Library MCP server headers stay in the sidecar outside the agent container, and new servers start read-write so plan mode skips their tools by default.

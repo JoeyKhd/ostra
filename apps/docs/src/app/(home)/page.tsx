@@ -42,8 +42,9 @@ const HomePage = () => {
               for your team.
             </h1>
             <p className="hero-lede">
-              ostra is the source-available, self-hosted control plane for coding agents. A Linear ticket or a prompt becomes a task, an agent works
-              it on its own branch on your runners, and it opens a pull request on GitHub.
+              ostra is the source-available, self-hosted control plane for coding agents. A ticket from Linear, Jira or GitHub Issues, a{" "}
+              <code>@ostra</code> mention in Slack, or a plain prompt becomes a task on your own runners, with linked Notion, Google Docs and Meet
+              notes staged for the agent, and ships a GitHub pull request.
             </p>
             <div className="hero-actions">
               <Link href="/docs/install/docker-compose" className="button is-primary">
@@ -56,9 +57,23 @@ const HomePage = () => {
             </div>
             <p className="hero-proof">Your agents, your machines, your tracker, your keys.</p>
           </div>
-          <div className="hero-art" aria-hidden="true">
-            <img src={`${basePath}/deep-water.webp`} alt="" />
-          </div>
+          <figure className="hero-preview">
+            <div className="hero-preview-frame">
+              <img
+                src={`${basePath}/screenshots/home.png`}
+                alt="ostra Home screen showing Needs you items, active projects, and runner pool status"
+                className="doc-img doc-img-dark"
+              />
+              <img
+                src={`${basePath}/screenshots/home-light.webp`}
+                alt="ostra Home screen in light mode showing Needs you items, active projects, and runner pool status"
+                className="doc-img doc-img-light"
+              />
+            </div>
+            <figcaption className="hero-preview-caption">
+              Home shows what waits on your team, every project, and how busy your runner pools are.
+            </figcaption>
+          </figure>
         </section>
 
         <section className="before-start" aria-labelledby="before-you-start">
@@ -71,8 +86,8 @@ const HomePage = () => {
               </li>
             ))}
           </ul>
-          <Link href="/docs/install/linear" className="linear-optional">
-            Linear is optional
+          <Link href="/docs/install/trackers" className="linear-optional">
+            Trackers and Slack are optional
           </Link>
         </section>
 
@@ -88,7 +103,7 @@ const HomePage = () => {
                 <h3>{step.title}</h3>
                 <p>{step.text}</p>
                 {step.code === null ? null : (
-                  <div className="code-line">
+                  <div className="home-command">
                     <code>{step.code}</code>
                     <CopyButton text={step.code} className="copy-button is-small" />
                   </div>

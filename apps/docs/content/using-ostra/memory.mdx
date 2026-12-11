@@ -4,26 +4,52 @@ description: "What every task should know: notes that members approve."
 summary: "Organization and project notes, read by agents through ostra's tools, and proposed by agents for members to approve."
 ---
 
-Memory is a set of notes an organization or a project wants every task to know. Members keep them. An agent reads them and may propose new ones, but nothing it proposes reaches another agent until a member approves it.
+Memory is your team's curated set of short notes — coding conventions, build commands, gotchas, product terms and past decisions — that agents consult across tasks. Agents can read approved notes and propose new ones, but **nothing an agent proposes reaches another task until a member approves it**.
+
+![The project Memory page showing Always-pinned and searchable notes across kinds, source badges, Proposals count and a note detail drawer with version history](/screenshots/memory.webp "A project's Memory page: filter by kind or Always-pinned notes, review pending proposals and inspect each note's version history.")
 
 ## What it keeps
 
-A note is one fact: a title, a short body, and a kind: convention, command, gotcha, decision, preference or term. It belongs to the organization or to one project, and records its source (a task, a review comment or a member) and its author. Notes are versioned and found with full-text search.
+Each note holds a title, a short body, a **scope** (the whole **Organization** or a single **Project**) and a **kind**, along with its source (a task, a review comment or a member), author and full version history. Nothing is written into your git repositories.
 
-At the start of each session the agent gets a short index: each note's title and one line, within a size limit, and the notes marked **always** in full. It searches and reads the rest through ostra's memory tools, an MCP server in the box's sidecar with a token for that one task. The task page lists the notes a session read. Nothing is written into the repo.
+| Kind | What to capture |
+|---|---|
+| **Convention** | Code patterns, naming rules or file layout expectations (`Percent math uses decimal.js, never floats`). |
+| **Command** | Exact test, build or codegen commands (`Run the parser tests with pnpm test:parser`). |
+| **Gotcha** | Non-obvious traps that cost time (`Regenerate the grammar before the parser tests`). |
+| **Decision** | Architectural or product choices that should stay consistent (`Display rounding happens only in format.ts`). |
+| **Preference** | Team style or UX defaults (`Esc clears, Backspace deletes one digit`). |
+| **Term** | Domain vocabulary and acronyms (`RPN means reverse Polish notation mode`). |
 
-The agent's search takes a question as it would ask it. Common words such as "how", "do" and "the" don't count, other words match their other forms ("tests" finds "test"), and the notes holding more of the question's words, closer together and in their title, come first. A path, a flag or an identifier, such as `packages/db/prisma/schema.prisma`, `--frozen-lockfile` or `OSTRA_CORE_URL`, matches as it's written. The agent then reads the notes it needs in full, up to 10 in one call, each checked against the task's organization and project.
+At the start of each session, the agent receives two things:
 
-Wherever a note reaches the agent, its text is quoted: the title in backticks and the body in a fence that no line of the note can close, with its headings and anything shaped like ostra's own markers escaped. A note can't add a section to the instructions or pass for an instruction from ostra, and a command in it reads as it was written.
+- **Pinned notes (`Always`):** delivered in full in the initial prompt so critical rules are never missed.
+- **Short index + search tools:** every other note's title and one-line summary, plus ostra's MCP memory tools (scoped to that one task's organization and project) so the agent can search and fetch full notes on demand.
 
-The agent's own memory feature is turned off, so nothing an agent keeps for itself outlives the task.
+The task page lists every memory note a session read. Each agent's built-in private memory feature is disabled so nothing an agent records privately can bypass team review or outlive its task.
+
+<details className="doc-details">
+<summary>Technical details: search ranking, prompt quoting and index limits</summary>
+
+The agent searches Memory with natural questions. Stop words ("how", "do", "the") are ignored, words stem to match variants ("tests" matches "test"), and notes with more matching terms closer together or in the title rank higher. Exact paths, flags and identifiers (`packages/db/prisma/schema.prisma`, `--frozen-lockfile`, `OSTRA_CORE_URL`) match verbatim. The agent can read up to 10 full notes per call, each checked against the task's organization and project boundaries.
+
+Whenever a note enters a prompt, its title is wrapped in backticks and its body is fenced with a delimiter no line inside the note can close, with Markdown headings and ostra-like markers escaped. A note cannot inject instructions or impersonate system directives, and commands inside it stay intact.
+
+Index sizes are controlled by server settings: `OSTRA_MEMORY_INDEX_MAX_NOTES`, `OSTRA_MEMORY_INDEX_MAX_KIB` and `OSTRA_MEMORY_ALWAYS_MAX_KIB`. See the [configuration reference](/docs/reference/configuration).
+
+</details>
 
 ## Editing it
 
-The organization and each project have a **Memory** page, where members write, edit, delete and search notes. Its search ranks a question as the agent's does, among the notes of the page's own scope.
+Both the organization and each project have a **Memory** page where members write, edit, archive and search notes (using the same ranking as agents, scoped to that page).
 
-- **Proposals.** Agents propose notes while they work, and members propose them with **Remember this** on a review comment or an AI review finding, or with **Propose memory** on an aligned decision in [Google Meet notes](/docs/install/google-meet-notes) (meeting notes are never auto-saved into Memory). A proposal waits on the Memory page, as a count, until a member approves it, rejects it, or merges it into another note. A proposal that contradicts a note is shown beside it, with the notes of its scope that its words find, ranked the same way.
-- **Secrets are refused.** Every note is scanned when it's saved, and a note that holds a credential is refused.
-- **No lost edits.** An edit made from a version that has changed since is refused, and your text is kept.
+1. **Create directly:** press **New note**, pick a kind, toggle **Always** if every session needs the full text, and save.
+2. **Review proposals:** open **Proposals** to approve, reject or merge proposed notes. Proposals come from three places:
+   - agents proposing a fact they discovered during a task;
+   - members clicking **Remember this** on a diff comment or AI review finding;
+   - members clicking **Propose memory** on an aligned decision inside [Google Meet notes](/docs/install/google-meet-notes) (meeting notes are never auto-saved into Memory).
 
-The index's limits are settings: `OSTRA_MEMORY_INDEX_MAX_NOTES`, `OSTRA_MEMORY_INDEX_MAX_KIB` and `OSTRA_MEMORY_ALWAYS_MAX_KIB`. See the [configuration reference](/docs/reference/configuration).
+When a proposal overlaps or contradicts an existing note, ostra surfaces related notes side by side so you can merge rather than duplicate.
+
+- **Secrets are blocked:** every note is scanned on save and rejected if it contains a credential.
+- **Optimistic locking:** if someone else edited the same note while you had it open, ostra rejects the stale save without discarding your draft text.

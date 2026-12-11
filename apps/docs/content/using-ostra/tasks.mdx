@@ -4,123 +4,159 @@ description: "A ticket or a prompt becomes a task, worked on its own branch."
 summary: "Create a project, type a prompt or pick a ticket from Linear, Jira or GitHub Issues, read its thread, and review the pull request the agent opens."
 ---
 
-A task is ostra's unit of work in one project. It starts from a ticket or from a prompt, runs an agent on its own branch, and opens one pull request for each repo it changes. It lives on after that: any member can [reopen](/docs/using-ostra/reopening) it, any number of times.
+A task is ostra's unit of work in one project. It starts from a prompt or a ticket, runs a coding agent on its own branch in an isolated box, and opens one pull request for each repo it changes. A task stays open to follow-up work: any member can [reopen](/docs/using-ostra/reopening) it later on the same branches and pull requests.
 
 ## Start a task
 
-- **From a prompt:** press **New task** in a project, type what you want, and start it. Paste, drop or pick any files to go with it: see [Attaching files](/docs/using-ostra/files).
-- **From a ticket:** pick it in the project's **Inbox**, the open tickets of the project's boards, from Linear, Jira or GitHub Issues. The agent gets the ticket's title, description, comments and labels, its parent and linked tickets, through the project's ticket template, and every file the ticket holds: see [A ticket's files](/docs/using-ostra/ticket-files).
-- **From Linear's agent mode or GitHub's `/ostra`:** on a Linear connection with agent mode on, hand the ticket to ostra in Linear, and its progress shows there as an agent session. On a GitHub Issues board, comment `/ostra` on the issue to start, steer or reopen its task ([GitHub Issues](/docs/install/github-issues#commands-in-an-issue)). A Jira ticket starts a task from the Inbox, a rule, a schedule or a prompt ([Trackers](/docs/install/trackers)).
-- **By an [automation](/docs/using-ostra/automations):** an intake rule or a schedule starts it.
+Pick whichever entry point fits the work:
 
-Each task has a [kind](/docs/using-ostra/task-kinds) and an [agent profile](/docs/agents-and-models/agent-profiles). It waits in the queue until a runner in one of the project's pools, or your own personal runner, has room.
+| Source | How to start it | What the agent gets |
+|---|---|---|
+| **A prompt** | Open a project, press **New task**, describe the work and press **Start task**. | Your prompt and any pasted, dropped or picked files ([Attaching files](/docs/using-ostra/files)). |
+| **A ticket in the Inbox** | Open **Inbox** in a project, pick a ticket from Linear, Jira or GitHub Issues, and start it. | The ticket's title, description, comments, labels, parent and linked tickets through the project's template, plus its files ([A ticket's files](/docs/using-ostra/ticket-files)). |
+| **Linear agent mode** | Assign or hand a ticket to ostra inside Linear (when agent mode is enabled on the connection). | The full ticket, with live progress synced back to Linear as an agent session. |
+| **GitHub `/ostra`** | Comment `/ostra` on an issue on a GitHub Issues board ([GitHub Issues](/docs/install/github-issues#commands-in-an-issue)). | The issue's text, images and your command to start, steer or reopen its task. |
+| **An [automation](/docs/using-ostra/automations)** | Set up an intake rule, a schedule or a webhook in the project. | The matching ticket, scheduled prompt or webhook payload. |
+
+A Jira ticket starts a task from the Inbox, an intake rule, a schedule or a prompt ([Trackers](/docs/install/trackers)).
+
+To start a prompt task in the panel:
+
+1. Open your project and press **New task** (or press **+** in the sidebar).
+2. Type what you want the agent to build, fix or investigate, and attach any screenshots or specs.
+3. Choose the project, [kind](/docs/using-ostra/task-kinds), [agent profile](/docs/agents-and-models/agent-profiles) and runner (a project pool or your personal runner).
+4. Press **Start task**. The task queues until a matching runner has a free slot.
+
+![The New task screen showing a prompt box, project selector, agent profile, personal runner selector and the What happens next summary](/screenshots/task-new.webp "Starting a prompt task in the panel: pick the project, profile and runner, check what happens next, and press Start task.")
 
 ## Read the thread
 
-The task page reads like a conversation: what people said, what the agent said, what it made, and what waits on you. Everything else is one press or one hover away.
+The task page reads like a conversation: what people asked for, what the agent did, what it produced, and anything waiting on you. Detailed logs and token figures stay folded until you open them.
 
-| What | Where it is |
+![A task thread showing a member prompt, the agent's plan and file edits, an amber approval block, the message composer and the right-hand Properties panel](/screenshots/task.webp "A running task thread with the agent's steps, an inline amber approval block, the composer and the Properties panel.")
+
+| Element | Where it appears |
 |---|---|
-| A member's message | A right-aligned bubble, with the member's name and the time over it. What came from GitHub or the tracker is a bubble too, outlined. |
-| The agent's text | Plain prose, the column's full width, with no avatar and no header |
-| The agent's steps | One quiet line per run of steps, which opens in place |
-| The step it's on, while a turn runs | The live step, rewritten in place |
-| What a turn made | A result line after the prose: a push, the PR card, a review, a draft, a preview, a memory |
-| What waits on a member | The amber block, in the place of what it blocks |
-| Tokens, spend, effort, saved work, archive sizes | The opened run's footer, the time's tooltip, the properties panel and the Event log, never a line in the thread |
+| **A member's message** | A right-aligned bubble with the member's name and time above it. Messages from GitHub or the tracker use the same bubble, outlined. |
+| **The agent's prose** | Plain text across the full column width, with no avatar and no header. |
+| **The agent's steps** | One quiet summary line per run of steps; press it to expand in place. |
+| **The current step** | A single live line that updates in place while a turn runs. |
+| **What a turn made** | A result line beneath the prose: a push, PR card, review, draft, preview or memory proposal. |
+| **What waits on a member** | An amber block in the exact place of the action it holds back. |
+| **Tokens, spend, effort, saved work** | The opened run's footer, the timestamp tooltip, the Properties panel and the **Event log** — never extra noise in the thread. |
 
-A ticket task's thread starts with **What the agent got**, drawn as a bubble: the ticket's key and where it came from, its title, description, attachments and comments, and **Show it all**: see [A ticket's files](/docs/using-ostra/ticket-files).
+A ticket task's thread starts with **What the agent got**, drawn as a bubble: the ticket's key and source, title, description, attachments, comments and **Show it all** ([A ticket's files](/docs/using-ostra/ticket-files)).
 
-What ostra sends by itself, and what came from GitHub or the tracker, keeps the same bubble with no fill and a thin edge, and a name over it: `ostra · automatic`, `{login} on GitHub`, `from a comment on OST-12`. Inside it, a quoted diff comment, PR comment or check has its own left line, so it never passes for something a person typed here.
+Messages ostra sends automatically, or relays from GitHub or a tracker, use an outlined bubble with a source label above it (`ostra · automatic`, `{login} on GitHub`, `from a comment on OST-12`). Inside it, quoted diff comments, PR comments or check logs carry a left border so they never look like something a person typed in the panel.
 
 One member drives the task at a time; everyone else watches, and anyone can **Take over**. See [Steering](/docs/using-ostra/steering).
 
 ### A run's line
 
-The agent does many steps between two pieces of its prose: it reads files, edits them, runs commands, searches, fetches a page, takes a screenshot. The thread folds each run of them into one line, in the order the first step of each kind happened:
+Between two pieces of prose, the agent may read files, edit code, run commands, search, fetch a page or take screenshots. The thread folds each run into one scannable line, ordered by when each kind of step first occurred:
 
 ```text
 Edited 2 files, ran 2 commands, took a screenshot · 1 failed, then passed
 ```
 
-Two counts in a row that share a word drop the second's, so `Read 2 files, edited 2`; a run of more than 20 steps starts with the total, `23 steps: read 9 files, …`.
+Press the line to expand its steps in order, one row each. Every opened run ends with a footer showing the turn number, effort level, token counts, reasoning tokens, spend, saved state (such as `Turn 4 · High · 1.2k in · 3.4k out · 900 reasoning · $0.12 · saved, archive 193 kB`) and **Event log ›** to jump straight to that turn's first raw event.
 
-Press the line to open its steps, in order, one row each. A row has its verb, its subject, its result, and a link that opens what it has:
+<details className="doc-details">
+<summary>Technical details: run-line counts and expanded step rows</summary>
 
-- **Read**: every read of the run on one row, the files' names, the full paths in the tooltip.
-- **Edited**: the path, relative to the repo, then `+12` in green and `−3` in red, and `diff ›`.
-- **Ran**: the command line, its result (`✓ exit 0`, `exit 2`, `killed`) and its duration, and `output ›`.
-- **Thought**: the first sentence of its text, and `show ›` for the whole thought.
-- **Searched** and **Fetched**: the query or the page's host and path, the number of matches or the status, and `results ›`.
-- **Used**: another tool's name, the MCP server before it, and `input ›`.
-- **Captured**: the route it photographed, captioned with that route (`1280 · /history`), under the run's line.
+Two consecutive counts that share a noun drop the second noun, so `Read 2 files, edited 2`. A run of more than 20 steps leads with the total, such as `23 steps: read 9 files, …`.
 
-An opened output or diff sits under its row, at the subject's place, and its link reads `hide output ›` or `hide diff ›`. A running command's output streams into it.
+Inside an opened run, each row shows its verb, subject, result and an inline disclosure link:
 
-Every run of a turn ends with the same footer: the turn's number, the effort level it ran at, its tokens, its reasoning tokens, its spend, and what the turn saved, such as `Turn 4 · High · 1.2k in · 3.4k out · 900 reasoning · $0.12 · saved, archive 193 kB`. At the footer's right, **Event log ›** opens the Event log at that turn's first event.
+- **Read:** every read in the run combined on one row, showing file names with full paths in the tooltip.
+- **Edited:** path relative to the repo, `+12` in green and `−3` in red, plus `diff ›`.
+- **Ran:** the command line, its outcome (`✓ exit 0`, `exit 2`, `killed`), duration, and `output ›`.
+- **Thought:** the first sentence of the reasoning text, with `show ›` for the rest.
+- **Searched** and **Fetched:** the query or host and path, match count or HTTP status, and `results ›`.
+- **Used:** another tool's name, prefixed by its MCP server, and `input ›`.
+- **Captured:** the photographed route captioned below the run's line (`1280 · /history`).
+
+An opened output or diff renders directly under its row and switches its link to `hide output ›` or `hide diff ›`. Output from a running command streams live into it.
+
+</details>
 
 ### The live step
 
-While a turn runs, its open run is one line that says what the agent does this second — `Running pnpm test history`, `Reading src/parser.ts`, `Thinking` — then how many steps are done, how long the turn has taken, and `Plan step 2 of 5: …` when it works a plan. When the agent writes prose, the run closes into its line above the prose and a new live step starts under it.
+While a turn runs, its active run stays on one line that updates in place — `Running pnpm test history`, `Reading src/parser.ts`, `Thinking` — followed by the completed step count, elapsed turn time, and `Plan step 2 of 5: …` when following a plan. As soon as the agent writes prose, the run folds into a summary line above it and a fresh live step begins below.
 
-When an approval waits, its step leaves the run and stands where the live step was: `Wants to run pnpm test`, then `needs approval`, with the rule's card under it. Answering it leaves `1 approved by Sam` on the run's line.
+When an approval waits, that step moves out of the run and stands where the live step was: `Wants to run pnpm test`, marked `needs approval`, with its rule card underneath. Answering it records `1 approved by Sam` on the run's line.
 
-The live step's words are announced to a screen reader at most once every 10 seconds, a new step at a time, never on each tick of its clock.
+For screen readers, live-step updates are announced at most once every 10 seconds, one new step at a time, never on every clock tick.
 
 ### Failures
 
-A step that failed is one red word on its run's line when the turn later did the same thing again and it worked (the same command line, path or URL): `1 failed, then passed`.
+A step that failed and later succeeded on the same command, path or URL shows as a brief red note on the run's line: `1 failed, then passed`.
 
-A failure the turn didn't recover from gets its own line under its run: `Command failed` in red, the command, `exit 2 after 38 s`, and an `output ›` that opens the run at that step with its output shown. A cancelled step isn't a failure. A stop that isn't an error — a time limit, the stall limit, a budget hold — reads the same way in the panel's quiet words, with **Keep working** or **Open spend** beside it.
+An unrecovered failure gets its own line under the run: `Command failed` in red, the command, `exit 2 after 38 s`, and `output ›` to open the run at that step with its output visible. A cancelled step is not marked as a failure. A non-error stop — a time limit, stall limit or budget hold — uses quiet panel text with **Keep working** or **Open spend** beside it.
 
 ### What a turn made
 
-After its prose, a turn shows what it made, one line each:
+After its prose, a turn lists its concrete outputs, one line each:
 
-- **A push:** `Pushed ostra/calc-192 · 3 checks passed in the box`. A failing check reads `1 of 3 checks failed in the box, so the PR is a draft`, with `failed` in red. A later push to an open pull request is one line, `Pushed b20e7f3 · CI passed`, once CI says.
-- **The first pull request:** a card under the push that opened it, with its number, title and size (`+240 −86`), and the live CI line: `CI on GitHub: running, 2 of 4 jobs done`, which updates in place to `CI on GitHub passed · 4 jobs`, `CI on GitHub failed: unit-tests`, or `No CI on GitHub`.
-- **A review posted,** a draft handed in, a preview shown, a memory proposed: its own line, with **Open the review**, **Open the draft**, **Show** or **Review**.
+- **A push:** `Pushed ostra/calc-192 · 3 checks passed in the box`. If a check failed, it reads `1 of 3 checks failed in the box, so the PR is a draft` with `failed` in red. Later pushes to an open pull request fold into `Pushed b20e7f3 · CI passed` once CI reports.
+- **The first pull request:** a card beneath the push with its number, title, diff size (`+240 −86`) and a live CI line (`CI on GitHub: running, 2 of 4 jobs done`, updating to `CI on GitHub passed · 4 jobs`, `CI on GitHub failed: unit-tests` or `No CI on GitHub`).
+- **Other outputs:** a posted review, refine draft, preview or memory proposal each gets one line with **Open the review**, **Open the draft**, **Show** or **Review**.
 
-Saving unfinished work to the hidden ref is bookkeeping, and stays out of the thread: the footer's saved fact and the panel's **Session** group carry it ([Reopening](/docs/using-ostra/reopening#what-it-keeps)).
+Saving unfinished work to the hidden ref is bookkeeping and stays out of the thread; the run footer and the Properties panel's **Session** group carry it ([Reopening](/docs/using-ostra/reopening#what-it-keeps)).
 
-When the environment declares the app's processes, a turn's screenshots and recordings sit under the line of the run that took them, each captioned with the route it shows. See [Seeing the running app](/docs/using-ostra/the-running-app#screenshots-and-recordings) and [Previews](/docs/using-ostra/previews).
+When the environment declares the app's processes, a turn's screenshots and recordings appear directly under the run that captured them, captioned with the route they show. See [Seeing the running app](/docs/using-ostra/the-running-app#screenshots-and-recordings) and [Previews](/docs/using-ostra/previews).
 
 ### Where a turn's numbers are
 
-A turn's tokens, reasoning tokens, spend, effort level and saved work are never a line under it. Hover the time on the turn's first run line, or focus it with Tab, for the tooltip: `Turn 4 · 10:31 to 10:36`, then **Effort**, **Tokens** (`1.2k in · 3.4k out`), **Reasoning**, **Spend** and **Saved**. Escape closes it.
+Token counts, reasoning tokens, spend, effort level and saved-work size never clutter the thread. Hover the timestamp on a turn's first run line — or focus it with Tab — to open its tooltip (`Turn 4 · 10:31 to 10:36` with **Effort**, **Tokens**, **Reasoning**, **Spend** and **Saved**); press Escape to close it.
 
-On a phone there's no tooltip: the opened run's footer holds the same facts. The properties panel's **Usage** group holds the task's totals and its tokens, and **Session** names the box and the turns. The Event log holds every event, as it came: the thread never drops one, it only folds it.
-
-Spend has a page of its own: [Budgets](/docs/using-ostra/budgets).
+On a phone, open the run's footer for the same facts. The Properties panel's **Usage** group holds task-wide totals, **Session** names the box and turns, and the **Event log** keeps every raw event without dropping anything. Spend caps and monthly limits are covered in [Budgets](/docs/using-ostra/budgets).
 
 ### The status line
 
-Under the title, the status line gives the state — `Running`, `Needs you · question`, `In review`, `Done` — then what the agent is doing (`Thinking`, `Waiting for an answer`), and `Started 3 min ago on alex-laptop`, or `Stopped 9 min ago on …`. With no turn running, an idle box says so: `Idle, the box stops in 11 min`, after `OSTRA_BOX_IDLE_MINUTES` without a turn.
+Directly beneath the task title, the status line shows the task's state (`Running`, `Needs you · question`, `In review`, `Done`), the current activity (`Thinking`, `Waiting for an answer`), and when and where it ran (`Started 3 min ago on alex-laptop` or `Stopped 9 min ago on …`). When no turn is running, an idle box counts down: `Idle, the box stops in 11 min` (controlled by `OSTRA_BOX_IDLE_MINUTES`).
 
-The properties panel's **Session** group says the same for the task: `Box`, with `Running`, `Idle · stops in 11 min` or `Released`, and the turns it ran in.
+The Properties panel's **Session** group mirrors this: **Box** (`Running`, `Idle · stops in 11 min` or `Released`) and the turns it ran.
 
 ### What waits on you
 
-A question, a plan, an approval or a reply waits in the thread, in the amber rule, and the state names it: `Needs you · question`. Once it's answered, its block becomes a receipt in its place — who answered what, and when — and the agent's next words show it got the answer.
+A question, plan, approval or reply waits inline in an amber block, and the task state names it (`Needs you · question`). Once answered, the block turns into a receipt in place — who answered, what they chose and when — and the agent's next words reflect the answer.
 
-When the block scrolls out of view, a pill sits on a band above the composer, `Needs you · question`. Press it to bring the block back and put the focus in it; it goes once the block is in view. See [Steering](/docs/using-ostra/steering) and [Approvals](/docs/using-ostra/approvals).
+If the amber block scrolls out of view, a pill appears above the composer (`Needs you · question`). Press it to jump back to the block and focus its input; the pill disappears once the block is visible again. See [Steering](/docs/using-ostra/steering) and [Approvals](/docs/using-ostra/approvals).
 
 ### Checks and CI
 
-Two things run tests, and the panel keeps two words for them. **Checks** are the project's environment checks, which ostra runs in the box after every turn that changes the code, before the push; they count in checks (`3 checks passed in the box`). **CI** is the code host's, on the pull request after the push; it counts in jobs (`CI on GitHub passed · 4 jobs`).
+Two systems run tests, and the panel keeps their names distinct:
 
-The **Checks** tab holds both: each turn's checks, with each check's output, and each pull request's CI jobs. Its marker follows whichever runs now: it spins while either runs, turns green when both passed, and turns red with a count when one failed. See [Review loops](/docs/using-ostra/review-loops).
+| Term | Where it runs | How it's counted | What happens on failure |
+|---|---|---|---|
+| **Checks** | Inside the task's box after every code-changing turn, before pushing. | Checks (`3 checks passed in the box`). | The pull request opens as a draft. |
+| **CI** | On your code host (GitHub) after the push. | Jobs (`CI on GitHub passed · 4 jobs`). | Can trigger an automatic CI fix round ([Review loops](/docs/using-ostra/review-loops)). |
+
+The **Checks** tab displays both: each turn's box checks with their output, and each pull request's CI jobs. Its tab indicator spins while either runs, turns green when both pass, and turns red with a failure count if either fails.
 
 ### Phone, light and keyboard
 
-The thread reads the same at 390 px and in the light theme. On a phone, a bubble is 88% wide, a run's line wraps with its whole line as the tap target, an opened run's rows keep their subjects, and the footer wraps by fact with **Event log ›** on a line of its own.
+The thread works at 390 px mobile widths, in both dark and light themes, and with full keyboard navigation:
 
-By keyboard: Enter or Space opens a run's line, a result that opens in place and the pill. Tab reaches the turn's time and shows its tooltip; Escape closes it. `j` and `k` move between the runs' lines and the needs-you blocks, in order. A question's choices are a radio group, and `⌘↵` or `Ctrl+↵` sends the answer.
+| Shortcut | Action |
+|---|---|
+| `j` / `k` | Jump between run lines and **Needs you** blocks in order. |
+| `Enter` / `Space` | Expand a run line, open an inline result or jump from the **Needs you** pill. |
+| `Tab` / `Escape` | Focus a turn timestamp to open its usage tooltip; close the tooltip. |
+| `⌘↵` / `Ctrl+↵` | Submit an answer to a question (choices use a standard radio group). |
 
-With reduced motion, the spinners stand still as rings, the chevron doesn't turn, and the live step's time still ticks.
+<details className="doc-details">
+<summary>Technical details: narrow viewports and reduced motion</summary>
+
+At phone widths, bubbles span 88% of the column, a run's line wraps with the entire line acting as a tap target, opened step rows keep their subjects readable, and the footer wraps per fact with **Event log ›** on its own line.
+
+When the system requests reduced motion, spinners render as static rings, chevrons stay fixed without rotating, and the live step's elapsed clock continues to update.
+
+</details>
 
 ## Review the pull request
 
-When a session ends with changes, ostra runs the environment's checks, and the project's GitHub App opens a pull request in each repo the task changed. Its title is the agent's summary of the change, in the repo's style, after the ticket's ID for a ticket task, and its body links the ticket, the task and the task's other pull requests. When a later turn changes the pull request, the agent can give it a new title. A failing check makes the pull request a draft; CI runs on it after the push.
+When a turn finishes with repository changes, ostra runs the environment's checks and the project's GitHub App opens a pull request in each changed repository. The PR title summarizes the change in the repo's style (prefixed with the ticket ID for ticket tasks), and its body links the ticket, the ostra task and any sibling PRs from the same task. On later turns, the agent can update the title if the scope shifts. A failing check opens the PR as a draft; CI runs after every push.
 
-Commits are authored by the App's bot, with a `Co-authored-by` trailer for each member whose prompt led to them. The agent commits as it goes, in each repo's own style. What it leaves uncommitted, ostra commits after the turn, with a message that names what changed (`Add ESSAY-lebanon.md`, `Update calculator.ts and history.ts`), or with the pull request's title when the agent set one. The **Changes** tab shows the diff in the panel, where you can comment on lines and send your comments to the agent together, as one prompt.
+Commits are authored by the GitHub App's bot with a `Co-authored-by` trailer for each member whose prompt led to the work. The agent commits as it works; anything left uncommitted at the end of a turn is committed by ostra with a concise message describing the changed files (`Add ESSAY-lebanon.md`, `Update calculator.ts and history.ts`) or the PR title. Open the **Changes** tab to read the diff inside the panel, leave line comments, and send them to the agent together as one prompt.

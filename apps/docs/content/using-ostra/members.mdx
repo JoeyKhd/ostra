@@ -4,28 +4,46 @@ description: "Inviting people, their roles, project access, password resets and 
 summary: "Sign-up is by invitation only. An invitation's link is a secret: send it privately."
 ---
 
-ostra has no public sign-up page. People join an organization by an invitation from one of its admins, and an install has one organization.
+ostra has no public sign-up page. Each install has one organization, and people join only through an invitation created by an organization admin.
+
+![The organization Members page showing members, roles, project access, pending invitations with Copy link and Revoke, and a member detail drawer](/screenshots/members.webp "Managing organization members, roles, restricted project grants and pending invitations on the Members page.")
 
 ## Inviting someone
 
-An organization admin opens **Organization**, **Members**, **Invite**, and gives the address, a role (admin or member) and, optionally, the restricted projects to grant. The panel shows the invitation's link once, with **Copy link**. The link works once and expires after 7 days (`OSTRA_INVITATION_DAYS`). An admin can revoke it from the **Invitations** list until it's used.
+1. Open **Organization › Members** and press **Invite**.
+2. Enter the person's email address, pick their organization role (**Admin** or **Member**) and optionally grant access to any restricted projects.
+3. Press **Copy link** on the generated invitation URL. Each link works once, expires after 7 days (`OSTRA_INVITATION_DAYS`), and can be revoked anytime under **Invitations** before it is used.
 
-**The link is a bearer secret.** Whoever holds it can join as the invited person, so send it privately: in a direct message or a mail to that one person, never in a shared channel or a ticket. Without email set up, nothing proves that the person who opens the link owns the invited address; the link is the only proof.
+> [!WARNING]
+> An invitation link is a bearer secret: whoever opens it can join as the invited account. Always send it privately (a direct message or private email), never in a shared channel or ticket. Without email configured, the link is the only proof of identity.
 
-**With email set up,** ostra also mails the link to the invited address. The invitee must then sign up with that same address, and the membership waits until they open the verification mail ostra sends. A pasted link alone never activates it. Someone who already has an ostra account signs in to accept, without a second account. Account mails (invitations, verification and password resets) always use email because they carry bearer secrets; [Slack](/docs/install/slack) is a separate channel for task work and notification DMs.
+**With email configured,** ostra also emails the invitation to the address you entered. The invitee must sign up with that exact address and click the verification email before membership activates — pasting the link alone does not activate it. Anyone who already has an ostra account simply signs in to accept. Account emails (invitations, address verification and password resets) always travel over email because they carry bearer secrets; [Slack](/docs/install/slack) is a separate channel for task work and notification DMs.
 
 ## Roles and project access
 
-Roles exist at two levels. An organization admin manages members, connections, model providers, runner pools, agent profiles, budgets and projects, and opens every project. A member starts, drives, steers and reopens tasks in the projects they can open.
+Access works at two levels — organization role and project membership:
 
-A project is open to the whole organization, or restricted to the members it lists. Each listed member is a project admin, who edits the project's repos, boards, environment, automations, memory and defaults, or a project member. A restricted project's tasks, notes and spend are hidden from everyone it doesn't list, apart from the organization's admins.
+| Role | What they can do |
+|---|---|
+| **Organization admin** | Manage members, tracker/GitHub/Slack/connector integrations, model providers, runner pools, agent profiles, monthly budgets and projects; can open every project (including restricted ones). |
+| **Organization member** | Start, drive, steer, approve and reopen tasks in every open project and any restricted project they are granted. |
+| **Project admin** | Edit a specific project's repositories, tracker boards, environment, automations, memory and default profiles. |
+| **Project member** | Work on tasks inside that project without changing its settings. |
 
-An organization always keeps at least one admin, and the install at least one instance admin.
+Projects are either **open** to everyone in the organization or **restricted** (marked with a lock) to listed members plus organization admins. A restricted project's tasks, memory notes and spend remain hidden from everyone outside its member list.
+
+Every organization always retains at least one organization admin, and every install retains at least one instance admin.
 
 ## Password resets
 
-With email set up, **Forgot your password?** on the sign-in page mails a reset link. Without email, the instance admin opens **Instance**, **Accounts**, and presses **Create reset link** for the account: the link is shown once, works once and expires after 24 hours (`OSTRA_RESET_LINK_HOURS`). Send it privately too. Every reset signs the account out of its other sessions.
+- **With email configured:** users press **Forgot your password?** on the sign-in screen to receive a reset link by email.
+- **Without email configured:** an instance admin opens **Instance › Accounts**, selects the user and presses **Create reset link**. The link is shown once, works once, expires after 24 hours (`OSTRA_RESET_LINK_HOURS`), and must be sent privately.
+
+Completing a password reset immediately signs the account out of all other active sessions.
 
 ## Removing a member
 
-An organization admin removes a member from the row's menu in **Members**. The panel first lists what the removal ends: their project roles, personal runners, CLI sessions, the tasks they drive, their drafts and the invitations they sent. Their next request is refused, an open panel says they're no longer a member, and past entries show their name followed by "(removed)".
+1. Open **Organization › Members**, open the row's `⋯` menu, and select **Remove from** the organization.
+2. Review the summary of everything removal ends — project roles, personal runners, CLI sessions, tasks they currently drive, open drafts and pending invitations they sent — then confirm.
+
+The removed person's next request is rejected immediately, any open browser tab informs them they are no longer a member, and historical thread/audit entries display their name followed by `(removed)`.

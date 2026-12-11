@@ -4,53 +4,64 @@ description: "The text ostra reads out of Word, Excel, PowerPoint and PDF files,
 summary: "A .docx, .xlsx, .pptx or .pdf gets its text beside it as Markdown, read in core when the file comes in, never in a box."
 ---
 
-An agent reads text files with its own tools, but not a Word document or a PDF. So for four kinds of document, ostra reads the text out when the file comes in, and the runner writes it beside the file as Markdown: `history-panel-spec.docx` gets `history-panel-spec.docx.md`. The prompt names both paths, and the file's chip in the thread says **text extracted**. It works the same for a member's files ([Attaching files](/docs/using-ostra/files)) and a ticket's ([A ticket's files](/docs/using-ostra/ticket-files)).
+Coding agents read plain text natively, but not binary Office files or PDFs. Whenever a member attaches a Word document, Excel workbook, PowerPoint deck or PDF — or a ticket carries one — ostra extracts its text in core and places a Markdown copy right beside the original file (`history-panel-spec.docx` gets `history-panel-spec.docx.md`).
+
+The prompt gives the agent both paths, and the file's chip in the thread shows **text extracted**. Extraction works identically for member uploads ([Attaching files](/docs/using-ostra/files)) and ticket attachments ([A ticket's files](/docs/using-ostra/ticket-files)). Linked Notion pages and Google Docs are staged as Markdown snapshots in `.ostra/docs/` in the same way.
+
+![A task thread showing staged Markdown snapshots from Notion and Google Docs under .ostra/docs/ alongside the active project connectors in Properties](/screenshots/linked-docs.webp "Staged Markdown documents in a task thread, with size, truncation notices and live connector status in the right-hand panel.")
 
 ## The four kinds
 
-ostra tells a document by its bytes, never by its name: a PDF by its header, and a Word, Excel or PowerPoint file by the main part its zip names.
+ostra identifies a document from its file bytes, never its filename extension: PDFs by header, and Office files by the main part named inside their zip archive.
 
-| Kind | What its text holds |
+| Format | What the Markdown copy contains |
 |---|---|
-| Word, `.docx` | The body in order: paragraphs, with their tabs and line breaks; headings as `#` to `######`; list items as `- `; tables as Markdown tables. Deleted text, field codes and drawings are left out. |
-| Excel, `.xlsx` | Each sheet, in the workbook's order, under `## <sheet>`, its rows as a Markdown table of the cells' stored values. A formula gives the last result Excel stored: nothing is recomputed. |
-| PowerPoint, `.pptx` | Each slide, in the deck's order, under `## Slide <n>`, its title as `###`, then its shapes' text and tables. |
-| PDF, `.pdf` | Each page's text layer under `## Page <n>`. A page with no text is left out. |
+| **Word (`.docx`)** | Document body in order: paragraphs with tabs and line breaks, headings (`#` to `######`), bullet lists (`- `), and tables as Markdown tables. Deleted tracked changes, field codes and drawings are omitted. |
+| **Excel (`.xlsx`)** | Every sheet in workbook order under `## <sheet>`, with rows rendered as Markdown tables of each cell's stored value. Formulas emit the last value Excel saved; nothing is recomputed. |
+| **PowerPoint (`.pptx`)** | Every slide in deck order under `## Slide <n>`, with the slide title as `###`, followed by shape text and tables. |
+| **PDF (`.pdf`)** | Each page's embedded text layer under `## Page <n>`. Blank or image-only pages are omitted. |
 
-The text starts with a line of ostra's, "Text extracted by ostra from history-panel-spec.docx (docx). Layout, images and anything scanned may be missing.", so the agent knows it's a reading, not the file. It holds at most 1 MiB. A longer one is cut, and its last line says so: "[ostra cut the text here: the document's text goes on past 1 MiB.]"
+Each extracted file opens with a header line so the agent knows it is a reading rather than the original file (`Text extracted by ostra from history-panel-spec.docx (docx). Layout, images and anything scanned may be missing.`). Output is capped at 1 MiB; longer documents end with `[ostra cut the text here: the document's text goes on past 1 MiB.]`.
 
 ## What it doesn't read
 
-- **Scans and pictures.** ostra does no OCR, so a scanned PDF has no text. A model that takes images or PDFs can read the file itself.
-- **Older and other formats:** `.doc`, `.xls`, `.ppt` and OpenDocument files. They're attached as files.
-- **Text files,** such as `.csv`, `.md`, `.log` or source code. The agent reads them as they are.
+- **Scans and pictures:** ostra performs no OCR, so a scanned PDF produces no text layer. Vision-capable models can still inspect images or PDFs directly.
+- **Legacy and other binary formats:** `.doc`, `.xls`, `.ppt` and OpenDocument files are attached as raw files without text extraction.
+- **Plain text formats:** `.csv`, `.md`, `.log`, JSON and source code are already readable by the agent as-is.
 
-A document ostra can't read is still attached, and the agent still gets the file. Its chip says **no text**, and its tooltip says why:
+When extraction fails or finds no text, the file is still attached so the agent keeps access to it. Its chip displays **no text**, and hovering reveals the reason:
 
 | Reason | What it means |
 |---|---|
-| It's encrypted | The document needs a password. |
-| It's damaged | It can't be read as its kind: a broken zip, broken XML, or a PDF that won't open. |
-| It's too big to read | A part of it, or all of them together, would unpack past the reader's limit, or past its memory. |
-| It holds too many parts | Its zip holds more than 2,000 entries. |
-| It declares a DOCTYPE | A part declares a DOCTYPE or an entity, which ostra never parses. |
-| Reading it took too long | Past 30 seconds. |
-| It has no text layer | It was read, and holds no text: a scan, or an empty document. |
-| The readers were busy | No reader was free within 30 seconds. |
+| **It's encrypted** | The document requires a password to open. |
+| **It's damaged** | The file could not be parsed as its format (broken zip, invalid XML or unreadable PDF). |
+| **It's too big to read** | A part or the unpacked total exceeds the reader's size or memory cap. |
+| **It holds too many parts** | The zip archive contains more than 2,000 entries. |
+| **It declares a DOCTYPE** | An XML part declares a `DOCTYPE` or entity, which ostra rejects before parsing. |
+| **Reading it took too long** | Extraction exceeded the 30-second timeout. |
+| **It has no text layer** | The file parsed cleanly but contained no text (such as a scan or blank document). |
+| **The readers were busy** | No extraction worker became free within 30 seconds. |
 
 ## Where it's read
 
-Core reads the text, never the runner or the box. A member's document is read before its upload answers, and a ticket's in the job that fetches it. So the runner's image carries no document parser, and no box ever parses an untrusted document.
+Extraction always runs in **core** — before a member's upload finishes, or inside the background job that fetches a ticket's files. Runner images carry no document parser, and no agent box ever parses an untrusted Office or PDF file. See [Files and documents](/docs/security/files) for the full security model.
 
-Core reads each document in a worker thread of its own, apart from its event loop, two at a time in each core process. Each worker has 256 MiB of memory and 30 seconds for a file. A worker past either is stopped, the file is refused with its reason, and a fresh worker takes the next file.
+<details className="doc-details">
+<summary>Technical details: worker isolation, zip bounds and parser libraries</summary>
 
-Nothing in a document runs or is fetched. No macro, script or embedded object runs, no link or external part is followed, and no font is loaded. A worker gets none of core's environment, and `fetch`, `WebSocket`, `EventSource` and `XMLHttpRequest` throw there, so no library can call out. A zip is read only for the parts its kind needs, each part's declared size checked before it's unpacked, at most 2,000 entries and 100 MiB unpacked. A part that declares a DOCTYPE is refused before it's parsed. See [Files and documents](/docs/security/files).
+Core runs every extraction in a dedicated worker thread isolated from the main event loop, at most two at a time per core process. Each worker is bounded to 256 MiB of memory and 30 seconds per file; exceeding either terminates the worker, marks the file with its reason and spawns a fresh worker for the next file.
 
-The readers are [unpdf](https://github.com/unjs/unpdf) for PDFs, and ostra's own small reader on [fflate](https://github.com/101arrowz/fflate) and [@xmldom/xmldom](https://github.com/xmldom/xmldom) for the Office files: each MIT, pinned, with no dependency of its own.
+Nothing inside a document executes or fetches network resources: macros, scripts, embedded objects, external links and fonts are ignored. Workers receive none of core's environment variables, and `fetch`, `WebSocket`, `EventSource` and `XMLHttpRequest` throw inside the worker so no library can make outbound calls.
+
+Zip archives are inspected only for the specific XML parts their format requires, with declared sizes checked before unpacking (at most 2,000 entries and 100 MiB unpacked). Any part containing a `DOCTYPE` is refused before XML parsing.
+
+PDFs are read with [unpdf](https://github.com/unjs/unpdf), and Office formats use ostra's small reader built on [fflate](https://github.com/101arrowz/fflate) and [@xmldom/xmldom](https://github.com/xmldom/xmldom) — all MIT-licensed, pinned and zero-dependency.
+
+</details>
 
 ## Turn it off
 
-`OSTRA_FILE_TEXT_EXTRACTION=false` reads no document's text: each one goes to the agent as a file alone, and no worker ever starts. It's `true` by default.
+Document text extraction is enabled by default (`OSTRA_FILE_TEXT_EXTRACTION=true`). Set it to `false` on the server to pass documents to agents as raw files without starting any extraction workers:
 
 ```yaml
 services:
@@ -63,4 +74,4 @@ services:
 docker compose up -d
 ```
 
-A document that came in before the change keeps the text it got.
+Documents uploaded before the change keep the Markdown text that was already extracted for them.

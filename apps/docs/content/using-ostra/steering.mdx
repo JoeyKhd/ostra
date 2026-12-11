@@ -4,39 +4,52 @@ description: "Send the agent a message while it works."
 summary: "Send, Interrupt and send, Take over, answer a question, Stop."
 ---
 
-The task's driver steers it: one member at a time, so two people never prompt the same agent at once. Everyone else who can open the project watches, and can **Take over** in one action.
+Every task has one **driver** at a time, so two people never send conflicting prompts to the same agent. Everyone else who has access to the project can watch the thread live, answer approvals, and take over driving in one click.
+
+| Action | Who can use it | What it does |
+|---|---|---|
+| **Send** | Driver | Delivers your message mid-turn (on agents that support it, like OpenCode) or queues it for when the turn ends. Starts a new turn if the session is idle. |
+| **Interrupt and send** | Driver | Stops the active turn immediately and sends your message as the next prompt. Works on every agent. |
+| **Take over** | Any project member | Makes you the driver so you can send messages, answer questions or press **Send ticket updates**. |
+| **Send answer** | Driver | Submits your choice or custom reply to an agent's question block. |
+| **Stop** | Driver (or project admin) | Stops the agent cleanly and saves the branches, unfinished work and session archive for later reopening. |
 
 ## Send a message
 
-Type in the task's composer, then:
+To steer a running or idle task from the panel:
 
-- **Send.** For an agent that takes a message mid-turn, as OpenCode does, the message reaches the model at the agent's next call, after any tool step that's running. For an agent that doesn't, the message is queued: everyone sees it in the thread as "queued", and it's delivered when the turn ends. When the session is idle, **Send** starts the next turn.
-- **Interrupt and send.** Stops the current turn and sends the message as the next prompt, on every agent. It's labelled that way in the composer while a turn runs.
+1. Check the composer at the bottom of the thread. If someone else is driving, press **Take over** first.
+2. Type your instructions. To include screenshots, specs or sample data, paste them (`Ctrl+V` / `⌘V`), drop them onto the thread, or press the paperclip icon ([Attaching files](/docs/using-ostra/files)).
+3. Choose how to deliver it:
+   - **Send:** on an agent that accepts mid-turn messages (such as OpenCode), your message reaches the model at its next call after any running tool finishes. On an agent that doesn't, the message shows as "queued" in the thread and is delivered when the turn ends. On an idle session, **Send** starts the next turn.
+   - **Interrupt and send:** available while a turn is running. Stops the current turn first and delivers your message immediately as the next prompt.
 
-A message can carry files: paste them, drop them on the page, or pick them with the paperclip. Your message shows as a right-aligned bubble with your name and the time over it, and its files above it. See [Attaching files](/docs/using-ostra/files).
+Your message appears as a right-aligned bubble with your name and timestamp above it, and any attached files shown right above the bubble.
 
-When someone else is driving, the composer says so: take over first to send.
+![The task message composer showing image thumbnails, an attached Word specification, a CSV file uploading and the Send button](/screenshots/composer-attachments.webp "Replying to an agent in the task composer with screenshots, a Word spec and a CSV attached.")
 
 ## Answer a question
 
-An agent's question waits in the thread as an amber block, in the place of the step it holds back, and the task's state names it: `Needs you · question`. Its fields come as choices, each a radio row, and a field that asks for text gets a field of its own.
+When an agent needs a decision, it pauses and renders an amber block directly in the thread, updating the task state to `Needs you · question`. Multiple-choice questions appear as radio rows, and open questions show a text input.
 
-On a question with choices, the choices end with **Something else…**, which opens a field for your own words and puts the focus in it. It's there when the agent takes an answer in words, as OpenCode does; an agent that can't takes one of its choices only. Picking a choice doesn't send on its own: **Send answer** wakes once every field holds a value, and `⌘↵` or `Ctrl+↵` sends too.
+1. Pick an option, or select **Something else…** to type your own answer (available whenever the agent accepts free-text replies, including OpenCode; agents restricted to fixed choices hide it).
+2. Review your selections — picking a radio option doesn't send automatically.
+3. Press **Send answer** (or `⌘↵` / `Ctrl+↵`) once every required field has a value.
 
-The driver answers. Everyone else sees the same block quiet, at half strength, with **Take over to answer** and who is driving.
+Only the driver can answer a question. Other members see the same block dimmed with **Take over to answer** and the current driver's name.
 
-Once answered, the block becomes a receipt in its place: `Sam answered “Use a queue”`, or the choice's label, with its time. Your own words reach the agent as they are, and its next message shows it got them.
+Once sent, the amber block collapses into a permanent receipt in place (`Sam answered “Use a queue”` and the time), and the agent's next message confirms it received your reply. If the question scrolls out of view, a floating pill sits above the composer (`Needs you · question`, `Needs you · plan` or `Needs you · approval`); press it to jump straight back and focus the input.
 
-When the block is scrolled out of view, a pill sits on a band above the composer: `Needs you · question`, or `Needs you · plan` or `Needs you · approval` for what waits. Press it to bring the block back into view and put the focus in it; the pill goes once the block is in view.
-
-A question nobody answers in time is cancelled, and the thread says so. See [Approvals](/docs/using-ostra/approvals) for what waits as an approval or a plan.
+A question left unanswered past its timeout is cancelled, and the thread notes it. For tool approvals and plan reviews, see [Approvals](/docs/using-ostra/approvals).
 
 ## Stop
 
-**Stop** asks the agent to stop. The task's work is saved, as after every turn: the branches, the unfinished work in a hidden ref, and the agent's session. You can [reopen](/docs/using-ostra/reopening) it later.
+Press **Stop** in the task header to halt the agent cleanly. Just like at the end of a normal turn, ostra saves the branches, pushes unfinished work to the hidden ref and uploads the agent's session archive so anyone can [reopen](/docs/using-ostra/reopening) the task later without losing context.
 
-ostra also stops a session by itself, and the task shows **Needs you**:
+ostra also stops a session automatically and marks the task **Needs you** when it hits a safety limit:
 
-- after its maximum time, 2 hours by default (`OSTRA_SESSION_MAX_MINUTES`);
-- when it stalls, with no agent event for 10 minutes (`OSTRA_SESSION_STALL_MINUTES`);
-- at the task's [spend cap](/docs/using-ostra/budgets).
+| Automatic stop | Default | Setting |
+|---|---|---|
+| **Maximum session time** | 2 hours | `OSTRA_SESSION_MAX_MINUTES` |
+| **Stall timeout** (no agent event) | 10 minutes | `OSTRA_SESSION_STALL_MINUTES` |
+| **Task spend cap** | $25.00 USD | `OSTRA_TASK_SPEND_CAP_USD` ([Budgets](/docs/using-ostra/budgets)) |

@@ -4,47 +4,58 @@ description: "Add a model provider by its base URL and token, in either API form
 summary: "Any endpoint with an API base URL and a token: OpenAI-compatible or Anthropic Messages."
 ---
 
-A model provider is an endpoint your organization adds for models: an API base URL and a token. ostra doesn't pick a vendor for you. A hosted API, a gateway in front of several of them, or a model server on your own network all work the same way.
+A **model provider** is an API endpoint your organization configures for agents: an API base URL and a token. ostra never locks you to a vendor — hosted APIs, multi-provider gateways, and model servers on your own network all connect the same way.
 
 ## Add a provider
 
-An organization admin adds one under **Models**, with **Add provider**.
+An organization admin adds providers under **Organization › Models** with **Add provider**:
 
-1. Give it a **Name**, its **API base URL** and its **Token**.
-2. Press **Test connection**. ostra calls the endpoint, detects its API format and lists the models it serves.
-3. Pick the models you want, and **Save provider**.
+1. Enter a **Name**, the **API base URL**, and the **Token**.
+2. Press **Test connection**. ostra queries the endpoint, detects its API format, and lists the models it serves.
+3. Select the models you want to make available, then press **Save provider**.
 
-The token goes to the secret store and is never shown again. Each provider is one key: an organization may hold several providers that serve the same models, one per client, and each project uses only the providers on its provider list.
+![Models page showing connected providers, catalog context sizes and pricing, and the Add a model provider drawer after testing a connection](/screenshots/models.webp "Add any OpenAI-compatible or Anthropic Messages endpoint, test the connection to detect its format, and pick which models to enable.")
+
+Tokens are stored in the secret store and never shown again. Each provider represents one key: an organization can keep several providers serving the same models (for example, one per client), and each project uses only the providers on its own allowlist.
 
 > [!NOTE]
-> A base URL that points at a private, loopback or link-local address is refused unless `OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE` is `true`. Cloud metadata hosts are always refused. See the [configuration reference](/docs/reference/configuration).
+> Base URLs pointing to private, loopback, or link-local addresses are refused unless `OSTRA_MODEL_ENDPOINT_ALLOW_PRIVATE` is `true`. Cloud metadata hosts are always refused. See the [configuration reference](/docs/reference/configuration).
 
-Two settings on a provider limit where it's used:
+Two optional guardrails control how a provider is used:
 
-- **Sessions at once:** the most sessions that use this provider at the same time. Empty means no cap.
-- **Allow on personal runners:** off by default. A personal runner is a member's own machine, and a key the key proxy holds there can be read by that member.
+- **Sessions at once:** maximum concurrent sessions allowed on this provider (leave empty for no cap).
+- **Allow on personal runners:** off by default, because a personal runner runs on a member's own machine where that member could read the key held by the local key proxy.
 
 ## API formats
 
-ostra speaks two API formats, and the connection test detects which one the endpoint speaks.
+ostra speaks two API formats and auto-detects which one an endpoint supports during **Test connection**:
 
 | Format | What speaks it | How the token is sent |
 |---|---|---|
-| OpenAI-compatible | OpenAI's API, most gateways, and model servers such as vLLM and Ollama | `Authorization: Bearer` |
-| Anthropic Messages | Anthropic's API, and gateways that offer its Messages API | `x-api-key` or `Authorization: Bearer` |
+| OpenAI-compatible | OpenAI's API, most LLM gateways, and local servers such as vLLM and Ollama | `Authorization: Bearer` |
+| Anthropic Messages | Anthropic's API and gateways exposing its Messages API | `x-api-key` or `Authorization: Bearer` |
 
-When the detection is wrong, correct the **API format** by hand. The agent never holds the token, in either format: it gets a base URL that points at the [key proxy](/docs/security/proxies) and a fake key for its one task.
+If auto-detection guesses wrong, override the **API format** manually. In either format, agents never hold the real token: they receive a fake per-task key and a base URL pointing at the [key proxy](/docs/security/proxies).
 
 ## Models and prices
 
-Names, context sizes, limits and prices come from the [models.dev](https://models.dev) catalog, which core fetches daily (`OSTRA_CATALOG_FETCH`; `false` uses the copy bundled with ostra). A model the catalog doesn't have is shown as **custom**: give it a name and its input and output prices per million tokens, so its spend can be counted.
+Model display names, context windows, limits, and token prices come from the [models.dev](https://models.dev) catalog. Any model absent from the catalog appears as **custom**: enter a name and per-million input and output prices so spend tracking covers it.
 
-An agent profile names its provider, then one of that provider's models by its model name. Its tasks use that provider's key and base URL alone, and only in projects whose list allows it: a project's list decides which profiles run there (see [Agent profiles](/docs/agents-and-models/agent-profiles)). For a profile saved before profiles named their provider, each project serves the model from exactly one provider on its list, and nothing but an organization admin's save moves it to another. No task ever falls back to another provider by itself.
+Every [agent profile](/docs/agents-and-models/agent-profiles) binds to one provider and one model from that provider. Tasks never silently fall back to a different provider, and spend is counted call by call at the key proxy. See [Budgets](/docs/using-ostra/budgets).
 
-Spend is counted at the key proxy, call by call, in four token kinds: fresh input, output, cache reads and cache writes, each priced on its own. See [Budgets](/docs/using-ostra/budgets).
+<details className="doc-details">
+<summary>Technical details: catalog sync, token accounting and legacy profiles</summary>
+
+- **Catalog sync:** core refreshes the models.dev catalog daily (`OSTRA_CATALOG_FETCH`; setting it to `false` uses the copy bundled with ostra).
+- **Token kinds:** the key proxy counts spend across four token kinds — fresh input, output, cache reads, and cache writes — each priced separately.
+- **Legacy profiles:** for profiles saved before profiles explicitly named their provider, each project serves the model from exactly one provider on its allowlist, and only an organization admin's save moves it to another.
+
+</details>
 
 ## Images
 
-A member's screenshot or a ticket's mock reaches the model as a picture only when the model reads images ([Attaching files](/docs/using-ostra/files#what-the-agent-gets)). ostra knows it from the catalog's list of the model's inputs, kept on the model at every sync. Each model on the provider's page shows what the catalog says, and has **Reads images**: an organization admin turns it on or off for a custom model, or for an endpoint that differs from the catalog, and clears it to follow the catalog again. The admin's word wins, a sync never undoes it, and each change is in the audit log.
+Screenshots attached by a member or mockups on a ticket reach the model as images only when the model supports image input ([Attaching files](/docs/using-ostra/files#what-the-agent-gets)).
 
-A model nothing is known of counts as one that can't see images: its images go to the agent as files, and the message box says so before sending. ostra also tells the agent which inputs its model takes, so OpenCode, for one, shows the model the images its read tool opens.
+- ostra reads image capability from the models.dev catalog on every sync and displays it on each model under its provider.
+- An organization admin can override **Reads images** on or off for a custom model or an endpoint that differs from the catalog, or clear the override to follow the catalog again. The admin's setting always wins across syncs and is recorded in the audit log.
+- Unknown models default to text-only: images are still passed to the agent as workspace files, and the composer notes that the model can't see them before you send. ostra also declares the model's supported inputs to the agent so OpenCode shows the model images opened with its read tool.

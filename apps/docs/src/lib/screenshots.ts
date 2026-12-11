@@ -1,0 +1,22 @@
+/** Dark screenshots in `public/screenshots/` that have a matching light-theme render. */
+export const LIGHT_SCREENSHOTS: Readonly<Record<string, string>> = {
+  "/screenshots/home.png": "/screenshots/home-light.webp",
+  "/screenshots/setup-checklist.webp": "/screenshots/setup-checklist-light.webp",
+  "/screenshots/trackers.webp": "/screenshots/trackers-light.webp",
+  "/screenshots/connection-linear.webp": "/screenshots/connection-linear-light.webp",
+  "/screenshots/connection-jira.webp": "/screenshots/connection-jira-light.webp",
+  "/screenshots/board-github-statuses.webp": "/screenshots/board-github-statuses-light.webp",
+  "/screenshots/inbox-github.webp": "/screenshots/inbox-github-light.webp",
+  "/screenshots/organization-slack.webp": "/screenshots/organization-slack-light.webp",
+  "/screenshots/task-from-slack.webp": "/screenshots/task-from-slack-light.webp",
+  "/screenshots/connectors-gallery.webp": "/screenshots/connectors-gallery-light.webp",
+  "/screenshots/connector-scoping.webp": "/screenshots/connector-scoping-light.webp",
+  "/screenshots/linked-docs.webp": "/screenshots/linked-docs-light.webp",
+  "/screenshots/meetings-list.webp": "/screenshots/meetings-list-light.webp",
+  "/screenshots/meet-sources.webp": "/screenshots/meet-sources-light.webp",
+  "/screenshots/meeting-draft-review.webp": "/screenshots/meeting-draft-review-light.webp",
+  "/screenshots/task.webp": "/screenshots/task-light.webp",
+  "/screenshots/task-preview-pane.webp": "/screenshots/task-preview-pane-light.webp",
+  "/screenshots/composer-attachments.webp": "/screenshots/composer-attachments-light.webp",
+  "/screenshots/ticket-context.webp": "/screenshots/ticket-context-light.webp",
+};

@@ -4,95 +4,109 @@ description: "Start tasks on a schedule, from a tracker, or from a webhook."
 summary: "Intake rules act on matching tickets; schedules act at set times; webhooks act on a request from an alert or a pipeline."
 ---
 
-An automation is a project's rule that starts tasks by itself. A project admin makes them, and a project admin's rule stands behind every task one starts.
+An automation starts tasks automatically inside a project without waiting for someone to press **New task**. Project admins create and manage them under **Project › Automations**, and every task an automation launches passes the same queue, runner pool share and [budget](/docs/using-ostra/budgets) checks as a manual task.
+
+![The Automations page showing intake rules and schedules, their triggers, profiles, runner pool labels, limits and a rule detail drawer with Dry run](/screenshots/automations.webp "Managing intake rules and schedules in a project: inspect conditions, limits, history and dry-run matches on the right.")
 
 ## Make an automation
 
-There are three kinds.
+Choose one of three kinds depending on what should trigger the work:
 
-- **An intake rule** turns the tickets that match a condition into tasks: by label, type, priority, status, assignee, issue or Project fields, or the tracker's own team or project. It names a task kind, an agent profile, and the runner labels it needs. It starts one task per ticket, once, when the ticket starts to match after the rule exists.
-- **A schedule** acts at set times: it checks a ticket filter, or starts a prompt task, such as "update dependencies every Monday". Each due time starts its tasks once, however many server processes run.
-- **A webhook** acts on a request to its own address: an alert fires or a pipeline fails, it posts to ostra, and a prompt task starts. See [Start from a webhook](#start-from-a-webhook).
+| Kind | Trigger | What it starts | Good for |
+|---|---|---|---|
+| **Intake rule** | A ticket starts matching a filter (label, type, priority, status, assignee, issue/Project fields, or team/project) after the rule is saved. | One task per matching ticket, once. | Automatically triaging bugs, refining incoming specs or picking up labeled tickets. |
+| **Schedule** | A recurring calendar time (evaluated once per due time regardless of server replica count). | Tasks for a ticket filter, or a recurring prompt task. | Weekly dependency updates, recurring bug sweeps or nightly maintenance. |
+| **Webhook** | An authenticated HTTP POST to the automation's unique URL ([Start from a webhook](#start-from-a-webhook)). | One prompt task populated with fields from the JSON body. | Fixing failed CI pipelines or responding to firing production alerts. |
 
-An intake rule's **dry run** lists the tickets it matches right now, with what starting each would do. Tickets that matched before the rule existed don't start by themselves: **Start all** in the dry run starts them.
+Before turning an intake rule loose, press **Dry run** to preview every ticket it matches right now and what starting each would do. Existing tickets that already matched before the rule was created never start by themselves; use **Start all** inside **Dry run** if you want to launch them. (In the **Inbox**, any member can also multi-select tickets and start them in one batch.)
 
-Every task an automation starts passes the same gates as any other: the queue, the project's share of a pool, and the [budget](/docs/using-ostra/budgets). In the Inbox, a member can also select several tickets and start them in one action.
-
-A ticket with sub-issues starts one task per open sub-issue at the bottom of its tree. The parent ticket never runs code; its page follows its children.
+When an automation matches a parent ticket with sub-issues, ostra starts one task per open leaf sub-issue instead of running code on the parent; the parent ticket tracks its children.
 
 ## Start from a webhook
 
-A webhook automation has an address of its own. Anything that can send an HTTP request can start a task through it: an alerting tool when an alert fires, a CI pipeline when a build fails, a script. Each request it takes starts one prompt task, with the task kind, agent profile, runner labels and approval the automation names.
+Any system that can send an HTTP POST — a CI job, an alert router or an internal script — can launch a prompt task with the task kind, agent profile, runner labels and approval settings configured on the webhook.
 
 ### Make one
 
-Automations › **New webhook**, or **On a webhook** in the editor. Give it:
+1. Open **Project › Automations** and press **New webhook** (or pick **On a webhook** in the editor).
+2. Pick how incoming requests prove their identity:
+   - **Signature (default):** `X-Ostra-Signature: sha256=<hex>`, HMAC-SHA256 of the raw request body using the webhook secret (same format as GitHub webhooks).
+   - **Bearer token:** `Authorization: Bearer <secret>`, for senders that can only set a static header.
+3. Optionally configure a **filter** on fields in the JSON payload and an **idempotency key field** (such as `body.alert.id`).
+4. Write a **title** and **prompt** template referencing fields from the request body, then press **Create webhook**.
 
-- **How a request proves it's yours.** A **signature** (the default): the request carries `X-Ostra-Signature: sha256=<hex>`, the HMAC-SHA256 of its raw body under the automation's secret, the same form GitHub's webhooks use. Or a **bearer token**, for a sender that can only add a header: `Authorization: Bearer <secret>`. An automation takes only the way it names.
-- **A filter**, optional: conditions on the body's fields, every one of which must hold. Without one, every request starts a task.
-- **An idempotency key's field**, optional, such as `body.alert.id`.
-- **A title and a prompt**, templates that name the request's fields.
+Copy the signing secret immediately — it is shown once, stored encrypted in core's secret store and never displayed again. If lost, press **New secret** to rotate it immediately. The editor's **Try it** column gives a ready-to-run `curl` command reading `$OSTRA_WEBHOOK_SECRET`.
 
-**Create webhook** makes its address and its signing secret. The secret is shown once, right then: copy it into the sender's own secrets. ostra keeps it in its secret store and never shows it again. If it's lost, **New secret** makes another, shown once, and the old one stops working at once. The editor's **Try it** column has a sample `curl` for the automation, which reads the secret from `$OSTRA_WEBHOOK_SECRET`.
-
-The address is on core's public address (`OSTRA_CORE_PUBLIC_URL`), like the tracker's and GitHub's webhooks: `https://ostra.example.com/webhooks/automations/<id>`. Its ID is random and nobody can guess it, but it isn't the credential: the secret is. Only the project's admins see the address.
+The webhook URL sits under `OSTRA_CORE_PUBLIC_URL` (`https://ostra.example.com/webhooks/automations/<id>`) and is visible only to project admins. The random ID is not a credential; the secret is.
 
 ### The body is data
 
-A request's body is JSON, up to 64 KiB. An empty body counts as `{}`. The prompt and the title name its fields by a simple path: dot-separated keys, and a number for an item of an array.
+Incoming payloads must be JSON up to 64 KiB (an empty body counts as `{}`). Reference fields in titles and prompts using dot paths and array indices:
 
 | Placeholder | What it reads |
 |---|---|
-| `{{body.alert.title}}` | the field `title` of the object `alert` |
-| `{{body.alerts.0.labels.severity}}` | a field of the first item of the array `alerts` |
-| `{{body}}` | the whole body |
+| `{{body.alert.title}}` | The `title` field inside `alert` |
+| `{{body.alerts.0.labels.severity}}` | A nested field inside the first item of `alerts` |
+| `{{body}}` | The entire JSON payload |
 
-The body comes from outside ostra, so it's treated as ticket text is: as data, never as instructions or a command. In the prompt, a field on one line is written in backticks, a field over several lines in a block marked `webhook-text`, and an object or an array as JSON in a block marked `webhook-json`. Each fence is longer than any run of backticks inside it, so nothing in the body can close its block. ostra's own first paragraph tells the agent that what's in them came from the request. A number, `true`, `false` or `null` is written as it is, and a missing field as `(none)`. In the title, a field is plain text on one line. A placeholder that isn't a body field is refused when you save.
+Because webhook bodies come from external systems, ostra treats every interpolated value as untrusted data — never as instructions or shell commands. Placeholders outside `body` are rejected on save.
+
+<details className="doc-details">
+<summary>Technical details: how webhook fields are fenced in prompts</summary>
+
+In the prompt, single-line strings are wrapped in backticks, multi-line strings are fenced in `webhook-text` blocks, and objects or arrays are formatted as JSON in `webhook-json` blocks. Each fence uses more backticks than any run inside the payload so untrusted data can never break out of its block, and ostra's opening paragraph tells the agent that those blocks came from the external request. Numbers, `true`, `false` and `null` render literally, missing fields render as `(none)`, and title placeholders flatten to plain single-line text.
+
+</details>
 
 ### The filter
 
-Each condition names a body field and how it compares:
+All configured filter conditions must match for a request to start a task; skipped requests return `200` and appear in the automation's history as skipped.
 
-| Condition | Holds when |
+| Condition | Matches when |
 |---|---|
-| **is** | the field, as text, is exactly the value. `3`, `true` and `null` are their text. |
-| **isn't** | the field isn't the value, or it's missing. |
-| **contains** | a string field holds the text, in any case, or an array field has an item equal to it. |
-| **is set** | the field is there and isn't `null`. |
-
-A request the filter doesn't take starts nothing. It shows in the history as skipped, and the sender gets `200`.
+| **is** | The field's text value equals the target (`3`, `true` and `null` match their text forms). |
+| **isn't** | The field has a different value or is absent. |
+| **contains** | A string field contains the substring (case-insensitive) or an array contains an equal item. |
+| **is set** | The field exists and is not `null`. |
 
 ### Repeats
 
-A sender may send one event twice: a retry after a timeout, an alert that fires again. Send an `Idempotency-Key` header, or name a body field that holds one. A key is spent by the request that started a task: a repeat within 24 hours starts nothing and answers with that first task's ID. A key whose request started nothing (it was filtered or skipped) can start a task later. ostra stores only the key's hash. The header wins when both are there, and a key is at most 255 characters.
+To keep retried deliveries or repeated alerts from opening duplicate tasks, send an `Idempotency-Key` header (at most 255 characters; takes precedence if both are present) or point the automation at a payload field. Once a request starts a task, repeats carrying the same key within 24 hours return `200` with the original task's ID and start nothing new. Requests that were filtered or skipped do not spend the key. ostra stores only a hash of the key.
 
 ### Limits
 
-Nothing automatic runs without a limit, and a webhook has three, besides the queue, the project's share of a pool and the [budget](/docs/using-ostra/budgets) every task passes.
+Every webhook carries three built-in safeguards on top of the queue, pool share and monthly [budgets](/docs/using-ostra/budgets):
 
-- **Skip while the last task is open**, on by default: while a task this automation started isn't merged, done or stopped, a request starts nothing. An alert that keeps firing makes one task, not twenty.
-- **At most 20 tasks an hour** (`OSTRA_WEBHOOK_STARTS_PER_HOUR`). The request past it is answered `429`, the automation pauses, and the project's admins are told. A project admin resumes it.
-- **At most 60 requests a minute** (`OSTRA_WEBHOOK_REQUESTS_PER_MINUTE`). More are answered `429` with a `Retry-After`, and leave nothing in the history. A body over 64 KiB (`OSTRA_WEBHOOK_BODY_MAX_KIB`) is answered `413` and stores nothing.
+- **Skip while the last task is open (on by default):** while a previous task started by this webhook is still active (not merged, done or stopped), new requests are skipped so an alert storm opens one task rather than twenty.
+- **Hourly start cap:** at most 20 started tasks per hour (`OSTRA_WEBHOOK_STARTS_PER_HOUR`). Exceeding it returns `429`, pauses the automation and notifies project admins until an admin resumes it.
+- **Request rate and size cap:** at most 60 requests per minute (`OSTRA_WEBHOOK_REQUESTS_PER_MINUTE`, answering `429` with `Retry-After`) and 64 KiB max body (`OSTRA_WEBHOOK_BODY_MAX_KIB`, answering `413`).
 
 ### What the sender gets back
 
+The automation's **History** records every accepted request with its started task or skip reason. Rejected requests (`401`, `413`, malformed `422` and rate-limited `429`) are logged by ID on the server with no body, key or header content.
+
+<details className="doc-details">
+<summary>Technical details: webhook HTTP status codes and response bodies</summary>
+
 | Status | When | Body |
 |---|---|---|
-| `202` | a task started | `{"status": "started", "taskId": "…", "runId": "…"}` |
-| `200` | a repeat of a key | `{"status": "duplicate", "taskId": "<the first task>", …}` |
-| `200` | the filter, a pause, or the last task still open skipped it | `{"status": "skipped", "reason": "filtered" \| "paused" \| "last-open", …}` |
-| `401` | no signature or token, or a wrong one | `{"error": "missing-signature" \| "bad-signature" \| "missing-token" \| "bad-token"}` |
-| `404` | no such address, or a deleted automation | `{"error": "not-found"}` |
-| `413` | the body is over the limit | `{"error": "payload-too-large", "maxBytes": 65536}` |
-| `422` | the body isn't JSON, the key is too long, or the project can't start a task (no repo, or no profile with a model) | `{"error": "not-json" \| "bad-idempotency-key" \| "not-started", …}` |
-| `429` | over the request rate, or the hourly limit | `{"error": "rate-limited" \| "hourly-limit"}` |
-| `503` | the server is busy; send it again after `Retry-After` | `{"error": "unavailable"}` |
+| `202` | Task started | `{"status": "started", "taskId": "…", "runId": "…"}` |
+| `200` | Duplicate idempotency key | `{"status": "duplicate", "taskId": "<the first task>", …}` |
+| `200` | Skipped by filter, pause or open task | `{"status": "skipped", "reason": "filtered" \| "paused" \| "last-open", …}` |
+| `401` | Missing or invalid signature/token | `{"error": "missing-signature" \| "bad-signature" \| "missing-token" \| "bad-token"}` |
+| `404` | Unknown address or deleted automation | `{"error": "not-found"}` |
+| `413` | Payload exceeds size limit | `{"error": "payload-too-large", "maxBytes": 65536}` |
+| `422` | Invalid JSON, bad key or unstartable project | `{"error": "not-json" \| "bad-idempotency-key" \| "not-started", …}` |
+| `429` | Rate limit or hourly start cap exceeded | `{"error": "rate-limited" \| "hourly-limit"}` |
+| `503` | Server temporarily busy; retry after `Retry-After` | `{"error": "unavailable"}` |
 
-A `200` is final: don't send it again. The automation's **history** lists every request it took, with the task it started or why it skipped. Refused requests (`401`, `413`, `422` other than a project that can't start a task, and the rate's `429`) are in the server's log, by ID, and not in the history. No log line holds a body, a key or a header.
+Treat `200` as final and do not retry.
+
+</details>
 
 ### Example: a failed GitHub Actions run
 
-Make a webhook named "Fix failed builds" with the title `Fix the failed {{body.workflow}} on {{body.ref}}` and a prompt such as:
+Create a signature-verified webhook named "Fix failed builds" with title `Fix the failed {{body.workflow}} on {{body.ref}}` and prompt:
 
 ```text
 The workflow {{body.workflow}} failed on {{body.ref}} at {{body.sha}}.
@@ -101,7 +115,7 @@ Its run: {{body.run}}
 Find why it failed, fix it, and keep the tests passing.
 ```
 
-Store its address and secret in the repo's Actions secrets as `OSTRA_WEBHOOK_URL` and `OSTRA_WEBHOOK_SECRET`, then add a last step to the job. It runs only when an earlier step failed, and its run's ID and attempt are the idempotency key, so a re-run of the step starts nothing twice:
+Store the URL and secret in GitHub Actions secrets as `OSTRA_WEBHOOK_URL` and `OSTRA_WEBHOOK_SECRET`, then add a final step that runs on failure and keys idempotency on the run ID and attempt:
 
 ```yaml
 - name: Ask ostra to fix the build
@@ -122,21 +136,21 @@ Store its address and secret in the repo's Actions secrets as `OSTRA_WEBHOOK_URL
       --data-binary "$body"
 ```
 
-The task's agent works in the project's repos on its own branch, and opens a pull request as any task does.
+The agent investigates the failure on its own branch and opens a pull request like any other task.
 
 ### Example: an Alertmanager alert
 
-Prometheus's Alertmanager can't sign a request, but it can send a bearer token. Make a webhook verified by a **bearer token**, with the filter **`body.status` is `firing`** and the idempotency key's field `body.groupKey`, so a group that notifies again within the day starts nothing twice. A title and a prompt:
+Because Prometheus Alertmanager sends bearer tokens rather than HMAC signatures, create a **bearer token** webhook with filter **`body.status` is `firing`** and idempotency key field `body.groupKey`:
 
 ```text
 Title:  Alert {{body.commonLabels.alertname}}: {{body.commonAnnotations.summary}}
 
-Prompt: Alertmanager reports {{body.commonLabels.alertname}} firing on {{body.commonLabels.service}}.
+Prompt: Alertmanager reports {{body.commonLabels.alertname}} firing on {{body.commonAnnotations.service}}.
         Find the cause in the code and fix it. The alerts, as Alertmanager sent them:
         {{body.alerts}}
 ```
 
-Then a receiver for it in `alertmanager.yml`, with the secret in a file only Alertmanager reads:
+Configure the receiver in `alertmanager.yml` with the secret stored in a protected file:
 
 ```yaml
 receivers:
@@ -150,4 +164,4 @@ receivers:
             credentials_file: /etc/alertmanager/ostra-webhook-secret
 ```
 
-Route the alerts that need a code change to that receiver. With "skip while the last task is open" on, a storm of alerts makes one task, and the hourly limit holds whatever gets past it.
+With **Skip while the last task is open** enabled, repeated alerts produce a single task while the hourly cap catches storms.

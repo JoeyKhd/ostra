@@ -3,17 +3,21 @@ title: "Pools and join tokens"
 description: "A pool runner registers once with its pool's join token."
 ---
 
-A **pool** is a group of runners on your servers or your cluster, which run the tasks of every project allowed to use it. A runner joins its pool once, with the pool's **join token**, and gets its own key pair; after that it connects with its key, and the token isn't needed again. The compose file's runner joins the `default` pool by itself, with the bootstrap token the server writes at its first start.
+A **pool** is a group of shared runners on your servers or Kubernetes cluster that run tasks for every project allowed to use it. A runner joins its pool once with a **join token** and receives its own key pair; after that it connects with its key, and the token isn't needed again. The compose file's bundled runner joins the `default` pool on its own with the bootstrap token the server writes on first start.
+
+![Runner pool detail view showing online and draining runners, project box shares, waiting task queue, pool settings, and active join tokens](/screenshots/pool.webp "A pool page shows every runner's state, each project's box share, the waiting queue, and active join tokens.")
 
 ## Make a join token
 
-Organization › Runners, then **New pool**: give it a **Name**, and optionally **Max boxes** (empty: no limit) and **Require approval for each new runner**, where an admin approves each runner before it takes tasks.
+1. Open **Organization › Runners** and press **New pool**.
+2. Give the pool a **Name**, and optionally set **Max boxes** (empty means no limit) and **Require approval for each new runner** so an admin approves each runner before it takes tasks.
+3. Select the pool, then **New token** under **Join tokens**. The token is shown once and stored only as a hash, so copy it now. The list shows when each token expires and when it was last used.
 
-Select the pool, then **New token** under **Join tokens**. The token is shown once and stored only as a hash, so copy it now. The list shows when each token expires and when it was last used.
+![Runners page with the Pool created drawer open, showing a one-time join token and ready-to-copy commands for ostra runner, docker run, and Helm](/screenshots/pool-join.webp "Creating a pool or join token opens ready-to-copy commands for ostra runner, docker run, and Helm.")
 
 ## Start a pool runner
 
-On the pool's machine, start the runner image with the token. On the `docker` executor it needs the Docker socket, to start the boxes beside it, and a data folder at the same path inside and out, which the boxes' token folders are mounted from:
+On each pool machine, start the runner image with the join token. On the `docker` executor, the runner needs the Docker socket to launch task boxes beside it and a data folder mounted at the same path inside and outside the container:
 
 ```sh
 docker run -d --name ostra-runner --restart unless-stopped --user root \
@@ -27,22 +31,46 @@ docker run -d --name ostra-runner --restart unless-stopped --user root \
   <image namespace>/runner:<version> runner
 ```
 
-`<image namespace>/runner:<version>` is the runner image of your server's release, the one its compose file's `runner` service runs. When you make a join token, the panel prints this command with both filled in, under **Start a runner** › **docker run**, and with the token read from a file instead. `OSTRA_SERVER_URL` is core's address as this machine reaches it (`OSTRA_CORE_PUBLIC_URL` on the server). The runner shows on the Runners page as joining, then online. Every setting is also a flag of `ostra runner`, listed in the [configuration reference](/docs/reference/configuration): `OSTRA_RUNNER_CAPACITY` is how many tasks it runs at once, `OSTRA_RUNNER_LABELS` the labels tasks can ask for, and `OSTRA_RUNNER_NAME` its name in the panel.
+`<image namespace>/runner:<version>` is the runner image of your server's release, the same one the compose file's `runner` service runs. When you create a join token, the panel prints this command with both filled in under **Start a runner** › **docker run**, reading the token from a file so it stays out of shell history. Once started, the runner appears on **Organization › Runners** as joining, then online.
 
-Give each machine its own data folder, and let each join with the token. A data folder is one runner. A second `ostra runner` on the same folder and host name refuses to start while the first runs. A copy of the folder elsewhere, on another machine or in another container (which has a host name of its own), is the same runner: the server keeps only the newest connection, and the older runner stops with exit code 4 ([exit codes](/docs/reference/cli#exit-codes)). Docker's restart policies restart a container whatever its exit code, so two containers with one folder's identity still take turns, one restart at a time.
+| Setting | What it controls |
+|---|---|
+| `OSTRA_SERVER_URL` | Core's address as this machine reaches it (`OSTRA_CORE_PUBLIC_URL` on the server) |
+| `OSTRA_RUNNER_CAPACITY` | How many tasks this runner runs at once |
+| `OSTRA_RUNNER_LABELS` | Labels tasks can target when picking a runner |
+| `OSTRA_RUNNER_NAME` | The runner's display name in the panel |
+
+Every setting is also a flag of `ostra runner`, listed in the [configuration reference](/docs/reference/configuration).
 
 > [!WARNING]
 > The pool runner mounts the Docker socket, which is root on this machine. Run pools on machines that do nothing else.
 
-Rootless Docker or the gVisor runtime narrows what a box that escapes can reach. On Kubernetes, the runner's Helm chart makes the runner and its token secret instead: [Kubernetes with Helm](/docs/install/helm).
+Rootless Docker or the gVisor runtime narrows what a box that escapes can reach. On Kubernetes, the runner's Helm chart creates the runner and its token secret instead: see [Kubernetes with Helm](/docs/install/helm).
+
+<details className="doc-details">
+<summary>Technical details: data folder identity and duplicate runners</summary>
+
+Give each machine its own data folder, and let each join with the token. One data folder represents one runner identity:
+
+- A second `ostra runner` started on the same data folder and host name refuses to start while the first is running.
+- A copy of the folder elsewhere, on another machine or in another container (with its own host name), shares that same identity. The server keeps only the newest connection, and the older runner stops with exit code 4 ([exit codes](/docs/reference/cli#exit-codes)).
+- Docker restart policies restart a container regardless of exit code, so two containers sharing one data folder's identity will keep taking turns, one restart at a time.
+
+</details>
 
 ## A pool on the host executor
 
-A pool runs on `host` only when an admin chooses it: its tasks run in worktrees on the machine, with no box (see [the host executor](/docs/security/host-executor)). It runs on Linux and macOS; on Windows a `host` pool runner refuses to start. The agent runs as an OS user of its own, never as the runner's: the runner starts each of a task's processes as that user with `sudo -n -u`, and hands each task's folder to that user's group. One agent user serves every task on the machine, so a running task's agent can read another running task's worktree.
+A pool uses the `host` executor only when an admin explicitly chooses it. Tasks run in git worktrees directly on the machine, with no container box (see [the host executor](/docs/security/host-executor)).
+
+- Supported on **Linux** and **macOS**. On Windows, a `host` pool runner refuses to start.
+- The agent runs as a dedicated OS user, never as the runner's user: the runner launches each task process via `sudo -n -u` and hands each task's folder to that user's group.
+- One agent user serves every task on the machine, so a running task's agent can read another running task's worktree.
 
 ### Make the two users
 
-Make the runner's user and the agent's, put the runner's user in the agent's group, and make the runner's data folder. The data folder sits outside every home folder, because the agent's user must get through each folder above it. On Linux:
+Create one user for the runner and one for the agent, put the runner's user in the agent's group, and create the runner's data folder outside every home directory so the agent's user can traverse each parent directory.
+
+On Linux:
 
 ```sh
 sudo useradd --create-home --shell /bin/bash ostra-runner
@@ -51,7 +79,10 @@ sudo usermod -aG ostra-agent ostra-runner
 sudo install -d -o ostra-runner -m 0711 /var/lib/ostra-runner
 ```
 
-On macOS a new user's group is `staff`, which every user is in, so the agent's user gets a group of its own:
+<details className="doc-details">
+<summary>Technical details: creating the runner and agent users on macOS</summary>
+
+On macOS, a new user's default group is `staff`, which every user belongs to, so create a dedicated group for the agent user:
 
 ```sh
 sudo dseditgroup -o create ostra-agent
@@ -64,9 +95,11 @@ sudo install -d -o ostra-runner -m 0711 /usr/local/var/ostra-runner
 
 Nobody signs in as either user, so their passwords are random and never shown.
 
+</details>
+
 ### Let the runner's user act as the agent's
 
-The runner's user may act as the agent's user, and as nobody else. Write the rule to `/etc/sudoers.d/ostra-runner`, on either system:
+Allow the runner's user to act as `ostra-agent`, and as nobody else. Write the sudoers rule to `/etc/sudoers.d/ostra-runner` on either Linux or macOS:
 
 ```sh
 printf 'ostra-runner ALL=(ostra-agent) NOPASSWD:SETENV: ALL\nDefaults>ostra-agent umask=0007, umask_override, closefrom_override\n' | sudo tee /etc/sudoers.d/ostra-runner >/dev/null
@@ -74,13 +107,22 @@ sudo chmod 0440 /etc/sudoers.d/ostra-runner
 sudo visudo -cf /etc/sudoers.d/ostra-runner
 ```
 
-`SETENV` lets a task's variables through by name, and the umask keeps what the agent writes open to the runner's user. `closefrom_override` lets the runner keep the box's browser's pipe open as it starts the browser as the agent's user (`sudo -C 5`); without it, a task on the pool has no browser for its screenshots and previews, and says so. Give the runner's user no other sudo rule. At start, the runner checks that sudo lets it act as the agent's user and not as root, that the agent's user gets through to the data folder, and that the agent's user can't read the runner's key. When a check fails, the runner stops and says which.
+Give the runner's user no other sudo rule. On startup, the runner verifies that sudo permits acting as the agent's user and not as root, that the agent's user can reach the data folder, and that the agent's user cannot read the runner's key. If any check fails, the runner stops and reports which one.
+
+<details className="doc-details">
+<summary>Technical details: what each sudoers option does</summary>
+
+- `SETENV` lets a task's environment variables pass through by name.
+- `umask=0007, umask_override` keeps files the agent writes readable by the runner's user through the shared group.
+- `closefrom_override` lets the runner keep the browser's pipe open when starting it as the agent's user (`sudo -C 5`); without it, tasks on the pool have no browser for screenshots and previews, and report why.
+
+</details>
 
 ### Start the runner
 
-Install the CLI as for a [personal runner](/docs/runners/personal#install-the-cli), in a folder the runner's user can read, such as `/opt/ostra`. Put the pool's join token in `/etc/ostra-runner.env`, as `OSTRA_JOIN_TOKEN=<the join token>`, readable by root only (`sudo chmod 0600 /etc/ostra-runner.env`).
-
-On Linux, start the runner as a systemd service with `Delegate=yes`. systemd then gives the runner a cgroup of its own, each task gets a cgroup under it, and the runner ends all of a task's processes together, a process the agent detached and stripped of its environment included. Without it, the runner falls back to the process tree and the task's marker, and reports `process-tree`. A cgroup needs cgroup v2 and Linux 5.14 or later, which Ubuntu 22.04, Debian 12 and RHEL 9 have. Write `/etc/systemd/system/ostra-runner.service`, with the paths of your Node (24.5 or later) and your clone in `ExecStart`:
+1. Install the CLI as for a [personal runner](/docs/runners/personal#install-the-cli) in a folder the runner's user can read, such as `/opt/ostra`.
+2. Write the pool's join token to `/etc/ostra-runner.env` as `OSTRA_JOIN_TOKEN=<the join token>`, readable by root only (`sudo chmod 0600 /etc/ostra-runner.env`).
+3. On Linux, write `/etc/systemd/system/ostra-runner.service` with the paths to your Node (24.5 or later) and clone in `ExecStart`, then enable and start it:
 
 ```ini
 [Unit]
@@ -109,10 +151,21 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ostra-runner
 ```
 
-On macOS, run the same command under launchd, as a daemon whose `UserName` is `ostra-runner`, with `OSTRA_RUNNER_DATA_DIR=/usr/local/var/ostra-runner`. macOS has no kernel unit for a task's processes, so the runner reports `process-tree` there, and the panel says that a process the agent detaches isn't contained ([the allowed differences](/docs/runners/executors#the-allowed-differences)).
+<details className="doc-details">
+<summary>Technical details: cgroup containment on Linux and launchd on macOS</summary>
+
+On Linux, `Delegate=yes` gives the runner a cgroup of its own so each task runs in a child cgroup and the runner can stop every process a task spawns, including processes the agent detached and stripped of their environment. This requires cgroup v2 and Linux 5.14 or later (Ubuntu 22.04, Debian 12, RHEL 9). Without it, the runner falls back to process-tree tracking and reports `process-tree`.
+
+On macOS, run the same command under `launchd` as a daemon with `UserName` set to `ostra-runner` and `OSTRA_RUNNER_DATA_DIR=/usr/local/var/ostra-runner`. macOS has no kernel unit for a task's processes, so the runner reports `process-tree` and the panel notes that detached processes aren't contained ([the allowed differences](/docs/runners/executors#the-allowed-differences)).
+
+</details>
 
 ## Revoke a join token
 
-Select the pool and **Revoke** the token. Runners that already joined stay connected; no new runner can join with it.
+Manage pool maintenance and credentials from the pool's page under **Organization › Runners**:
 
-To remove a runner itself, revoke the runner. A revoke is final: its tasks stop at once, each ready to reopen on another runner, and a revoked runner that joins again is a new runner. **Drain** is the gentle way, for maintenance: a draining runner takes no new tasks, its running tasks finish, and it stays draining until an admin resumes it.
+| Action | What happens to running tasks | What happens to future connections |
+|---|---|---|
+| **Revoke** a join token | Existing runners stay connected and keep running | No new runner can join with that token |
+| **Drain** a runner | Running tasks finish normally; no new tasks are assigned | Stays draining until an admin resumes it |
+| **Revoke** a runner | Stops its tasks at once, ready to reopen elsewhere | Final: joining again registers a brand-new runner |

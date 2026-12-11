@@ -3,14 +3,23 @@ title: "Personal runners"
 description: "Run tasks on your own machine with ostra runner."
 ---
 
-A **personal runner** is a member's own machine. It runs only the tasks its owner sends to it, on the `host` executor, so it needs no Docker.
+A **personal runner** connects your own laptop or workstation to ostra so tasks you start can run locally on the `host` executor without Docker. It runs only your own tasks, never another member's.
+
+| | Personal runner | Pool runner |
+|---|---|---|
+| **Who can use it** | Only the member who signed it in | Every project allowed to use the pool |
+| **Executor and isolation** | `host` (no box, labelled **not isolated**) | `docker`, `kubernetes`, or dedicated `host` pool |
+| **Environment services** | Not supported (tasks needing services use a pool) | Supported on `docker` and `kubernetes` |
+| **Model keys and registry snapshots** | Require **Allow on personal runners** (off by default) | Allowed automatically for allowed projects |
+| **Reopening a task** | Resumes in place with build caches and ignored files intact | Starts a fresh box and re-runs setup |
+| **How it connects** | One-time device code in your browser | Pool join token from an organization admin |
 
 > [!CAUTION]
 > A runner on the host executor runs agents in a worktree on its own machine. Its agent can reach whatever that account can.
 
 ## Install the CLI
 
-The runner is `ostra runner`, part of the `ostra` command-line tool. It needs Node 24.5 or later, and `git`. At launch it's published to npm; until then, run it from a clone of ostra, where `pnpm ostra` is the same command:
+The runner is `ostra runner`, part of the `ostra` CLI. You need **Node 24.5 or later** and `git`. At launch the CLI is published to npm; until then, run it from a local clone where `pnpm ostra` is the same command:
 
 ```sh
 git clone https://github.com/JoeyKhd/ostra.git
@@ -20,25 +29,34 @@ pnpm install
 
 ## Sign in with a device code
 
-Start the runner with your server's core address (`OSTRA_CORE_PUBLIC_URL`):
+1. Start the runner pointing at your server's core address (`OSTRA_CORE_PUBLIC_URL`):
 
 ```sh
 pnpm ostra runner --server http://localhost:8787
 ```
 
-It prints a code and the panel's `/device` address. Open it, check that the code matches the one in your terminal, and **Approve runner**. Approve only a code you printed yourself, just now.
+2. Open the `/device` URL printed in your terminal.
+3. Verify that the code in the browser matches the code in your terminal, then press **Approve runner**. Approve only a code you printed yourself just now.
 
-The runner trades that sign-in once for a key of its own, and the server ends the sign-in, so the runner can connect and take its tasks, and nothing else a member can. Its key lives in its data folder, `~/.ostra/runner` (`--data-dir`), so it signs in only the first time.
+The runner exchanges that sign-in once for its own key pair and ends the browser sign-in, so the runner can connect and take tasks and nothing else your account can do. Its key is stored in its data folder (`~/.ostra/runner` by default, or `--data-dir`), so you only sign in once.
 
 ## Start your runner
 
-After the first time, the same command starts it, and Organization › Runners shows it under **Your machine**. Pick it when you start a task, and the task runs on this machine.
+After the first sign-in, running the same command brings the machine online under **Organization › Runners** › **Your machine**. Pick your machine when starting a task to run it locally.
 
-The task's AI review runs here too when no runner of the project's pools is free: a review task, read-only, on the PR the task opened. It runs on whichever is free first, this machine or a pool runner, and never on another member's machine.
+Your machine can also pick up a task's read-only AI review when no runner in the project's pools is free: the review runs on whichever runner is free first (your machine or a pool runner), and never on another member's machine.
 
-- A model provider must allow personal runners (**Allow on personal runners**, off by default) before its models can be used here: on your own machine, you could read the key the proxy holds.
-- On `docker`, a box here starts from the project's snapshot in the organization's registry only when an admin has turned on **Allow on personal runners** under Organization › Registry; otherwise it runs the full setup. Off by default: the registry's pull credential would sit on your machine, and it reads every project's snapshots, restricted projects included.
-- `pnpm ostra runner status` shows the runner's ID, its server, the versions it accepts and its last refusal.
-- One runner runs per data folder. A second `ostra runner` started on the same folder, say in another terminal, doesn't start: it names the pid of the one already running and exits with code 4. If you copy the folder to another machine, that copy is the same runner, and the server keeps only the newest connection. The other one stops with code 4, so the two don't take turns. Sign each machine in as its own runner.
-- A personal runner starts no services; a project whose environment declares them runs on a pool.
-- On Windows, setup scripts run with Git for Windows' bash. Keep `--data-dir` short, because git refuses very long paths there.
+### Admin switches and limits
+
+- **Model providers:** an organization admin must turn on **Allow on personal runners** on a [model provider](/docs/agents-and-models/model-providers) before its models can run on your laptop (off by default, because you could inspect the key held by the local proxy).
+- **Registry snapshots:** on `docker`, a personal runner starts from the project's prebuilt snapshot only if an admin has enabled **Allow on personal runners** under **Organization › Registry** (off by default, because the registry pull credential covers every project's snapshots, including restricted projects). Otherwise it runs the full setup script.
+- **Environment services:** a personal runner starts no services; projects whose environment declares services run on a pool instead.
+
+<details className="doc-details">
+<summary>Technical details: data folder, status checks and Windows notes</summary>
+
+- Run `pnpm ostra runner status` to inspect the runner's ID, server URL, accepted protocol versions, and its most recent refusal reason.
+- One runner runs per data folder. Starting a second `ostra runner` against the same folder prints the running process's PID and exits with code 4. Copying the folder to another machine shares the same runner identity: the server keeps only the newest connection and the older runner stops with exit code 4 so the two do not fight for the connection. Sign each machine in separately instead.
+- On Windows, setup scripts run under Git for Windows' bash. Keep `--data-dir` short so git does not hit path-length limits.
+
+</details>

@@ -4,40 +4,54 @@ description: "An agent, a model and its settings, chosen per task."
 summary: "An agent, its provider and model, and what it works with: instructions, skills, MCP servers and approval rules."
 ---
 
-An agent profile is a named setup of an agent: its model provider and model, its instructions, its tools, and how much it may do without asking. Every task runs on one profile. Profiles belong to the organization, and an organization admin manages them under **Agent profiles**.
+An **agent profile** is a reusable configuration for a coding agent: its model provider and model, custom instructions, skills, MCP servers, approval rules, and plan-first switch. Every task runs on one profile. Profiles belong to the organization and are managed by organization admins under **Organization › Agent profiles**.
 
-ostra starts with a built-in OpenCode profile, which uses the model you chose as the default under **Models**, on the provider that lists it.
+ostra ships with a built-in OpenCode profile backed by the default model you picked under **Models**.
+
+![Agent profiles page showing configured profiles with their agent, model, plan-first switch, approval rule count, member access, and project defaults](/screenshots/agent-profiles.webp "Agent profiles pair an agent and model with instructions, skills, MCP servers, approval rules, and project defaults.")
 
 ## Make a profile
 
-Press **New profile** and fill in its sections.
+Press **New profile** and configure its sections:
 
-- **Agent and model.** The agent (OpenCode in v1), then the **Provider**, one of your organization's [model providers](/docs/agents-and-models/model-providers) by name, then the **Model**, picked from the models that provider lists. Changing the provider clears a model it doesn't list. The profile's tasks use that provider's key and base URL and no other, so a profile runs only in projects whose list allows its provider (see below). A profile without a provider or a model can't be saved. Set its reasoning effort here too: one of the levels the model has, or Default, which leaves the endpoint's own.
-- **Instructions.** What every task with this profile should know. They're added beside each repo's `AGENTS.md`, never replacing it.
-- **Skills.** A skill is a `SKILL.md` and up to 20 files, at most 1 MiB each, that the agent reads when it needs them. Skills are written to the task's own config folder, never to the repo. Write or upload one here, or attach one from the organization's [library](/docs/agents-and-models/library), installed from its source and pinned.
-- **MCP servers.** An HTTP server by its URL and headers, or a stdio command that's in the image, or one from the [library](/docs/agents-and-models/library), installed from an MCP registry. They're reached through the runner's MCP proxy, so no header value or secret enters the box. A server can be marked read-only.
-- **Approval rules.** What waits for a member before the agent does it. See [Approval rules](/docs/agents-and-models/approval-rules).
-- **Plan first.** The first turn only proposes a plan. See [Plan first](/docs/agents-and-models/plan-first).
-- **Who may use it.** Everyone, or only the members you list.
+| Section | What it controls |
+|---|---|
+| **Agent and model** | The coding agent (OpenCode in v1), the [model provider](/docs/agents-and-models/model-providers), the model from that provider, and optional reasoning effort (or Default to defer to the endpoint) |
+| **Instructions** | Extra guidance appended beside each repository's `AGENTS.md` without replacing it |
+| **Skills** | Inline skills (`SKILL.md` plus up to 20 files, at most 1 MiB each) or pinned skills attached from the [library](/docs/agents-and-models/library), written to the task's config folder rather than the repo |
+| **MCP servers** | HTTP servers, stdio commands baked into the image, or pinned servers and connectors from the [library](/docs/agents-and-models/library), routed through the runner's MCP proxy so secrets never enter the box; can be marked read-only |
+| **Approval rules** | Actions that pause and wait for human approval before running ([Approval rules](/docs/agents-and-models/approval-rules)) |
+| **Plan first** | Forces the first turn to read code and propose a plan before editing anything ([Plan first](/docs/agents-and-models/plan-first)) |
+| **Who may use it** | Everyone in the organization, or a specific list of members |
 
-A profile's permissions and MCP servers win over a repo's own agent config. Its instructions and skills sit beside the repo's.
+A profile cannot be saved without both a provider and a model; changing the provider clears any model that the new provider doesn't list.
+
+**Precedence:** a profile's permissions and MCP servers always win over a repository's own agent config. Its instructions and skills sit alongside the repository's. Profiles you no longer need can be archived and viewed later under **Show archived profiles**.
 
 ## A repo's own skills
 
-A repo can carry skills of its own, in the folders the agents and `npx skills add` write them to: `.agents/skills`, `.claude/skills` and `.opencode/skills`. Each skill is a folder holding a `SKILL.md`. By default the agent gets every repo's skills beside the profile's. They're read from the task's own checkout in the box, so nothing is fetched, on every executor, and in a task with several repos each one's count.
+Repositories can ship their own skills in `.agents/skills`, `.claude/skills`, and `.opencode/skills` (each skill is a folder containing a `SKILL.md`). By default, the agent receives every repo's skills alongside the profile's skills, read directly from the task's checkout with nothing fetched over the network. In multi-repo tasks, every repo's skills are included.
 
-- **The profile wins a clash.** When a profile's skill has the same name as a repo's, the agent gets the profile's, and a library skill attached to the profile counts as the profile's. The runner's log names the repo's skill it left out, by its name only.
-- **A repo's config is still never read.** Only its skills folders are. A repo's `opencode.json`, with its MCP servers and permissions, stays unread.
-- **A project can turn them off.** A project admin turns **Repo skills** off under the project's **Settings › Repos**, and the agent then gets the profile's skills alone. The change is in the project's audit log, and reaches each task at its next session. A task in such a project runs only on a runner at protocol 1.6 or later, since an older runner hands the agent a repo's `.opencode/skills` whatever the setting says. Until one is online, the task waits and says why.
+- **The profile wins a clash:** if a profile skill (or an attached library skill) shares a name with a repo skill, the agent receives the profile's version and the runner logs the skipped repo skill by name only.
+- **Repo agent configs are never read:** only the skills folders are loaded; a repo's `opencode.json` (including its MCP servers and permissions) stays unread.
+- **Projects can disable repo skills:** a project admin can turn **Repo skills** off under **Settings › Repos** so agents receive only the profile's skills. The change is audited and takes effect on each task's next session.
 
-A profile you no longer use can be archived. Archived profiles stay listed under **Show archived profiles**.
+<details className="doc-details">
+<summary>Technical details: runner protocol requirement and legacy profiles</summary>
+
+- **Disabling repo skills requires runner protocol 1.6 or later:** older runners still expose `.opencode/skills` to the agent regardless of the project setting, so tasks in projects with **Repo skills** turned off wait until a runner on protocol 1.6+ is online and display the reason.
+- **Legacy profiles without an explicit provider:** profiles saved before ostra recorded a provider on each profile fall back to each project's own provider for that model. An upgrade automatically assigns a provider whenever only one provider served the model; otherwise the editor prompts you to pick one on the next save.
+
+</details>
 
 ## Where a profile runs
 
-A project's list of providers, under the project's **Settings › Models and keys**, decides which profiles run there: those whose provider it allows. **New task**, and a project's defaults, offer only those. A task on a profile whose provider the project doesn't allow (from a ticket, an automation or a reopen) waits with the reason, such as "The profile runs on dev endpoint, which this project's list doesn't allow", and Home's **Needs you** shows it to the organization's admins, who can allow the provider there. The editor's panel shows, for the provider you pick, each project and whether it allows it.
+A profile's tasks always use its configured provider's key and base URL. A project's provider allowlist under **Settings › Models and keys** controls which profiles can run in that project:
 
-A profile saved before ostra named profiles' providers may have none yet: each project's own key then serves its model, as before. The editor says so, and asks for a provider the next time you save it. An upgrade gives a profile its provider on its own when exactly one provider served its model.
+- **New task** and project defaults only offer profiles whose provider the project allows.
+- The profile editor shows every project and whether it allows the selected provider.
+- If a ticket, automation, or reopen targets a profile whose provider isn't allowed on the project, the task pauses with a plain reason (for example, "The profile runs on dev endpoint, which this project's list doesn't allow") and raises an item in **Needs you** for organization admins to allow the provider.
 
 ## Defaults per project
 
-Each project picks a default profile for each task kind: refine, code and review, among the profiles whose provider its list allows. The table on **Agent profiles** shows, under **Default for**, which projects use each one. A member starting a task, and an intake rule, can choose another profile among those they may use.
+Each project selects a default profile for each task kind — **refine**, **code**, and **review** — from the profiles whose provider it allows. The **Default for** column on **Agent profiles** shows where each profile is used. Any member starting a task, or an intake automation rule, can choose another profile they are permitted to use.

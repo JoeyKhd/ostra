@@ -4,31 +4,43 @@ description: "What a task may spend, and the monthly budgets above it."
 summary: "Every task has a spend cap; organizations and projects have monthly budgets."
 ---
 
-Spend is counted at the [key proxy](/docs/security/proxies), for every model call a task makes, in four token kinds (fresh input, output, cache reads and cache writes), each priced on its own from the model's prices. Each task, project and organization shows its spend. A figure that had to be estimated, because the endpoint reported no usage, is marked as one.
+ostra measures every model call at the [key proxy](/docs/security/proxies), pricing four token categories separately — fresh input, output, cache reads and cache writes — against each model's catalog or custom rates. If an endpoint omits usage metadata, ostra marks the estimated figure clearly with `≈`.
+
+| Guardrail | Scope | Default | Setting | When reached |
+|---|---|---|---|---|
+| **Task spend cap** | One task | $25.00 USD (max $2,000) | `OSTRA_TASK_SPEND_CAP_USD` | Key proxy stops the session, work is saved, task marks **Needs you**; raise the cap to reopen. |
+| **Task token cap** | One task using an unpriced model | 10,000,000 tokens | `OSTRA_TASK_TOKEN_CAP` | Same stop-and-save behavior, counted in tokens instead of dollars. |
+| **Monthly budget** | Organization and each project (UTC month) | Optional (set by admins) | `OSTRA_BUDGET_WARN_PERCENT` (80% warning) | At 80%, admins are notified once; at 100%, running turns finish while new tasks and automatic rounds wait as **held**. |
+
+![The organization Spend page showing monthly budget progress across projects, a held project over budget, per-model token breakdown and a budget editor drawer](/screenshots/spend-budgets.webp "Organization Spend page: track monthly budgets per project, inspect token breakdown by model and adjust limits to release held tasks.")
 
 ## Where a turn's spend shows
 
-A turn's spend, its tokens and its reasoning are never a line in the thread. They're in four places:
+Spend and token numbers stay out of the main thread prose so conversations stay clean. You can inspect them in four places:
 
-- **The opened run's footer**, with the rest of the turn's facts: `Turn 4 · High · 1.2k in · 3.4k out · 900 reasoning · $0.12 · saved, archive 193 kB`. An estimate carries `≈` (`≈$0.12`), and while the turn is still open the spend reads `$0.12 so far`.
-- **The time's tooltip**, on the turn's first run line, on hover or on focus: **Effort**, **Tokens** (`1.2k in · 3.4k out`), **Reasoning**, **Spend** and **Saved**. On a phone there's no tooltip; the footer holds the same facts.
-- **The properties panel's Usage group**, for the task as a whole: tokens, reasoning, cache reads and writes, spend, time and agent time.
-- **The Event log**, which holds every event of the task, the usage events included.
+- **Opened run footer:** shows the turn's effort, tokens, reasoning tokens, spend and archive size (`Turn 4 · High · 1.2k in · 3.4k out · 900 reasoning · $0.12 · saved, archive 193 kB`). Live turns show `$0.12 so far`, and estimates show `≈$0.12`.
+- **Timestamp tooltip:** hover or Tab-focus the time on a turn's first run line for **Effort**, **Tokens**, **Reasoning**, **Spend** and **Saved** (on phones, open the run footer instead).
+- **Properties panel › Usage:** task-wide totals for tokens, reasoning, cache reads/writes, elapsed time, agent time and spend against the cap (`$0.84 of $25.00`).
+- **Event log:** every raw usage event recorded for the task.
 
-The task's total is the panel's **Spend** row, against its cap (`$0.84 of $25.00`), and **Insights** sums projects and the organization.
+Organization-wide and per-project totals live on **Spend** and **Insights**.
 
 ## The spend cap
 
-Every task stops at its spend cap: 25 US dollars by default (`OSTRA_TASK_SPEND_CAP_USD`, at most 2,000). At the cap, the key proxy stops the session, the task shows **Needs you**, and its work is saved. Raise the cap to reopen it.
+Every task stops automatically when it reaches its spend cap (`OSTRA_TASK_SPEND_CAP_USD`, default $25.00 USD, up to $2,000). The key proxy ends the session cleanly, ostra saves the branches and session archive, and the task enters **Needs you**. Raise the task's cap and reopen it whenever you want the agent to continue.
 
 ## The token cap
 
-For a model with no known price, the task's cap is counted in tokens instead: 10,000,000 by default (`OSTRA_TASK_TOKEN_CAP`). The panel says when a task is capped by tokens.
+When a task uses a custom or local model with no configured price, ostra enforces a token cap instead (`OSTRA_TASK_TOKEN_CAP`, default 10,000,000 tokens) and indicates in the panel that the task is capped by tokens. Entering a price for that model on **Models** includes it in dollar budgets going forward.
 
 ## Monthly budgets
 
-Admins set a monthly budget for the organization and for each project. At 80%, its admins are told once, in the panel and by mail (`OSTRA_BUDGET_WARN_PERCENT`). At 100%, new tasks and automatic rounds wait, as "held", until an admin raises the budget or the month turns. Running tasks finish their current turn.
+Organization admins can set a monthly calendar budget (UTC) for the organization as a whole and for individual projects on **Organization › Spend**:
+
+1. At **80%** (`OSTRA_BUDGET_WARN_PERCENT`), admins receive a single warning in the panel and by email.
+2. At **100%**, running turns are allowed to finish cleanly, while new tasks and automatic review/CI rounds wait in a **held** state.
+3. Raising the budget above current spend releases held work in order, or work resumes automatically when the new calendar month starts.
 
 ## Insights
 
-**Insights** shows, for the organization and each project, pull requests opened and merged, the merge rate, the median time to a first pull request, the time spent waiting on people, tokens and spend. It's computed every few minutes, not live.
+Open **Insights** (at the organization or project level) to review delivery metrics alongside spend: pull requests opened and merged, merge rate, median time to first pull request, time spent waiting on people, token usage and total cost. Insights refreshes every few minutes rather than live.

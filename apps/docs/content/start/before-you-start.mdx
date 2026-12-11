@@ -3,23 +3,46 @@ title: "Before you start"
 description: "What a team needs before it installs ostra."
 ---
 
-Three things, and an optional fourth. Have them at hand and the [30-minute path](/docs/start/30-minute-path) holds.
+Three things are required to reach your first agent-made pull request in under 30 minutes ([The 30-minute path](/docs/start/30-minute-path)). Trackers, Slack, document connectors and Google Meet notes are all optional — you can add them in the panel whenever your team is ready.
+
+| Item | Required for first PR | What to have ready | Where you configure it |
+|---|---|---|---|
+| **Linux machine or VPS with Docker** | Required | Docker Engine with Compose 2.24+, `curl`, and free ports `3000` and `8787` (local Docker Compose or a one-file Dokploy VPS deploy) | [Install with Docker Compose](/docs/install/docker-compose) |
+| **GitHub organization** | Required | Admin access to create or connect a GitHub App and install it on your repositories | **Organization › GitHub** |
+| **Model provider** | Required | API base URL and bearer token (OpenAI-compatible or Anthropic Messages) | **Organization › Models** |
+| **Tracker (Linear, Jira Cloud, GitHub Issues)** | Optional | Admin access to a Linear workspace, Jira Cloud site or GitHub account (you can connect several per organization) | **Organization › Trackers** ([Trackers](/docs/install/trackers)) |
+| **Slack** | Optional | Permission to install an internal Slack app; works behind NAT over Socket Mode | **Organization › Slack** ([Slack](/docs/install/slack)) |
+| **Notion & Google Docs** | Optional | Dedicated service account or OAuth sign-in for team-shared MCP connectors | **Organization › Library › Connectors** ([Notion](/docs/install/notion), [Google Docs](/docs/install/google-docs)) |
+| **Google Meet notes** | Optional | An Internal Google Workspace OAuth client (no CASA review or Pub/Sub needed) | **Organization › Skills and MCP** ([Google Meet notes](/docs/install/google-meet-notes)) |
 
 ## A Linux machine with Docker
 
-The server, Postgres and a pool runner start from one compose file. The machine needs Docker Engine with the Compose plugin (`docker compose`) 2.24 or later, `curl`, and ports 3000 and 8787 free: the panel listens on 3000, and core, which runners connect to, on 8787.
+You have two fast single-file ways to run ostra, both covered in [Install with Docker Compose](/docs/install/docker-compose):
+
+- **Local or single-server Docker Compose:** download the release `compose.yaml` to bring up Postgres, the server and one `docker` pool runner. The machine needs Docker Engine with the Compose plugin (`docker compose`) 2.24 or later, `curl`, and ports `3000` (panel) and `8787` (core, where runners connect) free.
+- **One-file Dokploy VPS deploy:** point a Dokploy Docker Compose service at the repository's root `docker-compose.yml` to build and run the full stack — Postgres, local snapshot registry, base image, server and four `docker` pool runners — then attach your panel (`3000`) and core (`8787`) domains and set `OSTRA_ADMIN_PASSWORD` in Dokploy's **Environment** tab before the first deploy.
+
+Running on Kubernetes instead? See [Install with Helm](/docs/install/helm).
 
 > [!WARNING]
 > The pool runner mounts the Docker socket, which is root on this machine. Run pools on machines that do nothing else.
 
 ## A GitHub organization you administer
 
-ostra opens pull requests through a GitHub App, as the App's own bot, with the member as co-author. You need to be able to create an App and install it on the organization that holds your repos, or to have someone who can do it with you. The panel creates the App for you on GitHub, or connects one you already have.
+ostra opens pull requests through a GitHub App, as the App's own bot, with the member credited as co-author. You need permission to create a GitHub App and install it on the organization that holds your repositories (or someone who can click approve alongside you).
+
+From **Organization › GitHub**, the panel can create a fresh GitHub App for you in one flow or connect an App you already manage. For personal testing, you can also install the App on your own GitHub user account.
 
 ## A model provider's base URL and token
 
-Any provider with an API base URL and a bearer token: a hosted API, a gateway, or a model server on your own network. ostra detects whether the endpoint speaks the OpenAI-compatible or the Anthropic Messages format, lists its models and tests the connection. The token goes to the secret store and never reaches an agent.
+Bring any provider with an API base URL and a bearer token: a hosted API (such as Anthropic, OpenAI, Google or OpenRouter), an internal gateway, or a model server on your own network.
+
+When you test the connection in **Organization › Models**, ostra detects whether the endpoint speaks OpenAI-compatible or Anthropic Messages, lists its models and loads pricing from models.dev. Your token is saved in the secret store and never enters an agent's container.
 
 ## A tracker is optional
 
-With a tracker, tickets become tasks and ostra keeps their status in step. Linear, Jira Cloud and GitHub Issues all work, one connection per client's workspace, site or GitHub account ([Trackers](/docs/install/trackers)). Without one, tasks start from prompts. You can connect one at any time, so skip it for the first run. Jira needs an admin of its site and takes a service account, a scoped API token and an admin webhook, so it's a few minutes of its own: [Jira](/docs/install/jira).
+Connect a tracker when you want tickets to become tasks automatically and stay in status sync. Linear, Jira Cloud and GitHub Issues all work, with multiple connections per organization so agencies can isolate each client's workspace, site or GitHub account ([Trackers](/docs/install/trackers)).
+
+Without a tracker, your team starts tasks from plain prompts in the panel (or via `@ostra` once [Slack](/docs/install/slack) is connected). Skip the tracker for your first run and add it later whenever you like. Jira Cloud requires a site admin, a service account, a scoped API token and an admin webhook, so set aside a few extra minutes when you are ready: [Jira](/docs/install/jira).
+
+Ready to install? Follow [The 30-minute path](/docs/start/30-minute-path).

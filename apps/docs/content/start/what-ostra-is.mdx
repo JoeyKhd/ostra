@@ -3,29 +3,57 @@ title: "What ostra is"
 description: "The source-available, self-hosted control panel for coding agents."
 ---
 
-ostra is a source-available, self-hosted control panel that turns the coding agents your team already uses into cloud agents. The code is public, and you host it yourself, for your own team: there is no hosted version. ostra is source-available, not open source: the server and the panel are under the Sustainable Use License, and the runner, the protocol, the adapters and these docs are Apache-2.0.
+ostra is a source-available, self-hosted control panel that turns the coding agents your team already uses into cloud agents. The code is public, and you host it on your own infrastructure for your own team: there is no hosted version. The server and the panel are licensed under the Sustainable Use License; the runner, the protocol, the adapters and these docs are Apache-2.0.
+
+![Home in ostra showing items waiting on a person, active projects, weekly pull requests, monthly spend and runner pools](/screenshots/home.png "Home brings together everything that needs a decision, every project's activity, monthly spend and runner pool capacity.")
+
+## At a glance
+
+Product managers, designers and engineers work in the same panel: start a task from a ticket, a prompt or Slack, follow the live thread, inspect the running app and review the pull request when checks pass.
+
+| Capability | What your team gets |
+|---|---|
+| **Trackers & prompts** | Start tasks from [Linear](/docs/install/linear), [Jira Cloud](/docs/install/jira), [GitHub Issues](/docs/install/github-issues) or plain prompts; ostra keeps ticket status in step and links every PR back ([Trackers](/docs/install/trackers)). |
+| **Slack** | Mention `@ostra` in a project channel or DM over Socket Mode (no public URL needed) to start, steer, approve or reopen tasks from one status card ([Slack](/docs/install/slack)). |
+| **Connectors & docs** | Share remote tools across the team from a 24-connector MCP gallery with OAuth 2.1 — including [Notion](/docs/install/notion) and [Google Docs](/docs/install/google-docs) — scoped to all projects or one client's projects ([Connectors](/docs/agents-and-models/connectors)). |
+| **Meeting notes** | Sync project-scoped Google Meet notes and transcripts, hand them to agents, and review AI-drafted tickets before creating them in your tracker ([Google Meet notes](/docs/install/google-meet-notes)). |
+| **Coding agents** | Run [OpenCode](/docs/agents-and-models/opencode) and Claude Code through the same Agent Client Protocol (ACP) interface, backed by your own model providers. |
+| **Isolated boxes & previews** | Each task runs in its own box with a credential-holding sidecar ([The box](/docs/security/the-box)), captures screenshots and recordings, and serves a [live app preview](/docs/using-ostra/previews) beside the thread. |
+| **Long-lived tasks** | Steer an agent mid-turn, hand off to a teammate, or [reopen a task](/docs/using-ostra/reopening) months later with its branch and context intact. |
 
 ## The tracker is the source of truth
 
-A ticket from your tracker, or a plain prompt, becomes a **task**. Linear, Jira and GitHub Issues are the trackers at launch: an organization connects each client's Linear workspace, Jira Cloud site or GitHub account, several of each kind ([Trackers](/docs/install/trackers)). They're optional: without one, tasks start from prompts. When a task comes from a ticket, ostra keeps the ticket's status in step and links the pull request back on it.
+A ticket from your tracker, a `@ostra` mention in Slack, a drafted item from a Google Meet note or a plain prompt becomes a **task**. Linear, Jira Cloud and GitHub Issues are supported out of the box: one organization can connect several workspaces, Jira sites or GitHub accounts — useful for agencies working across clients ([Trackers](/docs/install/trackers)).
+
+Trackers are optional. Without one, anyone on the team starts tasks from **New task** or from Slack. When a task starts from a ticket, ostra keeps the ticket's status aligned as work moves forward and posts the pull request link back on the ticket.
 
 ## Tasks, runners and agents
 
-An agent works each task on its own branch, and ships a GitHub pull request for each repo it changes. At launch the agent is OpenCode, with more agents later through the same interface.
+An agent works each task on its own branch and ships a GitHub pull request for every repository it changes. ostra drives [OpenCode](/docs/agents-and-models/opencode) — and Claude Code through the same ACP adapter interface — so workflows, approval rules, skills and connectors stay consistent across agents.
 
-- A **project** holds its repos and its **environment**: the setup script, services, variables and secrets every task starts from.
-- A **runner** is a machine that runs tasks. It dials out to your ostra, so it works behind NAT. Servers join a **pool** with a join token; a laptop joins as a **personal runner** that runs only its owner's tasks.
-- On the `docker` and `kubernetes` executors, each task gets its own **box**: the agent's container, a **sidecar** that holds the task's credentials and proxies its model calls and git, and the environment's services. The agent never holds a model key or a GitHub token.
-- A reviewer sees the **running app**, not only the diff: screenshots and recordings in the task's thread, and the app live in a preview pane beside it.
-- Skills and MCP servers come from the organization's **library**: installed once by reference, pinned and hashed, and attached to agent profiles.
-- Anything that waits on a person shows as **needs you**: an approval, a question, a plan, a pull request to review. One member drives a task at a time, and anyone can take over. A task can be reopened months later.
+![Task thread in ostra showing a live plan, file edits, test run, inline approval card and right-hand properties panel](/screenshots/task.webp "Every task shows the agent's plan, file changes, test output and any action waiting on approval, with live spend and PR status on the right.")
+
+- **Projects and environments:** each **project** holds its repositories and its **environment** — the setup script, services, variables and secrets every task starts from.
+- **Runners:** a **runner** is a machine that executes tasks. It dials out to your ostra server, so it works behind NAT with no inbound ports. Servers join a shared **pool** with a join token ([Pools](/docs/runners/pools)); a laptop joins as a **personal runner** for its owner's tasks only ([Personal runners](/docs/runners/personal)).
+- **Isolated boxes and sidecars:** on the `docker` and `kubernetes` executors, each task gets its own **box** — the agent container, the environment's services and a **sidecar** that holds credentials and proxies model calls, git pushes and MCP requests. The agent never sees a model API key, GitHub token or OAuth token.
+- **The running app:** reviewers see more than a diff. Agents attach screenshots and recordings to the thread, and reviewers can open the [running app](/docs/using-ostra/the-running-app) in a [live preview pane](/docs/using-ostra/previews) right beside the conversation.
+- **Shared library and connectors:** skills and remote MCP servers live in **Organization › Library** — including the curated 24-connector gallery with OAuth 2.1, [Notion](/docs/install/notion) and [Google Docs](/docs/install/google-docs) — installed once, pinned and hashed, and scoped to the whole organization or selected client projects.
+- **Needs you and reopening:** approvals, agent questions, plans and pull requests waiting for review surface in **Needs you** ([Approvals](/docs/using-ostra/approvals)). One member drives a task at a time, any project member can take over, and any task can be [reopened months later](/docs/using-ostra/reopening).
+
+![Project environment screen showing a drafted setup script, environment variables, secrets, detected tools and services](/screenshots/environment.webp "A project's environment defines the setup script, tools, secrets and services once so every task starts from a working checkout.")
 
 ## What you host
 
-One install runs one organization: your team, with its members, its model providers and its runner pools. Sign-up is by invitation only: after the first admin, people join when an admin invites them.
+One install runs one organization: your team, your model providers, your integrations and your runner pools. Sign-up is invite-only: after the first admin account, teammates join through invitation links from **Organization › Members**.
 
-- **The server:** the panel and core, one image, on Postgres, the only database.
-- **Runners:** a pool runner on the same machine to start with, and more on your servers, your Kubernetes cluster or your members' laptops.
-- **Your models:** any provider with an API base URL and a token, in the OpenAI-compatible or the Anthropic Messages format.
+### What runs where
+
+| Component | Where it runs | What it handles |
+|---|---|---|
+| **Server (panel + core)** | One container image on your host, VPS or Kubernetes cluster | Web panel (`3000`), core API (`8787`), encrypted secret store, webhook/polling loops and Slack Socket Mode |
+| **Postgres** | Single database beside the server | Tasks, threads, audit log, job queue, encrypted secrets and (by default) blobs |
+| **Pool runners** | Dedicated Linux servers with Docker, or a Kubernetes cluster | Isolated task boxes, sidecar proxies and project services; dials out to core |
+| **Personal runners (optional)** | A team member's laptop (`ostra runner`) | Worktrees on that laptop for that member's own tasks |
+| **Model providers** | Your own hosted API, gateway or self-hosted model server | Any OpenAI-compatible or Anthropic Messages endpoint; billing stays on your account |
 
 Start with [Before you start](/docs/start/before-you-start).

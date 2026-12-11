@@ -120,5 +120,13 @@ describe("the docs site's static export", () => {
         expect(first, `docs/${section}'s navigation doesn't link ${page}`).toMatch(new RegExp(`href="[^"]*/docs/${section}/${page}/?"`));
       }
     }
+
+    // Embedded product screenshots render with basePath prefix and doc-figure framing (remarkImageOptions stays off).
+    const runningApp = await readFile(path.join(out, "docs", "using-ostra", "the-running-app", "index.html"), "utf8");
+    expect(runningApp).toContain('class="doc-figure"');
+    expect(runningApp).toContain('src="/ostra/screenshots/task-preview-pane.webp"');
+    expect(runningApp).toContain('src="/ostra/screenshots/task-preview-pane-light.webp"');
+    const connectors = await readFile(path.join(out, "docs", "agents-and-models", "connectors", "index.html"), "utf8");
+    expect(connectors).toContain('src="/ostra/screenshots/connectors-gallery.webp"');
   });
 });

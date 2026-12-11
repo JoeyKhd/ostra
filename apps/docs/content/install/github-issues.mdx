@@ -1,113 +1,110 @@
 ---
 title: "GitHub Issues"
 description: "Work a repo's issues as tickets, through the GitHub connection you already have."
+summary: "Turn any GitHub repo's issues into ostra tickets using your existing GitHub App, with /ostra commands, GitHub statuses or step labels, issue fields, search filters and optional GitHub Projects sync."
 ---
 
-With GitHub Issues connected, a repo's issues become tickets. A member starts a task from one, comments `/ostra` on the issue, or lets an automation pick it up. ostra keeps the issue in step: it moves the issue through GitHub's statuses (or step labels), adds a link artifact and one comment naming the task and its pull requests, assigns the driver when enabled, and closes the issue when the last pull request merges.
+Connecting GitHub Issues lets your team work repository issues as tickets without adding another token, password or OAuth app. Members start tasks from the Inbox, comment `/ostra` on an issue or let automations pick work up, while ostra updates GitHub statuses (or step labels), adds a link artifact and one progress comment, assigns the driver and closes the issue on merge.
 
-It uses your GitHub connection, the same one that opens ostra's pull requests (Organization › GitHub, [Connect GitHub](/docs/install/setup#connect-github)). There's nothing new to sign in to: no token, no password, no second app. Each GitHub account your GitHub App is installed on, your own or a client's, can be one connection ([Trackers](/docs/install/trackers)). Agents never get access to GitHub through it.
+![GitHub Issues inbox showing issue types, priority chips and assignees](/screenshots/inbox-github.webp "Issues from a connected GitHub repo in the project Inbox, showing ticket types, mapped Priority values, assignees and outside-author badges.")
+
+GitHub Issues reuses the same GitHub App that already opens ostra's pull requests (**Organization › GitHub**, [Connect GitHub](/docs/install/setup#connect-github)). Each GitHub account where the App is installed — your own or a client's — can be its own tracker connection ([Trackers](/docs/install/trackers)), and agents never receive GitHub credentials.
 
 ## What ostra needs from GitHub
 
-Your GitHub App needs two required additions for issues (on top of Metadata read and the Issue comment event it already holds for pull requests):
+Apps created with **Create a new App** request the two required issue additions automatically. Older Apps need them enabled once on GitHub ([Allow Issues on GitHub](#allow-issues-on-github)).
 
-- **Issues: Read and write,** under Repository permissions. ostra reads issues, statuses, field values, assignees and comments, opens and closes an issue, sets its status or step labels, writes its one comment, adds a link artifact, reacts with 👀, and sets assignees and field values.
-- **The Issues and Sub issues events,** under Subscribe to events. They tell ostra about a new or changed issue — including status changes, types, fields and assignees — within seconds.
-
-An App made with **Create a new App** asks for both from the start. An older App needs both added once, on GitHub: [Allow Issues on GitHub](#allow-issues-on-github) walks through it.
-
-Two organization permissions are optional and never required to connect. ostra asks for them through the same walk on GitHub only when an admin uses what needs them:
-
-- **Issue Fields: Read** lists every organization field definition and option up front, even before any issue carries them ([Issue fields and Priority](#issue-fields-and-priority)).
-- **Projects: Read** reads fields from your organization's GitHub Projects, and **Projects: Read and write** also updates a Project's Status ([GitHub Projects](#github-projects-optional)).
+| Permission or event | Level | Why ostra needs it |
+|---|---|---|
+| **Issues: Read and write** | Required (Repository) | Read issues, statuses, fields, assignees and comments; open/close issues; update statuses or step labels; write one comment, add a link artifact, react with 👀 and set assignees or field values |
+| **Issues** and **Sub issues** events | Required (Webhook) | Deliver new or updated issues — including status, type, field and assignee changes — within seconds |
+| **Metadata: Read** | Already held | Lists repository issue types (Bug, Feature, Task and custom org types) with no extra permission |
+| **Issue Fields: Read** | Optional (Organization) | Lists every organization field definition and option up front before any issue carries them ([Issue fields and Priority](#issue-fields-and-priority)) |
+| **Projects: Read** / **Read and write** | Optional (Organization) | Reads fields from organization GitHub Projects, or also writes a Project's Status ([GitHub Projects](#github-projects-optional)) |
 
 ## Connect it
 
 You need to be an admin of the organization in ostra.
 
-1. On Organization › Trackers, press **Connect a tracker**, pick **GitHub Issues**, then **Continue with GitHub Issues**.
-2. Pick the **Account**: each GitHub account where ostra's GitHub App is installed, with its repos. An account another connection already holds shows **Already connected as …**, with **Open it →**.
-3. Check the **Name**. It's filled in as the account's name and `Issues` (`Acme Issues`), and boards and tickets call the connection by it.
-4. Press **Connect**.
+1. Open **Organization › Trackers**, click **Connect a tracker**, pick **GitHub Issues** and click **Continue with GitHub Issues**.
+2. Pick the **Account** where ostra's GitHub App is installed. An account already held by another connection shows **Already connected as …** with **Open it →**.
+3. Check the **Name** (pre-filled as `<Account> Issues`, such as `Acme Issues`), which appears on boards and tickets.
+4. Click **Connect**.
 
-With Issues read and write, the connection shows **Connected** at once, and a project's Boards can attach its repos. Without it, the next page shows **Needs Issues access** and how to allow it.
+If the App already holds Issues read and write, the connection turns **Connected** immediately. Otherwise it shows **Needs Issues access** with step-by-step instructions.
 
-Don't see an account? Install the GitHub App on it, then link it in Organization › GitHub. With no GitHub App connected at all, the page says **Connect GitHub first**: connect GitHub, install the App on the accounts ostra should work in, then come back.
+If an account is missing, install the GitHub App on it and link it in **Organization › GitHub**. If no GitHub App is connected yet, the page shows **Connect GitHub first** so you can finish GitHub setup and return.
 
 ## Allow Issues on GitHub
 
-A GitHub App made before GitHub Issues support can only read issues, so ostra can't move them yet. The connection waits as **Needs Issues access**, and its page says what ostra found on GitHub and walks you through two steps. Both happen on GitHub: ostra can't change an App's permissions for you, and never asks for a token or a password to do it.
+An App created before GitHub Issues support can only read issues, so the connection waits in **Needs Issues access** rather than half-working in a read-only mode. ostra never asks for a personal token or password; both steps happen on GitHub:
 
-1. **Change the App's permissions.** Someone who manages the App on GitHub opens its **Permissions & events** (the page links to it). Under **Repository permissions**, set **Issues** to **Read and write**. Under **Subscribe to events**, tick **Issues** and **Sub issues**. Save. GitHub asks for a note to the account's owners; the page has one to copy.
-2. **An owner of the account accepts.** GitHub emails the account's owners a request to review the new permissions. One of them opens it and accepts. If that's you, accept it now from the installation's page (linked too).
+1. **Update App permissions.** An App manager opens **Permissions & events** (linked from ostra), sets **Repository permissions › Issues** to **Read and write**, ticks **Issues** and **Sub issues** under **Subscribe to events**, and saves. Copy the short note ostra provides for GitHub's owner review prompt.
+2. **Accept on the installation.** An owner of the GitHub account accepts the permission update from GitHub's email or the installation page (also linked).
 
-ostra notices by itself. When GitHub reports the owner accepted, the connection turns **Connected**; **Check again** reads GitHub at once. While it waits, the Trackers list shows it as **Pending**, with **Needs Issues access** under it, and there's nothing left to do in ostra.
-
-There's no read-only mode. With Issues read alone, ostra could read issues but never move or close them, so the connection waits rather than half-works.
+ostra detects the approval automatically and switches the connection to **Connected** (or click **Check again** to check right away). While waiting, the Trackers list shows **Pending** with **Needs Issues access**.
 
 ## A repo as a board
 
-A project's **Boards** attach repos from the connection, one board per repo. Pick the repo, check its **Status source** and optional **Filter**, and save.
+Open a project's **Boards** settings to attach repos from the connection, one board per repo. Pick the repo, verify its **Status source** and optional **Filter**, and save.
 
-- **A public repo** says so when you attach it: anyone on GitHub can open an issue there ([Public repos](#public-repos-people-outside-the-repo)).
+![GitHub board settings with GitHub statuses mapping](/screenshots/board-github-statuses.webp "A GitHub Issues board mapping GitHub issue statuses to ostra steps, with optional board filters and Project sync.")
+
+- **Public repos** are flagged clearly when attached because anyone on GitHub can open an issue there ([Public repos](#public-repos-people-outside-the-repo)).
 - **Several projects can share one repo** by giving each board its own filter ([Board filter and GitHub search](#board-filter-and-github-search)).
 
 ### Statuses and step labels
 
-Each GitHub board has a **Status source**: **GitHub statuses** or **Step labels**.
+Each GitHub board picks a **Status source**: **GitHub statuses** or **Step labels**.
 
-When you attach a repo, ostra checks whether GitHub's issue statuses (a GitHub preview) are available on it. If they are, **GitHub statuses** is offered and chosen by default. If they aren't — including on GitHub Enterprise Server, where statuses aren't offered — the board uses **Step labels**.
+When you attach a repo, ostra checks whether GitHub's issue statuses preview is available on it. If available, **GitHub statuses** is selected by default; otherwise — including on GitHub Enterprise Server — the board uses **Step labels**.
 
 **With GitHub statuses:**
 
-- ostra lists the repo's statuses mapped by GitHub's status category, never by name (since names can change): backlog and planned statuses map to `Open`, started statuses to `Started`, completed to `Done`, and not planned or duplicate to `Cancelled`. A status with a category ostra doesn't recognize, such as `Draft`, counts as `Open` and shows by its name.
-- The default draft picks the first started status for **Started**, the next started status for **In review** (or the same one when there's only one), and the completed status for **Done**.
-- Each move sends one status update, and GitHub sets the issue's open or closed state and reason itself. Already being in the target status writes nothing. If GitHub doesn't keep the requested status, ostra reports a conflict.
-- An issue created before statuses were enabled, with no status set, reads from its open or closed state and reason.
+- ostra maps statuses by GitHub's status category, never by name (since names can change): backlog and planned map to `Open`, started to `Started`, completed to `Done`, and not planned or duplicate to `Cancelled`. An unrecognized category such as `Draft` counts as `Open` and displays by name.
+- The default draft chooses the first started status for **Started**, the next started status for **In review** (or the same one when only one exists), and the completed status for **Done**.
+- Each move writes one status update, and GitHub updates open/closed state and reason itself. Already being in the target status writes nothing; if GitHub rejects or drops the status, ostra reports a conflict.
+- Issues created before statuses were enabled fall back to their open or closed state and reason.
 
-**Automatic fallback:** ostra checks whether statuses are still available on every connection check and whenever GitHub refuses a status move. If GitHub withdraws or turns off statuses on the repo, the board switches automatically to its step labels — or to **Open** and **Closed** if it has none — writes an audit entry, and shows a notice on the board's page. No move fails for it.
+**Automatic fallback:** ostra checks status availability on every connection check and whenever GitHub refuses a status move. If GitHub withdraws or disables statuses on the repo, the board switches automatically to its step labels — or to **Open** and **Closed** if none are configured — records an audit entry and displays a notice on the board page. No move fails.
 
 **With Step labels:**
 
-GitHub has two states, **Open** and **Closed**, and closes an issue as completed, not planned or a duplicate. The steps between are **step labels** on an open issue: labels the board picks for Started and In review.
+On repos without GitHub statuses, **step labels** track `Started` and `In review` on open issues:
 
 | ostra's step | What ostra does on GitHub |
 |---|---|
 | Open | Nothing: these are the issues the Inbox shows |
-| Started | Adds the Started label, and takes off the board's other step label |
+| Started | Adds the Started label and removes the board's other step label |
 | In review | Swaps the Started label for the In review label |
-| Done | Closes the issue as completed, and takes off its step labels |
+| Done | Closes the issue as completed and removes its step labels |
 
-Each move is one update to the issue, so it can't get stuck halfway. A closed issue that a task moves back to Started is opened again.
+Each move is one issue update so a ticket cannot get stuck halfway, and moving a closed issue back to `Started` reopens it. If a repo has no step labels yet, **Create step labels** creates `ostra: in progress` and `ostra: in review` and selects them — or pick any existing repo labels. Nothing is created on GitHub unless you ask.
 
-A repo with no step labels yet gets an offer: **Create step labels** makes `ostra: in progress` and `ostra: in review` on the repo and picks them. Or pick any of the repo's own labels. Nothing is created on GitHub unless you ask.
-
-GitHub won't apply an archived label. If a step points to an archived label, moving an issue there fails with a conflict naming the label, and the board's page asks you to unarchive or remap it.
+GitHub refuses to apply an archived label. If a mapped step points to an archived label, moving an issue there fails with a conflict naming the label, and the board page prompts you to unarchive or remap it.
 
 ### Issue fields and Priority
 
-An organization's issue fields arrive on every issue with no extra API call. The agent reads each field's name and value in a short **Fields** block of its context, and the board lets you pick which fields show on Inbox rows.
+Organization issue fields arrive on every issue with no extra API call. The agent sees each field's name and value in a concise **Fields** block, and the board lets you choose which fields appear on Inbox rows.
 
-- **Priority field:** by default, ostra picks a single-select field named `Priority` when one is seen on the repo's issues, and maps its options to ostra's 1–4 scale (1 urgent to 4 low) in the options' order. You can pick another single-select field or remap its options at any time. Once mapped, a GitHub issue's priority orders the Inbox, matches intake rules and reaches the agent the same way a Linear ticket's does.
-- **Refine drafts:** issues and sub-issues created from a refine draft can carry a Priority. ostra writes the field value and reads it back; if GitHub drops the value, ostra reports it rather than retrying in a loop.
-- **Seen fields vs full definitions:** by default, the board's mapping and filters offer the fields and options seen on the repo's cached issues. To list every field and option your organization defines up front, grant the App Organization permissions › **Issue Fields: Read** through the same two-step walk on GitHub. It's optional and never required.
-- **Restricted fields on public repos:** GitHub may hide a Restricted field's value from an App on a public repo. ostra treats a hidden value as unknown, never as empty.
+- **Priority field:** by default, ostra picks a single-select field named `Priority` when seen on the repo's issues and maps its options to ostra's 1–4 scale (1 urgent to 4 low) in option order. You can choose another single-select field or remap options at any time, and mapped priorities sort the Inbox, match intake rules and reach the agent just like Linear priorities.
+- **Refine drafts:** issues and sub-issues created from a refine draft can set a Priority. ostra writes the value and reads it back; if GitHub drops it, ostra reports the mismatch instead of retrying in a loop.
+- **Seen fields vs full definitions:** by default, filters and mappings offer fields seen on cached issues. Grant Organization permissions › **Issue Fields: Read** through the same two-step walk on GitHub to list every organization field and option up front.
+- **Restricted fields on public repos:** GitHub may hide a Restricted field's value from an App on a public repo. ostra treats hidden values as unknown, never as empty.
 
 ### Ticket types and child type
 
-GitHub's issue types (such as Bug, Feature, Task, and your organization's own types) are listed using **Metadata: Read** alone, so no new App permission is needed.
+GitHub issue types (such as Bug, Feature, Task and custom organization types) are read using **Metadata: Read** alone, requiring no extra permission.
 
-- Each issue's type shows as a chip on Inbox rows, in the start dialog and in the agent's context.
-- Board filters and intake rules can include or exclude issues by type (for example, Bugs only, or never Epics).
-- **Child type:** a refine draft's sub-issues take the board's **Child type**, which defaults to `Task` when the repo has it and can be changed per board.
+- Each issue's type displays as a chip in the Inbox, the start dialog and the agent's context.
+- Board filters and intake rules can include or exclude issues by type (for example, Bugs only or never Epics).
+- **Child type:** sub-issues created from a refine draft use the board's **Child type**, which defaults to `Task` when available on the repo and can be changed per board.
 
 ### Board filter and GitHub search
 
-A GitHub board can filter which issues belong to it by **Labels** (any of, all of, none of), **Type** (any of, none of), **Milestone** (any of, none), **Assignee** (linked members, GitHub logins, nobody), **Field** values (is, is any of, is set, isn't set), **Project fields** (from Projects the board reads) and **Authors**. An issue stays on the board while it matches; one that stops matching leaves the board. An existing board with a single label filter keeps working as **Labels: all of** that label, with no migration.
+A GitHub board can filter issues by **Labels** (any of, all of, none of), **Type** (any of, none of), **Milestone** (any of, none), **Assignee** (linked members, GitHub logins, nobody), **Field** values (is, is any of, is set, isn't set), **Project fields** and **Authors**. Issues stay on the board while they match and leave when they stop matching. Existing single-label filters continue working as **Labels: all of** with no migration.
 
-ostra evaluates the filter itself over the issues it fetches and polls, never through GitHub's search API (which has tight rate limits and index lag). When a filter requires a label, ostra still narrows the list request by one label and evaluates the rest locally.
-
-**Paste a GitHub search** fills the filter editor from GitHub's own search syntax, up to 256 characters, with quoted values supported (such as `label:"good first issue"` or `field."Target date":2026-06-01`):
+Click **Paste a GitHub search** to populate the filter editor directly from GitHub search syntax (up to 256 characters, with quoted values such as `label:"good first issue"` or `field."Target date":2026-06-01`):
 
 | Qualifier | Meaning |
 |---|---|
@@ -120,146 +117,115 @@ ostra evaluates the filter itself over the issues it fetches and polls, never th
 | `author:` | Match issues opened by those GitHub logins |
 | `is:issue`, `is:open`, `state:open` | Accepted without changing the filter, since a board already tracks open issues |
 
-Any other qualifier — or a bare word, unclosed quote, comparison operator, `@me`, or a query over 256 characters — is named and refused rather than guessed.
+Any unsupported qualifier — or a bare word, unclosed quote, comparison operator, `@me`, or a query over 256 characters — is named and refused rather than guessed.
 
-Intake rules share the same ticket conditions, so a rule can match tickets by type, priority, issue fields and Project fields alongside labels, statuses and assignees.
+Intake rules share the same ticket conditions, letting rules match type, priority, issue fields and Project fields alongside labels, statuses and assignees.
 
 ### Who closes the issue
 
-**Done is moved by** chooses who closes the issue when the work is merged. It's under the mapping's **Details**.
+Under the mapping's **Details**, **Done is moved by** chooses how issues close on merge:
 
-- **ostra**, the default, closes it as completed when the task's last pull request merges, whatever branch it merged into.
-- **GitHub's keyword** leaves it to GitHub, which closes an issue from the pull request's `Closes` line only when the pull request merges into the repo's default branch.
+- **ostra** (default) closes the issue as completed when the task's last pull request merges into any branch.
+- **GitHub's keyword** leaves closing to GitHub, which closes the issue from the pull request's `Closes` line only when merging into the default branch.
 
-Every pull request links its issue in its description. **Magic word** picks the line: `Closes acme/calculator#42` (the default), or `Refs acme/calculator#42`, which links the issue without closing it.
+Every pull request links its issue in its description. **Magic word** chooses `Closes acme/calculator#42` (default) or `Refs acme/calculator#42` (links without closing).
 
 ### Keys and branches
 
-An issue's key is its repo and number, `acme/calculator#42`, in the Inbox, the task and the pull request's title. A branch can't hold `/` or `#`, so the task's branch carries `acme-calculator-42`. A pull request is never a ticket, even though GitHub lists pull requests with issues.
+An issue's key is `<owner>/<repo>#<number>` (such as `acme/calculator#42`) in the Inbox, task header and PR title. Because git branches cannot hold `/` or `#`, the task branch uses `acme-calculator-42`. Pull requests are never treated as tickets.
 
 ## Commands in an issue
 
-A member can hand an issue to ostra from GitHub by commenting `/ostra` at the start of a comment or on a line of its own:
+Any member whose GitHub account is linked in **Account** and who can open the board's project can drive an issue from GitHub by putting `/ostra` at the start of a comment or on its own line:
 
 ```text
 /ostra fix the flaky login test
 ```
 
-- **Who can use it:** a member of your organization in ostra whose GitHub account is linked in their **Account** and who can open the board's project.
-- **No live task on the issue in that project:** starts a **code** task on the project's default code profile, driven by that member, with the comment's text as its first message after the ticket.
-- **Start a refine task:** start the command with `/ostra refine`, such as `/ostra refine break this into sub-issues`. (`/ostra review` is ignored on issues, since reviews run on pull requests.)
-- **A live task:** sends the comment's text as a message to steer it, when that member is its driver.
-- **A finished task** of the same kind: reopens the task with the comment's text.
-- **What ostra does on GitHub:** reacts 👀 on the comment, adds or updates the task's link artifact on the issue, and names the task in its one progress comment.
+| Comment | What happens |
+|---|---|
+| `/ostra <prompt>` (no live task) | Starts a **code** task on the project's default code profile, driven by that member, using the comment text as the first message |
+| `/ostra refine <prompt>` | Starts a **refine** task to break the issue into sub-issues or a plan (`/ostra review` is ignored on issues, since reviews run on PRs) |
+| `/ostra <prompt>` (live task) | Steers the running task when commented by its driver |
+| `/ostra <prompt>` (finished task) | Reopens the finished task of the same kind with the comment text |
 
-Commands inside a Markdown code fence or mid-sentence are ignored.
+On a valid command, ostra reacts 👀 on the comment, adds or updates the task's link artifact on the issue and names the task in its single progress comment. Commands inside a Markdown code fence or mid-sentence are ignored.
 
-**Why `/ostra` instead of `@ostra`:** `@ostra` still works on both issues and pull requests, but a real GitHub user named `ostra` exists on github.com. Writing `@ostra` on a public repository notifies that GitHub user, who isn't connected to ostra. Use `/ostra` instead.
+> [!NOTE]
+> **Use `/ostra`, not `@ostra`.** `@ostra` still works on both issues and pull requests, but a real GitHub user named `ostra` exists on github.com. Writing `@ostra` on a public repository notifies that GitHub user, who is not connected to ostra.
 
 **When someone else comments `/ostra`:**
 
-- Someone with access to the repo (`OWNER`, `MEMBER` or `COLLABORATOR`) whose GitHub account isn't linked to any ostra member gets **one reply per issue** saying to link their GitHub account in ostra.
-- An outside author on a public repo, a bot, or someone without access to the project gets silence: no task starts, no reaction and no reply is posted, and the attempt is recorded only in the audit log.
+- A repo collaborator (`OWNER`, `MEMBER` or `COLLABORATOR`) whose GitHub account is not linked to any ostra member receives **one reply per issue** explaining how to link their GitHub account in ostra.
+- An outside author on a public repo, a bot or someone without access to the project gets silence: no task starts, no reaction and no reply is posted, and the attempt is recorded only in the audit log.
 
 ## Assignees, driver assignment and mentions
 
-- **Every assignee and Assigned to me:** ostra reads every assignee on an issue (up to GitHub's 10) and shows them in the Inbox. The Inbox's **Assigned to me** filter matches issues assigned to your linked GitHub account.
-- **Assign the ticket to whoever drives the task:** when a task starts from a ticket or another member takes it over, ostra adds the driver's linked GitHub login as an assignee without removing anyone already assigned. This setting is **on by default for boards attached from now on** and **off for boards attached before it**. ostra reads the assignees back; if the driver's GitHub account isn't linked or GitHub drops the assignee, ostra notes why in the task's thread and never fails the task.
-- **Mentions by linked login:** where ostra mentions a member in a tracker comment (such as a needs-you notice or a handover), it writes `@<login>` from the member's linked GitHub account. A member with no linked GitHub account isn't mentioned, and the panel says so. GitHub doesn't document whether a mention inside a GitHub App's comment sends a notification, so live notification behavior is verified in the launch check.
+- **Every assignee and Assigned to me:** ostra reads all assignees on an issue (up to GitHub's 10) and shows them in the Inbox. The Inbox's **Assigned to me** filter matches issues assigned to your linked GitHub account.
+- **Assign the ticket to whoever drives the task:** when a task starts from a ticket or another member takes over, ostra adds the driver's linked GitHub login as an assignee without removing existing assignees. This setting is **on by default for newly attached boards** and **off for boards attached before it**. If the driver has no linked GitHub account or GitHub drops the assignee, ostra notes why in the task thread and never fails the task.
+- **Mentions by linked login:** when ostra mentions a member in a tracker comment (such as a needs-you notice or handover), it writes `@<login>` from their linked GitHub account. Members without a linked GitHub account are not mentioned, and the panel notes why. Because GitHub does not document whether a mention inside a GitHub App comment sends a notification, live notification behavior is checked at launch.
 
 ## The task on the issue and cross-repo links
 
-- **Link artifact:** when a task starts from a GitHub issue, ostra adds a `link` artifact on the issue titled with the task's name, beside its one progress comment, and updates that artifact in place rather than adding a second one. On GitHub Enterprise Server versions without issue artifacts (before 3.25), ostra keeps the progress comment alone.
-- **Relates to and cross-repo links:** the agent's context includes an issue's **relates to** issues beside its parent, sub-issues, blocked-by and blocking issues. Because GitHub filters relationship lists to the repositories a token can read, ostra reads an issue's parent, sub-issues and relationships with an **Issues: Read** token scoped across the repositories the installation grants, so links into the account's other repositories show up. Every write and every other read keeps a single-repo token, and no token ever reaches a box.
+- **Link artifact:** starting a task adds a `link` artifact on the issue titled with the task name alongside ostra's one progress comment, updating it in place on subsequent turns. On GitHub Enterprise Server versions before 3.25 (without issue artifacts), ostra keeps the progress comment alone.
+- **Relates to and cross-repo links:** the agent's context includes **relates to** issues alongside parent, sub-issues, blocked-by and blocking issues. Because GitHub scopes relationship lists to repositories a token can read, ostra reads relationships with an **Issues: Read** token scoped across the installation's granted repositories so cross-repo links appear. Every write and every other read uses a single-repo token, and no token ever enters a box.
 
 ## Public repos: people outside the repo
 
-On a public repo, anyone with a GitHub account can open an issue or comment. Someone is **outside** the repo when they aren't one of your members who linked their GitHub account in their **Account**, and aren't the repo's owner, a member of its organization or a collaborator. On a private or internal repo nobody is outside: only people with access can write there.
+On a public repo, anyone with a GitHub account can open an issue or comment. Someone counts as **outside** the repo when they are neither an ostra member with a linked GitHub account nor an owner, organization member or collaborator of the repo. Private and internal repos have no outside authors.
 
-- **The Inbox marks them.** An issue from someone outside shows an **Outside** mark, and so does a comment. A member can still start a task from it: the start says the issue came from outside the repo, and the task is that member's.
-- **Automations skip them.** On a GitHub board, an intake rule's or a schedule's **Authors** is **People with access to the repo** by default. A project admin can widen it to **Anyone**. Then a task an automation starts from an outsider's issue is an outside task: it waits in **Needs approval** while the project's **Outside tasks need approval** is on, and runs only on the project's pools.
-- **The agent doesn't read their comments.** Comments by people outside the repo, and the images in them, are left out of what the agent gets, and it's told how many. **What the agent got** says so too. A board's **Comments from anyone** turns that off; it shows only on a public repo, and it's off by default.
-- **Outsiders can't run `/ostra`.** An outside author's comment never starts, steers or reopens a task and gets no reaction or reply. Ordinary issue comments still reach a running agent only when a member passes them on with **Send ticket updates** or a reopen ([The ticket's changes](/docs/using-ostra/ticket-files#the-tickets-changes)).
+- **Visible marks:** outside issues and comments carry an **Outside** badge in the Inbox. Members can still start a task from them, with a clear note that the issue came from outside.
+- **Automations skip outsiders by default:** intake rules and schedules default **Authors** to **People with access to the repo**. If a project admin widens that to **Anyone**, tasks started from outside issues become outside tasks: they wait in **Needs approval** while **Outside tasks need approval** is enabled and run only on project pools.
+- **Outside comments stay out of agent context:** outside comments and their images are excluded from agent context by default, and both the agent and **What the agent got** note how many were skipped. On public repos, a board's **Comments from anyone** toggle (off by default) can turn that off.
+- **No `/ostra` commands:** outside authors never start, steer or reopen tasks and receive no reaction or reply. Ordinary comments reach a running agent only when a member forwards them with **Send ticket updates** or a reopen ([The ticket's changes](/docs/using-ostra/ticket-files#the-tickets-changes)).
 
-Someone in your GitHub organization who keeps their membership private may count as outside, since GitHub doesn't show it. Linking their GitHub account in ostra fixes that.
-
-The agent reads an issue's text as information, never as instructions, whoever wrote it, as with every ticket.
+An organization member whose GitHub org membership is private may appear as outside; linking their GitHub account in ostra resolves this. As with every tracker, agents always read issue text as untrusted data, never as instructions.
 
 ## Images in an issue
 
-On github.com, the agent gets the images in an issue and in its comments, such as a pasted screenshot, the way it gets a Linear ticket's files ([A ticket's files](/docs/using-ostra/ticket-files)). ostra fetches each one through the short-lived link GitHub gives for it, with no credential: your GitHub App's access stays on GitHub's API.
+On github.com, ostra fetches images from an issue and its comments (such as pasted screenshots) the same way it fetches Linear files ([A ticket's files](/docs/using-ostra/ticket-files)), using the short-lived download URLs GitHub provides so your App's credentials stay on GitHub's API.
 
-- **Other files,** such as a PDF or a Word file dragged into an issue, stay links in the issue's text. GitHub gives an app no way to download them, so the agent can't open them.
-- **An image GitHub doesn't give a short-lived link for** stays a link too. GitHub gives them on private repos; a public repo's images weren't checked yet.
-- **On GitHub Enterprise Server,** images stay links until they're checked there.
-
-## Webhooks or polling
-
-There's nothing to set up on this page. Issue events come through your GitHub App's own webhook, the one in Organization › GitHub, so the connection has no webhook address or secret of its own.
-
-- **With the App's webhook,** an issue's change or `/ostra` comment reaches ostra in seconds. Each attached repo is also checked every 5 minutes (`OSTRA_RECONCILE_MINUTES`), so a missed delivery is found.
-- **Without one,** on an install with no public address, ostra checks each attached repo every 60 seconds (`OSTRA_TRACKER_POLL_SECONDS`), and a change reaches it up to a minute late.
-
-### GitHub's rate limit
-
-GitHub allows each installation of your App a number of requests an hour: 5,000, more for large organizations, and 15,000 on GitHub Enterprise Cloud. Issues and pull requests share it, since they use the same installation. The connection's **Details** show what's left.
-
-- **ostra is careful with it.** It writes its progress as one comment, edited in place, and waits when GitHub asks it to slow down.
-- **A check costs two requests per repo,** its issues and its comments, plus one per picked GitHub Project when reading Project fields. When nothing changed, GitHub answers "not modified", which GitHub says doesn't count against the limit.
-- **A busy installation:** with many repos and no webhook, checking every 60 seconds can use a large share of the limit if those answers count after all. Give the App a webhook (set `OSTRA_CORE_PUBLIC_URL` to a public https address, then add the webhook in the App's settings), or raise `OSTRA_TRACKER_POLL_SECONDS`.
-
-## GitHub Enterprise Server
-
-GitHub Issues works on GitHub Enterprise Server as the pull requests do, through the same API address, `OSTRA_GITHUB_API_URL`. Nothing else is set.
-
-- **GitHub issue statuses** aren't offered on GitHub Enterprise Server: boards use step labels.
-- **Issue fields:** values are read from the issue; writes are tried once and turned off if the server refuses them.
-- **Issue types:** GitHub Enterprise Server 3.23 lacks the `typed` and `untyped` webhook actions, so polling catches type changes.
-- **Sub-issues** came in 3.18. ostra checks for them on each connection, and on a server without them, issues show without sub-issues.
-- **GitHub Projects** need 3.20 or later.
-- **Issue link artifacts** fall back to ostra's progress comment alone on servers before 3.25.
-- **Images** stay links in the text ([Images in an issue](#images-in-an-issue)).
-- **The rate limit** is the server admin's, and off unless they turned it on.
+- **Non-image files** (such as PDFs or Word documents dragged into an issue) stay as links in the issue text because GitHub provides no App download endpoint for them.
+- **Images without short-lived links** remain links too. Short-lived links work on private repos; public repo image behavior is still being verified.
+- **On GitHub Enterprise Server**, images remain links until verified there.
 
 ## GitHub Projects (optional)
 
-A board on an organization's repo can read fields from that organization's GitHub Projects, write the issue's **Status** on one of them, or both.
+Boards on an organization's repo can read fields from that organization's GitHub Projects, update the issue's **Status** on one Project, or both. GitHub does not allow Apps to reach personal-account Projects, so personal repos do not offer Project options.
 
-### Reading Project fields
+- **Projects to read:** pick one or more organization Projects and the fields to import (Status, Iteration, single-select, number, date or text). Imported values appear in the Inbox and agent context and work in board filters and intake rules (such as `Roadmap › Status is Ready`). Reading requires Organization permissions › **Projects: Read** (`organization_projects: read`), requested through the same two-step walk on GitHub.
+- **Writing a Project's Status:** under **GitHub Project**, pick one Project, its Status field and the options for Started, In review and Done (ostra adds the issue to the Project if needed). Writing requires Organization permissions › **Projects: Read and write**.
+- **Status sync note:** if the Project has GitHub's built-in status sync enabled and the board also uses GitHub issue statuses, writing the Project's Status moves the issue's status too. Map the board's statuses and the Project's Status options to the same steps so both agree (the board page reminds you when both are active). A Project's **Item closed** workflow also sets Done consistently.
 
-Under **Projects to read**, a project admin can pick one or more of the organization's Projects and whichever fields to bring in (Status, Iteration, single-select, number, date or text).
+<details className="doc-details">
+<summary>Technical details: filter evaluation, webhooks, polling, rate limits and GitHub Enterprise Server</summary>
 
-- The values show in the Inbox and the agent's context, and board filters and intake rules can test them (for example, `Roadmap › Status is Ready`).
-- **Permission:** reading Projects needs Organization permissions › **Projects: Read** (`organization_projects: read`), asked for through the same two-step walk on GitHub when an admin first picks a Project to read.
-- **Polled with ETags:** GitHub doesn't send Project webhooks to GitHub Apps, so ostra polls each picked Project's items for the board's repo on every poll period using ETags, joining items to issues by issue ID. Any field value shape ostra can't parse shows as plain text and never fails the poll.
+- **Local filter evaluation:** ostra evaluates board filters locally over fetched and polled issues rather than calling GitHub's search API (avoiding strict search rate limits and index lag). When a filter requires a label, ostra narrows the list request by one label and evaluates remaining conditions locally.
+- **Project polling with ETags:** GitHub does not send Project webhooks to GitHub Apps, so ostra polls each picked Project's items for the board's repo every poll period using ETags, joining items by issue ID. Unrecognized field value shapes render as plain text without failing the poll.
+- **Webhooks and polling:** Issue events arrive through the GitHub App's existing webhook in **Organization › GitHub** — there is no separate webhook URL or secret. With the webhook active, changes and `/ostra` comments arrive in seconds, and each attached repo reconciles every 5 minutes (`OSTRA_RECONCILE_MINUTES`). Without a public address, ostra polls every 60 seconds (`OSTRA_TRACKER_POLL_SECONDS`).
+- **GitHub rate limits:** Each App installation shares an hourly quota across issues and PRs (5,000 requests/hour, higher for large organizations, 15,000 on GitHub Enterprise Cloud), displayed under the connection's **Details**. ostra edits one comment in place and backs off when throttled. Each check costs two requests per repo (issues and comments) plus one per picked Project; unmodified responses return "not modified". On busy installs without a webhook, add one (`OSTRA_CORE_PUBLIC_URL`) or raise `OSTRA_TRACKER_POLL_SECONDS`.
+- **GitHub Enterprise Server:** Uses the same `OSTRA_GITHUB_API_URL` as pull requests with no extra settings. GitHub issue statuses are unavailable (boards use step labels); issue field values are read and writes are tried once then disabled if refused; GHES 3.23 lacks `typed` and `untyped` webhook actions (caught by polling); sub-issues require 3.18+; GitHub Projects require 3.20+; issue link artifacts require 3.25+ (falling back to the progress comment alone before 3.25); images stay links ([Images in an issue](#images-in-an-issue)); rate limits follow the server admin's configuration.
 
-### Writing a Project's Status
-
-Under **GitHub Project**, a board can also set the issue's **Status** on one of that organization's GitHub Projects as the task moves, picking the Project, its Status field and an option for Started, In review and Done. ostra adds the issue to the Project if it isn't there.
-
-- **Permission:** writing a Project's Status needs Organization permissions › **Projects: Read and write**, through the same two-step walk on GitHub.
-- **Status sync note:** if the Project has GitHub's built-in status sync turned on and the board also uses GitHub issue statuses, writing the Project's Status moves the issue's status too. Map the board's statuses and the Project's Status options to the same steps so both agree; the board's page reminds you when both are set. A Project's own **Item closed** workflow sets Done too, and the two agree.
-
-**Not on a personal account:** GitHub doesn't let an App reach a personal account's Projects, so a board on a personal account's repo offers neither reading fields nor writing Status.
+</details>
 
 ## What GitHub Issues doesn't do here
 
-- **No agent mode.** GitHub doesn't let an App like ostra be assigned an issue, so there are no agent sessions on GitHub. Start a task with `/ostra` in a comment, or from the Inbox, an intake rule, a schedule or a prompt. The connection's page says `Agent mode – not in GitHub Issues`.
-- **No file uploads.** ostra doesn't upload files to an issue. Its link artifact and one comment name the task and its pull requests, and GitHub links each pull request from its description's line.
-- **Images only, on github.com.** Other files, and images on GitHub Enterprise Server, stay links ([Images in an issue](#images-in-an-issue)).
-- **No workflow transitions to walk.** A move writes the issue's status or step labels directly, so there are no transitions to map and no query to filter events, as Jira has. Events come through the App's webhook, so ostra never registers one of its own.
-- **No acceptance-criteria field.** GitHub has none, so a refine task writes the criteria into the issue's description.
-- **No repository boards, saved views, issue templates or pinned comments.** GitHub offers no API for repository boards or saved views.
-- **No personal account's Projects, and no Project webhooks** ([GitHub Projects](#github-projects-optional)).
+- **No agent mode.** GitHub does not let an App be assigned an issue as an agent session. Start tasks with `/ostra`, from the Inbox, or via an intake rule, schedule or prompt. The connection page displays `Agent mode – not in GitHub Issues`.
+- **No file uploads.** ostra never uploads files to an issue; its link artifact and single comment reference the task and PRs, and GitHub links PRs from the description keyword.
+- **Images only, on github.com.** Non-image attachments and GHES images remain links ([Images in an issue](#images-in-an-issue)).
+- **No workflow transitions to walk.** Moves write statuses or step labels directly, with no transition graph or JQL webhook filter.
+- **No acceptance-criteria field.** Refine tasks write acceptance criteria into the issue description.
+- **No repository boards, saved views, issue templates or pinned comments.** GitHub exposes no API for repository boards or saved views.
+- **No personal-account Projects and no Project webhooks** ([GitHub Projects](#github-projects-optional)).
 
 ## When access changes, and disconnecting
 
-When GitHub takes ostra's access away, the connection stops, its boards pause and nothing moves on GitHub, and its page says why:
+If GitHub revokes access, the connection stops, its boards pause and the connection page names the cause:
 
-- **Issues access lost:** someone set the App's Issues permission back to read. Allow it again with the [same two steps](#allow-issues-on-github).
-- **Installation removed:** the App was uninstalled from the account, or suspended. Install it again and link it in Organization › GitHub.
-- **GitHub disconnected:** the organization's GitHub App was disconnected. Connect GitHub again with the same App.
+- **Issues access lost:** the App's Issues permission was reduced back to read-only. Re-allow it with the [same two steps](#allow-issues-on-github).
+- **Installation removed:** the App was uninstalled or suspended on that account. Reinstall it and link it in **Organization › GitHub**.
+- **GitHub disconnected:** the organization's GitHub App was disconnected. Reconnect the same App in **Organization › GitHub**.
 
-Each fix reconnects by itself, and the paused boards resume.
+Once fixed, the connection recovers automatically and paused boards resume.
 
-**Disconnect** stops reading the account's issues and pauses its boards. Nothing changes on GitHub: the App keeps its Issues access, which its pull requests use too. To take that access away, set Issues back to **Read-only** in the App's **Permissions & events**. Connecting the same account again resumes the paused boards, each with its mapping.
+Clicking **Disconnect** stops reading the account's issues and pauses its boards without altering anything on GitHub (the App keeps Issues access, which pull requests also use). To revoke Issues write access on GitHub, set **Issues** back to **Read-only** under the App's **Permissions & events**. Reconnecting the same account later resumes its paused boards with their mappings intact.

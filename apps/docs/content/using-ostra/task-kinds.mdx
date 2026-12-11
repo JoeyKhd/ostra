@@ -4,22 +4,22 @@ description: "What each kind of task does."
 summary: "Refine ends in a ready ticket, code in pull requests, review in a pull request review."
 ---
 
-A task's kind fixes how it ends.
+Every task has a kind — **refine**, **code** or **review** — which determines what the agent is allowed to change and what it delivers at the end.
 
 ## The kinds
 
-| Kind | What the agent does | How it ends |
-|---|---|---|
-| **Refine** | Reads the code, answers questions about it and may prototype in its box. It can't push. | A draft for the ticket: its description, acceptance criteria, edge cases, open questions and sub-tickets. A member edits it, then **Update ticket** writes it to the tracker and **Mark ready** moves the ticket on. |
-| **Code** | Changes the project's repos on the task's branch. | One pull request for each repo it changed. |
-| **Review** | Reads a code task's pull request against the ticket's acceptance criteria, read-only. | Its findings, each blocking or a nit, posted as a comment review with line comments. It never approves and never requests changes. |
+| Kind | Typical inputs | What the agent does | Outputs | Can push code | When to pick it |
+|---|---|---|---|---|---|
+| **Refine** | A rough ticket, a prompt or a synced meeting note (**Draft tickets**). | Reads the codebase, asks clarifying questions and may prototype inside its box. | A structured ticket draft (description, acceptance criteria, edge cases, open questions and sub-tickets). A member edits it, then **Update ticket** writes to the tracker and **Mark ready** advances the ticket. | No (read-only git proxy) | The ticket is still vague, needs codebase investigation, or needs to be split into sub-tickets before building. |
+| **Code** | A ready ticket, a prompt, a webhook or a schedule. | Edits the project's repositories on the task's branch and runs environment checks. | One pull request for each repository it changed, plus screenshots or recordings when app processes are configured. | Yes | The requirements are clear and you want a pull request opened. |
+| **Review** | A code task's open pull requests and the ticket's acceptance criteria. | Reads the diff and commits against the ticket's criteria without modifying code. | Findings marked **blocking** or **nit**, posted as a comment review with line comments. Never approves and never requests changes. | No (read-only git proxy) | You want a second pair of eyes on a PR before human review, using the project's review profile. |
 
-Refine and review tasks are read-only: their [git proxy](/docs/security/proxies) accepts fetches only. Nothing a refine task writes reaches the tracker until a member sends it.
+Refine and review tasks are strictly read-only at the git boundary: their [git proxy](/docs/security/proxies) accepts fetches only. Nothing a refine task drafts touches your tracker until a member reviews and sends it.
 
 ## Choosing one
 
-- Start with **refine** when the ticket isn't ready to build: the agent asks the questions and splits the work. A refine task can also start from a synced meeting note (**Draft tickets**) to propose multiple follow-up tickets across boards ([Google Meet notes](/docs/install/google-meet-notes)).
-- Start with **code** when it is.
-- A **review** task starts when a member asks for an AI review of a code task's pull request, or by itself once CI finished when a project admin has turned on **Automatic AI review** (off by default). It runs on the project's default review profile, which may use another model.
+- **Start with refine** when a ticket isn't ready to build: the agent inspects the real code, surfaces edge cases and splits large work. A refine task can also start from a synced meeting note (**Draft tickets**) to propose multiple follow-up tickets across boards ([Google Meet notes](/docs/install/google-meet-notes)).
+- **Start with code** when the ticket or prompt is clear enough to implement and open a pull request.
+- **Run a review** after a code task opens a pull request: press **Review with AI** in the task thread, or let a project admin enable **Automatic AI review** (off by default) so every pull request is reviewed automatically once CI finishes. Review tasks use the project's default review profile, which can run on a different model than the coding agent.
 
-Each project picks a default agent profile for each kind.
+Each project configures a default [agent profile](/docs/agents-and-models/agent-profiles) for each of the three kinds, and you can override it whenever you start a task.

@@ -3,21 +3,39 @@ title: "First sign-in"
 description: "Sign in as demo and choose your own password."
 ---
 
-The server creates the first account itself, at its first start: the instance admin, who is also the admin of the install's one organization.
+On its first start, ostra creates one admin account: both the instance admin and the admin of your organization. How you sign in depends on whether you started locally with defaults or set `OSTRA_ADMIN_PASSWORD` before deploying to a shared or public server.
+
+| Deployment | First sign-in credentials | What happens right after sign-in |
+|---|---|---|
+| **Local Docker Compose (default)** | `demo` (or `demo@demo.com`) and password `demo` | Opens **Choose a new password**; the panel stays locked until you set a password of at least 12 characters |
+| **Public VPS or Dokploy deploy** | The email/username and `OSTRA_ADMIN_PASSWORD` set before first start | Opens **Home** and the setup checklist immediately, with no default password ever exposed |
 
 ## 1. Sign in as demo
 
-Open the panel (`http://localhost:3000`, or your `OSTRA_PUBLIC_URL`). Under **Username or email**, type `demo` or `demo@demo.com`; under **Password**, `demo`. Then **Sign in**.
+If you started locally with the release `compose.yaml` and did not set `OSTRA_ADMIN_PASSWORD`:
+
+1. Open the panel at `http://localhost:3000` (or over an SSH tunnel to your server).
+2. Under **Username or email**, type `demo` or `demo@demo.com`.
+3. Under **Password**, type `demo`, then click **Sign in**.
+
+![Sign in screen in ostra with Username or email, Password and Sign in button](/screenshots/sign-in.webp "Sign in accepts either your username or email address. Forgotten passwords are reset via a one-time link from an instance admin.")
 
 ## 2. Choose a new password
 
-The panel opens **Choose a new password**: "This install still uses the default password. Choose your own before you go on." Type it twice, at least 12 characters, and **Save and continue**. Until you do, the panel does nothing else: anyone who can reach a fresh install knows the default. That's why the compose file keeps the panel on its own machine until you serve it to others ([Install with Docker Compose](/docs/install/docker-compose), step 5).
+Because anyone who can reach a fresh default install knows `demo` / `demo`, the panel immediately opens **Choose a new password**: "This install still uses the default password. Choose your own before you go on."
 
-Then Home opens, with the setup checklist: [Setup in the panel](/docs/install/setup).
+1. Type a new password of at least 12 characters in **New password** and **Confirm the new password**.
+2. Click **Save and continue**.
+
+Until you save a new password, every other screen stays blocked. That is also why the release compose file binds port `3000` to `127.0.0.1` until you change it or place a TLS proxy in front ([Install with Docker Compose](/docs/install/docker-compose)).
+
+![Choose a new password screen prompting for a 12-character password before accessing the panel](/screenshots/change-password.webp "Fresh installs with the default password stop on Choose a new password until an admin replaces it.")
+
+Once saved, **Home** opens with the setup checklist. Continue to [Setup in the panel](/docs/install/setup).
 
 ## Your own first admin
 
-To start with your own account instead of `demo`, give the server these settings **before its first start**, in the `.env` file beside `compose.yaml` ([Install with Docker Compose](/docs/install/docker-compose)). They are read only when the first admin is created; changing them later changes nothing.
+For any public server or **Dokploy** deploy — where port `3000` is reachable as soon as the container starts — skip the `demo` account completely by setting these four variables **before the server's first start**. Add them to the `.env` file beside `compose.yaml` or paste them into Dokploy's **Environment** tab ([Install with Docker Compose](/docs/install/docker-compose)):
 
 ```ini
 OSTRA_ADMIN_EMAIL=you@example.com
@@ -26,8 +44,15 @@ OSTRA_ADMIN_PASSWORD=a-password-of-12-or-more-characters
 OSTRA_ORGANIZATION_NAME=Example
 ```
 
-With `OSTRA_ADMIN_PASSWORD` set, there's no forced change. For a demo that nobody else can reach, `OSTRA_ALLOW_DEFAULT_PASSWORD=true` lets `demo` keep the default password, with a warning across the panel until it changes. Never set it on an install others can reach.
+These four variables are read only once, when the server starts with an empty user table. Changing them after the first start changes nothing. With `OSTRA_ADMIN_PASSWORD` set, sign in at your `OSTRA_PUBLIC_URL` with your chosen credentials and go straight to **Home**.
+
+> [!WARNING]
+> For a local throwaway demo that nobody else can reach, `OSTRA_ALLOW_DEFAULT_PASSWORD=true` lets `demo` keep the default password (with a warning banner across the panel until it changes). Never set it on an install others can reach.
 
 ## Everyone else
 
-Sign-up is closed: there's no page where a stranger makes an account. An admin invites each member from the organization's settings, and the invitation's link works once, for 7 days (`OSTRA_INVITATION_DAYS`). Mail is optional; without it, the admin copies the link and sends it.
+Sign-up is closed: there is no public page where a stranger can create an account.
+
+1. An admin opens **Organization › Members** and invites each teammate by email.
+2. Each invitation link works once and expires after 7 days (`OSTRA_INVITATION_DAYS`).
+3. Email delivery is optional: without mail configured, the admin copies the link and sends it directly.

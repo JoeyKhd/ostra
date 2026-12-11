@@ -4,81 +4,120 @@ description: "Talk to ostra in Slack channels and direct messages, answer needs-
 summary: "Connect your organization's own internal Slack app over Socket Mode (no public URL needed) or HTTP mode, link accounts, bind project channels, and drive tasks from Slack threads."
 ---
 
-With Slack connected, a member mentions `@ostra` in a project's channel or sends ostra a direct message to start a task, watches one status card move through milestones in the thread, steers or reopens the task by replying there, answers needs-you approvals and questions with buttons or a modal, and receives optional per-member notification DMs.
+Connecting Slack lets your team start coding or refine tasks from any bound channel or direct message with `@ostra`, watch one live status card per thread and answer needs-you approvals right inside Slack. Each organization owns its own internal Slack app generated from ostra's manifest, keeping every token in your server's secret store and out of runner boxes, logs and pages.
 
-Each organization creates and owns its own internal Slack app from the manifest ostra generates. There is no shared or distributor-hosted Slack app. Every token and signing secret is stored as a reference in your organization's secret store and never reaches a runner box, a log line or a page.
+## Quick reference: talking to ostra in Slack
+
+| Action in Slack | What ostra does |
+|---|---|
+| `@ostra <prompt>` in a bound channel | Starts a code task on the project's default code profile and posts one status card in the thread |
+| `@ostra refine <prompt>` in a bound channel | Starts a refine task to plan or break down work into tickets |
+| Direct message to ostra | Starts immediately if you have one project (or prefix `[project-slug]` / `in <project>:`), or opens a Block Kit **project picker** |
+| Reply in a task thread | Steers a running or idle task, or reopens a finished task on its branches |
+| `stop:` or `interrupt:` in a task thread | Interrupts the active turn immediately (taking over as driver if needed) |
+| Needs-you buttons and **Answer…** | Approves, rejects or opens a Slack modal for free-text answers and edits the card in place |
+
+![Task started from Slack with a live status card and thread link](/screenshots/task-from-slack.webp "A task started from Slack, showing the panel thread linked back to the Slack thread and live milestone updates.")
 
 ## 1. Create the Slack app and connect a workspace
 
-An organization admin opens **Organization › Slack** and chooses a transport:
+An organization admin opens **Organization › Slack** and picks how Slack delivers events to ostra:
 
-- **Socket Mode (default, no public URL needed).** Works behind NAT, on a private network or on `localhost` with no public HTTPS endpoint or tunnel. Copy the generated JSON or YAML manifest (or open Slack's **Create app from manifest** link), install the app to your workspace, generate an app-level token (`xapp-…`) with the `connections:write` scope, and paste both the bot token (`xoxb-…`) and app-level token into ostra. Before saving, ostra checks both tokens against `auth.test` and `apps.connections.open`.
-- **HTTP mode and OAuth v2 (optional, public HTTPS).** If your install has a public HTTPS `OSTRA_PUBLIC_URL` and `OSTRA_CORE_PUBLIC_URL`, you can switch the manifest to HTTP mode (`POST /webhooks/slack/<installation-id>/events` and `/interactivity`), paste the app's signing secret, and connect through OAuth v2 (`/api/slack/oauth/callback`). HTTP requests are verified with `X-Slack-Signature` (HMAC-SHA256) and `X-Slack-Request-Timestamp` within a 5-minute replay window.
+| Transport | Best for | Public HTTPS needed | Setup summary |
+|---|---|---|---|
+| **Socket Mode** (default) | Self-hosted installs behind NAT, VPNs or `localhost` | No | Create app from manifest, install to workspace, paste bot token (`xoxb-…`) and app-level token (`xapp-…`, `connections:write`) |
+| **HTTP mode** + **OAuth v2** (optional) | Public HTTPS deployments | Yes (`OSTRA_PUBLIC_URL` and `OSTRA_CORE_PUBLIC_URL`) | Switch manifest to HTTP mode, paste signing secret, authorize via OAuth v2 |
 
-Every incoming Socket Mode envelope and HTTP event is recorded in Postgres by Slack's event ID before ostra acknowledges it within Slack's 3-second budget, so redeliveries across connections are safe no-ops. Core opens at most `OSTRA_SLACK_SOCKET_MAX_PER_REPLICA` connections per installation (default `2`, keeping multi-replica installs under Slack's 10-connection cap) and catches up open task threads on reconnect via `conversations.replies`.
+1. Open **Organization › Slack** and choose **Socket Mode** (default) or **HTTP mode**.
+2. Copy the generated JSON or YAML manifest — or click Slack's **Create app from manifest** link — and create your organization's own internal Slack app.
+3. Install the app to your workspace.
+   - **Socket Mode:** generate an app-level token (`xapp-…`) with the `connections:write` scope, then paste both the bot token (`xoxb-…`) and app-level token into ostra.
+   - **HTTP mode:** paste the app's signing secret and complete the **OAuth v2** connection flow.
+4. Click **Connect**. ostra verifies your credentials before saving them to the secret store.
+
+![Organization Slack workspaces and transport settings](/screenshots/organization-slack.webp "Organization › Slack lists connected workspaces, transport mode and token status.")
 
 ### Multiple workspaces in one organization
 
-An agency working with clients in separate Slack workspaces can connect one installation per Slack workspace inside the same organization (**+ Connect a workspace**). Connecting the same workspace twice in one organization is refused, naming the existing installation. Each installation keeps its own tokens, member links and channel bindings.
+Agencies working with clients in separate Slack workspaces can connect one installation per workspace inside the same organization (**+ Connect a workspace**). Connecting the same workspace twice in one organization is refused, naming the existing installation. Each workspace keeps its own tokens, member links and channel bindings.
+
+<details className="doc-details">
+<summary>Technical details: Socket Mode envelopes, HTTP verification and multi-replica limits</summary>
+
+- **Credential verification:** Before saving a Socket Mode workspace, ostra checks both tokens against `auth.test` and `apps.connections.open`.
+- **HTTP endpoints and signature checks:** HTTP mode registers `POST /webhooks/slack/<installation-id>/events`, `/interactivity` and OAuth v2 callback `/api/slack/oauth/callback`. Every HTTP request is verified with `X-Slack-Signature` (HMAC-SHA256) and `X-Slack-Request-Timestamp` inside a 5-minute replay window.
+- **Deduplication and reconnect catch-up:** Every incoming Socket Mode envelope and HTTP event is recorded in Postgres by Slack's event ID before ostra acknowledges it within Slack's 3-second budget, making redeliveries safe no-ops. Core opens at most `OSTRA_SLACK_SOCKET_MAX_PER_REPLICA` connections per installation (default `2`, keeping multi-replica installs under Slack's 10-connection cap) and catches up open task threads on reconnect via `conversations.replies`.
+
+</details>
 
 ## 2. Link member accounts
 
-Acting from Slack — starting a task, steering, stopping, reopening or clicking a needs-you button — always requires a **verified Slack link** (`SlackLink`) between that workspace's Slack user and an active ostra member who can open the project.
+Starting a task, steering, stopping, reopening or clicking a needs-you button from Slack always requires a **verified Slack link** (`SlackLink`) tying that workspace's Slack user to an active ostra member who can open the project.
 
-Members link in two ways:
+Members can link in two ways:
 
-1. **Inside Slack (standardized app authentication).** Clicking **Connect** in Slack triggers `user_connection`, and ostra asks Slack (`apps.user.connection.requestAuth`) to open `<OSTRA_PUBLIC_URL>/account/slack/link?state=…` with a signed single-use state (10-minute lifetime; only its SHA-256 hash is stored). Confirming while signed in records the verified link.
-2. **In the panel (Account › Slack).** For installs whose `OSTRA_PUBLIC_URL` is on a private network or VPN, a member generates a one-time link hand-off on **Account › Slack** and confirms it there.
+1. **Inside Slack:** click **Connect** in Slack (`user_connection`), confirm while signed in to ostra and the verified link is recorded.
+2. **In the panel (**Account › Slack**):** ideal when `OSTRA_PUBLIC_URL` sits on a private network or VPN. Generate a one-time link hand-off on **Account › Slack** and confirm it there.
 
-A member can click **Unlink** on **Account › Slack** at any time, which immediately stops all Slack actions from that Slack user.
+A member can click **Unlink** on **Account › Slack** at any time to immediately stop all Slack actions from that Slack account.
 
 ### Verified links vs confirmed-email DM fallback
 
-- **All two-way actions** require a verified Slack link. Email matching never authorizes starting a task, steering, stopping, reopening or answering a needs-you item.
-- **One-way notification DMs** check the member's verified Slack link first. If the member has not linked yet, ostra falls back to matching their account email via `users.lookupByEmail` only when Slack reports `is_email_confirmed: true` and the user is a full workspace member (not a guest, bot, deactivated user or external user). Unmatched members are skipped quietly without blocking other recipients.
-- **Bots and Slack Connect outsiders** (`bot_id`, `is_stranger` or a differing workspace `team_id`) never start tasks, steer threads or click buttons; ostra ignores them and records an audit count only. An unlinked member of the workspace gets at most one Connect prompt.
+- **All two-way actions** require a verified Slack link. Email matching never authorizes starting, steering, stopping, reopening or answering a needs-you item.
+- **One-way notification DMs** check the member's verified Slack link first. If not yet linked, ostra falls back to matching their account email only when Slack confirms `is_email_confirmed: true` and the user is a full workspace member (not a guest, bot, deactivated user or external user). Unmatched members are skipped quietly without blocking other recipients.
+- **Bots and Slack Connect outsiders** never start tasks, steer threads or click buttons; ostra ignores them and records an audit count only. An unlinked full workspace member receives at most one Connect prompt.
+
+<details className="doc-details">
+<summary>Technical details: Slack account linking handshakes and outsider checks</summary>
+
+- **Standardized app authentication:** Clicking **Connect** in Slack triggers `user_connection`, and ostra calls `apps.user.connection.requestAuth` to open `<OSTRA_PUBLIC_URL>/account/slack/link?state=…` with a signed single-use state (10-minute lifetime; only its SHA-256 hash is stored).
+- **Email fallback and outsider guards:** Notification DM fallback uses `users.lookupByEmail` and requires `is_email_confirmed: true`. Bots and **Slack Connect outsiders** are filtered by `bot_id`, `is_stranger` or a differing workspace `team_id`.
+
+</details>
 
 ## 3. Bind project channels and start tasks
 
 A project admin opens **Project › Settings › Slack channels** to bind channels from any active organization workspace to the project.
 
-### Private channels require a restricted project
-
-Tasks in a project are visible to every member who can open that project ([Members](/docs/using-ostra/members)). To uphold Slack's access boundaries, a **private Slack channel** (`is_private: true`) can only be bound to a **restricted project**, and only after the project admin explicitly confirms that every member of that restricted project may read tasks started from the channel. Binding a private channel to an open project is refused. Unbinding a channel stops new channel starts without affecting existing tasks or threads.
-
-### Starting from a channel or direct message
-
-- **In a bound channel:** mention `@ostra <prompt>` to start a code task on the project's default code profile, or `@ostra refine <prompt>` to start a refine task. Mentioning `@ostra` in an unbound channel starts nothing and replies once explaining how a project admin binds it.
-- **In a direct message:** message ostra outside an existing task thread. If you can open only one project — or prefix your message with `[project-slug]` or `in <project>:` — the task starts immediately. If you can open several projects, ostra replies with a Block Kit **project picker** (showing your last-used project first) and starts the task when you pick one.
-
-Slack markup (`<@U…>`, `<#C…|name>`, `<url|label>`, HTML entities) is decoded to plain text and passed to the agent as untrusted data, never interpolated into shell commands. Outbound Slack messages keep `unfurl_links` and `unfurl_media` disabled.
+- **In a bound channel:** mention `@ostra <prompt>` for a code task on the project's default code profile, or `@ostra refine <prompt>` for a refine task. Mentioning `@ostra` in an unbound channel starts nothing and replies once explaining how a project admin binds it.
+- **In a direct message:** message ostra outside an existing task thread. If you can open only one project — or prefix your message with `[project-slug]` or `in <project>:` — the task starts immediately. Otherwise ostra replies with a Block Kit **project picker** (showing your last-used project first).
+- **Private channels require a restricted project:** tasks in a project are visible to every member who can open that project ([Members](/docs/using-ostra/members)). To respect Slack access boundaries, a **private Slack channel** (`is_private: true`) can only be bound to a **restricted project**, and only after the project admin explicitly confirms that every member of that restricted project may read tasks started from the channel. Binding a private channel to an open project is refused. Unbinding stops new channel starts without affecting existing tasks or threads.
 
 ## 4. Task threads, steering, reopening and Stop
 
-When a task starts from Slack, ostra posts **one status card** in the thread showing the task title, panel link, driver, current milestone (`Queued`, `Working`, `Needs you`, `Checks`, `PR opened`, `Merged`, `Stopped`, `Failed`), turn summary and PR links. As the task moves through milestones, core edits that single message via `chat.update` (coalesced to at least 3 seconds per task and paced under a per-workspace rate budget; per-token streaming is not used).
+When a task starts from Slack, ostra posts **one status card** in the thread showing the task title, panel link, driver, current milestone (`Queued`, `Working`, `Needs you`, `Checks`, `PR opened`, `Merged`, `Stopped`, `Failed`), turn summary and pull request links. Core updates that single card in place as the task progresses instead of flooding the channel.
 
-- **Agent sessions and free-workspace fallback.** Where the workspace supports Slack agent sessions (`assistant:write`), ostra also sets `agents.sessions.setStatus`, renames the session with the task title, and honours Slack's native **Stop** button (`agent_session_stopped`) when clicked by a linked member who may stop the task. On a free workspace — or whenever Slack answers `feature_disabled`, `missing_scope` or `not_allowed_token_type` — ostra automatically disables agent-session calls for that installation and relies on the milestone status card alone.
-- **Steering a running or idle task.** Replying in the task's Slack thread steers the task (following the project's default mode, or interrupting immediately when prefixed with `stop:` or `interrupt:`, taking over if needed; see [Steering](/docs/using-ostra/steering)).
-- **Reopening a finished task.** Replying in the thread after a task is completed, merged or stopped reopens it on its branches with your message ([Reopening](/docs/using-ostra/reopening)).
-- **Unmentioned thread replies (optional).** In DMs, replies never need `@ostra`. In channels, `@ostra` always works (`app_mentions:read`). If you also grant the manifest's optional `channels:history` and `groups:history` scopes (`bot_optional`), unmentioned replies inside a task's thread steer or reopen it too; every unrelated channel message is dropped in memory before storing any text or event row.
+- **Steering a running or idle task:** reply in the task's thread to steer it (following the project's default mode, or interrupting immediately with `stop:` or `interrupt:`, taking over if needed; see [Steering](/docs/using-ostra/steering)).
+- **Reopening a finished task:** reply in the thread after a task finishes, merges or stops to reopen it on its branches with your message ([Reopening](/docs/using-ostra/reopening)).
+- **Unmentioned thread replies (optional):** in DMs, replies never need `@ostra`. In channels, `@ostra` always works. If you also grant the manifest's optional `channels:history` and `groups:history` scopes, plain replies inside a task thread steer or reopen it too; every unrelated channel message is dropped in memory before storing any text or event row.
+- **Native Stop and free-workspace fallback:** where the workspace supports Slack agent sessions, ostra updates session status and honors Slack's native **Stop** button (`agent_session_stopped`). On free workspaces, ostra automatically disables agent-session calls and relies on the milestone status card alone.
+
+<details className="doc-details">
+<summary>Technical details: status card pacing, agent sessions, scopes and markup decoding</summary>
+
+- **Status card updates:** Core edits the single status card via `chat.update`, coalesced to at least 3 seconds per task and paced under a per-workspace rate budget (per-token streaming is not used).
+- **Agent sessions and free-workspace fallback:** When `assistant:write` is granted and supported, ostra calls `agents.sessions.setStatus`, renames the session with the task title and handles `agent_session_stopped` when clicked by a linked member permitted to stop the task. Whenever Slack responds with `feature_disabled`, `missing_scope` or `not_allowed_token_type`, ostra automatically activates the **free-workspace fallback** for that installation.
+- **Channel history scopes and untrusted input:** `@ostra` mentions require `app_mentions:read`; optional unmentioned thread replies use `channels:history` and `groups:history` (`bot_optional`), and every unrelated channel message is dropped in memory before storing any text or event row. Slack markup (`<@U…>`, `<#C…|name>`, `<url|label>`, HTML entities) is decoded to plain text and passed to agents strictly as untrusted data, never interpolated into shell commands. Outbound Slack messages keep `unfurl_links` and `unfurl_media` disabled.
+
+</details>
 
 ## 5. Needs-you cards, modals and per-member DMs
 
-Because editing an existing message does not notify Slack users, a needs-you moment (an approval, a question, a plan, a refine draft or a PR ready for review) posts a **new Block Kit card** in the task's thread with a plain-text mobile fallback, and independently sends **per-member notification DMs** to members who enabled the **Slack** column on **Account › Notifications**.
+Because editing an existing Slack message does not send a notification, every needs-you moment (approval, question, plan, refine draft or PR ready for review) posts a **new Block Kit card** in the task thread with a plain-text mobile fallback, and independently sends **per-member notification DMs** to members who enabled the **Slack** column on **Account › Notifications**.
 
-- **Thread cards vs per-member DMs.** In the task's own thread, the card shows the agent's question options or approval summary (tool kind and target, never secret values) with opaque-ID buttons so a linked member with access can answer within 3 seconds. Clicking **Answer…** opens a Slack modal (`views.open`) for free-text answers, or the member can reply directly in the thread. One-way per-member notification DMs follow the strict metadata-only rule (`mrkdwn: false`, unfurls off): heading, organization, project, task title and key, one summary line and the panel link — never ticket bodies, diffs, logs, plans or raw commands.
-- **Edited in place on answer.** Answering or dismissing an item in Slack or in the panel edits both the thread card and every sent notification DM in place to show who answered. The task view in the panel shows a link back to the Slack thread and notes when an item was answered in Slack.
-- **Separate from email.** Slack notifications are configured per member beside panel, ticket and email choices, and start off by default while the panel column stays locked on. Account mails (invitations, address verification and password resets) always use email because they carry bearer links.
+- **Thread cards vs per-member DMs:** Thread cards display question options or approval summaries (tool kind and target, never secret values) with opaque-ID buttons so a linked member can answer within 3 seconds. Clicking **Answer…** opens a Slack modal (`views.open`) for free-text replies, or members can reply in the thread. One-way per-member notification DMs follow the strict metadata-only rule (`mrkdwn: false`, unfurls off): heading, organization, project, task title and key, one summary line and the panel link — never ticket bodies, diffs, logs, plans or raw commands.
+- **Edited in place on answer:** Answering or dismissing an item in Slack or the panel updates both the thread card and every sent notification DM in place to record who answered. The panel task view links back to the Slack thread and notes Slack answers.
+- **Separate from email:** Slack notifications sit beside panel, ticket and email toggles (off by default while the panel column stays on). Account emails (invitations, address verification and password resets) always use email because they carry bearer links.
 
 ## Token rotation, disconnect and scope in v1
 
-- **Token rotation.** When Slack bot or app-level token rotation is enabled, ostra refreshes tokens within `OSTRA_SLACK_TOKEN_REFRESH_MINUTES` (default `10`) of expiry and once on `token_expired`, writing the new access token and single-use refresh token in one transaction.
-- **Disconnect.** Clicking **Disconnect** on **Organization › Slack** closes all Socket Mode connections for that workspace, marks the installation revoked, deletes every secret it held from the secret store, and stops deliveries while keeping the workspace name for history.
-- **Slack Code is not used in v1.** Slack Code (`agents.conversations.*` and PR tabs) is explicitly excluded from v1 because of internal-app availability limits, Slack Connect exclusions and its GitHub.com-only Slack GitHub App requirement. Task threads, milestone cards, Block Kit actions and optional agent-session status work across self-hosted GitHub Enterprise Server and public GitHub alike.
+- **Token rotation:** When Slack bot or app-level token rotation is enabled, ostra refreshes tokens within `OSTRA_SLACK_TOKEN_REFRESH_MINUTES` (default `10`) of expiry and once on `token_expired`, writing the new access token and single-use refresh token in one transaction.
+- **Disconnect:** Clicking **Disconnect** on **Organization › Slack** closes all Socket Mode connections for that workspace, marks the installation revoked, deletes every stored secret from the secret store and stops deliveries while keeping the workspace name for history.
+- **Slack Code is not used in v1:** Slack Code (`agents.conversations.*` and PR tabs) is explicitly excluded from v1 due to internal-app availability limits, Slack Connect exclusions and its GitHub.com-only Slack GitHub App requirement. Task threads, milestone cards, Block Kit actions and optional agent-session status work identically across GitHub.com and self-hosted GitHub Enterprise Server.
 
 ## Configuration settings
 
-A fresh install with default settings keeps Slack off and opens zero WebSocket connections. Optional server settings live in the [Configuration reference](/docs/reference/configuration):
+A fresh install keeps Slack off and opens zero WebSocket connections. Optional server settings live in the [Configuration reference](/docs/reference/configuration):
 
 - `OSTRA_SLACK_API_URL` (default `https://slack.com/api`)
 - `OSTRA_SLACK_TOKEN_REFRESH_MINUTES` (default `10`)
