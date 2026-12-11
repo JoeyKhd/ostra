@@ -22,6 +22,8 @@ export const ProjectSettingsTabs = ({ projectId, admin }: { readonly projectId: 
     { href: `${base}/settings/review`, label: t("projectSettings.review") },
     // Milestone 15 (F-169, project-slack-channels.md): every member reads bound Slack channels; project admins bind/unbind.
     { href: `${base}/settings/slack`, label: t("projectSettings.slackChannels") },
+    // Milestone 17 (F-180, project-meet-sources.md): every member reads Google Meet sources; project admins configure them.
+    { href: `${base}/settings/meetings`, label: t("projectSettings.googleMeet") },
     // Milestone 5 (project-runners.md): the pools and shares are an admin's settings.
     ...(admin ? [{ href: `${base}/settings/runners`, label: t("projectSettings.runners") }, { href: `${base}/settings/audit`, label: t("projectSettings.audit") }] : []),
   ];

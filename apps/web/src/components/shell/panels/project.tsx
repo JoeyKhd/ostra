@@ -104,6 +104,7 @@ export const ProjectPanel = ({ projectId, mode, onNavigate }: { readonly project
   const approvals = useQuery({ ...trpc.tasks.needsApproval.queryOptions({ projectId: null }), refetchInterval: 30_000 });
   const waiting = approvals.data === undefined ? null : approvals.data.tasks.filter((task) => task.project.id === projectId).length;
   const tasks = useQuery({ ...trpc.tasks.list.queryOptions({ projectId: project?.id ?? projectId }), enabled: project !== null });
+  const meetings = useQuery({ ...trpc.meetings.notes.list.queryOptions({ projectId: project?.id ?? projectId, limit: 1 }), enabled: project !== null });
   const [mine, setMine] = useState(false);
   useEffect(() => { setMine(readMine()); }, []);
   const live = tasks.data === undefined ? [] : projectLive(tasks.data, mine ? shell.me.memberId : null);
@@ -125,6 +126,10 @@ export const ProjectPanel = ({ projectId, mode, onNavigate }: { readonly project
         return waiting !== null && waiting > 0 ? <AmberCount n={waiting} label={t("shell.needsApprovalCount", { n: waiting })} testId="needs-approval-count" /> : undefined;
       case "inbox":
         return project.inboxCount > 0 ? <RowCount n={project.inboxCount} label={t("shell.inboxCount", { n: project.inboxCount })} /> : undefined;
+      case "meetings":
+        return meetings.data !== undefined && meetings.data.total > 0 ? (
+          <RowCount n={meetings.data.total} label={t("shell.meetingsCount", { n: meetings.data.total })} />
+        ) : undefined;
       case "boards":
       case "environment":
       case "automations":

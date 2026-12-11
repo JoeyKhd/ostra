@@ -44,10 +44,11 @@ export type ShellIcon =
   | "user"
   | "monitor-smartphone"
   | "blocks"
-  | "app-window";
+  | "app-window"
+  | "video";
 
 export type HomeRow = "overview" | "board" | "all-tasks";
-export type ProjectRow = "tasks" | "needs-approval" | "inbox" | "boards" | "environment" | "automations" | "memory" | "insights" | "settings";
+export type ProjectRow = "tasks" | "needs-approval" | "inbox" | "boards" | "environment" | "automations" | "memory" | "meetings" | "insights" | "settings";
 export type OrganizationRow =
   | "insights"
   | "spend"
@@ -133,6 +134,7 @@ export const projectRows = (projectId: string): readonly PanelRow<ProjectRow>[] 
     { id: "environment", href: `${base}/environment`, label: "shell.environment", icon: "box", gate: "member" },
     { id: "automations", href: `${base}/automations`, label: "shell.automations", icon: "zap", gate: "member" },
     { id: "memory", href: `${base}/memory`, label: "shell.memory", icon: "book-open", gate: "member" },
+    { id: "meetings", href: `${base}/meetings`, label: "shell.meetings", icon: "video", gate: "member" },
     { id: "insights", href: `${base}/insights`, label: "shell.insights", icon: "chart-no-axes-column", gate: "member" },
     // Every member who can open the project reads its Access tab (F-087); its admins edit.
     { id: "settings", href: `${base}/settings`, label: "shell.settings", icon: "settings", gate: "member" },
@@ -256,6 +258,8 @@ export const pagePlaces: readonly { readonly pattern: string; readonly place: Pl
   { pattern: "/projects/[project-id]/memory/new", place: project("memory") },
   { pattern: "/projects/[project-id]/memory/proposals", place: project("memory") },
   { pattern: "/projects/[project-id]/memory/[note-id]", place: project("memory") },
+  { pattern: "/projects/[project-id]/meetings", place: project("meetings") },
+  { pattern: "/projects/[project-id]/meetings/[note-id]", place: project("meetings") },
   { pattern: "/projects/[project-id]/insights", place: project("insights") },
   // The old Repos address leads to Settings' Repos tab (ticket 39).
   { pattern: "/projects/[project-id]/repos", place: project("settings") },
@@ -267,6 +271,7 @@ export const pagePlaces: readonly { readonly pattern: string; readonly place: Pl
   { pattern: "/projects/[project-id]/settings/review", place: project("settings") },
   { pattern: "/projects/[project-id]/settings/runners", place: project("settings") },
   { pattern: "/projects/[project-id]/settings/slack", place: project("settings") },
+  { pattern: "/projects/[project-id]/settings/meetings", place: project("settings") },
   { pattern: "/projects/[project-id]/settings/ticket-template", place: project("settings") },
   { pattern: "/organization/insights", place: organization("insights") },
   { pattern: "/organization/spend", place: organization("spend") },

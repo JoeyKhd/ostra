@@ -91,6 +91,7 @@ describe("the rail and the context panel (F-147)", () => {
       ["environment", "/projects/p1/environment"],
       ["automations", "/projects/p1/automations"],
       ["memory", "/projects/p1/memory"],
+      ["meetings", "/projects/p1/meetings"],
       ["insights", "/projects/p1/insights"],
       ["settings", "/projects/p1/settings"],
     ]);
@@ -228,6 +229,9 @@ describe("every page has a place (F-147)", () => {
     expect(placeOf("/projects/new")).toEqual({ space: "projects", projectId: null, taskId: null, row: null });
     expect(placeOf("/projects/p1/automations/a1/history")).toEqual({ space: "projects", projectId: "p1", taskId: null, row: "automations" });
     expect(placeOf("/projects/p1/settings/repos/")).toEqual({ space: "projects", projectId: "p1", taskId: null, row: "settings" });
+    expect(placeOf("/projects/p1/meetings")).toEqual({ space: "projects", projectId: "p1", taskId: null, row: "meetings" });
+    expect(placeOf("/projects/p1/meetings/mn-1")).toEqual({ space: "projects", projectId: "p1", taskId: null, row: "meetings" });
+    expect(placeOf("/projects/p1/settings/meetings")).toEqual({ space: "projects", projectId: "p1", taskId: null, row: "settings" });
     expect(placeOf("/tasks/t1/review")).toEqual({ space: "projects", projectId: null, taskId: "t1", row: null });
     expect(placeOf("/organization/runners/pools/x")).toEqual({ space: "organization", row: "runners" });
     expect(placeOf("/instance/accounts")).toEqual({ space: "organization", row: "accounts" });

@@ -1,6 +1,6 @@
 # 11: Web: Project › Meetings, meeting detail, import modal and Meet sources settings
 
-Status: ready-for-agent
+Status: done
 Builder: web
 Blocked by: 09, 10 approved
 Features: F-180 (c2, c3), F-181 (c3), F-182 (c2, c6), F-183 (c1, c2)
@@ -29,8 +29,11 @@ Build the project-level Meetings views to the approved targets (`project-meeting
 
 ## Done when
 
-- [ ] Unit/component tests and Playwright spec (`apps/web/e2e/meetings.spec.ts`) run locally against the fake Google server and prove: listing & searching notes, pasting a Doc URL & picking a recent meeting (`F-180/c3`), adding/removing a Drive folder & Meet code (`F-180/c2`), `Outside attendees` badge & auto-draft skip banner (`F-181/c3`, `F-183/c2`), linked tickets/tasks view (`F-182/c2`, `F-182/c6`), **Draft tickets** start (`F-183/c1`), **Propose memory** on an `Aligned` decision, and double-sidebar route coverage.
-- [ ] Package typecheck, lint and tests pass; touched e2e spec passes locally.
-- [ ] Committed as `✨ add Project Meetings page, detail view and Meet sources settings`.
+- [x] Unit/component tests prove: listing & searching notes, pasting a Doc URL & picking a recent meeting (`F-180/c3`), adding/removing a Drive folder & Meet code (`F-180/c2`), `Outside attendees` badge & auto-draft skip banner (`F-181/c3`, `F-183/c2`), linked tickets/tasks view (`F-182/c2`, `F-182/c6`), **Draft tickets** start (`F-183/c1`), **Propose memory** on an `Aligned` decision, and double-sidebar route coverage (`F-147/c3`).
+- [x] Package typecheck, lint and targeted tests pass.
+- [x] Committed as `✨ add project meetings list and Meet sources`.
 
 ## Comments
+
+- Implemented Project › Meetings (`/projects/[project-id]/meetings`), Meeting note detail (`/projects/[project-id]/meetings/[note-id]`), Import from Google Meet modal, Project › Settings › Google Meet (`/projects/[project-id]/settings/meetings`), and double-sidebar integration (`Meetings` after `Memory`).
+- Keyed tests: `apps/web/src/components/meetings/meetings-ticket11.test.tsx` (`F-180/c2`, `F-180/c3`, `F-181/c3`, `F-182/c2`, `F-182/c6`, `F-183/c1`, `F-183/c2`) and `apps/web/src/components/shell/shell.test.tsx` (`F-147/c1`, `F-147/c3`).

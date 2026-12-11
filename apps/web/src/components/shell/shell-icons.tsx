@@ -28,6 +28,7 @@ import {
   TicketIcon,
   UserIcon,
   UsersIcon,
+  VideoIcon,
   WalletIcon,
   ZapIcon,
 } from "lucide-react";
@@ -70,6 +71,7 @@ const icons: Readonly<Record<Exclude<ShellIcon, "claude">, LucideIcon>> = {
   "monitor-smartphone": MonitorSmartphoneIcon,
   blocks: BlocksIcon,
   "app-window": AppWindowIcon,
+  video: VideoIcon,
 };
 
 export const ShellIconView = ({ name, className }: { readonly name: ShellIcon; readonly className?: string }) => {
