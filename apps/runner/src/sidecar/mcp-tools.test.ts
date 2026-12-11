@@ -316,6 +316,7 @@ describe("ostra's memory tools (ticket 20)", () => {
                     analyzedSha: "abc1234",
                     version: 2,
                     verified: true,
+                    sourceTaskId: null,
                     updatedAt: Date.now(),
                   }
                 : null,

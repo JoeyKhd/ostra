@@ -203,7 +203,7 @@ export const handleMemoryEndpoint =
     if (which === "repo-maps" && request.method === "GET") {
       const rawRepo = url.searchParams.get("repo");
       const parsedRepo = rawRepo === null ? null : repoFullNameSchema.safeParse(rawRepo);
-      if (parsedRepo === null || !parsedRepo.success) {
+      if (!parsedRepo?.success) {
         sendError(response, 400, "bad-request", "name the repository as owner/name in ?repo=");
         return true;
       }
