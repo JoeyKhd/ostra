@@ -45,6 +45,7 @@ import { catalogRefreshHandler, catalogSource, enqueueStaleProviderRefreshes, en
 import { admitHandler, applyOfferResultsInTx, dispatchHandler, offerTimeoutHandler, requeueQueuedTasks } from "./dispatch/dispatcher.ts";
 import type { DispatcherDeps } from "./dispatch/dispatcher.ts";
 import { handleTaskEndpoint } from "./dispatch/endpoints.ts";
+import { createConnectorOAuthBroker, handleCimdEndpoint } from "./connectors/oauth-broker.ts";
 import { handleMemoryEndpoint } from "./memory/endpoints.ts";
 import { blobCiLogStore, ciEvaluateHandler } from "./review-loop/ci.ts";
 import { reviewPostHandler, reviewStartHandler } from "./review-loop/review.ts";
@@ -395,6 +396,22 @@ export const startCore = async (
         )
       : undefined;
   const blobs = createBlobService({ db, settings: settings.blobStore, context: { logger, clock: adapterClock }, ...(s3 === undefined ? {} : { s3 }) });
+  // Milestone 16 (F-174, F-176, F-177, ADR 0079): OAuth 2.1 broker for remote MCP connectors & Google Docs.
+  const connectorFetch = createGuardedFetch({ privateHosts: settings.libraryPrivateHosts, setting: "OSTRA_LIBRARY_PRIVATE_HOSTS" });
+  const oauthBroker = createConnectorOAuthBroker({
+    db,
+    secretStore: adapters.secretStore,
+    audit: postgresAuditLog,
+    notices,
+    clock: systemClock,
+    logger,
+    fetch: connectorFetch,
+    publicUrl: settings.publicUrl,
+    serverVersion: CORE_VERSION,
+    notionApiUrl: settings.connectors.notionApiUrl,
+    googleApiUrl: settings.connectors.googleApiUrl,
+  });
+  const cimdEndpoint = handleCimdEndpoint({ publicUrl: settings.publicUrl });
   const taskEndpoints = handleTaskEndpoint({
     db,
     tokens: gateway.context.tokens,
@@ -414,6 +431,7 @@ export const startCore = async (
       agentMemory: (adapter) => memoryAgents.get(adapter),
       memoryLimits: { indexMaxNotes: settings.memoryIndexMaxNotes, indexMaxBytes: settings.memoryIndexMaxBytes, alwaysMaxBytes: settings.memoryAlwaysMaxBytes },
     },
+    oauthBroker,
   });
   // The memory tools' endpoints (ticket 15): the sidecar's `memory_*` calls, by the task's token.
   const memoryEndpoints = handleMemoryEndpoint({
@@ -998,7 +1016,7 @@ export const startCore = async (
     logger,
   });
   const server = createCoreServer({
-    routes: [previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle, slackWebhooks.handle],
+    routes: [cimdEndpoint, previews.handleRequest, panelStartApp, gateway.handleRequest, taskEndpoints, memoryEndpoints, reviewEndpoints, environmentProposalEndpoints, draftEndpoints, snapshotEndpoints, registryEndpoints, blobEndpoints, panelBlobEndpoints, panelFileEndpoint, inbox.handle, automationWebhooks.handle, slackWebhooks.handle],
     upgrade: (request, socket, head) => {
       if (!previews.handleUpgrade(request, socket, head)) {
         gateway.handleUpgrade(request, socket, head);

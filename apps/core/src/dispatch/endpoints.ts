@@ -3,24 +3,30 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Logger } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { issueTaskCredentials } from "@ostra/domain";
+import { connectorAllowedInProject, connectorAuditActions, issueTaskCredentials, storedServerEntrySchema } from "@ostra/domain";
 import type { AuditLog, Clock, ServerAdapters } from "@ostra/domain";
 import {
+  agentItemNameSchema,
+  boxIdSchema,
   encodeRunnerHttpErrorForMinor,
   encodeTaskCredentialsForMinor,
   encodeTaskSpecForMinor,
+  libraryItemIdSchema,
   minorFromHeader,
+  organizationIdSchema,
+  projectIdSchema,
   RUNNER_PATH_PREFIX,
   runnerHeaders,
   taskCredentialsRequestSchema,
   taskIdSchema,
+  taskMcpRefreshRequestSchema,
+  taskMcpRefreshResponseSchema,
   taskSpecQuerySchema,
   taskTokenRequestSchema,
-  organizationIdSchema,
-  boxIdSchema,
 } from "@ostra/protocol";
 import type { LeaseEpoch, RunnerId, TaskId, TaskTokenResponse } from "@ostra/protocol";
 
+import type { ConnectorOAuthBroker } from "../connectors/oauth-broker.ts";
 import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
 import { checkTaskLease, isTaskToken } from "../gateway/task-token.ts";
@@ -50,6 +56,7 @@ export const mcpTokenFor =
   };
 
 const taskPath = new RegExp(`^${RUNNER_PATH_PREFIX}/tasks/([^/]+)/(spec|credentials|token)$`);
+const mcpRefreshPath = new RegExp(`^${RUNNER_PATH_PREFIX}/tasks/([^/]+)/mcp/([^/]+)/refresh$`);
 
 /** Who calls a task endpoint: a runner, by its access token, or a box's sidecar, by its task token. */
 type Caller =
@@ -71,16 +78,21 @@ export type TaskEndpointDeps = {
   readonly blobs?: Pick<BlobService, "put" | "read">;
   /** Milestone 4 (F-110): how each agent adapter takes memory, and the index's limits. */
   readonly memory?: Pick<SpecDeps, "agentMemory" | "memoryLimits">;
+  /** Milestone 16 (F-174, F-175, ADR 0079): OAuth broker for mid-session 401 MCP access-token refresh. */
+  readonly oauthBroker?: Pick<ConnectorOAuthBroker, "getValidAccessToken" | "recordInsufficientScope">;
 };
 
 export const handleTaskEndpoint =
   (deps: TaskEndpointDeps) =>
   async (request: IncomingMessage, response: ServerResponse, url: URL): Promise<boolean> => {
-    const match = taskPath.exec(url.pathname);
-    if (match === null) {
+    const taskMatch = taskPath.exec(url.pathname);
+    const refreshMatch = taskMatch === null ? mcpRefreshPath.exec(url.pathname) : null;
+    if (taskMatch === null && refreshMatch === null) {
       return false;
     }
-    const [, rawTaskId, which] = match;
+    const rawTaskId = taskMatch !== null ? taskMatch[1] : refreshMatch?.[1];
+    const which = taskMatch !== null ? taskMatch[2] : "mcp-refresh";
+    const rawConnectorName = refreshMatch !== null ? refreshMatch[2] : undefined;
     const taskId = taskIdSchema.safeParse(decodeURIComponent(rawTaskId ?? ""));
     if (!taskId.success) {
       sendError(response, 404, "not-found", "no such task");
@@ -291,6 +303,149 @@ export const handleTaskEndpoint =
           return result satisfies never;
       }
     }
+    if (which === "mcp-refresh" && request.method === "POST") {
+      if (deps.oauthBroker === undefined) {
+        sendError(response, 404, "not-found", "MCP OAuth refresh is not configured on this server");
+        return true;
+      }
+      const connectorName = agentItemNameSchema.safeParse(decodeURIComponent(rawConnectorName ?? ""));
+      if (!connectorName.success) {
+        sendError(response, 404, "not-found", "no such connector");
+        return true;
+      }
+      const body = await readJsonBody(request, 4 * 1024);
+      const parsed = body.ok ? taskMcpRefreshRequestSchema.safeParse(body.value) : undefined;
+      if (parsed?.success !== true) {
+        sendError(response, 400, "bad-request", "the body is not an MCP refresh request");
+        return true;
+      }
+      const leaseEpoch = parsed.data.leaseEpoch;
+      const minorHeader = request.headers[runnerHeaders.minor];
+      const minor = minorFromHeader(typeof minorHeader === "string" ? minorHeader : undefined);
+
+      if (caller.kind === "sidecar" && leaseEpoch !== caller.claims.leaseEpoch) {
+        sendError(response, 409, "stale-lease", "the task token is for another epoch", { currentEpoch: caller.claims.leaseEpoch });
+        return true;
+      }
+      const task = await deps.db.task.findFirst({
+        where: { id: taskId.data },
+        select: { id: true, organizationId: true, projectId: true, leaseEpoch: true },
+      });
+      const runner = await deps.db.runner.findFirst({
+        where: { id: caller.runnerId },
+        select: { organizationId: true },
+      });
+      if (task === null || task.organizationId !== runner?.organizationId) {
+        sendError(response, 404, "not-found", "no such task");
+        return true;
+      }
+      const lease = await deps.db.lease.findFirst({
+        where: { taskId: task.id, organizationId: task.organizationId, epoch: leaseEpoch, runnerId: caller.runnerId, state: "active" },
+        select: { boxId: true, box: { select: { executor: true } } },
+      });
+      if (lease === null || task.leaseEpoch !== leaseEpoch) {
+        sendError(response, 409, "stale-lease", "this runner holds no current lease of the task at that epoch", { currentEpoch: task.leaseEpoch });
+        return true;
+      }
+      if (caller.kind === "runner" && lease.box.executor !== "host") {
+        logger.info("task.mcp-refresh-refused", { leaseEpoch, error: "boxed-lease-needs-task-token" });
+        sendError(response, 403, "unauthorized", "a docker or kubernetes box's MCP refresh goes to its sidecar's task token only");
+        return true;
+      }
+
+      const organizationId = organizationIdSchema.parse(task.organizationId);
+      const projectId = projectIdSchema.parse(task.projectId);
+      const item = await deps.db.libraryItem.findFirst({
+        where: { organizationId, kind: "mcp_server", name: connectorName.data, removedAt: null },
+        select: {
+          id: true,
+          projectScope: true,
+          projects: { select: { projectId: true } },
+          currentVersion: { select: { serverEntry: true } },
+        },
+      });
+      if (item === null) {
+        sendError(response, 404, "not-found", "no such connector");
+        return true;
+      }
+      const itemId = libraryItemIdSchema.parse(item.id);
+      const allowedProjectIds = item.projects.map((row) => projectIdSchema.parse(row.projectId));
+
+      // ADR 0065 / F-175/c3: enforce project scoping on every refresh request before touching tokens.
+      if (!connectorAllowedInProject({ projectScope: item.projectScope, projectIds: allowedProjectIds }, projectId)) {
+        await deps.db.$transaction((tx) =>
+          deps.audit.recordInTx(tx, {
+            organizationId,
+            projectId,
+            actor: { kind: "runner", id: caller.runnerId },
+            action: connectorAuditActions.credentialsRefused,
+            entity: "library-item",
+            entityId: itemId,
+            data: { taskId: taskId.data, projectId, leaseEpoch, reason: "connector-not-allowed" },
+          }),
+        );
+        logger.warn("task.mcp-refresh-refused", { itemId, projectId, leaseEpoch, reason: "connector-not-allowed" });
+        sendJson(
+          response,
+          403,
+          encodeRunnerHttpErrorForMinor({ error: { code: "connector-not-allowed", message: "this connector is not allowed on the task's project" } }, minor),
+        );
+        return true;
+      }
+
+      // Upstream 403 `insufficient_scope`: record union of needed scopes and return 503 `needs-reauth`.
+      if (parsed.data.requiredScopes !== undefined && parsed.data.requiredScopes.length > 0) {
+        await deps.oauthBroker.recordInsufficientScope({
+          organizationId,
+          itemId,
+          requiredScopes: parsed.data.requiredScopes,
+        });
+        logger.info("task.mcp-refresh-scope-needed", { itemId, leaseEpoch, scopeCount: parsed.data.requiredScopes.length });
+        sendJson(
+          response,
+          503,
+          encodeRunnerHttpErrorForMinor({ error: { code: "needs-reauth", message: "this connector requires additional OAuth scopes" } }, minor),
+        );
+        return true;
+      }
+
+      const refreshed = await deps.oauthBroker.getValidAccessToken(organizationId, itemId, { forceRefresh: true });
+      if (!refreshed.ok) {
+        logger.info("task.mcp-refresh-failed", { itemId, leaseEpoch, error: refreshed.error });
+        switch (refreshed.error) {
+          case "needs-reauth":
+            sendJson(
+              response,
+              503,
+              encodeRunnerHttpErrorForMinor({ error: { code: "needs-reauth", message: refreshed.message } }, minor),
+            );
+            return true;
+          case "not-found":
+            sendError(response, 404, "not-found", refreshed.message);
+            return true;
+          case "secret-unreadable":
+          case "unavailable":
+            sendError(response, 502, "internal", refreshed.message);
+            return true;
+          default:
+            return refreshed.error satisfies never;
+        }
+      }
+
+      const entry = storedServerEntrySchema.safeParse(item.currentVersion?.serverEntry);
+      const fixedHeaders: Record<string, string> = entry.success ? { ...entry.data.fixedHeaders } : {};
+      const plainHeaders = Object.keys(fixedHeaders).filter((name) => name.toLowerCase() !== "authorization");
+      const headers: Record<string, string> = { ...fixedHeaders, Authorization: `Bearer ${refreshed.accessToken}` };
+      const payload = taskMcpRefreshResponseSchema.parse({
+        headers,
+        ...(plainHeaders.length === 0 ? {} : { plainHeaders }),
+        ...(refreshed.expiresAtMs === null ? {} : { expiresAt: refreshed.expiresAtMs }),
+      });
+      logger.info("task.mcp-refreshed", { itemId, leaseEpoch, refreshed: refreshed.refreshed });
+      sendJson(response, 200, payload);
+      return true;
+    }
+
     sendError(response, 404, "not-found", "no such route");
     return true;
   };

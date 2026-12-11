@@ -1,6 +1,6 @@
 # 06: Core: OAuth broker, callback exchange, distributed refresh lock and revocation
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 01, 03, 04
 Features: F-174 (c1, c3, c4, c5, c6, c7, c8), F-175 (c3), F-176 (c1, c3), F-177 (c1, c5), F-179 (c1, c4)
@@ -21,10 +21,12 @@ Core OAuth 2.1 broker service (`apps/core/src/connectors/oauth-broker.ts`):
 
 ## Done when
 
-- [ ] Concurrency test (`F-174/c5`) launches two simultaneous refreshes on a 1-step rotating fake Notion grant and proves exactly one token call runs and the grant is never revoked.
-- [ ] Tests named `F-174/c1`, `F-174/c3`, `F-174/c4`, `F-174/c7`, `F-174/c8`, `F-175/c3`, `F-176/c1`, `F-176/c3`, `F-177/c1`, `F-177/c5`, `F-179/c1`, `F-179/c4` pass against the fakes and real Postgres.
-- [ ] Log-capture test confirms zero tokens, verifiers, or client secrets appear in logs or audit rows.
-- [ ] The whole-repo checks pass.
-- [ ] Committed as `✨ add core MCP OAuth broker and distributed refresh lock`.
+- [x] Concurrency test (`F-174/c5`) launches two simultaneous refreshes on a 1-step rotating fake Notion grant and proves exactly one token call runs and the grant is never revoked.
+- [x] Tests named `F-174/c1`, `F-174/c3`, `F-174/c4`, `F-174/c7`, `F-174/c8`, `F-175/c3`, `F-176/c1`, `F-176/c3`, `F-177/c1`, `F-177/c5`, `F-179/c1`, `F-179/c4` pass against the fakes and real Postgres.
+- [x] Log-capture test confirms zero tokens, verifiers, or client secrets appear in logs or audit rows.
+- [x] The whole-repo checks pass.
+- [x] Committed as `✨ add MCP OAuth broker and refresh lock`.
 
 ## Comments
+
+- 2026-12-11, core: Implemented core's OAuth 2.1 broker (`apps/core/src/connectors/oauth-broker.ts`, `apps/core/src/connectors/builtin-tools.ts`), CIMD document endpoint (`GET /api/oauth/mcp-client.json` and `/.well-known/oauth-client.json`), RFC 9728 probe on HTTP 200 `tools/list` in `packages/domain/src/library/mcp-test-call.ts`, serialized Postgres `FOR UPDATE` distributed refresh lock with single-flight coalescing for Notion's 1-step rotating tokens, `client_credentials` and Google Service Account RS256 JWT minting (zero DWD), RFC 7009 revocation + SecretRef cleanup on disconnect, `POST /runner/v1/tasks/:taskId/mcp/:name/refresh` in `apps/core/src/dispatch/endpoints.ts` with ADR 0065 project isolation and `403 insufficient_scope` scope union, and keyed tests in `apps/core/src/connectors/oauth-broker.test.ts` (10/10 passing).
