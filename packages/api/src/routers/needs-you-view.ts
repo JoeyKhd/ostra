@@ -116,6 +116,8 @@ export type AnswerView =
 export type Outcome = {
   readonly kind: "approved-once" | "approved-task" | "denied" | "approved-by-rule" | "plan-approved" | "plan-revised" | "answered" | "expired" | "cancelled" | "closed";
   readonly by: { readonly memberId: MemberId; readonly name: string } | null;
+  /** Milestone 15 (F-172/c4): `"slack"` when resolved from a Slack button, modal or thread reply. */
+  readonly via?: "slack" | "panel";
 };
 
 export type NeedsYouView = {
@@ -141,6 +143,12 @@ const proposedPayload = z.looseObject({ turnId: turnIdSchema, entries: z.array(p
 const planAnsweredPayload = z.looseObject({ decision: z.enum(["approve", "revise"]) });
 const setupFinishedPayload = z.looseObject({ exitCode: z.number().int().nullable() });
 const ticketClosedPayload = z.looseObject({ status: z.string() });
+const slackAnswerAuditData = z.looseObject({
+  needsYouItemId: z.string().optional(),
+  approvalId: z.string().optional(),
+  questionId: z.string().optional(),
+  planTurnId: z.string().optional(),
+});
 
 const keyOf = (task: ItemRow["task"]): string => task.ticketKey ?? task.id.replaceAll("-", "").slice(-8);
 
@@ -199,14 +207,33 @@ export const loadNeedsYouViews = async (
   ];
   const stalledTaskIds = items.filter((item) => item.reason === "stalled").map((item) => item.task.id);
 
-  const [projects, members, profiles, approvals, events, lastEvents] = await Promise.all([
+  const closedTaskIds = [...new Set(items.filter((item) => item.state !== "open").map((item) => item.task.id))];
+  const [projects, members, profiles, approvals, events, lastEvents, slackAudits] = await Promise.all([
     db.project.findMany({ where: { organizationId, id: { in: projectIds } }, select: { id: true, name: true } }),
     db.member.findMany({ where: { organizationId, id: { in: [...memberIds] } }, select: { id: true, user: { select: { name: true } } } }),
     db.agentProfile.findMany({ where: { organizationId, id: { in: profileIds } }, select: { id: true, adapter: true } }),
     approvalIds.length === 0 ? [] : db.approval.findMany({ where: { organizationId, id: { in: approvalIds } } }),
     loadEvents(db, taskIds, kinds),
     stalledTaskIds.length === 0 ? [] : db.event.groupBy({ by: ["taskId"], where: { taskId: { in: stalledTaskIds } }, _max: { occurredAt: true } }),
+    closedTaskIds.length === 0
+      ? []
+      : db.auditEntry.findMany({
+          where: { organizationId, action: "slack.command", entityId: { in: closedTaskIds } },
+          select: { entityId: true, data: true },
+        }),
   ]);
+  const slackItems = new Set<string>();
+  const slackApprovals = new Set<string>();
+  const slackQuestions = new Set<string>();
+  const slackPlanTurns = new Set<string>();
+  for (const row of slackAudits) {
+    const parsed = slackAnswerAuditData.safeParse(row.data);
+    if (!parsed.success) continue;
+    if (parsed.data.needsYouItemId !== undefined) slackItems.add(parsed.data.needsYouItemId);
+    if (parsed.data.approvalId !== undefined) slackApprovals.add(parsed.data.approvalId);
+    if (parsed.data.questionId !== undefined) slackQuestions.add(parsed.data.questionId);
+    if (parsed.data.planTurnId !== undefined && row.entityId !== null) slackPlanTurns.add(`${row.entityId}:${parsed.data.planTurnId}`);
+  }
 
   const loaded: Loaded = {
     requested: new Map(),
@@ -355,24 +382,30 @@ export const loadNeedsYouViews = async (
       if (item.state === "open") {
         return null;
       }
+      const viaSlack =
+        (item.id !== null && slackItems.has(item.id)) ||
+        (item.approvalId !== null && slackApprovals.has(item.approvalId)) ||
+        (item.questionId !== null && slackQuestions.has(item.questionId)) ||
+        (item.planTurnId !== null && slackPlanTurns.has(`${task.id}:${item.planTurnId}`));
+      const via = viaSlack ? ({ via: "slack" as const }) : {};
       const by = person(item.resolvedByMemberId);
       if (item.state === "dismissed") {
-        return { kind: "closed", by };
+        return { kind: "closed", by, ...via };
       }
       if (item.reason === "approval") {
-        if (approval === undefined) return { kind: "closed", by };
+        if (approval === undefined) return { kind: "closed", by, ...via };
         if (approval.state === "answered_by_rule") return { kind: "approved-by-rule", by: null };
         if (approval.state === "closed") return { kind: approval.closedReason === "expired" ? "expired" : "cancelled", by: null };
         if (approval.state === "answered") {
           const answeredBy = person(approval.answeredByMemberId) ?? by;
-          return { kind: approval.decision === "deny" ? "denied" : approval.decision === "allow_task" ? "approved-task" : "approved-once", by: answeredBy };
+          return { kind: approval.decision === "deny" ? "denied" : approval.decision === "allow_task" ? "approved-task" : "approved-once", by: answeredBy, ...via };
         }
-        return { kind: "closed", by };
+        return { kind: "closed", by, ...via };
       }
       if (item.reason === "plan") {
-        return { kind: loaded.lastPlanAnswer.get(task.id) === "revise" ? "plan-revised" : "plan-approved", by };
+        return { kind: loaded.lastPlanAnswer.get(task.id) === "revise" ? "plan-revised" : "plan-approved", by, ...via };
       }
-      return { kind: "answered", by };
+      return { kind: "answered", by, ...via };
     })();
 
     return {

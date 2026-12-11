@@ -160,6 +160,10 @@ export const settingNames = [
   "OSTRA_TICKET_FILE_MAX_MIB",
   "OSTRA_TICKET_FILES_TOTAL_MIB",
   "OSTRA_FILE_TEXT_EXTRACTION",
+  // Milestone 15 (spec section 5.7, ADR 0078): talking to ostra in Slack.
+  "OSTRA_SLACK_API_URL",
+  "OSTRA_SLACK_TOKEN_REFRESH_MINUTES",
+  "OSTRA_SLACK_SOCKET_MAX_PER_REPLICA",
 ] as const;
 
 export type SettingName = (typeof settingNames)[number];
@@ -625,6 +629,18 @@ export const settingFields = {
     default: DOCS_SITE_URL,
     description: "The docs site's address, which the panel's help links point at. Set it to a copy you host yourself, such as one for your own version.",
   },
+  OSTRA_SLACK_API_URL: {
+    default: "https://slack.com/api",
+    description: "Slack's Web API root the panel and core call (F-057, F-167). Set it only to a fake Slack in tests.",
+  },
+  OSTRA_SLACK_TOKEN_REFRESH_MINUTES: {
+    default: "10",
+    description: "How many minutes before expiry rotating Slack bot or app-level tokens refresh (F-057, ADR 0078).",
+  },
+  OSTRA_SLACK_SOCKET_MAX_PER_REPLICA: {
+    default: "2",
+    description: "The most Socket Mode WebSocket connections one core replica opens per Slack installation, staying under Slack's 10-connection cap (F-167).",
+  },
 } as const satisfies Record<SettingName, { readonly default: string; readonly description: string }>;
 
 /**
@@ -862,6 +878,10 @@ const rawSettingsSchema = z.strictObject({
   OSTRA_TICKET_FILE_MAX_MIB: whole(1, runnerLimits.messageFileMaxBytes / MiB).default(10).describe(describe("OSTRA_TICKET_FILE_MAX_MIB")),
   OSTRA_TICKET_FILES_TOTAL_MIB: whole(1, TICKET_FILES_TOTAL_MIB_MAX).default(50).describe(describe("OSTRA_TICKET_FILES_TOTAL_MIB")),
   OSTRA_FILE_TEXT_EXTRACTION: flag.default(true).describe(describe("OSTRA_FILE_TEXT_EXTRACTION")),
+  // Milestone 15 (spec section 5.7, ADR 0078): Slack Web API, token rotation lead time, and Socket Mode cap.
+  OSTRA_SLACK_API_URL: url.default("https://slack.com/api").describe(describe("OSTRA_SLACK_API_URL")),
+  OSTRA_SLACK_TOKEN_REFRESH_MINUTES: whole(1, 60).default(10).describe(describe("OSTRA_SLACK_TOKEN_REFRESH_MINUTES")),
+  OSTRA_SLACK_SOCKET_MAX_PER_REPLICA: whole(1, 10).default(2).describe(describe("OSTRA_SLACK_SOCKET_MAX_PER_REPLICA")),
 });
 
 /** The server's settings, resolved: every default filled in. Holds secrets: never logged whole. */
@@ -890,6 +910,12 @@ export type ServerSettings = {
   readonly jiraApiUrl: string | null;
   /** OSTRA_RESEND_API_URL: Resend's API, without a trailing slash (ticket 45: the e2e stack's fake Resend). */
   readonly resendApiUrl: string;
+  /** OSTRA_SLACK_API_URL: Slack's Web API root, without a trailing slash (F-057, F-167). */
+  readonly slackApiUrl: string;
+  /** OSTRA_SLACK_TOKEN_REFRESH_MINUTES: how early rotating Slack bot or app-level tokens refresh. */
+  readonly slackTokenRefreshMinutes: number;
+  /** OSTRA_SLACK_SOCKET_MAX_PER_REPLICA: maximum Socket Mode WebSocket connections per core replica per installation. */
+  readonly slackSocketMaxPerReplica: number;
   /** OSTRA_GITHUB_LFS_HOSTS: where a task's git proxy may send LFS transfers, besides the code host itself. */
   readonly githubLfsHosts: readonly string[];
   readonly dataDir: string;
@@ -1247,6 +1273,9 @@ export const parseServerSettings = (env: Readonly<Record<string, string | undefi
       linearApiUrl: value.OSTRA_LINEAR_API_URL,
       jiraApiUrl: value.OSTRA_JIRA_API_URL === undefined ? null : value.OSTRA_JIRA_API_URL.replace(/\/+$/, ""),
       resendApiUrl: value.OSTRA_RESEND_API_URL.replace(/\/+$/, ""),
+      slackApiUrl: value.OSTRA_SLACK_API_URL.replace(/\/+$/, ""),
+      slackTokenRefreshMinutes: value.OSTRA_SLACK_TOKEN_REFRESH_MINUTES,
+      slackSocketMaxPerReplica: value.OSTRA_SLACK_SOCKET_MAX_PER_REPLICA,
       githubLfsHosts: value.OSTRA_GITHUB_LFS_HOSTS,
       dataDir: value.OSTRA_DATA_DIR ?? (production ? "/var/lib/ostra" : path.join(devDataDir, "server")),
       secretsKey: value.OSTRA_SECRETS_KEY ?? null,

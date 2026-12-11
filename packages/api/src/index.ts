@@ -48,3 +48,6 @@ export { createLinearAppKit, linearEndpoints, linearScopes, linearWebhookEvents 
 export type { LinearEndpoints } from "./services/linear-app.ts";
 export { adapterAgentEffort, shippedAgentEffort } from "./services/agent-effort.ts";
 export type { AgentEffort, EffortAgent, EffortLevelsInput, ReasoningEffortCapability } from "./services/agent-effort.ts";
+// Milestone 15 (F-057, F-167..F-169, ticket 07): Slack connect kit for the panel API.
+export { createSlackConnectKit, SLACK_CONNECT_TIMEOUT_MS } from "./services/slack-connect.ts";
+export type { SlackApiKit, SlackChannelSummary, SlackConnectKitOptions, SlackListChannelsResult, SlackPostDmResult } from "./services/slack-connect.ts";

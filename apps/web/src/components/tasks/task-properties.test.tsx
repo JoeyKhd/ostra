@@ -53,6 +53,7 @@ const taskOf = (over: Partial<Task> & { readonly usage: Task["usage"]; readonly 
   title: "Retry webhook delivery on 5xx",
   kind: "code",
   source: "prompt",
+  slackThread: null,
   state: "running",
   subState: null,
   reviewOf: null,

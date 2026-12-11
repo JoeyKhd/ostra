@@ -390,6 +390,12 @@ const procedures: Readonly<Record<string, { readonly input: InputOf; readonly ab
   "trackers.linear.status": { input: (target) => ({ connectionId: trackerOf(target, "linear") }), about: "organization" },
   // Milestone 13 (F-154, ticket 09): the installations an admin may connect GitHub Issues for.
   "trackers.githubIssues.installations": { input: none, about: "organization" },
+  // Milestone 15 (F-057, F-167..F-169, ticket 07): Slack installations, manifest, member links and project channels.
+  "slack.installations.list": { input: none, about: "organization" },
+  "slack.installations.manifest": { input: () => ({ transport: "socket_mode" as const }), about: "organization" },
+  "slack.links.listMine": { input: none, about: "organization" },
+  "slack.channels.list": { input: project, about: "project" },
+  "slack.channels.available": { input: (target) => ({ projectId: target.projectId, installationId: row(target, "SlackInstallation") }), about: "project" },
 };
 
 /** Which procedures read each model's rows: what the suite calls for it. */
@@ -489,13 +495,13 @@ const readers: Readonly<Record<IsolationModelName, readonly string[]>> = {
   EnvironmentRepoDraft: ["environments.repoDrafts"],
   // Post-v1 (F-052): the Network tab's readers are ticket 04's; until then no procedure reads them.
   EnvironmentNetworkRule: [],
-  // Milestone 15 (F-057, F-167..F-172, ADR 0078): Slack's readers are ticket 07's; until then no procedure reads them.
-  SlackInstallation: [],
-  SlackIdentity: [],
-  SlackLink: [],
+  // Milestone 15 (F-057, F-167..F-172, ADR 0078): Slack's readers (ticket 07).
+  SlackInstallation: ["slack.installations.list", "slack.links.listMine", "notifications.preferences.get", "tasks.get"],
+  SlackIdentity: ["slack.links.listMine", "notifications.preferences.get"],
+  SlackLink: ["slack.links.listMine", "notifications.preferences.get"],
   SlackLinkState: [],
-  SlackProjectChannel: [],
-  SlackTaskThread: [],
+  SlackProjectChannel: ["slack.channels.list", "tasks.get"],
+  SlackTaskThread: ["tasks.get"],
   SlackThreadCard: [],
   SlackInboundEvent: [],
   // The security review's L-2: only core reads a registration grant, at a runner's register.
@@ -972,6 +978,14 @@ const matrix: Readonly<Record<string, readonly [Outcome, Outcome, Outcome, Outco
   "trackers.linear.status": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
   // Milestone 13 (F-154, ticket 09): choosing an installation for GitHub Issues is an organization admin's.
   "trackers.githubIssues.installations": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
+  // Milestone 15 (F-057, F-167..F-169, ticket 07): workspace summaries and own links are every member's;
+  // manifest is an org admin's; bound channels are every project reader's; channel discovery is a
+  // project admin's (the fixture's installation is pending, so admins hit PRECONDITION_FAILED).
+  "slack.installations.list": ["ok", "ok", "ok", "ok", "ok"],
+  "slack.installations.manifest": ["ok", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN", "FORBIDDEN"],
+  "slack.links.listMine": ["ok", "ok", "ok", "ok", "ok"],
+  "slack.channels.list": ["ok", "ok", "ok", "ok", "NOT_FOUND"],
+  "slack.channels.available": ["PRECONDITION_FAILED", "FORBIDDEN", "PRECONDITION_FAILED", "FORBIDDEN", "NOT_FOUND"],
 };
 
 describe("the matrix of procedures and roles (F-003, F-087)", () => {

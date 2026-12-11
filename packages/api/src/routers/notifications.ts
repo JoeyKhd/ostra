@@ -16,7 +16,7 @@ import {
   trackerKinds,
 } from "@ostra/domain";
 import type { Prisma } from "@ostra/db";
-import { notificationIdSchema, projectIdSchema } from "@ostra/protocol";
+import { notificationIdSchema, projectIdSchema, slackInstallationIdSchema } from "@ostra/protocol";
 import { z } from "zod";
 
 import { loadEmailRow, viewEmail } from "../services/email.ts";
@@ -42,7 +42,7 @@ const preferencesRouter = router({
   get: memberProcedure.query(async ({ ctx }) => {
     const { db, settings } = ctx.deps;
     const organizationId = ctx.scope.organizationId;
-    const [saved, row, connections, instance, account, lastSaved] = await Promise.all([
+    const [saved, row, connections, instance, account, lastSaved, slackInstallations, slackLinks, slackIdentities] = await Promise.all([
       db.notificationPreference.findMany({ where: { memberId: ctx.scope.memberId, organizationId } }),
       loadEmailRow(db),
       db.connection.findMany({
@@ -53,12 +53,43 @@ const preferencesRouter = router({
       db.instanceSetting.findUnique({ where: { id: "instance" }, select: { emailDelaySeconds: true } }),
       db.user.findUniqueOrThrow({ where: { id: ctx.user.userId }, select: { email: true } }),
       db.notificationPreference.aggregate({ where: { memberId: ctx.scope.memberId, organizationId }, _max: { updatedAt: true } }),
+      db.slackInstallation.findMany({
+        where: { organizationId, state: "active" },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, teamId: true, teamName: true },
+      }),
+      db.slackLink.findMany({
+        where: { organizationId, memberId: ctx.scope.memberId },
+        select: { installationId: true, slackDisplayName: true },
+      }),
+      db.slackIdentity.findMany({
+        where: { organizationId, memberId: ctx.scope.memberId, emailConfirmed: true },
+        select: { installationId: true, slackTeamId: true },
+      }),
     ]);
     const email = viewEmail(settings.email, row);
     // Milestone 11 (ADR 0071): each active connection by its kind and its name, never "the Linear".
     const trackers = connections.flatMap((connection) =>
       isTrackerKind(connection.kind) ? [{ kind: connection.kind, name: connection.name ?? defaultConnectionName(connection.kind, connection.externalWorkspaceName) }] : [],
     );
+    const slackLinkByInstallation = new Map(slackLinks.map((link) => [link.installationId, link] as const));
+    const slackWorkspaces = slackInstallations.map((installation) => {
+      const link = slackLinkByInstallation.get(installation.id);
+      const emailMatched =
+        installation.teamId !== null &&
+        slackIdentities.some(
+          (identity) =>
+            (identity.installationId === installation.id || identity.installationId === null) &&
+            identity.slackTeamId === installation.teamId,
+        );
+      return {
+        installationId: slackInstallationIdSchema.parse(installation.id),
+        teamName: installation.teamName,
+        linked: link !== undefined,
+        emailMatched,
+        slackDisplayName: link?.slackDisplayName ?? null,
+      };
+    });
     return {
       choices: choosableNotificationKinds.flatMap((kind) =>
         notificationChannels.map((channel) => {
@@ -92,6 +123,10 @@ const preferencesRouter = router({
       lastSavedAt: lastSaved._max.updatedAt?.getTime() ?? null,
       /** Whether the viewer can change the install's email (a link to its page). */
       isInstanceAdmin: ctx.user.instanceAdmin,
+      /** Milestone 15 (F-057, ADR 0078): whether this organization has at least one active Slack workspace. */
+      slackOn: slackInstallations.length > 0,
+      /** Milestone 15 (F-057, F-168): the member's verified link / confirmed-email DM status per active Slack workspace. */
+      slackWorkspaces,
     };
   }),
 

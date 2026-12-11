@@ -184,6 +184,13 @@ const ORGANIZATION_ADMIN_WRITES: Readonly<Record<string, readonly string[]>> = {
     "trackers.linear.enableAgentMode",
     "trackers.linear.saveApp",
     "trackers.rename",
+    // Milestone 15 (F-057, F-167, ticket 07): Slack installations are managed by organization admins.
+    "slack.installations.connectSocketMode",
+    "slack.installations.startOAuth",
+    "slack.installations.completeOAuth",
+    "slack.installations.check",
+    "slack.installations.sendTestDm",
+    "slack.installations.disconnect",
   ],
   "model providers": [
     "providers.chooseDefaultModelProvider",
@@ -249,10 +256,21 @@ const ORGANIZATION_ADMIN_WRITES: Readonly<Record<string, readonly string[]>> = {
  * Writes in the admin routers that are a project admin's, with their own tests: "Start from Linear"
  * on a board (F-012, ticket 26: `agent-mode-approvals.test.ts`).
  */
-const PROJECT_ADMIN_WRITES_IN_ADMIN_ROUTERS: readonly string[] = ["linear.setBoardAgentMode", "trackers.linear.setBoardAgentMode"];
+const PROJECT_ADMIN_WRITES_IN_ADMIN_ROUTERS: readonly string[] = [
+  "linear.setBoardAgentMode",
+  "trackers.linear.setBoardAgentMode",
+  // Milestone 15 (F-169, ticket 07): binding/unbinding Slack channels on a project is a project admin's.
+  "slack.channels.bind",
+  "slack.channels.unbind",
+];
 
-/** Writes in the admin routers that any member makes, with their own tests: a library suggestion (F-145, `library.test.ts`). */
-const MEMBER_WRITES_IN_ADMIN_ROUTERS: readonly string[] = ["library.suggest"];
+/** Writes in the admin routers that any member makes, with their own tests: a library suggestion (F-145, `library.test.ts`) and a member's own Slack link (F-168, `slack.test.ts`). */
+const MEMBER_WRITES_IN_ADMIN_ROUTERS: readonly string[] = [
+  "library.suggest",
+  "slack.links.createHandOff",
+  "slack.links.confirm",
+  "slack.links.unlink",
+];
 
 /** The routers whose every write is an organization admin's: a new one fails the guard until it's listed above. */
 const ADMIN_ROUTERS: readonly string[] = [
@@ -266,6 +284,7 @@ const ADMIN_ROUTERS: readonly string[] = [
   "models",
   "pools",
   "providers",
+  "slack",
   "trackers",
 ];
 

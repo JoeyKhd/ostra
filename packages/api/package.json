@@ -24,6 +24,7 @@
     "@ostra/adapter-model-endpoint": "workspace:*",
     "@ostra/adapter-opencode": "workspace:*",
     "@ostra/adapter-sdk": "workspace:*",
+    "@ostra/adapter-slack": "workspace:*",
     "@ostra/db": "workspace:*",
     "@ostra/domain": "workspace:*",
     "@ostra/protocol": "workspace:*",

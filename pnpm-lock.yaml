@@ -1074,6 +1074,9 @@ importers:
       '@ostra/adapter-sdk':
         specifier: workspace:*
         version: link:../adapter-sdk
+      '@ostra/adapter-slack':
+        specifier: workspace:*
+        version: link:../adapters/adapter-slack
       '@ostra/db':
         specifier: workspace:*
         version: link:../db

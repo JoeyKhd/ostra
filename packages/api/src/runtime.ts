@@ -27,6 +27,8 @@ import { createGitHubIssuesAccessKit } from "./services/github-issues-access.ts"
 import { createJiraConnectKit } from "./services/jira-connect.ts";
 import { createLinearAppKit } from "./services/linear-app.ts";
 import type { LinearEndpoints } from "./services/linear-app.ts";
+import { createSlackConnectKit } from "./services/slack-connect.ts";
+import type { SlackApiKit } from "./services/slack-connect.ts";
 import { createTrackerDirectory } from "./services/trackers.ts";
 import type { GitHubIssuesTrackerAuth, JiraTrackerAuth, LinearTrackerAuth } from "./services/trackers.ts";
 import { createStreamHub } from "./stream/hub.ts";
@@ -67,6 +69,8 @@ export type ApiRuntimeInput = {
   readonly githubIssuesAccess?: GitHubIssuesAccessKit;
   /** Milestone 12 (F-018): Sign in with Claude and a token's profile read. Unset, Claude's own endpoints with the platform's fetch. */
   readonly claudeAccount?: ClaudeAccountKit;
+  /** Milestone 15 (F-057, F-167..F-169): Slack Web API calls on `OSTRA_SLACK_API_URL`. Unset, built from `settings.slackApiUrl`. */
+  readonly slack?: SlackApiKit;
   /** The fetch Jira's connect steps go through. Unset, the platform's. */
   readonly jiraFetch?: typeof fetch;
   /** Builds the adapter that sends mail for the install's email (Resend, SMTP). Unset, the build has none and "Send a test mail" says so. */
@@ -179,6 +183,7 @@ export const createApiRuntime = async (input: ApiRuntimeInput): Promise<ApiRunti
     jira: createJiraConnectKit({ apiUrl: settings.jiraApiUrl, ...(input.jiraFetch === undefined ? {} : { fetch: input.jiraFetch }) }),
     githubIssues: input.githubIssuesAccess ?? createGitHubIssuesAccessKit({ db, secretStore: input.adapters.secretStore, apiUrl: settings.githubApiUrl }),
     claude: input.claudeAccount ?? createClaudeAccountKit({ clock: ports.clock }),
+    slack: input.slack ?? createSlackConnectKit({ apiUrl: settings.slackApiUrl, clock: ports.clock }),
     trackers: createTrackerDirectory({
       db,
       secretStore: input.adapters.secretStore,

@@ -105,6 +105,63 @@ describe("notifications.preferences", () => {
     // Milestone 11: each connection by its kind and its name, never "the Linear".
     expect(view.trackers).toEqual([{ kind: "linear", name: "ostra-test Linear" }]);
     // The other organization has no tracker, but shares the install's mail.
-    expect(await (await harness.as(harness.fixture.b.admin)).notifications.preferences.get()).toMatchObject({ emailOn: true, tracker: null });
+    expect(await (await harness.as(harness.fixture.b.admin)).notifications.preferences.get()).toMatchObject({ emailOn: true, tracker: null, slackOn: false, slackWorkspaces: [] });
+  });
+
+  it("F-057/c3, c5: exposes slackOn, Slack channel choices (off by default) and the member's workspace link/email status", async () => {
+    const { a, b } = harness.fixture;
+    const member = await harness.as(a.member);
+    const before = await member.notifications.preferences.get();
+    expect(before.slackOn).toBe(false);
+    expect(before.slackWorkspaces).toEqual([]);
+    expect(choiceOf(before, "approval", "slack")).toMatchObject({ enabled: false, saved: false, default: false, locked: false });
+
+    // Connect an active Slack installation in org A.
+    const botToken = "xoxb-prefs-test-token-123456";
+    const appToken = "xapp-1-prefs-test-token-123456";
+    harness.fakes.slack.botToken(botToken, {
+      kind: "ok",
+      teamId: "T_PREFS_A",
+      teamName: "Acme Slack",
+      botUserId: "U_BOT_PREFS",
+    });
+    harness.fakes.slack.appToken(appToken, { kind: "ok" });
+    const admin = await harness.as(a.admin);
+    const installed = await admin.slack.installations.connectSocketMode({ botToken, appToken });
+
+    // Save a Slack notification choice and confirm email-match / link visibility.
+    await member.notifications.preferences.save({
+      choices: [{ kind: "approval", channel: "slack", enabled: true }],
+    });
+    await harness.test.db.slackIdentity.create({
+      data: {
+        organizationId: a.organization.id,
+        installationId: installed.installationId,
+        memberId: a.member.id,
+        slackUserId: "U_MEMBER_A",
+        slackTeamId: "T_PREFS_A",
+        matchedEmail: "member-a@example.com",
+        emailConfirmed: true,
+        checkedAt: new Date(),
+      },
+    });
+
+    const after = await member.notifications.preferences.get();
+    expect(after.slackOn).toBe(true);
+    expect(choiceOf(after, "approval", "slack")).toMatchObject({ enabled: true, saved: true, default: false });
+    expect(after.slackWorkspaces).toEqual([
+      {
+        installationId: installed.installationId,
+        teamName: "Acme Slack",
+        linked: false,
+        emailMatched: true,
+        slackDisplayName: null,
+      },
+    ]);
+
+    // Organization B still has Slack off and sees none of A's Slack workspaces.
+    const orgB = await (await harness.as(b.admin)).notifications.preferences.get();
+    expect(orgB.slackOn).toBe(false);
+    expect(orgB.slackWorkspaces).toEqual([]);
   });
 });

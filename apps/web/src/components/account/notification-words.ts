@@ -1,4 +1,5 @@
 import type { NotificationKind } from "@ostra/adapter-sdk";
+import type { NotificationChannel } from "@ostra/domain";
 
 import { t } from "@/lib/messages";
 import type { MessageKey } from "@/lib/messages";
@@ -16,17 +17,19 @@ export const MOMENTS = ["approval", "question", "plan", "pr_ready", "crashed", "
 export const CHOOSABLE = ["tracker", "email"] as const;
 export type ChoosableChannel = (typeof CHOOSABLE)[number];
 
-export type ChoiceCell = { readonly kind: NotificationKind; readonly channel: "panel" | ChoosableChannel; readonly enabled: boolean; readonly defaultEnabled: boolean };
+export type ChoiceCell = { readonly kind: NotificationKind; readonly channel: NotificationChannel; readonly enabled: boolean; readonly defaultEnabled: boolean };
 
 /** The boxes as the page holds them: `<kind>:<channel>` to on or off. */
 export type Grid = ReadonlyMap<string, boolean>;
 
 const cellKey = (kind: NotificationKind, channel: ChoosableChannel): string => `${kind}:${channel}`;
 
+const isChoosable = (channel: NotificationChannel): channel is ChoosableChannel => channel === "tracker" || channel === "email";
+
 const gridOf = (cells: readonly ChoiceCell[], pick: (cell: ChoiceCell) => boolean): Grid => {
   const grid = new Map<string, boolean>();
   for (const cell of cells) {
-    if (cell.channel !== "panel" && cell.kind !== "test") grid.set(cellKey(cell.kind, cell.channel), pick(cell));
+    if (isChoosable(cell.channel) && cell.kind !== "test") grid.set(cellKey(cell.kind, cell.channel), pick(cell));
   }
   return grid;
 };

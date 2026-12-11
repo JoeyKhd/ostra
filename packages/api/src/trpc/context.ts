@@ -11,6 +11,7 @@ import type { BlobStoreView } from "../services/blob-store-view.ts";
 import type { AppStarter } from "../services/core-app-start.ts";
 import type { EmailDirectory } from "../services/email.ts";
 import type { MessageFileUploader } from "../services/panel-files.ts";
+import type { SlackApiKit } from "../services/slack-connect.ts";
 import type { TrackerDirectory } from "../services/trackers.ts";
 import type { StreamHub } from "../stream/hub.ts";
 
@@ -67,6 +68,8 @@ export type ApiSettings = Pick<
   | "files"
   // Milestone 13 (F-154, ticket 09): GitHub Issues' links on GitHub's website, for its API's host.
   | "githubApiUrl"
+  // Milestone 15 (F-057, F-167, ticket 07): Slack Web API root (`OSTRA_SLACK_API_URL`).
+  | "slackApiUrl"
 >;
 
 /**
@@ -127,6 +130,11 @@ export type ApiDeps = {
    * a token's profile read, for Account › Claude. Holds no state and logs nothing.
    */
   readonly claude: ClaudeAccountKit;
+  /**
+   * Milestone 15 (F-057, F-167..F-169, ticket 07): Slack Web API calls for connecting workspaces,
+   * listing project channels and sending admin test DMs.
+   */
+  readonly slack: SlackApiKit;
   /** The adapters that send mail for the install's email, by provider (ticket 37); the test mail goes through one. */
   readonly email: EmailDirectory;
   /**

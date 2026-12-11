@@ -52,6 +52,13 @@ const planAnsweredPayload = z.looseObject({
   message: z.string().optional(),
 });
 
+const slackCommandAuditData = z.looseObject({
+  needsYouItemId: z.string().optional(),
+  approvalId: z.string().optional(),
+  questionId: z.string().optional(),
+  planTurnId: z.string().optional(),
+});
+
 /** The pattern "Approve for this task" would write for a request, or `null` when the subject gives no safe one. */
 export const taskRulePreviewOf = (subject: ApprovalSubject | null): TaskRulePattern | null =>
   subject === null ? null : taskRulePatternFor({ tool: toolForSubjectKind(subject.kind), subject });
@@ -66,7 +73,7 @@ export const editedSteps = (proposed: readonly PlanEntry[], approved: readonly P
 export const loadApprovalsAndPlan = async (deps: ApiDeps, task: TaskRow) => {
   const { db } = deps;
   const { organizationId } = task;
-  const [approvals, requested, taskRules, openItems, planEvents, planAnswers, askedEvents] = await Promise.all([
+  const [approvals, requested, taskRules, openItems, planEvents, planAnswers, askedEvents, slackAnswers] = await Promise.all([
     db.approval.findMany({
       where: { taskId: task.id, organizationId },
       orderBy: { createdAt: "desc" },
@@ -79,7 +86,24 @@ export const loadApprovalsAndPlan = async (deps: ApiDeps, task: TaskRow) => {
     db.event.findMany({ where: { taskId: task.id, organizationId, kind: "plan.proposed" }, orderBy: { seq: "desc" }, take: 2, select: { seq: true, payload: true, occurredAt: true } }),
     db.event.findMany({ where: { taskId: task.id, organizationId, kind: "plan.answered" }, orderBy: { seq: "desc" }, take: 2, select: { seq: true, payload: true, occurredAt: true } }),
     db.event.findMany({ where: { taskId: task.id, organizationId, kind: "question.asked" }, orderBy: { seq: "desc" }, take: 100, select: { seq: true, payload: true } }),
+    db.auditEntry.findMany({
+      where: { organizationId, action: "slack.command", entityId: task.id },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      select: { data: true },
+    }),
   ]);
+
+  const slackAnsweredItemIds = new Set<string>();
+  const slackAnsweredApprovalIds = new Set<string>();
+  const slackAnsweredPlanTurns = new Set<string>();
+  for (const entry of slackAnswers) {
+    const parsed = slackCommandAuditData.safeParse(entry.data);
+    if (!parsed.success) continue;
+    if (parsed.data.needsYouItemId !== undefined) slackAnsweredItemIds.add(parsed.data.needsYouItemId);
+    if (parsed.data.approvalId !== undefined) slackAnsweredApprovalIds.add(parsed.data.approvalId);
+    if (parsed.data.planTurnId !== undefined) slackAnsweredPlanTurns.add(parsed.data.planTurnId);
+  }
 
   const requestOf = new Map<string, z.infer<typeof requestedPayload>>();
   for (const row of requested) {
@@ -128,6 +152,13 @@ export const loadApprovalsAndPlan = async (deps: ApiDeps, task: TaskRow) => {
       byTaskRule: byTaskRuleOf(row),
       decision: row.decision,
       answeredBy: nameOf(row.answeredByMemberId),
+      /** Milestone 15 (F-172/c4): `"slack"` when answered from a Slack card, `"panel"` when answered in the panel, `null` otherwise. */
+      answeredVia:
+        row.state === "answered" && row.answeredByMemberId !== null
+          ? slackAnsweredApprovalIds.has(row.id) || (item !== undefined && slackAnsweredItemIds.has(item.id))
+            ? ("slack" as const)
+            : ("panel" as const)
+          : null,
       /** A deny's reason: shown to every member who can open the task (ticket 35's decision). */
       denyReason: row.denyReason,
       /** An expired approval can still be answered while its item is open ("Answer anyway"). */
@@ -184,10 +215,19 @@ export const loadApprovalsAndPlan = async (deps: ApiDeps, task: TaskRow) => {
                   message: answered.message ?? "",
                   edited: editedSteps(proposed.data.entries, answered.entries),
                   by: nameOf(answered.memberId),
+                  /** Milestone 15 (F-172/c4): `"slack"` when answered from Slack, else `"panel"`. */
+                  via: slackAnsweredPlanTurns.has(proposed.data.turnId) ? ("slack" as const) : ("panel" as const),
                 }
               : null,
           /** Once the driver asked for changes: their request. */
-          revision: answeredAfterProposal && answered?.decision === "revise" ? { request: answered.text, by: nameOf(answered.memberId) } : null,
+          revision:
+            answeredAfterProposal && answered?.decision === "revise"
+              ? {
+                  request: answered.text,
+                  by: nameOf(answered.memberId),
+                  via: slackAnsweredPlanTurns.has(proposed.data.turnId) ? ("slack" as const) : ("panel" as const),
+                }
+              : null,
         };
 
   return {

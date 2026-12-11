@@ -100,6 +100,7 @@ const approvalsOf = (events: readonly StoredEvent[]): readonly ApprovalView[] =>
       byTaskRule: null,
       decision: null,
       answeredBy: null,
+      answeredVia: null,
       denyReason: null,
       answerableAnyway: false,
       createdAt: at,

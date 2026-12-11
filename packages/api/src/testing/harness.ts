@@ -15,8 +15,8 @@ import {
   systemClock,
 } from "@ostra/domain";
 import type { ClaudeAccountKit, FileSettings, GitHubIssuesAccessKit } from "@ostra/domain";
-import { createFakeClaudeAccountKit, createFakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
-import type { FakeClaudeAccountKit, FakeGitHubIssuesAccessKit } from "@ostra/domain/testing";
+import { createFakeClaudeAccountKit, createFakeGitHubIssuesAccessKit, createFakeSlackConnectKit } from "@ostra/domain/testing";
+import type { FakeClaudeAccountKit, FakeGitHubIssuesAccessKit, FakeSlackConnectKit } from "@ostra/domain/testing";
 import { createTestDatabase, seedIsolationFixture } from "@ostra/db/testing";
 import type { IsolationFixture, SeededMember, TestDatabase } from "@ostra/db/testing";
 import { hashPassword } from "better-auth/crypto";
@@ -33,6 +33,7 @@ import { appRouter } from "../routers/app-router.ts";
 import { createJiraConnectKit } from "../services/jira-connect.ts";
 import { createLinearAppKit } from "../services/linear-app.ts";
 import type { LinearEndpoints } from "../services/linear-app.ts";
+import type { SlackApiKit, SlackChannelSummary } from "../services/slack-connect.ts";
 import { createTrackerDirectory } from "../services/trackers.ts";
 import { noEmailDirectory } from "../services/email.ts";
 import type { EmailDirectory } from "../services/email.ts";
@@ -58,6 +59,62 @@ const callerFactory = createCallerFactory(appRouter);
 
 /** The secrets key's text the harness's panel signs a view's token under: a relay test's fake core verifies with it. */
 export const PREVIEW_SECRET = randomBytes(32).toString("hex");
+
+export type FakeSlackSentDm = {
+  readonly botToken: string;
+  readonly slackUserId: string;
+  readonly text: string;
+  readonly ts: string;
+};
+
+export type FakeSlackApiKit = FakeSlackConnectKit & {
+  readonly api: SlackApiKit;
+  readonly channels: (botToken: string, list: readonly SlackChannelSummary[]) => void;
+  readonly sentDms: readonly FakeSlackSentDm[];
+};
+
+const createFakeSlackApiKit = (): FakeSlackApiKit => {
+  const base = createFakeSlackConnectKit();
+  const channelMap = new Map<string, readonly SlackChannelSummary[]>();
+  const sentDms: FakeSlackSentDm[] = [];
+  let seq = 0;
+
+  const api: SlackApiKit = {
+    ...base.kit,
+    listChannels: async (input) => {
+      const check = await base.kit.checkBotToken(input.botToken);
+      if (check.kind === "unreachable") {
+        return { ok: false, kind: "unreachable" };
+      }
+      if (check.kind === "refused") {
+        return { ok: false, kind: "refused", code: check.code };
+      }
+      return { ok: true, channels: channelMap.get(input.botToken) ?? [], nextCursor: null };
+    },
+    postDirectMessage: async (input) => {
+      const check = await base.kit.checkBotToken(input.botToken);
+      if (check.kind === "unreachable") {
+        return { ok: false, kind: "unreachable" };
+      }
+      if (check.kind === "refused") {
+        return { ok: false, kind: "refused", code: check.code };
+      }
+      seq += 1;
+      const ts = `${String(1_700_000_000 + seq)}.000100`;
+      sentDms.push({ botToken: input.botToken, slackUserId: input.slackUserId, text: input.text, ts });
+      return { ok: true, channel: `D_${input.slackUserId}`, ts };
+    },
+  };
+
+  return {
+    ...base,
+    api,
+    channels: (botToken, list) => {
+      channelMap.set(botToken, list);
+    },
+    sentDms,
+  };
+};
 
 
 /**
@@ -132,6 +189,11 @@ export type BareHarness = {
      * options gave a kit of their own): a test approves a sign-in as one of `FAKE_CLAUDE_ACCOUNTS`.
      */
     readonly claude: FakeClaudeAccountKit;
+    /**
+     * Milestone 15: Slack Web API connect kit, channel listings and test DMs in memory (`deps.slack`,
+     * unless options passed a real `createSlackConnectKit({ apiUrl })` pointed at `fake-slack`).
+     */
+    readonly slack: FakeSlackApiKit;
     /** Milestone 8 (ticket 30): the library's sources, which the library's calls out reach and nothing else. */
     readonly library: FakeLibrary;
     /** Milestone 9 (ticket 14): core's side of a member's upload (`deps.fileUploader`), and every upload it was asked for. */
@@ -178,6 +240,8 @@ export type BareHarnessOptions = {
   readonly githubIssues?: GitHubIssuesAccessKit;
   /** Milestone 12: the Claude account kit the routers use. Default: the fake (`fakes.claude`). */
   readonly claude?: ClaudeAccountKit;
+  /** Milestone 15: the Slack Web API kit the routers use. Default: the fake (`fakes.slack.api`). */
+  readonly slack?: SlackApiKit;
   /** The adapters that send mail (the test mail). Default: none. */
   readonly email?: EmailDirectory;
   /** F-137: each agent's reasoning levels. Default: the one the runtime uses. */
@@ -228,6 +292,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
   const githubIssuesTrackers: BareHarness["fakes"]["githubIssuesTrackers"] = [];
   const githubIssues = createFakeGitHubIssuesAccessKit();
   const claude = createFakeClaudeAccountKit();
+  const slack = createFakeSlackApiKit();
   const hub = createStreamHub({ db: test.db, databaseUrl: test.url, logger: silentLogger, pollMs: 50 });
   const catalogEntries: CatalogEntry[] = [];
   const uploads: UploadedBlob[] = [];
@@ -281,6 +346,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
       library: installDefaults.library,
       memoryProposalsPerTask: installDefaults.memoryProposalsPerTask,
       githubApiUrl: installDefaults.githubApiUrl,
+      slackApiUrl: installDefaults.slackApiUrl,
       files,
     },
     // Milestone 9 (ticket 14): every send binds its files as the runtime's does; core's upload, faked at its port.
@@ -317,6 +383,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
     jira: createJiraConnectKit({ apiUrl: options.jiraApiUrl ?? null, timeoutMs: 5000 }),
     githubIssues: options.githubIssues ?? githubIssues.kit,
     claude: options.claude ?? claude.kit,
+    slack: options.slack ?? slack.api,
     trackers: createTrackerDirectory({
       db: test.db,
       secretStore,
@@ -406,7 +473,7 @@ export const createBareHarness = async (options: BareHarnessOptions = {}): Promi
     deps,
     auth,
     hub,
-    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, githubIssuesTrackers, githubIssues, claude, library, core },
+    fakes: { secretStore, modelProvider, codeHost, jobs, outbox, tracker, trackerTokens, jiraTrackers, githubIssuesTrackers, githubIssues, claude, slack, library, core },
     emailSwitch,
     logs,
     uploads,

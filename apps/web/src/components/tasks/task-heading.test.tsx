@@ -57,6 +57,7 @@ const taskOf = (over: Partial<Task>): Task => ({
   title: "Add a history panel",
   kind: "code",
   source: "prompt",
+  slackThread: null,
   state: "in_review",
   subState: "ci_running",
   reviewOf: null,

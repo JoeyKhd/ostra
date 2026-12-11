@@ -433,13 +433,39 @@ export const tasksRouter = router({
         (member) => [member.id, member.user.name] as const,
       ),
     );
-    const [driver, creator, lease, agent, profilePaidBy] = await Promise.all([
+    const [driver, creator, lease, agent, profilePaidBy, rawSlackThread] = await Promise.all([
       task.driverMemberId === null ? null : db.member.findFirst({ where: { id: task.driverMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
       task.creatorMemberId === null ? null : db.member.findFirst({ where: { id: task.creatorMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
       db.lease.findFirst({ where: { taskId: task.id, state: "active" }, include: { runner: { select: { id: true, name: true, kind: true, executor: true } } } }),
       loadAgentProfileView(db, organizationId, profileId),
       profileId === null ? null : db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { paidBy: true } }).then((row) => row?.paidBy ?? null),
+      db.slackTaskThread.findFirst({
+        where: { organizationId, projectId: task.projectId, taskId: task.id },
+        select: {
+          installationId: true,
+          slackChannelId: true,
+          threadTs: true,
+          originKind: true,
+          installation: { select: { teamName: true } },
+        },
+      }),
     ]);
+    const slackProjectChannel =
+      rawSlackThread !== null && rawSlackThread.originKind === "channel"
+        ? await db.slackProjectChannel.findFirst({
+            where: { organizationId, installationId: rawSlackThread.installationId, slackChannelId: rawSlackThread.slackChannelId },
+            select: { channelName: true },
+          })
+        : null;
+    const slackThread =
+      rawSlackThread === null
+        ? null
+        : {
+            workspaceName: rawSlackThread.installation.teamName,
+            channelName: slackProjectChannel?.channelName ?? null,
+            originKind: rawSlackThread.originKind,
+            threadUrl: `https://slack.com/archives/${encodeURIComponent(rawSlackThread.slackChannelId)}/p${encodeURIComponent(rawSlackThread.threadTs.replace(".", ""))}`,
+          };
     const pinnedRunner = lease === null && task.runnerId !== null ? await db.runner.findFirst({ where: { id: task.runnerId, organizationId }, select: { id: true, name: true, kind: true, executor: true } }) : null;
     const runner = lease === null ? pinnedRunner : lease.runner;
     const [extras, followUp, reviewAsk] = await Promise.all([
@@ -498,6 +524,8 @@ export const tasksRouter = router({
       title: task.title,
       kind: task.kind,
       source: task.source,
+      /** Milestone 15 (F-169/c6, ADR 0078): the Slack thread tied to this task, or `null`. */
+      slackThread,
       state,
       subState: task.subState,
       /**

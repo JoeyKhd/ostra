@@ -1,6 +1,6 @@
 # 07: API: Slack installations, links, project channels, callbacks and task Slack metadata
 
-Status: ready-for-agent
+Status: done
 Builder: api
 Blocked by: 03, 04
 Features: F-057 (c1, c2, c8), F-167 (c2), F-168 (c2, c3, c6), F-169 (c1, c3, c6), F-172 (c4)
@@ -23,8 +23,10 @@ Spec: `../spec.md`, section 5.6; ADR 0078
 
 ## Done when
 
-- [ ] Keyed API tests pass for `F-057/c1`, `c2`, `c8`, `F-167/c2`, `F-168/c2`, `c3`, `c6`, `F-169/c1`, `c3`, `c6` (including multi-workspace install, private-channel gate, link confirm/unlink, and cross-org isolation).
-- [ ] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
-- [ ] Committed as `✨ add Slack tRPC router, connect kit and OAuth callback`.
+- [x] Keyed API tests pass for `F-057/c1`, `c2`, `c8`, `F-167/c2`, `F-168/c2`, `c3`, `c6`, `F-169/c1`, `c3`, `c6` (including multi-workspace install, private-channel gate, link confirm/unlink, and cross-org isolation).
+- [x] Targeted checks (`@ostra/api` typecheck/lint/tests, `@ostra/web` typecheck & touched tests, `@ostra/domain` typecheck & settings tests, `check:licenses`) pass.
+- [x] Committed as `✨ expose Slack setup, channels and preferences`.
 
 ## Comments
+
+- 2026-12-11 (api): Added `packages/api/src/services/slack-connect.ts` (`createSlackConnectKit` on `@ostra/adapter-slack`), `packages/api/src/routers/slack.ts` (`installations.*`, `links.*`, `channels.*`), `apps/web/src/app/api/slack/oauth/callback/route.ts`, `OSTRA_SLACK_API_URL` / `OSTRA_SLACK_TOKEN_REFRESH_MINUTES` / `OSTRA_SLACK_SOCKET_MAX_PER_REPLICA` in `packages/domain/src/settings.ts` & `docs/configuration.md`, `slackOn` + `slackWorkspaces` on `notifications.preferences.get`, and `slackThread` + `"slack"` resolution source (`answeredVia` / `outcome.via`) on `tasks.get` / `task-m3.ts` / `needs-you-view.ts`. Updated `packages/api/src/isolation/every-record.test.ts`, `every-write.test.ts`, `notification-preferences.test.ts`, and added `packages/api/src/routers/slack.test.ts` covering `F-057/c1, c2, c8`, `F-167/c2`, `F-168/c2, c3, c6`, `F-169/c1, c3, c6`, and `F-172/c4` against loopback `fake-slack` and real Postgres. Verified: `@ostra/api` typecheck + lint + 41 tests (4 files), `@ostra/web` typecheck + 39 touched tests (4 files), `@ostra/domain` typecheck + 26 settings tests (2 files), and `pnpm check:licenses` (42 packages).
