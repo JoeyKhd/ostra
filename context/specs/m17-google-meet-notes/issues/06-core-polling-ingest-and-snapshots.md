@@ -1,6 +1,6 @@
 # 06: Core: zero-Pub/Sub polling, ingestion, 30-day snapshots and ticket linking
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 01, 04, 05
 Features: F-180 (c1, c2, c3, c4, c5, c6, c7), F-181 (c2, c3, c4), F-182 (c1), F-183 (c2)
@@ -36,3 +36,5 @@ Build the zero-Pub/Sub `pg-boss` polling and ingestion pipeline under `apps/core
 - [ ] Committed as `✨ add zero-Pub/Sub Google Meet polling and ingestion`.
 
 ## Comments
+
+- 2026-12-11: Implemented zero-Pub/Sub `pg-boss` Google Meet polling (`meetings.poll-sources`, `meetings.poll-conference`), Drive folder/subfolder/shortcut + incremental `changes.list` sync, bounded exponential backoff (`2m..40m` up to `2h`), unified idempotent ingestion with pre-30-day participant & transcript snapshotting (`meeting_transcript`, `meeting_note_snapshot`), deterministic ticket-key linking, `Outside attendees` classification & auto-refine safety gate, manual URL/code paste & recent picker, disconnect/removal preservation, and keyed Postgres integration tests (`apps/core/src/meetings/poller.test.ts`).

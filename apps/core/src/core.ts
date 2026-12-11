@@ -142,6 +142,8 @@ import { createSlackPromptMemory, syncNeedsYouThreadCard } from "./slack/interac
 import { createSlackSocketSupervisor } from "./slack/socket-supervisor.ts";
 import { createSlackStatusUpdater } from "./slack/status-updater.ts";
 import { ensureSlackTokenCheckSchedule, slackTokenCheckHandler } from "./slack/token-refresh.ts";
+import { ensureMeetingsPollSchedule, pollConferenceHandler, pollSourcesHandler } from "./meetings/poller.ts";
+import type { MeetingPollerDeps } from "./meetings/poller.ts";
 
 import { runnerNpm } from "./gateway/runner-npm.ts";
 import { CORE_VERSION } from "./version.ts";
@@ -648,6 +650,30 @@ export const startCore = async (
     { localConcurrency: 1 },
   );
   await jobs.work("slack.inbound", slackInboundHandler(slackConversationsDeps), { localConcurrency: 4 });
+  // Milestone 17 (F-180..F-183, ADR 0080): zero-Pub/Sub Google Meet source polling and conference backoff.
+  const googleOverrideHost =
+    settings.connectors.googleApiUrl !== null && URL.canParse(settings.connectors.googleApiUrl)
+      ? [new URL(settings.connectors.googleApiUrl).hostname]
+      : [];
+  const meetingsPollerDeps: MeetingPollerDeps = {
+    db,
+    jobs,
+    secretStore: adapters.secretStore,
+    blobs,
+    audit: postgresAuditLog,
+    clock: systemClock,
+    logger,
+    outbound: {
+      fetch: createGuardedFetch({
+        privateHosts: [...settings.libraryPrivateHosts, ...googleOverrideHost],
+        setting: "OSTRA_LIBRARY_PRIVATE_HOSTS",
+      }),
+      serverVersion: CORE_VERSION,
+    },
+    apiBaseUrlOverride: settings.connectors.googleApiUrl,
+  };
+  await jobs.work("meetings.poll-sources", pollSourcesHandler(meetingsPollerDeps), { localConcurrency: 1 });
+  await jobs.work("meetings.poll-conference", pollConferenceHandler(meetingsPollerDeps), { localConcurrency: 2 });
   // OSTRA_LINEAR_API_URL (ticket 34: the panel's e2e stack points it at a fake Linear); the restart harness passes its own.
   const linearApiUrl = options.linearApiUrl ?? settings.linearApiUrl;
   // A connection's tracker, with its token and the organization's Postgres stores (tickets 14, 15).
@@ -1119,6 +1145,9 @@ export const startCore = async (
     });
     await ensureSlackTokenCheckSchedule(jobs).catch((error: unknown) => {
       logger.warn("schedules.failed", { job: "slack.token-check", error: error instanceof Error ? error.name : "unknown" });
+    });
+    await ensureMeetingsPollSchedule(jobs, settings.meetings.pollMinutes).catch((error: unknown) => {
+      logger.warn("schedules.failed", { job: "meetings.poll-sources", error: error instanceof Error ? error.name : "unknown" });
     });
     await ensureRetentionSchedule(jobs).catch((error: unknown) => {
       logger.warn("schedules.failed", { job: "retention.sweep", error: error instanceof Error ? error.name : "unknown" });

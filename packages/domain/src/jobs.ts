@@ -460,14 +460,14 @@ export const jobPayloadSchemas = {
       sourceId: meetingSourceIdSchema,
     }),
   ]),
-  /** Bounded backoff poll of one ended Meet conference until smartNotes/transcript reaches FILE_GENERATED (F-180/c4). */
+  /** Bounded exponential backoff poll of one ended conference until artifacts reach FILE_GENERATED (F-180/c4). */
   "meetings.poll-conference": z.strictObject({
     organizationId: organizationIdSchema,
     projectId: projectIdSchema,
-    meetingSourceId: meetingSourceIdSchema.nullable(),
-    googleConnectionId: libraryItemIdSchema,
+    sourceId: meetingSourceIdSchema,
     conferenceRecordName: z.string().min(1).max(256),
     attempt: z.number().int().min(0).max(20),
+    startedAtMs: epochMsSchema,
   }),
   /** Idempotent multi-ticket creation from a reviewed meeting refine draft (F-183/c5). IDs only — never titles or emails. */
   "draft.apply-meeting": z.strictObject({
@@ -573,7 +573,7 @@ const jobKeys: { readonly [N in JobName]: (payload: JobPayload<N>) => string } =
   "slack.token-check": () => "slack:token-check",
   "meetings.poll-sources": (payload) => ("sourceId" in payload ? `meeting-source:${payload.sourceId}:poll` : "meetings:poll-sources"),
   "meetings.poll-conference": (payload) =>
-    `meeting-conference:${payload.projectId}:${createHash("sha256").update(payload.conferenceRecordName).digest("hex").slice(0, 24)}:${String(payload.attempt)}`,
+    `meetings:poll-conference:${payload.sourceId}:${createHash("sha256").update(payload.conferenceRecordName).digest("hex").slice(0, 24)}:${String(payload.attempt)}`,
   "draft.apply-meeting": (payload) =>
     `draft-meeting:${payload.meetingNoteId}:${payload.draftId}:${createHash("sha256").update([...payload.items.map((item) => item.draftItemKey)].sort().join(",")).digest("hex").slice(0, 24)}`,
 };
