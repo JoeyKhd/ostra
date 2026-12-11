@@ -1,6 +1,6 @@
 # 13: Docs: Google Meet meeting notes
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 09, Milestone 16's docs
 Features: F-180, F-181, F-182, F-183; F-058 (configuration reference)
@@ -25,7 +25,10 @@ Add the Google Meet meeting notes guide to `apps/docs` (building on Milestone 16
 
 ## Done when
 
-- [ ] Docs build passes (`apps/docs`), all links resolve, and `docs/configuration.md` includes `OSTRA_MEETINGS_POLL_MINUTES` with its default.
-- [ ] Committed as `📝 document Google Meet meeting notes setup and workflow`.
+- [x] Docs build passes (`apps/docs`), all links resolve, and `docs/configuration.md` includes `OSTRA_MEETINGS_POLL_MINUTES` with its default.
+- [x] Committed as `📝 document Google Meet notes and ticket drafts`.
 
 ## Comments
+
+- **2026-12-11:** Added `apps/docs/content/install/google-meet-notes.mdx` covering Internal Workspace OAuth client reuse (zero CASA / no DWD), required APIs and scopes (`drive.meet.readonly` vs `drive.readonly`), Workspace edition support, zero-Pub/Sub `pg-boss` polling, ADR 0065 project isolation (Drive folders + `"Google Meet"` shortcuts, recurring Meet codes, paste Doc URL for in-person/Zoom/Teams, recent picker), 30-day Meet API expiry pre-expiry snapshotting, `.ostra/meetings/<slug>.md`, `meeting_notes_search` and `meeting_notes_read`, `Outside attendees` guard, **Draft tickets** across Linear/Jira/GitHub Issues, and **Propose memory** on aligned decisions. Added nav entry in `apps/docs/content/install/meta.json` and cross-links in `using-ostra/ticket-files.mdx`, `using-ostra/task-kinds.mdx`, and `using-ostra/memory.mdx`. Verified `OSTRA_MEETINGS_POLL_MINUTES` (default `5`, range `1..60`) in `docs/configuration.md`.
+- **2026-12-11:** Verified with `pnpm --filter @ostra/docs typecheck`, `lint`, `test src/lib/google-meet-notes-docs.test.ts src/lib/configuration-reference.test.ts` (9/9), `build` (64/64 static pages), `check:export` (5/5), and `scripts/check-docs-commands.test.ts` in Git Bash.
