@@ -22,12 +22,15 @@ export const GOOGLE_DOCS_SCOPE_RW = "https://www.googleapis.com/auth/documents";
 export const GOOGLE_DRIVE_SCOPE_READONLY = "https://www.googleapis.com/auth/drive.readonly";
 export const GOOGLE_DRIVE_SCOPE_FILE = "https://www.googleapis.com/auth/drive.file";
 export const GOOGLE_DRIVE_SCOPE_RW = "https://www.googleapis.com/auth/drive";
+export const GOOGLE_MEET_SCOPE_SPACE_READONLY = "https://www.googleapis.com/auth/meetings.space.readonly";
+export const GOOGLE_CALENDAR_SCOPE_EVENTS_READONLY = "https://www.googleapis.com/auth/calendar.events.readonly";
 
 export const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 export const GOOGLE_DOCS_API_BASE = "https://docs.googleapis.com";
 export const GOOGLE_DRIVE_API_BASE = "https://www.googleapis.com";
+export const GOOGLE_MEET_API_BASE = "https://meet.googleapis.com";
 
 export const GOOGLE_DRIVE_COMMENT_FIELDS =
   "comments(id,author(displayName,emailAddress),content,resolved,createdTime,quotedFileContent(value)),nextPageToken";
@@ -46,9 +49,10 @@ export type GoogleEndpoints = {
   readonly revokeUrl: string;
   readonly docsBaseUrl: string;
   readonly driveBaseUrl: string;
+  readonly meetBaseUrl: string;
 };
 
-/** Resolves Google OAuth, Docs v1 and Drive v3 endpoints, honoring `OSTRA_GOOGLE_API_URL` in tests. */
+/** Resolves Google OAuth, Docs v1, Drive v3 and Meet v2 endpoints, honoring `OSTRA_GOOGLE_API_URL` in tests. */
 export const resolveGoogleEndpoints = (apiBaseUrlOverride?: string | null): GoogleEndpoints => {
   if (apiBaseUrlOverride === undefined || apiBaseUrlOverride === null || apiBaseUrlOverride.trim() === "") {
     return {
@@ -57,6 +61,7 @@ export const resolveGoogleEndpoints = (apiBaseUrlOverride?: string | null): Goog
       revokeUrl: GOOGLE_REVOKE_URL,
       docsBaseUrl: GOOGLE_DOCS_API_BASE,
       driveBaseUrl: GOOGLE_DRIVE_API_BASE,
+      meetBaseUrl: GOOGLE_MEET_API_BASE,
     };
   }
   const base = apiBaseUrlOverride.trim().replace(/\/+$/, "");
@@ -66,21 +71,50 @@ export const resolveGoogleEndpoints = (apiBaseUrlOverride?: string | null): Goog
     revokeUrl: `${base}/revoke`,
     docsBaseUrl: base,
     driveBaseUrl: base,
+    meetBaseUrl: base,
   };
 };
 
-/** Returns Google Docs + Drive scopes for read-only (default, Q404) or admin write opt-in. */
+/** Returns Google Docs + Drive scopes for read-only (default, Q404) or admin write opt-in, optionally including Meet/Calendar. */
 export const googleDocsScopes = (
   writeEnabled: boolean,
-  options: { readonly fullDriveWrite?: boolean } = {},
+  options: {
+    readonly fullDriveWrite?: boolean;
+    readonly includeMeet?: boolean;
+    readonly includeCalendar?: boolean;
+  } = {},
 ): readonly string[] => {
-  if (!writeEnabled) {
-    return [GOOGLE_DOCS_SCOPE_READONLY, GOOGLE_DRIVE_SCOPE_READONLY];
+  const base = !writeEnabled
+    ? [GOOGLE_DOCS_SCOPE_READONLY, GOOGLE_DRIVE_SCOPE_READONLY]
+    : options.fullDriveWrite === true
+      ? [GOOGLE_DOCS_SCOPE_RW, GOOGLE_DRIVE_SCOPE_RW]
+      : [GOOGLE_DOCS_SCOPE_RW, GOOGLE_DRIVE_SCOPE_FILE, GOOGLE_DRIVE_SCOPE_READONLY];
+  const extras: string[] = [];
+  if (options.includeMeet === true) {
+    extras.push(GOOGLE_MEET_SCOPE_SPACE_READONLY);
   }
-  return options.fullDriveWrite === true
-    ? [GOOGLE_DOCS_SCOPE_RW, GOOGLE_DRIVE_SCOPE_RW]
-    : [GOOGLE_DOCS_SCOPE_RW, GOOGLE_DRIVE_SCOPE_FILE, GOOGLE_DRIVE_SCOPE_READONLY];
+  if (options.includeCalendar === true) {
+    extras.push(GOOGLE_CALENDAR_SCOPE_EVENTS_READONLY);
+  }
+  return extras.length === 0 ? base : [...base, ...extras];
 };
+
+/**
+ * Returns Google Workspace scopes for Milestone 17 Meet notes (`Internal` Workspace OAuth app, zero CASA review):
+ * `documents.readonly`, `drive.readonly`, `meetings.space.readonly`, plus optional `calendar.events.readonly`.
+ */
+export const googleMeetScopes = (
+  options: {
+    readonly includeCalendar?: boolean;
+    readonly writeEnabled?: boolean;
+    readonly fullDriveWrite?: boolean;
+  } = {},
+): readonly string[] =>
+  googleDocsScopes(options.writeEnabled ?? false, {
+    ...(options.fullDriveWrite === undefined ? {} : { fullDriveWrite: options.fullDriveWrite }),
+    includeMeet: true,
+    ...(options.includeCalendar === undefined ? {} : { includeCalendar: options.includeCalendar }),
+  });
 
 // --- Service Account JSON parsing, RS256 JWT signing & token exchange (zero DWD) ---
 
@@ -256,6 +290,8 @@ export type BuildGoogleWebOAuthUrlInput = {
   readonly codeChallenge: string;
   readonly state: string;
   readonly writeEnabled: boolean;
+  readonly includeMeet?: boolean;
+  readonly includeCalendar?: boolean;
   readonly extraScopes?: readonly string[];
   readonly fullDriveWrite?: boolean;
   readonly apiBaseUrlOverride?: string | null;
@@ -265,6 +301,8 @@ export const buildGoogleWebOAuthAuthorizeUrl = (input: BuildGoogleWebOAuthUrlInp
   const endpoints = resolveGoogleEndpoints(input.apiBaseUrlOverride);
   const baseScopes = googleDocsScopes(input.writeEnabled, {
     ...(input.fullDriveWrite === undefined ? {} : { fullDriveWrite: input.fullDriveWrite }),
+    ...(input.includeMeet === undefined ? {} : { includeMeet: input.includeMeet }),
+    ...(input.includeCalendar === undefined ? {} : { includeCalendar: input.includeCalendar }),
   });
   return buildOAuthAuthorizeUrl({
     authorizationEndpoint: endpoints.authUrl,
@@ -347,7 +385,7 @@ export type GoogleApiFailure =
 
 export type GoogleApiResult<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: GoogleApiFailure };
 
-const parseRetryAfterSeconds = (header: string | null): number | null => {
+export const parseRetryAfterSeconds = (header: string | null): number | null => {
   if (header === null || header.trim() === "") {
     return null;
   }
@@ -362,7 +400,7 @@ const parseRetryAfterSeconds = (header: string | null): number | null => {
   return null;
 };
 
-const classifyGoogleHttpFailure = (status: number, headers: Headers): GoogleApiFailure => {
+export const classifyGoogleHttpFailure = (status: number, headers: Headers): GoogleApiFailure => {
   if (status === 401) return { kind: "unauthorized", status: 401 };
   if (status === 403) return { kind: "forbidden", status: 403 };
   if (status === 404) return { kind: "not-found", status: 404 };
@@ -373,35 +411,69 @@ const classifyGoogleHttpFailure = (status: number, headers: Headers): GoogleApiF
 
 // --- Docs REST v1 schemas & deterministic multi-tab Markdown renderer ---
 
-const googleTextStyleSchema = z.looseObject({
+export const googleTextStyleSchema = z.looseObject({
   bold: z.boolean().optional(),
   italic: z.boolean().optional(),
   strikethrough: z.boolean().optional(),
   link: z.looseObject({ url: z.string().optional() }).optional(),
 });
 
-const googleTextRunSchema = z.looseObject({
+export const googleTextRunSchema = z.looseObject({
   content: z.string().optional(),
   textStyle: googleTextStyleSchema.optional(),
   suggestedInsertionIds: z.array(z.string()).optional(),
 });
 
-const googleParagraphElementSchema = z.looseObject({
+export const googlePersonPropertiesSchema = z.looseObject({
+  name: z.string().optional(),
+  email: z.string().optional(),
+});
+
+export const googlePersonElementSchema = z.looseObject({
+  personId: z.string().optional(),
+  personProperties: googlePersonPropertiesSchema.optional(),
+  textStyle: googleTextStyleSchema.optional(),
+  suggestedInsertionIds: z.array(z.string()).optional(),
+});
+
+export const googleRichLinkPropertiesSchema = z.looseObject({
+  title: z.string().optional(),
+  uri: z.string().optional(),
+  mimeType: z.string().optional(),
+});
+
+export const googleRichLinkElementSchema = z.looseObject({
+  richLinkId: z.string().optional(),
+  richLinkProperties: googleRichLinkPropertiesSchema.optional(),
+  textStyle: googleTextStyleSchema.optional(),
+  suggestedInsertionIds: z.array(z.string()).optional(),
+});
+
+export const googleParagraphElementSchema = z.looseObject({
   startIndex: z.number().optional(),
   endIndex: z.number().optional(),
   textRun: googleTextRunSchema.optional(),
+  person: googlePersonElementSchema.optional(),
+  richLink: googleRichLinkElementSchema.optional(),
 });
 
-const googleParagraphSchema = z.looseObject({
+export const googleParagraphSchema = z.looseObject({
   elements: z.array(googleParagraphElementSchema).optional(),
   paragraphStyle: z.looseObject({ namedStyleType: z.string().optional() }).optional(),
   bullet: z.looseObject({ listId: z.string().optional(), nestingLevel: z.number().optional() }).optional(),
 });
 
-type GoogleStructuralElement = {
+export type GooglePersonProperties = z.infer<typeof googlePersonPropertiesSchema>;
+export type GooglePersonElement = z.infer<typeof googlePersonElementSchema>;
+export type GoogleRichLinkProperties = z.infer<typeof googleRichLinkPropertiesSchema>;
+export type GoogleRichLinkElement = z.infer<typeof googleRichLinkElementSchema>;
+export type GoogleParagraphElement = z.infer<typeof googleParagraphElementSchema>;
+export type GoogleParagraph = z.infer<typeof googleParagraphSchema>;
+
+export type GoogleStructuralElement = {
   readonly startIndex?: number | undefined;
   readonly endIndex?: number | undefined;
-  readonly paragraph?: z.infer<typeof googleParagraphSchema> | undefined;
+  readonly paragraph?: GoogleParagraph | undefined;
   readonly table?:
     | {
         readonly rows?: number | undefined;
@@ -415,7 +487,7 @@ type GoogleStructuralElement = {
     | undefined;
 };
 
-const googleStructuralElementSchema: z.ZodType<GoogleStructuralElement> = z.lazy(() =>
+export const googleStructuralElementSchema: z.ZodType<GoogleStructuralElement> = z.lazy(() =>
   z.looseObject({
     startIndex: z.number().optional(),
     endIndex: z.number().optional(),
@@ -442,9 +514,11 @@ const googleStructuralElementSchema: z.ZodType<GoogleStructuralElement> = z.lazy
   }),
 );
 
-const googleBodySchema = z.looseObject({
+export const googleBodySchema = z.looseObject({
   content: z.array(googleStructuralElementSchema).optional(),
 });
+
+export type GoogleDocBody = z.infer<typeof googleBodySchema>;
 
 export type GoogleDocTab = {
   readonly tabProperties?:
@@ -455,11 +529,11 @@ export type GoogleDocTab = {
         readonly nestingLevel?: number | undefined;
       }
     | undefined;
-  readonly documentTab?: { readonly body?: z.infer<typeof googleBodySchema> | undefined } | undefined;
+  readonly documentTab?: { readonly body?: GoogleDocBody | undefined } | undefined;
   readonly childTabs?: readonly GoogleDocTab[] | undefined;
 };
 
-const googleDocTabSchema: z.ZodType<GoogleDocTab> = z.lazy(() =>
+export const googleDocTabSchema: z.ZodType<GoogleDocTab> = z.lazy(() =>
   z.looseObject({
     tabProperties: z
       .looseObject({
@@ -539,21 +613,46 @@ const formatInlineRun = (rawText: string, style: z.infer<typeof googleTextStyleS
 };
 
 const renderParagraphText = (
-  paragraph: z.infer<typeof googleParagraphSchema>,
+  paragraph: GoogleParagraph,
   excludeSuggestions: boolean,
 ): string => {
   const parts: string[] = [];
   for (const element of paragraph.elements ?? []) {
-    const run = element.textRun;
-    if (run?.content === undefined) {
+    if (element.textRun?.content !== undefined) {
+      if (excludeSuggestions && (element.textRun.suggestedInsertionIds?.length ?? 0) > 0) {
+        continue;
+      }
+      const piece = formatInlineRun(element.textRun.content, element.textRun.textStyle);
+      if (piece !== "") {
+        parts.push(piece);
+      }
       continue;
     }
-    if (excludeSuggestions && (run.suggestedInsertionIds?.length ?? 0) > 0) {
+    if (element.person !== undefined) {
+      if (excludeSuggestions && (element.person.suggestedInsertionIds?.length ?? 0) > 0) {
+        continue;
+      }
+      const personName = element.person.personProperties?.name?.trim() ?? "";
+      const personEmail = element.person.personProperties?.email?.trim() ?? "";
+      const label = personName !== "" ? personName : personEmail;
+      if (label !== "") {
+        parts.push(label);
+      }
       continue;
     }
-    const piece = formatInlineRun(run.content, run.textStyle);
-    if (piece !== "") {
-      parts.push(piece);
+    if (element.richLink !== undefined) {
+      if (excludeSuggestions && (element.richLink.suggestedInsertionIds?.length ?? 0) > 0) {
+        continue;
+      }
+      const title = element.richLink.richLinkProperties?.title?.trim() ?? "";
+      const uri = element.richLink.richLinkProperties?.uri?.trim() ?? "";
+      if (title !== "" && uri !== "") {
+        parts.push(`[${title}](${uri})`);
+      } else if (uri !== "") {
+        parts.push(uri);
+      } else if (title !== "") {
+        parts.push(title);
+      }
     }
   }
   return parts.join("").trim();
@@ -981,7 +1080,7 @@ const toDriveFileMetadata = (raw: z.infer<typeof googleDriveFileSchema>): Google
   driveId: raw.driveId ?? null,
 });
 
-const escapeDriveQueryLiteral = (raw: string): string => raw.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
+export const escapeDriveQueryLiteral = (raw: string): string => raw.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
 
 export type GoogleDriveSearchResult = {
   readonly files: readonly GoogleDriveFileMetadata[];

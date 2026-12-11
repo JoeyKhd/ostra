@@ -341,4 +341,6 @@ export * from "./connectors/linked-docs.ts";
 export * from "./connectors/tool-hash.ts";
 export * from "./connectors/mcp-oauth.ts";
 export * from "./connectors/google-docs-client.ts";
+export * from "./connectors/google-meet-client.ts";
+export * from "./connectors/google-meet-notes-parser.ts";
 export * from "./connectors/notion-client.ts";
