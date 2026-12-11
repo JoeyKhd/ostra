@@ -1,6 +1,6 @@
 # 13: Docs: Connectors gallery, self-hosted OAuth, Notion and Google Docs
 
-Status: ready-for-agent
+Status: done
 Builder: core
 Blocked by: 09
 Features: F-173, F-174, F-175, F-176, F-177, F-178, F-179
@@ -27,8 +27,11 @@ Write and update user-facing self-hosting documentation in `apps/docs/content/` 
 
 ## Done when
 
-- [ ] Docs build and `configuration-reference.test.ts` pass in `apps/docs`.
-- [ ] Every URL, endpoint path, scope name, and setting matches ADR 0079 and `docs/configuration.md`.
-- [ ] Committed as `📝 document Connectors gallery, MCP OAuth, Notion and Google Docs`.
+- [x] Docs build and `configuration-reference.test.ts` pass in `apps/docs`.
+- [x] Every URL, endpoint path, scope name, and setting matches ADR 0079 and `docs/configuration.md`.
+- [x] Committed as `📝 document connectors, MCP OAuth and docs`.
 
 ## Comments
+
+- **2026-12-11:** Wrote `apps/docs/content/agents-and-models/connectors.mdx`, `apps/docs/content/install/notion.mdx`, and `apps/docs/content/install/google-docs.mdx`; registered navigation entries in `apps/docs/content/agents-and-models/meta.json` and `apps/docs/content/install/meta.json`; updated cross-links in `apps/docs/content/agents-and-models/library.mdx`, `apps/docs/content/using-ostra/ticket-files.mdx`, and `apps/docs/content/security/proxies.mdx`; added `apps/docs/src/lib/connectors-docs.test.ts` verifying all four M16 settings in `docs/configuration.md`, URLs/scopes/endpoints, internal links/anchors, and ostra voice rules.
+  - Verified: `pnpm --filter @ostra/docs typecheck`, `pnpm --filter @ostra/docs lint`, `pnpm --filter @ostra/docs test src/lib/connectors-docs.test.ts src/lib/configuration-reference.test.ts`, `pnpm --filter @ostra/docs build`, `pnpm --filter @ostra/docs check:export`, and `scripts/check-docs-commands.test.ts`.

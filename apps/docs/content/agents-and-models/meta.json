@@ -1,11 +1,12 @@
 {
   "title": "Agents and models",
   "icon": "cpu",
-  "description": "Providers, OpenCode, agent profiles, the skills and MCP library.",
+  "description": "Providers, OpenCode, agent profiles, connectors and OAuth, the skills and MCP library.",
   "pages": [
     "model-providers",
     "opencode",
     "agent-profiles",
+    "connectors",
     "library",
     "approval-rules",
     "plan-first"

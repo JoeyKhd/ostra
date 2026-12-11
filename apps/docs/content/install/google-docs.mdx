@@ -1,0 +1,81 @@
+---
+title: "Google Docs (optional)"
+description: "Connect Google Docs and Shared Drives with a direct-shared GCP Service Account JSON key or Google Workspace 3LO Web OAuth."
+summary: "Connect Google Docs via a direct-shared Service Account JSON key (no Domain-Wide Delegation) or Internal Workspace Web OAuth, read multi-tab Docs, and pre-fetch linked Docs into tasks."
+---
+
+Connecting Google Docs lets agents search Google Docs across My Drive and Shared Drives, read multi-tab Docs and comments through core's built-in `google-docs` MCP endpoint, and automatically pre-fetch linked Google Docs into `.ostra/docs/` before a task starts.
+
+Google Docs appears beside [Notion](/docs/install/notion) at the top of **Organization › Library › Connectors**. You can hold several named connections per organization (such as `google-docs-acme` and `google-docs-globex`) and scope each one to **All projects** or **Selected projects** ([Connectors and MCP OAuth](/docs/agents-and-models/connectors#team-shared-connectors-and-per-client-scoping)).
+
+## 1. Recommended: direct-shared GCP Service Account JSON key
+
+For self-hosted installs and per-client Shared Drives, a **direct-shared Service Account** requires zero browser OAuth, zero Domain-Wide Delegation, zero Google Workspace super-admin privilege, and never hits Google's 7-day Testing refresh-token expiry.
+
+1. In Google Cloud Console, enable **Google Docs API** (`docs.googleapis.com`) and **Google Drive API** (`drive.googleapis.com`) on a GCP project.
+2. Create a Service Account (for example `ostra-docs@your-gcp-project.iam.gserviceaccount.com`) and generate a JSON key. Do **not** enable Domain-Wide Delegation — ostra never uses 2LO user impersonation.
+3. Share only the specific Google Docs, Drive folders, or Shared Drives that agents should reach directly with the Service Account's email address (Viewer for read-only; Editor if you later opt into writes).
+4. In ostra, open **Organization › Library › Connectors**, pick **Google Docs**, choose the **Service Account JSON key** tab, upload or paste the JSON key, choose **All projects** or **Selected projects**, and click **Connect**.
+
+Ostra validates the JSON key and RSA private key, stores the key solely in core's secret store (never in database plaintext, logs, or agent containers), signs RS256 JWTs in core without `sub`, and verifies access against Drive v3 with `supportsAllDrives=true&includeItemsFromAllDrives=true` so Shared Drives work out of the box.
+
+## 2. Google Workspace 3LO Web OAuth
+
+If you prefer authorizing a dedicated Google Workspace bot user over OAuth:
+
+1. In Google Cloud Console, enable `docs.googleapis.com` and `drive.googleapis.com`.
+2. Under **Google Auth Platform › Audience**, set User Type to **Internal** (Google Workspace organizations). Internal apps require **no Google verification** and do not expire refresh tokens after 7 days.
+3. Under **Clients**, create a **Web application** OAuth client and add ostra's exact redirect URI:
+
+```text
+<OSTRA_PUBLIC_URL>/api/oauth/mcp/callback
+```
+
+4. In ostra, open **Organization › Library › Connectors › Google Docs**, choose **Google Workspace OAuth**, enter your Client ID and Client Secret, pick **All projects** or **Selected projects**, and authorize with a dedicated Workspace service account.
+
+Ostra always sends `access_type=offline` and `prompt=consent` with PKCE `S256` so Google issues a durable refresh token.
+
+> [!WARNING]
+> Personal `@gmail.com` accounts cannot use an `Internal` audience. An `External` Google OAuth app left in **Testing** status revokes refresh tokens every **7 days**. For personal accounts or private installs, prefer a direct-shared Service Account JSON key above.
+
+### Read-only default and scopes
+
+Google Docs connections default to **read-only** (`writeEnabled: false`), requesting only read scopes and exposing read tools (`google_docs_search`, `google_docs_read`, `google_docs_list_comments`):
+
+- **Read-only (default):** `https://www.googleapis.com/auth/documents.readonly` and `https://www.googleapis.com/auth/drive.readonly`.
+- **Write opt-in:** toggling **Allow write tools** on the connector's detail page (and re-authorizing for 3LO OAuth) requests `https://www.googleapis.com/auth/documents` with `https://www.googleapis.com/auth/drive.file` (or `https://www.googleapis.com/auth/drive`) and enables `google_docs_create`, `google_docs_append_to_tab`, `google_docs_replace_text`, and `google_docs_add_comment` in work mode. Plan, refine, and review modes always stay read-only.
+
+## 3. Built-in MCP surface and multi-tab Markdown
+
+Core serves an adapter-backed Streamable HTTP `google-docs` MCP endpoint behind the sidecar proxy (`mcp-proxy.ts`), authenticated by the task's `mcpToken` and enforced against the task's project scope so Google credentials never leave core:
+
+- **Deterministic multi-tab Markdown:** reads call Docs REST v1 `documents.get?includeTabsContent=true&suggestionsViewMode=PREVIEW_WITHOUT_SUGGESTIONS`, rendering every tab and nested `childTabs` in deterministic order and honoring `?tab=t.<id>` links.
+- **Shared Drives and comments:** Drive REST v3 searches and metadata reads pass `supportsAllDrives=true&includeItemsFromAllDrives=true`, and `comments.list` passes explicit `fields` so comment bodies and authors are always returned.
+
+## 4. Optional: Google's hosted MCP endpoints
+
+Core's generic OAuth broker also supports connecting Google's hosted remote MCP servers directly:
+
+- `https://docsmcp.googleapis.com/mcp/v1self` (Google Docs hosted MCP)
+- `https://drivemcp.googleapis.com/mcp/v1self` (companion **Google Drive** gallery entry)
+
+When using Google's hosted endpoints, create a pre-registered Google Web OAuth client, check **"Use this client for an AI-powered agent"** in Google Auth Platform, and keep the `/mcp/v1self` path so unattended tasks are not blocked by interactive MCP form elicitation. Core discovers RFC 9728 Protected Resource Metadata on these servers even though unauthenticated `tools/list` answers HTTP `200`.
+
+## 5. Linked Google Docs in `.ostra/docs/`
+
+When a ticket body, trusted comment, issue command, [Slack](/docs/install/slack) prompt, or panel message links a Google Doc and the task's project has an allowed active Google Docs connection, core pre-fetches a bounded Markdown snapshot into `.ostra/docs/<slug>.md` fenced as untrusted data and lists it in **What the agent got** (with title, connector name, tab indicator when `?tab=t.<id>` is present, truncation badge, or a quiet skip note on `403`/`404` or cross-client links).
+
+Ostra recognizes:
+
+- `https://docs.google.com/document/d/<documentId>` (including `/u/<n>/d/<id>`, `/a/<domain>/d/<id>`, and `?tab=t.<id>`)
+- `https://drive.google.com/open?id=<id>` and `https://drive.google.com/file/d/<id>` when Drive metadata confirms `application/vnd.google-apps.document`.
+
+Comments from untrusted outside authors on public repositories (`author_association: NONE`, not a linked ostra member) never trigger pre-fetch.
+
+## Configuration settings
+
+Fresh installs work with zero Google settings. Optional settings live in the [Configuration reference](/docs/reference/configuration):
+
+- `OSTRA_LINKED_DOCS_MAX` (default `3`, max linked Notion and Google Docs pre-fetched per ticket or prompt)
+- `OSTRA_LINKED_DOCS_MAX_KIB` (default `256`, max Markdown size in KiB per pre-fetched linked doc)
+- `OSTRA_GOOGLE_API_URL` (unset in production; test-only override)

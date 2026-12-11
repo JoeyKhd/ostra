@@ -4,7 +4,7 @@ description: "Install skills and MCP servers once for the organization, by refer
 summary: "An organization admin installs a skill from a GitHub repo or an MCP server from a registry, and attaches it to the profiles that need it."
 ---
 
-The library is the organization's own list of skills and MCP servers, under **Organization › Skills and MCP**. Each item is installed once, from its source, pinned to what was read, and attached to the [agent profiles](/docs/agents-and-models/agent-profiles) that need it. Agents get it at their next session. Nothing changes after that until an organization admin accepts an update.
+The library is the organization's own list of connectors, skills, and MCP servers, under **Organization › Library**. For curated remote MCP connectors with OAuth 2.1, per-client project scoping, [Notion](/docs/install/notion), and [Google Docs](/docs/install/google-docs), see [Connectors and MCP OAuth](/docs/agents-and-models/connectors). Each item is installed once, from its source, pinned to what was read, and attached to the [agent profiles](/docs/agents-and-models/agent-profiles) that need it. Agents get it at their next session. Nothing changes after that until an organization admin accepts an update.
 
 - **Organization admins install,** attach, update and remove items, and choose [where the library installs from](#where-it-installs-from): any source, the default, or only the sources on a list they keep.
 - **Every member** sees the library, and can **suggest** an item for the admins to install.
@@ -95,7 +95,7 @@ The item is named after the registry's name, without its namespace: `io.github.a
 
 ## What isn't installable yet
 
-- **A server that needs a sign-in.** One that answers the test call with an OAuth challenge stays in the library marked "needs sign-in", and no profile can attach it. Signing in to MCP servers comes later.
+- **A server that needs OAuth sign-in without a grant.** Connect remote OAuth 2.1 MCP servers from the **Connectors** tab ([Connectors and MCP OAuth](/docs/agents-and-models/connectors)); a registry server installed without completing OAuth stays marked until authorized.
 - **A server that runs only as a package,** an npm, PyPI or OCI entry run over stdio with no remote. Running it would mean a download in the box, which a `docker` runner's network forbids, and every runner must behave the same; a server in a container of its own comes later. A stdio server whose command is already in the box's image can still be added by hand on a profile.
 - **A remote over SSE only,** which MCP deprecated, or a server the registry marks deprecated or deleted.
 - **A skill from a code host without repo reads.** GitHub has them; a code host that doesn't is refused with the reason.
@@ -133,7 +133,7 @@ ostra checks each item's source once every `OSTRA_LIBRARY_UPDATE_HOURS` (24), an
 - **One update waits at a time.** A newer one found meanwhile takes its place, so you accept only what you read.
 - **What ostra wouldn't install isn't offered:** a skill that fails its checks, or a server version with no remote it connects to. A server version that asks for an input the item doesn't have can't be accepted: install it again to give it.
 
-Nothing moves by itself. A server that changes its tools without publishing a new version isn't caught by this check; a check of each server's tools comes later. Files of versions no longer in use are removed once a day.
+Nothing moves by itself. For connected MCP servers, daily and manual health checks also compare a canonical SHA-256 `toolListHash` and flag unexpected tool changes (`tools_changed`) for admin review ([Connectors and MCP OAuth](/docs/agents-and-models/connectors#health-re-authorization-and-tool-list-rug-pull-checks)). Files of versions no longer in use are removed once a day.
 
 ## Suggestions
 

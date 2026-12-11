@@ -1,0 +1,82 @@
+---
+title: "Connectors and MCP OAuth"
+description: "Connect team-shared remote MCP servers from ostra's curated gallery with OAuth 2.1, per-client project scoping, and tool-list rug-pull protection."
+summary: "Connect curated remote MCP servers for your organization or one client's projects, keep every token outside the agent's box, and guard against silent tool changes."
+---
+
+Under **Organization › Library › Connectors**, organization admins connect hosted remote MCP servers from a curated gallery of 24 verified `streamable-http` connectors — with [Notion](/docs/install/notion) and [Google Docs](/docs/install/google-docs) right at the top — or connect custom remote MCP servers with OAuth 2.1.
+
+Every gallery logo is served from ostra's own bundled local SVG assets, and custom registry or URL servers render local monogram tiles, so the browser makes zero third-party image requests.
+
+## Team-shared connectors and per-client scoping
+
+Every connector in ostra is **shared with the team**, never bound to an individual member's personal account. Tasks start autonomously from tickets, issue commands, [Slack](/docs/install/slack) prompts, and schedules, and any project member can steer or reopen them; per-member OAuth grants would break unattended runs and silently change what an agent can read depending on who clicked Reopen.
+
+For agencies and teams serving multiple clients inside one organization, you can hold **several named connections of the same connector** (for example `notion-acme` and `notion-globex`, or `google-docs-acme` and `google-docs-globex`) and set each connection's **Project access**:
+
+- **All projects** (default): every project whose [agent profile](/docs/agents-and-models/agent-profiles) attaches the connector — or inherits it via **Every profile** — can use it.
+- **Selected projects**: only the projects an organization admin picks (for example Client A's projects) can use that connection.
+
+Project scoping is enforced at three points:
+
+1. **Dispatch:** any connector not allowed on the task's project is omitted from the task spec without failing task start, logged by ID only.
+2. **Credentials and refresh:** core issues MCP proxy headers, processes mid-session refreshes, and serves built-in MCP endpoints only for connectors allowed on the task's project; any disallowed request is refused with `connector-not-allowed` and audited.
+3. **Box release:** removing a project from a connector's allowed list immediately releases idle boxes of that project holding its credential, and releases boxes with running turns as soon as their current turn finishes.
+
+### Use dedicated service or bot accounts
+
+When authorizing a connector, sign in with a **dedicated service or bot account** (or a direct-shared GCP Service Account for Google Docs) granted access only to the workspaces, folders, or Shared Drives agents should reach. The connector detail page shows the label, health state, granted scopes, authorizing admin, timestamp, external identity, and allowed projects — never token values, client secrets, or private keys.
+
+Only organization admins can connect, edit, re-scope, accept tool changes on, or disconnect connectors. Members view allowed connectors and can submit library suggestions.
+
+## Self-hosted OAuth topologies
+
+Self-hosted ostra runs on public domains, on `localhost`, and on private corporate networks. Core implements MCP `2025-11-25` and `2026-07-28` OAuth 2.1 discovery — probing RFC 9728 Protected Resource Metadata (`WWW-Authenticate` `resource_metadata`, else path-inserted `/.well-known/oauth-protected-resource<path>` then root, even when an unauthenticated `tools/list` returns HTTP `200`), fetching Authorization Server Metadata via RFC 8414 section 3.1 path insertion and OpenID Connect Discovery 1.0, requiring exact `issuer` equality, and refusing servers that omit PKCE `S256`.
+
+Every authorization and token request uses Authorization Code + PKCE (`S256`) with RFC 8707 `resource`, and the callback route `<OSTRA_PUBLIC_URL>/api/oauth/mcp/callback` validates single-use state and strict RFC 9207 `iss` equality without normalization.
+
+Client registration follows this priority order:
+
+1. **Pre-registered credentials** entered by an organization admin (always used for vendors without dynamic registration such as Google, GitHub, Asana, HubSpot, and Box).
+2. **Instance Client ID Metadata Document (CIMD)** served by ostra at `GET <OSTRA_PUBLIC_URL>/api/oauth/mcp-client.json` (`token_endpoint_auth_method: "none"`) when `OSTRA_PUBLIC_URL` is a public, non-private `https://` origin and the server advertises `client_id_metadata_document_supported: true`.
+3. **Dynamic Client Registration (DCR, RFC 7591)** persisted once per `(organizationId, issuer)` so re-authorizations reuse the same client and never orphan earlier grants.
+4. **Admin-entered client credentials or static Bearer token** fallback whenever DCR is unavailable or refused (such as a `4xx` or `invalid_redirect_uri` response).
+
+| Topology (`OSTRA_PUBLIC_URL`) | CIMD (`/api/oauth/mcp-client.json`) | DCR `application_type` | Recommended setup |
+|---|---|---|---|
+| Public `https://ostra.example.com` | Served (`200`, `application/json`, exact `client_id` match) | `web` (when CIMD is not advertised) | Automatic CIMD or DCR, or pre-registered OAuth client |
+| Localhost `http://localhost:3000` | Not served (`404`) | `native` (loopback) | Automatic DCR on supporting vendors, pre-registered OAuth, or Bearer / Service Account |
+| Private VPN or LAN (`https://ostra.internal`, RFC 6890 IPs) | Not served (`404`) | `web` (if the vendor accepts your callback) | Pre-registered OAuth client, static Bearer token, or Google Service Account JSON |
+
+For every OAuth app you register manually with a vendor, configure the exact callback URI:
+
+```text
+<OSTRA_PUBLIC_URL>/api/oauth/mcp/callback
+```
+
+Core also supports non-interactive OAuth `client_credentials` (MCP `ext-auth`) for service-account connectors such as Atlassian Rovo.
+
+## Keeping tokens out of the box
+
+No OAuth access token, refresh token, client secret, API key, or Google Service Account private key ever enters an agent container or runner log (see [The key and git proxies](/docs/security/proxies#the-mcp-proxy)):
+
+- **Sidecar MCP proxy (`mcp-proxy.ts`).** Every agent adapter (OpenCode and Claude Code) configures proxied connectors with `oauth: false` pointing solely at the local sidecar proxy URL. The proxy forwards MCP `2026-07-28` non-credential headers (`Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`), strips any agent-supplied credential header, and injects the connector's real headers outside the box.
+- **Mid-session 401 refresh.** Access tokens refresh proactively in core before expiry (under a per-grant distributed database lock so concurrent refreshes never replay a 1-step rotating refresh token). If a short-lived token expires mid-session, `mcp-proxy.ts` calls core's `POST /runner/v1/tasks/:taskId/mcp/:name/refresh` endpoint once and retries the upstream request. Refresh tokens and client secrets stay strictly in core's secret store.
+- **Disconnect and revocation.** Disconnecting a connector attempts best-effort RFC 7009 token revocation (`refresh_token` then `access_token`) when advertised, deletes every stored secret reference, detaches the item from all profiles, and releases affected idle boxes.
+
+## Health, re-authorization and tool-list rug-pull checks
+
+- **Non-blocking `needs-reauth`.** If an OAuth server returns terminal `invalid_grant`, core clears the stored tokens without retry-looping, marks the connection **Needs reconnect** (`needs_reauth`), and raises a needs-you item for `organization_admins`. Task dispatch is never blocked: core omits the broken connector from new sessions and logs only its ID.
+- **Scope step-up (`403 insufficient_scope`).** When an upstream tool call answers `403` with `WWW-Authenticate: ... error="insufficient_scope"`, the sidecar returns `403` to the agent and records the required scope union on the grant so an organization admin can re-authorize in one click.
+- **Tool-list rug-pull hash (`any` vs `listed`).** At connect time, core records a canonical SHA-256 `toolListHash` over sorted `{ name, description, inputSchema }` tool descriptors and re-checks it on daily (`OSTRA_LIBRARY_UPDATE_HOURS`) and manual health checks. When a remote server silently adds, removes, or alters tools, ostra marks the connection `tools_changed` with a tool diff and writes an audit entry:
+  - Under **Any source** (`any`, default): ostra warns admins and awaits **Accept** or **Dismiss**, while existing attachments keep running.
+  - Under **Only your list** (`listed`): ostra holds the connector out of new task dispatches until an organization admin reviews the tool diff and clicks **Accept**.
+
+Every connect, OAuth grant, refresh failure, scope change, read-only or write change, tool-hash change, refused credentials request, and disconnect writes an IDs-only entry to the audit log.
+
+## Linked document guides and settings
+
+- [Notion connector](/docs/install/notion) — OAuth on `https://mcp.notion.com/mcp`, Business/Enterprise static MCP tokens, internal REST `ntn_...` tokens, and Notion linked-doc pre-fetch.
+- [Google Docs connector](/docs/install/google-docs) — direct-shared GCP Service Account JSON keys, Google Workspace 3LO Web OAuth, multi-tab `?tab=t.<id>` reading, and optional hosted `*mcp.googleapis.com` setup.
+- [The skills and MCP library](/docs/agents-and-models/library) — installing skills and custom registry servers, profile limits, and source rules.
+- [Configuration reference](/docs/reference/configuration) — `OSTRA_LINKED_DOCS_MAX`, `OSTRA_LINKED_DOCS_MAX_KIB`, `OSTRA_NOTION_API_URL`, and `OSTRA_GOOGLE_API_URL`.

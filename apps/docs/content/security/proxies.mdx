@@ -27,4 +27,4 @@ After every turn, the box commits what's left and pushes the task's branches and
 
 ## The MCP proxy
 
-A profile's MCP servers are reached through the sidecar's MCP proxy too, which adds each server's headers and secrets, so none of them enters the box. ostra's own MCP tools, such as the pull request text and memory, are served by the sidecar with a token for that one task.
+A profile's MCP servers and [Connectors](/docs/agents-and-models/connectors) are reached through the sidecar's MCP proxy too, which adds each server's headers and secrets outside the box while every agent adapter keeps `oauth: false`. The proxy forwards MCP `2026-07-28` non-credential headers (`Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`), strips agent credentials, and asks core once to refresh an expired OAuth access token on upstream `401` — refresh tokens and client secrets never leave core. ostra's own MCP tools, such as the pull request text and memory, are served by the sidecar with a token for that one task.

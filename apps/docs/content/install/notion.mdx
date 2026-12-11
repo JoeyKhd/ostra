@@ -1,0 +1,67 @@
+---
+title: "Notion (optional)"
+description: "Connect Notion workspaces to ostra for live MCP search and reads, and automatic pre-fetching of linked Notion pages into tasks."
+summary: "Connect Notion via OAuth on mcp.notion.com, a Business/Enterprise static MCP token, or an internal REST token, scoped per client and read-only by default."
+---
+
+Connecting Notion lets agents search pages, databases, and comments through MCP tools and automatically pre-fetches Notion pages linked in tickets, issue commands, [Slack](/docs/install/slack) prompts, and panel messages into `.ostra/docs/` before the first turn starts.
+
+Notion is the first entry in **Organization › Library › Connectors**. You can add several named connections inside one organization (such as `notion-acme` and `notion-globex`) and scope each one to **All projects** or **Selected projects** ([Connectors and MCP OAuth](/docs/agents-and-models/connectors#team-shared-connectors-and-per-client-scoping)).
+
+## 1. Recommended: OAuth on `https://mcp.notion.com/mcp`
+
+1. Create or choose a **dedicated Notion service-account member** invited only to the teamspaces and pages agents should access, rather than authorizing a personal seat.
+2. Open **Organization › Library › Connectors**, select **Notion**, enter a clear connection label, choose **All projects** or **Selected projects**, and pick **Sign in with Notion OAuth**.
+3. Core discovers Notion's OAuth 2.1 metadata and registers automatically using your instance CIMD (`/api/oauth/mcp-client.json`) on public HTTPS `OSTRA_PUBLIC_URL`, or persisted Dynamic Client Registration (DCR) on `localhost` and private networks.
+4. Complete consent in Notion. Ostra validates state and RFC 9207 `iss` at `<OSTRA_PUBLIC_URL>/api/oauth/mcp/callback`, exchanges the code with PKCE `S256` and RFC 8707 `resource`, verifies access by listing tools and reading workspace and bot identity (`workspace_name`, `bot_id`, `notion-get-self`), and stores tokens solely in core's secret store.
+
+Notion issues **1-step rotating refresh tokens** where replaying a retired refresh token revokes the grant. Core serializes refreshes per grant under a distributed database lock and persists each rotated refresh token atomically before unlocking.
+
+### Enterprise approved-client allowlists
+
+On Notion Enterprise workspaces that restrict third-party MCP clients, a Notion workspace owner can allowlist your self-hosted ostra instance in Notion's Enterprise settings using **Add by redirect URL** with your exact callback URI:
+
+```text
+<OSTRA_PUBLIC_URL>/api/oauth/mcp/callback
+```
+
+## 2. Alternative setups (zero browser OAuth)
+
+If your install has no interactive OAuth path or you prefer explicit token control, Notion supports two zero-OAuth methods:
+
+- **Business / Enterprise static MCP token.** Workspace owners on Notion Business or Enterprise plans can generate a static MCP bearer token (**New MCP token**) and paste it in the **Business / Enterprise MCP token** tab. Ostra verifies it directly against `https://mcp.notion.com/mcp` (`tools/list` and `notion-get-self`) and sends it from the sidecar proxy without browser OAuth.
+- **Internal REST connection token (`ntn_...`).** For Free and Plus workspaces — or teams that want explicit page-by-page sharing with an internal Notion integration — paste an internal integration token (`ntn_...`) in the **Internal REST token** tab. Because Notion's hosted `mcp.notion.com` does not accept REST `ntn_...` tokens, ostra verifies the token via `GET /v1/users/me` (`Notion-Version: 2026-03-11`) and serves it through core's built-in **Notion REST MCP surface** (`markdown_version: "v2"`), exposing `notion_search`, `notion_read_page`, `notion_list_comments`, and `notion_query_data_source` (plus write tools when enabled).
+
+Ostra does not ship `@notionhq/notion-mcp-server`, which Notion has marked unmaintained.
+
+## 3. Read-only default and write opt-in
+
+New Notion connections default to **read-only** (`writeEnabled: false`).
+
+- In **plan**, **refine**, and **review** modes, Notion stays strictly read-only.
+- On core's built-in REST surface, write tools (`notion_update_page`, `notion_create_page`, `notion_add_comment`) are omitted until an organization admin explicitly toggles **Allow write tools** on the connector's detail page.
+- On hosted `https://mcp.notion.com/mcp`, enabling writes lets work-mode sessions invoke write tools subject to your profile's [approval rules](/docs/agents-and-models/approval-rules).
+
+Every read-only or write change is recorded in the audit log.
+
+## 4. Linked Notion pages in `.ostra/docs/`
+
+When a ticket body, trusted comment, issue command, Slack prompt, or panel message links a Notion page and the task's project has an allowed active Notion connection, core pre-fetches a bounded Markdown snapshot into `.ostra/docs/<slug>.md` before the agent starts — while keeping the project's live Notion MCP tools attached for deeper exploration.
+
+Ostra recognizes these Notion URL forms:
+
+- `https://notion.so/...` and `https://www.notion.so/...`
+- `https://<workspace>.notion.site/...`
+- `https://app.notion.com/p/...`
+- Side-peek links containing `?p=<32-hex>` (preferred over the outer page ID when both are present)
+- ID-less custom slugs and unique-ID links (such as `notion.so/TASK-123`) are passed as structured hints so the agent can resolve them with `notion-search`.
+
+Pre-fetched snapshots are wrapped in ostra's untrusted-data fence, capped at `OSTRA_LINKED_DOCS_MAX` (default `3` docs per ticket or prompt) and `OSTRA_LINKED_DOCS_MAX_KIB` (default `256` KiB each), and shown in **What the agent got** with title, source connector, truncation badge, or a quiet skip note when a page is unshared (`403`/`404`) or belongs to another client's project. Comments from untrusted outside authors on public GitHub repositories (`author_association: NONE`, not a linked ostra member) never trigger pre-fetch.
+
+## Configuration settings
+
+Fresh installs work with zero Notion settings. Optional settings are listed in the [Configuration reference](/docs/reference/configuration):
+
+- `OSTRA_LINKED_DOCS_MAX` (default `3`)
+- `OSTRA_LINKED_DOCS_MAX_KIB` (default `256`)
+- `OSTRA_NOTION_API_URL` (unset in production; test-only override)
