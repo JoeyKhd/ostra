@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { WebhookHandler } from "../webhooks/process.ts";
 import { GITHUB_ISSUES_EVENTS, trackerWebhookHandler } from "./ingest.ts";
 import type { TrackerIngestDeps } from "./ingest.ts";
+import { handleIssueCommand } from "./issue-commands.ts";
+import type { IssueCommandDeps } from "./issue-commands.ts";
 
 // GitHub Issues' events through its App's webhook (milestone 13, F-154/c2, c3, ADR 0076 sections 1
 // and 4). The App's delivery is verified and claimed once by the inbox, on the App's (`github`)
@@ -24,6 +26,8 @@ export type GitHubAppEventsDeps = {
   readonly ingest: TrackerIngestDeps;
   readonly githubIssues: GitHubIssuesAccessKit;
   readonly audit: AuditLog;
+  /** Milestone 14 (F-162): `/ostra` and `@ostra` commands on GitHub issues (`issue_comment.created`). */
+  readonly issueCommands?: IssueCommandDeps;
 };
 
 /** The events the tracker reads, beside the code host. */
@@ -98,6 +102,22 @@ export const githubAppWebhookHandler = (deps: GitHubAppEventsDeps, codeHost: Web
       data: { lastEventAt: receivedAt },
     });
     await db.connection.updateMany({ where: { id: connection.id, organizationId: context.organizationId, webhooksSilentSince: { not: null } }, data: { webhooksSilentSince: null } });
-    return tracker({ ...context, connectionId: connectionIdSchema.parse(connection.id) });
+    const issuesConnectionId = connectionIdSchema.parse(connection.id);
+    const ingested = await tracker({ ...context, connectionId: issuesConnectionId });
+    // Milestone 14 (F-162): after ingesting a non-PR `issue_comment.created`, route `/ostra` and
+    // `@ostra` commands to `issue-commands.ts`.
+    if (context.event === "issue_comment" && delivery?.action === "created" && deps.issueCommands !== undefined) {
+      const acted = await handleIssueCommand(deps.issueCommands, {
+        organizationId: context.organizationId,
+        connectionId: issuesConnectionId,
+        payload: context.payload,
+        logger: context.logger,
+      });
+      if (acted.outcome === "started" || acted.outcome === "messaged" || acted.outcome === "replied") {
+        const ticketKey = ingested.outcome === "failed" ? undefined : ingested.ticketKey;
+        return { outcome: "processed", ...(ticketKey === undefined ? {} : { ticketKey }) };
+      }
+    }
+    return ingested;
   };
 };

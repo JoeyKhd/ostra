@@ -130,6 +130,9 @@ describe("the job catalogue (ADR 0037)", () => {
         "claude.token-expiry",
         // Milestone 13.
         "tracker.project-status",
+        // Milestone 14.
+        "tracker.project-items",
+        "tracker.assign-driver",
       ].sort(),
     );
   });

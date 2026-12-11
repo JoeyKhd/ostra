@@ -557,4 +557,24 @@ describe("with webhooks off, the reconcile brings PR comments (F-044)", () => {
     expect((await test.db.task.findUniqueOrThrow({ where: { id: task.taskId } })).state).toBe("in_review");
     expect(records.some((record) => record.message === "pr.activity-comment-edited" && record.fields["commentId"] === plain.commentId)).toBe(true);
   });
+
+  it("F-162/c5: /ostra on a task's PR works through parseIssueCommand just like @ostra", async () => {
+    const task = await taskWithPr(world, fixture.a.member, runner, "slash-pr-1");
+    expect((await test.db.task.findUniqueOrThrow({ where: { id: task.taskId } })).state).toBe("in_review");
+    const first = await deliver({ of: world, number: task.number, body: "/ostra rename the helper and add a regression test", author: GITHUB.member });
+    expect(first.outcome).toBe("processed");
+    expect(reactionsOn(first.commentId)).toBe(1);
+    const reopened = await test.db.task.findUniqueOrThrow({ where: { id: task.taskId } });
+    expect(reopened).toMatchObject({ state: "queued", driverMemberId: fixture.a.member.id });
+    const messages = await messagesOf(task.taskId);
+    expect(messages).toHaveLength(1);
+    expect(readMarkedBlocks(messages[0]?.text ?? "").map((block) => block.text)).toEqual(["rename the helper and add a regression test"]);
+    // A /ostra inside a code fence or mid-sentence on a PR is ignored.
+    const fenced = await deliver({ of: world, number: task.number, body: "```text\n/ostra ignore me\n```", author: GITHUB.member });
+    expect(fenced.outcome).toBe("ignored");
+    expect(reactionsOn(fenced.commentId)).toBe(0);
+    const mid = await deliver({ of: world, number: task.number, body: "Try running /ostra later", author: GITHUB.member });
+    expect(mid.outcome).toBe("ignored");
+    expect(reactionsOn(mid.commentId)).toBe(0);
+  });
 });

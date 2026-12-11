@@ -3,7 +3,10 @@ import type { AdapterContext, Logger, SecretStoreAdapter } from "@ostra/adapter-
 import { GitHubAdapter, GitHubIssuesAdapter, readIssuesAccess } from "@ostra/adapter-github";
 import type { Db } from "@ostra/db";
 import { postgresIdempotencyStore, postgresRateBudgetStore } from "@ostra/domain";
-import type { Clock, GitHubIssuesAccessKit } from "@ostra/domain";
+import type { Clock, GitHubIssuesAccessKit, AuditLog, ChangeNotices } from "@ostra/domain";
+import { connectionIdSchema } from "@ostra/protocol";
+
+import { probeConnectionStatuses } from "./status-fallback.ts";
 
 // Core's binding of the domain's `GitHubIssuesAccessKit` (milestone 13, F-154/c2, ADR 0076 section
 // 2): what GitHub says of an installation, read with its App's key from the secret store, for the
@@ -18,6 +21,9 @@ export type GitHubIssuesAccessDeps = {
   readonly logger: Logger;
   /** OSTRA_GITHUB_API_URL: github.com's API, a GHES host's, or the fake GitHub. */
   readonly githubApiUrl?: string;
+  /** Milestone 14 (F-158/c5): audit log and change notices for status-source fallback on probe. */
+  readonly audit?: AuditLog;
+  readonly notices?: ChangeNotices;
 };
 
 export const githubIssuesAccessKit = (deps: GitHubIssuesAccessDeps): GitHubIssuesAccessKit => ({
@@ -49,6 +55,30 @@ export const githubIssuesAccessKit = (deps: GitHubIssuesAccessDeps): GitHubIssue
     const read = await readIssuesAccess({ github, app: credentials, installationId, probeSubIssues: () => issues.probeSubIssues() });
     if (read.kind !== "read") {
       return read;
+    }
+    // Milestone 14 (F-158/c5): probe statuses on every attached `statuses` board for this
+    // installation on each connection check, falling back to labels / Open & Closed if gone.
+    if (!read.suspended && !read.missing.includes("issues-write")) {
+      const connections = await deps.db.connection.findMany({
+        where: {
+          organizationId,
+          kind: "github_issues",
+          state: "active",
+          codeHostInstallation: { connectionId: appConnectionId, installationId },
+        },
+        select: { id: true },
+      });
+      for (const connection of connections) {
+        await probeConnectionStatuses(
+          {
+            db: deps.db,
+            logger: deps.logger,
+            ...(deps.audit === undefined ? {} : { audit: deps.audit }),
+            ...(deps.notices === undefined ? {} : { notices: deps.notices }),
+          },
+          { organizationId, connectionId: connectionIdSchema.parse(connection.id), tracker: issues },
+        );
+      }
     }
     return {
       kind: "read",

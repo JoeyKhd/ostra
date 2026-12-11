@@ -1,4 +1,4 @@
-import type { BoardRef, Ticket as TrackerTicket, TicketRef } from "@ostra/adapter-sdk";
+import type { BoardRef, ProjectFieldValue, Ticket as TrackerTicket, TicketRef } from "@ostra/adapter-sdk";
 import type { Db, Tx } from "@ostra/db";
 import { externalTicketIdSchema, organizationIdSchema, projectIdSchema, ticketIdSchema } from "@ostra/protocol";
 import type { BoardId, ExternalTicketId, TicketId, TicketKey } from "@ostra/protocol";
@@ -7,8 +7,11 @@ import type { IngestTicketHint, IngestTicketHintResult } from "../use-cases/tick
 import { attachedBoardWhere } from "../lifecycles/m11-trackers.ts";
 import { updateTicketSearchEntries } from "../search/entries.ts";
 import { enqueueIntakeMatchesInTx } from "../automations/intake-enqueue.ts";
+import { isOutsideAuthor, linkedMembersByGitHubIdInTx } from "./authors.ts";
+import { boardFilterOf, parseBoardMapping } from "./board-mapping.ts";
 import { isOpenCategory } from "./contracts.ts";
 import { boardRefKey, boardRefOf } from "./board-ref.ts";
+import { matchesConditions, parseCachedProjectFields } from "./ticket-conditions.ts";
 
 // The ticket cache (F-010, F-042, F-044, ticket 14): ostra's copy of each ticket per board, keyed by
 // the board and the tracker's stable ID, never by the key, which changes when a ticket moves team.
@@ -58,7 +61,130 @@ const columnsOf = (ticket: TrackerTicket) => ({
   ...(ticket.author === undefined
     ? {}
     : { authorExternalId: ticket.author?.id ?? null, authorName: ticket.author?.name ?? null, authorOutside: ticket.author?.outside ?? null }),
+  // Milestone 14 (F-159, F-160, F-164, F-165): type, all assignees, issue fields, and project fields.
+  // An adapter that doesn't say (`undefined`) leaves existing columns untouched (preserving `projectFields`
+  // populated by `tracker.project-items` across issue polls/webhooks).
+  ...(ticket.type === undefined ? {} : { typeId: ticket.type?.id ?? null, typeName: ticket.type?.name ?? null }),
+  ...(ticket.assignees === undefined ? {} : { assignees: ticket.assignees.map((person) => ({ id: person.id, name: person.name })) }),
+  ...(ticket.fields === undefined
+    ? {}
+    : {
+        fields: ticket.fields.map((field) => ({
+          name: field.name,
+          type: field.type,
+          value: field.type === "multi_select" && field.value !== null ? [...field.value] : field.value,
+          ...(field.visible === undefined ? {} : { visible: field.visible }),
+        })),
+      }),
+  ...(ticket.projectFields === undefined
+    ? {}
+    : { projectFields: ticket.projectFields.map((entry) => ({ projectNumber: entry.projectNumber, field: entry.field, value: entry.value })) }),
 });
+
+/** Whether a cached row already matches `columns` on every field `columns` sets (handles GitHub's 1 s `updated_at` granularity). */
+const isSameCachedTicket = (
+  existing: {
+    readonly key: string;
+    readonly title: string;
+    readonly description: string | null;
+    readonly statusId: string | null;
+    readonly statusName: string | null;
+    readonly statusCategory: string | null;
+    readonly priority: number | null;
+    readonly labels: unknown;
+    readonly parentExternalId: string | null;
+    readonly url: string;
+    readonly assigneeId: string | null;
+    readonly assigneeName: string | null;
+    readonly trackerProjectId: string | null;
+    readonly trackerProjectName: string | null;
+    readonly open: boolean;
+    readonly typeId: string | null;
+    readonly typeName: string | null;
+    readonly assignees: unknown;
+    readonly fields: unknown;
+    readonly projectFields: unknown;
+  },
+  columns: ReturnType<typeof columnsOf>,
+): boolean => {
+  if (
+    existing.key !== columns.key ||
+    existing.title !== columns.title ||
+    existing.description !== columns.description ||
+    existing.statusId !== columns.statusId ||
+    existing.statusName !== columns.statusName ||
+    existing.statusCategory !== columns.statusCategory ||
+    existing.priority !== columns.priority ||
+    existing.parentExternalId !== columns.parentExternalId ||
+    existing.url !== columns.url ||
+    existing.assigneeId !== columns.assigneeId ||
+    existing.assigneeName !== columns.assigneeName ||
+    existing.trackerProjectId !== columns.trackerProjectId ||
+    existing.trackerProjectName !== columns.trackerProjectName ||
+    existing.open !== columns.open ||
+    JSON.stringify(existing.labels) !== JSON.stringify(columns.labels)
+  ) {
+    return false;
+  }
+  if ("typeId" in columns && (existing.typeId !== columns.typeId || existing.typeName !== columns.typeName)) {
+    return false;
+  }
+  if ("assignees" in columns && JSON.stringify(existing.assignees) !== JSON.stringify(columns.assignees)) {
+    return false;
+  }
+  if ("fields" in columns && JSON.stringify(existing.fields) !== JSON.stringify(columns.fields)) {
+    return false;
+  }
+  if ("projectFields" in columns && JSON.stringify(existing.projectFields) !== JSON.stringify(columns.projectFields)) {
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Whether `ticket` satisfies `board`'s configured filter (F-161, ADR 0077 section 4).
+ * Pure over the ticket, any cached project fields for that board, and the org's GitHub links.
+ */
+export const ticketMatchesBoardFilter = (
+  board: Pick<CacheBoard, "statusMap">,
+  ticket: TrackerTicket,
+  context: {
+    readonly appUserId: string | null;
+    readonly linked: ReadonlyMap<string, string>;
+    readonly cachedProjectFields?: readonly ProjectFieldValue[];
+  },
+): boolean => {
+  const filter = boardFilterOf(parseBoardMapping(board.statusMap));
+  if (filter === null) {
+    return true;
+  }
+  const author = ticket.author === undefined ? null : ticket.author;
+  const outsideAuthor = isOutsideAuthor(
+    author === null ? null : { id: author.id, ...(author.outside === undefined ? {} : { outside: author.outside }) },
+    author === null ? null : (context.linked.get(author.id) ?? null),
+  );
+  const projectFields = ticket.projectFields ?? context.cachedProjectFields;
+  return matchesConditions(
+    filter,
+    {
+      labels: ticket.labels,
+      statusId: ticket.status.id,
+      statusCategory: ticket.status.category,
+      assigneeId: ticket.assignee?.id ?? null,
+      ...(ticket.assignees === undefined ? {} : { assignees: ticket.assignees }),
+      ...(ticket.type === undefined ? {} : { typeId: ticket.type?.id ?? null, typeName: ticket.type?.name ?? null }),
+      priority: ticket.priority,
+      trackerProjectId: ticket.trackerProject?.id ?? null,
+      trackerProjectName: ticket.trackerProject?.name ?? null,
+      ...(ticket.fields === undefined ? {} : { fields: ticket.fields }),
+      ...(projectFields === undefined ? {} : { projectFields }),
+      authorExternalId: author?.id ?? null,
+      authorName: author?.name ?? null,
+      outsideAuthor,
+    },
+    { appUserId: context.appUserId, defaultAuthors: "anyone" },
+  );
+};
 
 /**
  * Upserts the ticket's copy on each board, in the caller's transaction. A copy holding a newer read
@@ -84,7 +210,31 @@ export const upsertTicketCacheInTx = async (
   const columns = columnsOf(ticket);
   for (const board of boards) {
     const where = { boardId_externalId: { boardId: board.id, externalId: ticket.externalId } };
-    const select = { id: true, trackerUpdatedAt: true, removedAt: true, statusCategory: true } as const;
+    const select = {
+      id: true,
+      trackerUpdatedAt: true,
+      removedAt: true,
+      key: true,
+      title: true,
+      description: true,
+      statusId: true,
+      statusName: true,
+      statusCategory: true,
+      priority: true,
+      labels: true,
+      parentExternalId: true,
+      url: true,
+      assigneeId: true,
+      assigneeName: true,
+      trackerProjectId: true,
+      trackerProjectName: true,
+      open: true,
+      typeId: true,
+      typeName: true,
+      assignees: true,
+      fields: true,
+      projectFields: true,
+    } as const;
     let existing = await tx.ticket.findUnique({ where, select });
     if (existing === null) {
       // Milestone 6 (F-012): two readers can make the same copy at once (a delegation and its
@@ -117,7 +267,7 @@ export const upsertTicketCacheInTx = async (
     if (existing.trackerUpdatedAt.getTime() > ticket.updatedAt && existing.removedAt === null) {
       continue;
     }
-    if (existing.trackerUpdatedAt.getTime() === ticket.updatedAt && existing.removedAt === null) {
+    if (existing.trackerUpdatedAt.getTime() === ticket.updatedAt && existing.removedAt === null && isSameCachedTicket(existing, columns)) {
       // The same read again (a poll's overlap, a replayed hint): nothing to write.
       continue;
     }
@@ -307,12 +457,57 @@ export const ingestTicketHintBody: IngestTicketHint = async (deps, change) => {
   if (ticket === undefined) {
     return { ok: true, outcome: "not-on-a-board", ticketIds: [], externalId };
   }
-  const onBoards = reads.flatMap((read) => read.boards);
+  // Milestone 14 (F-161): evaluate each board's filter over the freshly read ticket (with any
+  // cached GitHub Project fields for that board). A board whose filter rejects the ticket moves to
+  // `others` so any existing copy is evicted via `markTicketRemovedInTx`.
+  const candidateBoards = reads.flatMap((read) => read.boards);
+  const existingProjectFields =
+    candidateBoards.length === 0
+      ? new Map<string, readonly ProjectFieldValue[]>()
+      : new Map(
+          (
+            await db.ticket.findMany({
+              where: { boardId: { in: candidateBoards.map((board) => board.id) }, externalId: ticket.externalId },
+              select: { boardId: true, projectFields: true },
+            })
+          ).map((row) => [row.boardId, parseCachedProjectFields(row.projectFields)] as const),
+        );
+  const firstBoard = candidateBoards[0];
+  const linked =
+    firstBoard === undefined
+      ? new Map<string, string>()
+      : await linkedMembersByGitHubIdInTx(
+          db,
+          firstBoard.organizationId,
+          reads.map((read) => read.ticket.author?.id ?? null),
+        );
+  const filteredReads: { readonly boards: readonly CacheBoard[]; readonly ticket: TrackerTicket }[] = [];
+  const rejectedBoards: CacheBoard[] = [];
+  for (const read of reads) {
+    const matched: CacheBoard[] = [];
+    for (const board of read.boards) {
+      const ok = ticketMatchesBoardFilter(board, read.ticket, {
+        appUserId: tracker.ownUserId,
+        linked,
+        cachedProjectFields: existingProjectFields.get(board.id) ?? [],
+      });
+      if (ok) {
+        matched.push(board);
+      } else {
+        rejectedBoards.push(board);
+      }
+    }
+    if (matched.length > 0) {
+      filteredReads.push({ boards: matched, ticket: read.ticket });
+    }
+  }
+  const allOthers = [...others, ...rejectedBoards];
+  const onBoards = filteredReads.flatMap((read) => read.boards);
   const result = await db.$transaction(async (tx) => {
     const ticketIds: TicketId[] = [];
     const closed: TicketId[] = [];
     let changed = 0;
-    for (const read of reads) {
+    for (const read of filteredReads) {
       const upserted = await upsertTicketCacheInTx(tx, read.boards, read.ticket);
       ticketIds.push(...upserted.ticketIds);
       closed.push(...upserted.closed);
@@ -323,9 +518,9 @@ export const ingestTicketHintBody: IngestTicketHint = async (deps, change) => {
       }
     }
     // A ticket that moved to a team no board of this connection holds, or left a board's filter: its old copies are marked.
-    const removed = await markTicketRemovedInTx(tx, others.map((board) => board.id), ticket.externalId, now, { key: ticket.key });
+    const removed = await markTicketRemovedInTx(tx, allOthers.map((board) => board.id), ticket.externalId, now, { key: ticket.key });
     if (changed > 0 || removed.length > 0) {
-      for (const projectId of projectsOf([...onBoards, ...others])) {
+      for (const projectId of projectsOf([...onBoards, ...allOthers])) {
         await notifyInTx(deps, tx, boards, projectId);
       }
     }

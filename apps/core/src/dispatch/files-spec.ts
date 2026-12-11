@@ -57,20 +57,36 @@ const pendingInSpec = (message: PendingMessage, carried: ReadonlySet<string>): P
  * (`ticket.context_read`, round 1), each going as an image as its row says (milestone 9's ticket 12).
  */
 const firstPromptFilesOf = async (db: Pick<Db, "event" | "messageFile">, taskId: string, sessionId: string): Promise<PromptFiles | undefined> => {
-  const first = await db.event.findFirst({ where: { taskId, sessionId, kind: { in: ["user.message", "ticket.context_read"] } }, orderBy: { seq: "asc" }, select: { payload: true } });
-  const parsed = taskEventSchema.safeParse(first?.payload);
-  if (!parsed.success) {
-    return undefined;
+  const candidates = await db.event.findMany({
+    where: { taskId, sessionId, kind: { in: ["user.message", "ticket.context_read"] } },
+    orderBy: { seq: "asc" },
+    take: 5,
+    select: { payload: true },
+  });
+  for (const row of candidates) {
+    const parsed = taskEventSchema.safeParse(row.payload);
+    if (!parsed.success) {
+      continue;
+    }
+    if (parsed.data.kind === "user.message") {
+      const files = promptFilesOfMessage(parsed.data.files);
+      if (files !== undefined) {
+        return files;
+      }
+      // If an issue-comment note preceded `ticket.fetch-context`, keep scanning for the ticket's files.
+      if (!parsed.data.clientMessageId.startsWith("issue-comment:")) {
+        return undefined;
+      }
+      continue;
+    }
+    if (parsed.data.kind !== "ticket.context_read" || parsed.data.reason !== "start" || parsed.data.files.length === 0) {
+      continue;
+    }
+    const fileIds = parsed.data.files;
+    const images = new Set((await db.messageFile.findMany({ where: { id: { in: [...fileIds] }, taskId, asImage: true }, select: { id: true } })).map((entry) => entry.id));
+    return { fileIds: [...fileIds], images: fileIds.filter((id) => images.has(id)) };
   }
-  if (parsed.data.kind === "user.message") {
-    return promptFilesOfMessage(parsed.data.files);
-  }
-  if (parsed.data.kind !== "ticket.context_read" || parsed.data.reason !== "start" || parsed.data.files.length === 0) {
-    return undefined;
-  }
-  const fileIds = parsed.data.files;
-  const images = new Set((await db.messageFile.findMany({ where: { id: { in: [...fileIds] }, taskId, asImage: true }, select: { id: true } })).map((row) => row.id));
-  return { fileIds: [...fileIds], images: fileIds.filter((id) => images.has(id)) };
+  return undefined;
 };
 
 export const specFileParts = async (

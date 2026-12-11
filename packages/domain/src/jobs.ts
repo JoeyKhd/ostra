@@ -127,6 +127,9 @@ export const jobNames = [
   "claude.token-expiry",
   // ---- milestone 13 (F-154/c11, ticket 11) ----
   "tracker.project-status",
+  // ---- milestone 14 (F-164, F-165, ticket 08) ----
+  "tracker.project-items",
+  "tracker.assign-driver",
 ] as const;
 
 export type JobName = (typeof jobNames)[number];
@@ -361,6 +364,16 @@ export const jobPayloadSchemas = {
   // ---- milestone 13 ----
   /** After a move on a board with a GitHub Project, the issue's item's Status (F-154/c11): one per move. */
   "tracker.project-status": z.strictObject({ organizationId: organizationIdSchema, ticketWriteId: ticketWriteIdSchema }),
+  // ---- milestone 14 ----
+  /** One poll of a board's picked GitHub Projects' field values (F-165): an idempotent pass, a schedule. */
+  "tracker.project-items": z.strictObject({ organizationId: organizationIdSchema, boardId: boardIdSchema }),
+  /** Assigns a ticket to its task's driver on start or takeover (F-164): best-effort, never fails the task. */
+  "tracker.assign-driver": z.strictObject({
+    organizationId: organizationIdSchema,
+    taskId: taskIdSchema,
+    memberId: memberIdSchema,
+    event: z.enum(["start", "takeover"]),
+  }),
 } as const satisfies Record<JobName, z.ZodType>;
 
 export type JobPayload<N extends JobName> = z.infer<(typeof jobPayloadSchemas)[N]>;
@@ -439,6 +452,8 @@ const jobKeys: { readonly [N in JobName]: (payload: JobPayload<N>) => string } =
   "claude.continue": (payload) => `task:${payload.taskId}:claude-continue:${String(payload.at)}`,
   "claude.token-expiry": () => "claude:token-expiry",
   "tracker.project-status": (payload) => `ticket:${payload.ticketWriteId}:project-status`,
+  "tracker.project-items": (payload) => `board:${payload.boardId}:project-items`,
+  "tracker.assign-driver": (payload) => `task:${payload.taskId}:assign-driver:${payload.event}:${payload.memberId}`,
 };
 
 /** How a job is sent (ADR 0037, as amended after spike 8). */
@@ -534,6 +549,8 @@ export const jobSending: Readonly<Record<JobName, JobSending>> = {
   "claude.continue": { kind: "timer" },
   "claude.token-expiry": { kind: "schedule" },
   "tracker.project-status": { kind: "event" },
+  "tracker.project-items": { kind: "schedule", throttle: "connection" },
+  "tracker.assign-driver": { kind: "event", throttle: "connection" },
 };
 
 /** `tracker.token-expiry`'s pg-boss schedule: once a day, early in the morning (UTC). */

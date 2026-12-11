@@ -1,4 +1,4 @@
-import type { Logger, TicketContext } from "@ostra/adapter-sdk";
+import type { Logger, ProjectFieldValue, TicketContext, TicketField } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import {
   boxPathFor,
@@ -6,8 +6,11 @@ import {
   contextReadLinks,
   fetchTicketFiles,
   isProgressComment,
+  markTicketBlock,
   noTicketFiles,
   parentCriteriaOf,
+  parseCachedFields,
+  parseCachedProjectFields,
   refinePrompt,
   renderTicketPrompt,
   ticketFileLimits,
@@ -17,7 +20,7 @@ import {
 } from "@ostra/domain";
 import type { ChangeNotices, Clock, FileSettings, JobQueue, TicketPromptContext } from "@ostra/domain";
 import type { JobHandler } from "@ostra/jobs";
-import { FILES_ROOT_DIR, externalTicketIdSchema, leaseEpochSchema, memberIdSchema, projectIdSchema, ticketKeySchema } from "@ostra/protocol";
+import { FILES_ROOT_DIR, externalTicketIdSchema, leaseEpochSchema, memberIdSchema, projectIdSchema, taskEventSchema, ticketKeySchema } from "@ostra/protocol";
 import { z } from "zod";
 
 import { coreMessageFilesDeps } from "../agents/prompt-images.ts";
@@ -84,6 +87,53 @@ const priorityLabel = (priority: number | null): string | null => {
 /** An image of the ticket in the workspace: where under the workspace's root, and its safe name. */
 type ImageInBox = { readonly path: string; readonly name: string };
 
+/** Formats visible issue fields for the ticket prompt (F-159/c1): hidden fields are unknown, never shown as empty. */
+const formatTicketFields = (fields: readonly TicketField[]): readonly { readonly name: string; readonly value: string }[] => {
+  const result: { readonly name: string; readonly value: string }[] = [];
+  for (const field of fields) {
+    if (field.visible === false || field.value === null) {
+      continue;
+    }
+    let formatted: string;
+    switch (field.type) {
+      case "text":
+      case "date":
+      case "single_select":
+        formatted = field.value.trim();
+        break;
+      case "number":
+        formatted = String(field.value);
+        break;
+      case "multi_select":
+        formatted = field.value.map((entry) => entry.trim()).filter((entry) => entry !== "").join(", ");
+        break;
+      default:
+        return field satisfies never;
+    }
+    if (formatted !== "") {
+      result.push({ name: field.name, value: formatted });
+    }
+  }
+  return result;
+};
+
+/** Formats picked GitHub Project field values for the ticket prompt (F-165/c1). */
+const formatProjectFields = (
+  fields: readonly ProjectFieldValue[],
+): readonly { readonly project: string; readonly field: string; readonly value: string }[] => {
+  const result: { readonly project: string; readonly field: string; readonly value: string }[] = [];
+  for (const entry of fields) {
+    if (entry.value === null) {
+      continue;
+    }
+    const formatted = typeof entry.value === "number" ? String(entry.value) : entry.value.trim();
+    if (formatted !== "") {
+      result.push({ project: String(entry.projectNumber), field: entry.field, value: formatted });
+    }
+  }
+  return result;
+};
+
 /** The template's context from what the tracker said, and the ticket's images as the box holds them. */
 export const promptContextOf = (
   context: TicketContext,
@@ -94,36 +144,45 @@ export const promptContextOf = (
     readonly ownUserId?: string | null;
     /** Milestone 6 (F-077): a sub-issue's parent's accepted acceptance criteria. */
     readonly parentCriteria?: readonly { readonly text: string }[];
+    /** Milestone 14 (F-165): cached GitHub Project fields joined by `tracker.project-items`. */
+    readonly projectFields?: readonly ProjectFieldValue[];
   },
-): TicketPromptContext => ({
-  ticket: {
-    key: context.ticket.key,
-    title: context.ticket.title,
-    url: context.ticket.url,
-    status: context.ticket.status.name,
-    priority: priorityLabel(context.ticket.priority),
-    description: context.ticket.description,
-  },
-  labels: context.ticket.labels.map((name) => ({ name })),
-  // ostra's own comments aren't the ticket's: its progress comment (by its marker), and anything its
-  // app user wrote.
-  comments: context.comments
-    .filter((comment) => !isProgressComment(comment.body) && ((extra.ownUserId ?? null) === null || comment.author?.id !== extra.ownUserId))
-    .map((comment) => ({
-    author: comment.author?.name ?? "Someone",
-    body: comment.body,
-    date: new Date(comment.createdAt).toISOString().slice(0, 10),
-  })),
-  parent: context.parent === null ? null : { key: context.parent.key, title: context.parent.title, url: context.parent.url },
-  children: context.children.map((child) => ({ key: child.key, title: child.title, url: child.url })),
-  linked: context.linked.map((link) => ({ key: link.ticket.key, title: link.ticket.title, url: link.ticket.url, relation: link.kind })),
-  images,
-  instructions: extra.instructions,
-  task: { branch: extra.branch },
-  parentCriteria: extra.parentCriteria ?? [],
-  // Milestone 9 (Q337): a link attachment goes as its title and URL; nothing behind it is fetched.
-  links: contextReadLinks(context),
-});
+): TicketPromptContext => {
+  const fields = formatTicketFields(context.ticket.fields ?? []);
+  const projectFields = formatProjectFields(context.ticket.projectFields ?? extra.projectFields ?? []);
+  return {
+    ticket: {
+      key: context.ticket.key,
+      title: context.ticket.title,
+      url: context.ticket.url,
+      status: context.ticket.status.name,
+      ...(context.ticket.type === undefined ? {} : { type: context.ticket.type?.name ?? null }),
+      priority: priorityLabel(context.ticket.priority),
+      description: context.ticket.description,
+    },
+    labels: context.ticket.labels.map((name) => ({ name })),
+    // ostra's own comments aren't the ticket's: its progress comment (by its marker), and anything its
+    // app user wrote.
+    comments: context.comments
+      .filter((comment) => !isProgressComment(comment.body) && ((extra.ownUserId ?? null) === null || comment.author?.id !== extra.ownUserId))
+      .map((comment) => ({
+        author: comment.author?.name ?? "Someone",
+        body: comment.body,
+        date: new Date(comment.createdAt).toISOString().slice(0, 10),
+      })),
+    parent: context.parent === null ? null : { key: context.parent.key, title: context.parent.title, url: context.parent.url },
+    children: context.children.map((child) => ({ key: child.key, title: child.title, url: child.url })),
+    linked: context.linked.map((link) => ({ key: link.ticket.key, title: link.ticket.title, url: link.ticket.url, relation: link.kind })),
+    images,
+    instructions: extra.instructions,
+    task: { branch: extra.branch },
+    parentCriteria: extra.parentCriteria ?? [],
+    // Milestone 9 (Q337): a link attachment goes as its title and URL; nothing behind it is fetched.
+    links: contextReadLinks(context),
+    ...(fields.length === 0 ? {} : { fields }),
+    ...(projectFields.length === 0 ? {} : { projectFields }),
+  };
+};
 
 /** The context from the ticket cache's row alone, when the tracker no longer has the ticket. */
 const cachedContextOf = (row: {
@@ -136,6 +195,10 @@ const cachedContextOf = (row: {
   readonly statusName: string | null;
   readonly priority: number | null;
   readonly labels: unknown;
+  readonly typeId: string | null;
+  readonly typeName: string | null;
+  readonly fields: unknown;
+  readonly projectFields: unknown;
 }): TicketContext | null => {
   const externalId = externalTicketIdSchema.safeParse(row.externalId);
   const key = ticketKeySchema.safeParse(row.key);
@@ -143,6 +206,8 @@ const cachedContextOf = (row: {
     return null;
   }
   const labels = labelsSchema.safeParse(row.labels);
+  const cachedFields = parseCachedFields(row.fields);
+  const cachedProjectFields = parseCachedProjectFields(row.projectFields);
   return {
     ticket: {
       externalId: externalId.data,
@@ -155,6 +220,9 @@ const cachedContextOf = (row: {
       parentKey: null,
       parentExternalId: null,
       labels: labels.success ? labels.data : [],
+      ...(row.typeId !== null && row.typeName !== null ? { type: { id: row.typeId, name: row.typeName } } : {}),
+      ...(cachedFields.length === 0 ? {} : { fields: cachedFields }),
+      ...(cachedProjectFields.length === 0 ? {} : { projectFields: cachedProjectFields }),
       updatedAt: 0,
     },
     comments: [],
@@ -225,11 +293,26 @@ export const fetchContextHandler =
         branch: task.branchName,
         ownUserId,
         parentCriteria: await parentCriteriaOf(deps.db, { organizationId: payload.organizationId, parentTicketId: task.parentTicketId }),
+        projectFields: parseCachedProjectFields(ticket.projectFields),
       }),
     );
+    // Milestone 14 (F-162): if an issue command started this task with extra text, include it safely.
+    const commandEvent = await deps.db.event.findFirst({
+      where: { taskId: payload.taskId, sessionId: payload.sessionId, kind: "user.message" },
+      orderBy: { seq: "asc" },
+      select: { payload: true },
+    });
+    const parsedCommandEvent = taskEventSchema.safeParse(commandEvent?.payload);
+    const commandNote =
+      parsedCommandEvent.success &&
+      parsedCommandEvent.data.kind === "user.message" &&
+      parsedCommandEvent.data.clientMessageId.startsWith("issue-comment:") &&
+      parsedCommandEvent.data.text.trim() !== ""
+        ? `## Command note\n\n${markTicketBlock(parsedCommandEvent.data.text)}`
+        : null;
     // The files the agent doesn't have are named with why (F-149/c3); the runner's block names those it
     // has. Milestone 13 (F-154/c8): so are the comments by outside authors, by their count.
-    const leftOut = [commentsLeftOutLine(read.ok ? (read.commentsLeftOut ?? 0) : 0), ticketFilesLeftOutLines(files)].filter((line) => line !== null && line !== "").join("\n\n");
+    const leftOut = [commandNote, commentsLeftOutLine(read.ok ? (read.commentsLeftOut ?? 0) : 0), ticketFilesLeftOutLines(files)].filter((line) => line !== null && line !== "").join("\n\n");
     const prompt = (leftOut === "" ? rendered : `${rendered.replace(/\s+$/, "")}\n\n${leftOut}\n`).slice(0, PROMPT_MAX_CHARS);
 
     const outcome = await deps.db.$transaction(async (tx) => {

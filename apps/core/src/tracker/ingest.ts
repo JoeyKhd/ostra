@@ -1,20 +1,31 @@
-import type { Logger, Ticket } from "@ostra/adapter-sdk";
+import type { Logger, ProjectFieldValue, Ticket } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import {
+  activeRulesWhere,
   attachedBoardWhere,
+  boardFilterOf,
   boardRefOf,
   boardStateOf,
   boardsOnSameTeam,
   enqueueIntakeMatchesInTx,
   ingestTicketHint,
+  isOpenCategory,
+  isTicketAuthorOutside,
   isTrackerKind,
+  linkedMembersByGitHubIdInTx,
   markTicketRemovedInTx,
+  matchesConditions,
+  parseBoardMapping,
+  parseCachedAssignees,
+  parseCachedFields,
+  parseCachedProjectFields,
   recordTicketsClosed,
+  ticketMatchesBoardFilter,
   upsertTicketCacheInTx,
 } from "@ostra/domain";
 import type { ChangeNotices, Clock, JobQueue, TicketClosedDeps } from "@ostra/domain";
 import type { JobHandler, Jobs } from "@ostra/jobs";
-import { boardIdSchema, connectionIdSchema, organizationIdSchema, projectIdSchema } from "@ostra/protocol";
+import { boardIdSchema, connectionIdSchema, organizationIdSchema, projectIdSchema, ticketIdSchema } from "@ostra/protocol";
 import type { BoardId, ConnectionId, OrganizationId } from "@ostra/protocol";
 import { z } from "zod";
 
@@ -78,8 +89,13 @@ export type TrackerIngestDeps = {
 /** The App's events a GitHub Issues connection reads (milestone 13): `github-issues-events.ts` routes them. */
 export const GITHUB_ISSUES_EVENTS = ["issues", "sub_issues", "issue_comment"] as const;
 
-/** `Board.pollValidators`: the ETag of each list URL the board's last poll asked (milestone 13). */
+/** `Board.pollValidators`: the ETag of each list URL the board's last poll asked (milestone 13), and project-items ETags (milestone 14). */
 const pollValidatorsSchema = z.record(z.string(), z.string());
+
+/** Prefix for `tracker.project-items` validators stored in `Board.pollValidators` (F-165). */
+export const PROJECT_ITEMS_VALIDATOR_PREFIX = "project-items:";
+
+const labelsArraySchema = z.array(z.string()).catch([]);
 
 /** The tickets a read moved to done or cancelled: each running task on one hears it. */
 const tellRunningTasks = async (deps: TrackerIngestDeps, organizationId: OrganizationId, ticketIds: readonly string[]): Promise<void> => {
@@ -200,15 +216,21 @@ export const pollBoard = async (
   if (!lookup.ok) {
     return { outcome: "skipped", reason: lookup.message };
   }
-  const { tracker } = lookup.value;
+  const { tracker, ownUserId } = lookup.value;
   const teamBoards = await boardsOnSameTeam(db, boardIdSchema.parse(board.id));
   let cursor = board.pollCursor?.getTime() ?? null;
   const since = cursor === null ? undefined : cursor - POLL_OVERLAP_MS;
   // Milestone 13: a GitHub repo board's label filter and step labels, and the ETags of its last
-  // poll's URLs; the validators this poll's pages answer replace them.
+  // poll's URLs; the validators this poll's pages answer replace the list-URL validators while
+  // preserving `project-items:*` validators owned by `tracker.project-items` (milestone 14).
   const ref = boardRefOf(board);
   const held = pollValidatorsSchema.safeParse(board.pollValidators);
-  const validators = held.success ? held.data : undefined;
+  const heldAll = held.success ? held.data : undefined;
+  const listValidators =
+    heldAll === undefined
+      ? undefined
+      : Object.fromEntries(Object.entries(heldAll).filter(([key]) => !key.startsWith(PROJECT_ITEMS_VALIDATOR_PREFIX)));
+  const validators = listValidators !== undefined && Object.keys(listValidators).length > 0 ? listValidators : undefined;
   const answered: Record<string, string> = {};
   let pageCursor: string | undefined;
   let pages = 0;
@@ -253,27 +275,61 @@ export const pollBoard = async (
     const closedHere: string[] = [];
     const pageChanged = await db.$transaction(async (tx) => {
       let count = 0;
-      for (const ticket of listed) {
-        const upserted = await upsertTicketCacheInTx(tx, teamBoards, ticket);
-        count += upserted.changed;
-        // Milestone 6 (F-011): intake rules see the change in the page's transaction.
-        if (deps.jobs !== undefined) {
-          await enqueueIntakeMatchesInTx({ jobs: deps.jobs }, tx, upserted.changedTicketIds);
+      const linked = await linkedMembersByGitHubIdInTx(
+        tx,
+        input.organizationId,
+        listed.map((ticket) => ticket.author?.id ?? null),
+      );
+      const cachedProjectFieldsByKey = new Map<string, readonly ProjectFieldValue[]>();
+      if (listed.length > 0 && teamBoards.length > 0) {
+        const cached = await tx.ticket.findMany({
+          where: { boardId: { in: teamBoards.map((teamBoard) => teamBoard.id) }, externalId: { in: listed.map((ticket) => ticket.externalId) } },
+          select: { boardId: true, externalId: true, projectFields: true },
+        });
+        for (const row of cached) {
+          cachedProjectFieldsByKey.set(`${row.boardId}\u0000${row.externalId}`, parseCachedProjectFields(row.projectFields));
         }
-        closedHere.push(...upserted.closed);
+      }
+      const nowDate = new Date(deps.clock.now());
+      for (const ticket of listed) {
+        // Milestone 14 (F-161): evaluate each board's filter in ostra; matching boards upsert,
+        // non-matching boards evict any previously cached copy.
+        const matchedBoards = [];
+        const rejectedBoardIds: string[] = [];
+        for (const teamBoard of teamBoards) {
+          const cachedProjectFields = cachedProjectFieldsByKey.get(`${teamBoard.id}\u0000${ticket.externalId}`) ?? [];
+          if (ticketMatchesBoardFilter(teamBoard, ticket, { appUserId: ownUserId, linked, cachedProjectFields })) {
+            matchedBoards.push(teamBoard);
+          } else {
+            rejectedBoardIds.push(teamBoard.id);
+          }
+        }
+        if (matchedBoards.length > 0) {
+          const upserted = await upsertTicketCacheInTx(tx, matchedBoards, ticket);
+          count += upserted.changed;
+          // Milestone 6 (F-011): intake rules see the change in the page's transaction.
+          if (deps.jobs !== undefined) {
+            await enqueueIntakeMatchesInTx({ jobs: deps.jobs }, tx, upserted.changedTicketIds);
+          }
+          closedHere.push(...upserted.closed);
+        }
+        if (rejectedBoardIds.length > 0) {
+          const evicted = await markTicketRemovedInTx(tx, rejectedBoardIds, ticket.externalId, nowDate, { key: ticket.key });
+          count += evicted.length;
+        }
         // A ticket listed here that a copy on another team's board holds has moved: marked there.
         const others = await tx.ticket.findMany({
           where: { connectionId: board.connectionId, externalId: ticket.externalId, board: { externalId: { not: board.externalId } }, removedAt: null },
           select: { boardId: true },
         });
         if (others.length > 0) {
-          await markTicketRemovedInTx(tx, others.map((row) => row.boardId), ticket.externalId, new Date(deps.clock.now()), { key: ticket.key });
+          await markTicketRemovedInTx(tx, others.map((row) => row.boardId), ticket.externalId, nowDate, { key: ticket.key });
         }
       }
       const last = listed.reduce((max, ticket) => Math.max(max, ticket.updatedAt), cursor ?? 0);
       await tx.board.update({
         where: { id: board.id },
-        data: { lastPolledAt: new Date(deps.clock.now()), ...(listed.length === 0 ? {} : { pollCursor: new Date(last) }) },
+        data: { lastPolledAt: nowDate, ...(listed.length === 0 ? {} : { pollCursor: new Date(last) }) },
       });
       if (count > 0) {
         for (const projectId of new Set(teamBoards.map((teamBoard) => teamBoard.projectId))) {
@@ -293,9 +349,15 @@ export const pollBoard = async (
     if (page.value.nextCursor === null) break;
     pageCursor = page.value.nextCursor;
   }
+  const currentValidatorsRow = await db.board.findUnique({ where: { id: board.id }, select: { pollValidators: true } });
+  const currentParsed = pollValidatorsSchema.safeParse(currentValidatorsRow?.pollValidators);
+  const preservedProjectValidators = currentParsed.success
+    ? Object.fromEntries(Object.entries(currentParsed.data).filter(([key]) => key.startsWith(PROJECT_ITEMS_VALIDATOR_PREFIX)))
+    : {};
+  const nextValidators = { ...preservedProjectValidators, ...answered };
   await db.board.update({
     where: { id: board.id },
-    data: { lastPollChanged: changed, ...(Object.keys(answered).length === 0 && validators === undefined ? {} : { pollValidators: answered }) },
+    data: { lastPollChanged: changed, ...(Object.keys(answered).length === 0 && validators === undefined ? {} : { pollValidators: nextValidators }) },
   });
   if (changed > 0) {
     // The panel's "last event received" covers what polling brought too.
@@ -333,6 +395,261 @@ export const pollBoardHandler =
     context.logger.info("tracker.polled", outcome.outcome === "polled" ? { pages: outcome.pages, tickets: outcome.tickets, changed: outcome.changed } : { skipped: outcome.reason });
   };
 
+export type ProjectItemsPollOutcome =
+  | { readonly outcome: "polled"; readonly projects: number; readonly unchanged: number; readonly updated: number; readonly evicted: number }
+  | { readonly outcome: "skipped"; readonly reason: string };
+
+/**
+ * Polls picked GitHub Projects' items for one board (milestone 14, F-165, ADR 0077 section 8):
+ * sends stored ETags per project (`project-items:<number>` in `Board.pollValidators`), joins
+ * changed items by issue external ID into `Ticket.projectFields`, re-evaluates the board's filter
+ * (evicting or restoring tickets as needed), and enqueues `intake.match` for changed tickets.
+ */
+export const pollProjectItems = async (
+  deps: TrackerIngestDeps,
+  input: { readonly organizationId: OrganizationId; readonly boardId: BoardId },
+): Promise<ProjectItemsPollOutcome> => {
+  const { db } = deps;
+  const board = await db.board.findFirst({
+    where: { id: input.boardId, organizationId: input.organizationId },
+    select: {
+      id: true,
+      projectId: true,
+      externalId: true,
+      statusMap: true,
+      pollValidators: true,
+      detachedAt: true,
+      connectionId: true,
+      connection: { select: { state: true, kind: true } },
+    },
+  });
+  if (board === null) {
+    return { outcome: "skipped", reason: "no such board" };
+  }
+  const state = boardStateOf(board, board.connection);
+  if (state.state !== "attached") {
+    return { outcome: "skipped", reason: `the board is ${state.state}` };
+  }
+  const mapping = parseBoardMapping(board.statusMap);
+  const picked = mapping?.projectsRead ?? [];
+  if (picked.length === 0) {
+    return { outcome: "skipped", reason: "the board reads no projects" };
+  }
+  const lookup = await deps.trackers.forConnection(input.organizationId, connectionIdSchema.parse(board.connectionId));
+  if (!lookup.ok) {
+    return { outcome: "skipped", reason: lookup.message };
+  }
+  const { tracker, ownUserId } = lookup.value;
+  const ref = boardRefOf(board);
+  const heldParsed = pollValidatorsSchema.safeParse(board.pollValidators);
+  const heldValidators = heldParsed.success ? heldParsed.data : {};
+  const nextProjectValidators: Record<string, string> = {};
+  const changedProjects = new Set<number>();
+  const itemsByProject = new Map<number, ReadonlyMap<string, readonly ProjectFieldValue[]>>();
+  let unchanged = 0;
+
+  for (const project of picked) {
+    const validatorKey = `${PROJECT_ITEMS_VALIDATOR_PREFIX}${String(project.projectNumber)}`;
+    const prevEtag = heldValidators[validatorKey] ?? null;
+    const listed = await tracker.listProjectItems(ref, project.projectNumber, project.fieldIds, prevEtag);
+    if (!listed.ok) {
+      if (listed.error.code === "unsupported") {
+        return { outcome: "skipped", reason: "the tracker does not read projects" };
+      }
+      if (
+        listed.error.code === "unauthorized" &&
+        deps.tokenRefused !== undefined &&
+        (await deps.tokenRefused({ organizationId: input.organizationId, connectionId: connectionIdSchema.parse(board.connectionId) }))
+      ) {
+        return { outcome: "skipped", reason: "the tracker refused the connection's token" };
+      }
+      if (
+        listed.error.code === "forbidden" &&
+        deps.accessLost !== undefined &&
+        (await deps.accessLost({ organizationId: input.organizationId, connectionId: connectionIdSchema.parse(board.connectionId) }))
+      ) {
+        return { outcome: "skipped", reason: "the tracker refused a permission the connection needs" };
+      }
+      throw new Error(`the tracker's project items could not be listed (${listed.error.code})`);
+    }
+    if (!listed.value.changed) {
+      unchanged += 1;
+      if (prevEtag !== null) {
+        nextProjectValidators[validatorKey] = prevEtag;
+      }
+      continue;
+    }
+    changedProjects.add(project.projectNumber);
+    if (listed.value.validator !== null) {
+      nextProjectValidators[validatorKey] = listed.value.validator;
+    }
+    const byTicket = new Map<string, readonly ProjectFieldValue[]>();
+    for (const item of listed.value.items) {
+      byTicket.set(item.ticketExternalId, item.fields);
+    }
+    itemsByProject.set(project.projectNumber, byTicket);
+  }
+
+  let updated = 0;
+  let evicted = 0;
+  const pickedNumbers = new Set(picked.map((project) => project.projectNumber));
+  if (changedProjects.size > 0) {
+    const filter = boardFilterOf(mapping);
+    const now = deps.clock.now();
+    const nowDate = new Date(now);
+    const projectId = projectIdSchema.parse(board.projectId);
+    await db.$transaction(async (tx) => {
+      const tickets = await tx.ticket.findMany({
+        where: { boardId: board.id },
+        select: {
+          id: true,
+          externalId: true,
+          labels: true,
+          statusId: true,
+          statusCategory: true,
+          assigneeId: true,
+          assignees: true,
+          typeId: true,
+          typeName: true,
+          priority: true,
+          fields: true,
+          projectFields: true,
+          trackerProjectId: true,
+          trackerProjectName: true,
+          authorExternalId: true,
+          authorName: true,
+          authorOutside: true,
+          removedAt: true,
+        },
+      });
+      const linked = await linkedMembersByGitHubIdInTx(
+        tx,
+        input.organizationId,
+        tickets.map((ticket) => ticket.authorExternalId),
+      );
+      const intakeJobs =
+        deps.jobs !== undefined &&
+        (await tx.automation.count({ where: activeRulesWhere(input.organizationId, [board.projectId]) })) > 0
+          ? deps.jobs
+          : null;
+
+      for (const ticket of tickets) {
+        const previous = parseCachedProjectFields(ticket.projectFields);
+        const merged: ProjectFieldValue[] = [];
+        // Keep values from picked projects that were 304 (unchanged) in this pass.
+        for (const entry of previous) {
+          if (pickedNumbers.has(entry.projectNumber) && !changedProjects.has(entry.projectNumber)) {
+            merged.push(entry);
+          }
+        }
+        // Add freshly polled values from projects that changed in this pass.
+        let presentInChanged = false;
+        for (const projectNumber of changedProjects) {
+          const fresh = itemsByProject.get(projectNumber)?.get(ticket.externalId);
+          if (fresh !== undefined) {
+            presentInChanged = true;
+            merged.push(...fresh);
+          }
+        }
+        const serializedNext = merged.map((entry) => ({ projectNumber: entry.projectNumber, field: entry.field, value: entry.value }));
+        const fieldsChanged = JSON.stringify(previous) !== JSON.stringify(serializedNext);
+
+        const matches =
+          filter === null
+            ? true
+            : matchesConditions(
+                filter,
+                {
+                  labels: labelsArraySchema.parse(ticket.labels),
+                  statusId: ticket.statusId,
+                  statusCategory: ticket.statusCategory,
+                  assigneeId: ticket.assigneeId,
+                  ...(ticket.assignees === null ? {} : { assignees: parseCachedAssignees(ticket.assignees) }),
+                  typeId: ticket.typeId,
+                  typeName: ticket.typeName,
+                  priority: ticket.priority,
+                  trackerProjectId: ticket.trackerProjectId,
+                  trackerProjectName: ticket.trackerProjectName,
+                  ...(ticket.fields === null ? {} : { fields: parseCachedFields(ticket.fields) }),
+                  projectFields: merged,
+                  authorExternalId: ticket.authorExternalId,
+                  authorName: ticket.authorName,
+                  outsideAuthor: isTicketAuthorOutside(ticket, linked),
+                },
+                { appUserId: ownUserId, defaultAuthors: "anyone" },
+              );
+
+        if (!matches) {
+          if (fieldsChanged || ticket.removedAt === null) {
+            await tx.ticket.update({
+              where: { id: ticket.id },
+              data: {
+                projectFields: serializedNext,
+                ...(ticket.removedAt === null ? { removedAt: nowDate, open: false } : {}),
+              },
+            });
+            if (ticket.removedAt === null) {
+              evicted += 1;
+            }
+          }
+          continue;
+        }
+
+        const shouldRestore = ticket.removedAt !== null && presentInChanged;
+        if (!fieldsChanged && !shouldRestore) {
+          continue;
+        }
+        await tx.ticket.update({
+          where: { id: ticket.id },
+          data: {
+            projectFields: serializedNext,
+            ...(shouldRestore
+              ? { removedAt: null, open: ticket.statusCategory === null ? true : isOpenCategory(ticket.statusCategory) }
+              : {}),
+          },
+        });
+        updated += 1;
+        if (intakeJobs !== null) {
+          await intakeJobs.enqueueInTx(tx, "intake.match", {
+            organizationId: input.organizationId,
+            ticketId: ticketIdSchema.parse(ticket.id),
+            trackerUpdatedAt: now,
+          });
+        }
+      }
+      if (updated > 0 || evicted > 0) {
+        await deps.notices.emitInTx(tx, { organizationId: input.organizationId, projectId, entity: "project", entityId: projectId });
+      }
+    });
+  }
+
+  // Persist updated project-items validators while preserving pollBoard's list-URL validators.
+  const latest = await db.board.findUnique({ where: { id: board.id }, select: { pollValidators: true } });
+  const latestParsed = pollValidatorsSchema.safeParse(latest?.pollValidators);
+  const preservedListValidators = latestParsed.success
+    ? Object.fromEntries(Object.entries(latestParsed.data).filter(([key]) => !key.startsWith(PROJECT_ITEMS_VALIDATOR_PREFIX)))
+    : {};
+  await db.board.update({
+    where: { id: board.id },
+    data: { pollValidators: { ...preservedListValidators, ...nextProjectValidators } },
+  });
+
+  return { outcome: "polled", projects: picked.length, unchanged, updated, evicted };
+};
+
+/** `tracker.project-items`. */
+export const pollProjectItemsHandler =
+  (deps: TrackerIngestDeps): JobHandler<"tracker.project-items"> =>
+  async (context) => {
+    const outcome = await pollProjectItems(deps, context.payload);
+    context.logger.info(
+      "tracker.project-items.polled",
+      outcome.outcome === "polled"
+        ? { projects: outcome.projects, unchanged: outcome.unchanged, updated: outcome.updated, evicted: outcome.evicted }
+        : { skipped: outcome.reason },
+    );
+  };
+
 /** A cron for a period: every N minutes, at least one (pg-boss's cron has minutes, not seconds). */
 export const cronEveryMinutes = (minutes: number): string => {
   const whole = Math.max(1, Math.round(minutes));
@@ -356,10 +673,11 @@ export type PollScheduleDeps = {
  */
 export const createPollSchedules = (deps: PollScheduleDeps) => {
   const known = new Map<string, string>();
+  const knownProjectItems = new Map<string, string>();
   return {
     ensure: async (): Promise<{ readonly scheduled: number; readonly dropped: number }> => {
       const boards = await deps.db.board.findMany({
-        select: { id: true, organizationId: true, connectionId: true, detachedAt: true, connection: { select: { webhookMode: true, state: true, kind: true } } },
+        select: { id: true, organizationId: true, connectionId: true, detachedAt: true, statusMap: true, connection: { select: { webhookMode: true, state: true, kind: true } } },
       });
       let scheduled = 0;
       let dropped = 0;
@@ -367,10 +685,10 @@ export const createPollSchedules = (deps: PollScheduleDeps) => {
         // Attached boards only, of every tracker kind, each by its own connection: a paused board
         // (its connection pending, failed or revoked) isn't polled, and is again, from its cursor,
         // once its connection is active (ADR 0071).
-        const wanted =
-          boardStateOf(board, board.connection).state === "attached" && isTrackerKind(board.connection.kind)
-            ? cronEveryMinutes(board.connection.webhookMode === "polling" ? deps.pollSeconds / 60 : deps.reconcileMinutes)
-            : null;
+        const attached = boardStateOf(board, board.connection).state === "attached" && isTrackerKind(board.connection.kind);
+        const wanted = attached
+          ? cronEveryMinutes(board.connection.webhookMode === "polling" ? deps.pollSeconds / 60 : deps.reconcileMinutes)
+          : null;
         const had = known.get(board.id);
         if (wanted !== null && had !== wanted) {
           await deps.jobs.schedule(
@@ -384,6 +702,24 @@ export const createPollSchedules = (deps: PollScheduleDeps) => {
         } else if (wanted === null && had !== "none") {
           await deps.jobs.unschedule("tracker.poll-board", board.id);
           known.set(board.id, "none");
+          dropped += 1;
+        }
+        // Milestone 14 (F-165): schedule `tracker.project-items` for attached boards that read GitHub Projects.
+        const hasProjectsRead = attached && (parseBoardMapping(board.statusMap)?.projectsRead?.length ?? 0) > 0;
+        const wantedProjects = hasProjectsRead ? cronEveryMinutes(deps.reconcileMinutes) : null;
+        const hadProjects = knownProjectItems.get(board.id);
+        if (wantedProjects !== null && hadProjects !== wantedProjects) {
+          await deps.jobs.schedule(
+            "tracker.project-items",
+            board.id,
+            wantedProjects,
+            { organizationId: organizationIdSchema.parse(board.organizationId), boardId: boardIdSchema.parse(board.id) },
+          );
+          knownProjectItems.set(board.id, wantedProjects);
+          scheduled += 1;
+        } else if (wantedProjects === null && hadProjects !== undefined && hadProjects !== "none") {
+          await deps.jobs.unschedule("tracker.project-items", board.id);
+          knownProjectItems.set(board.id, "none");
           dropped += 1;
         }
       }

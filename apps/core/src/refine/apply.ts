@@ -1,10 +1,14 @@
-import type { Logger, Ticket, TrackerAdapter } from "@ostra/adapter-sdk";
+import type { Logger, Ticket, TicketFieldWrite, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
+import { notifyChannels } from "@ostra/db";
 import {
   boardRefOf,
   appendServerEvent,
+  defaultChildType,
   draftOfRow,
   draftTicketText,
+  parseBoardMapping,
+  parseCachedFields,
   seedBuiltInProfiles,
   taskPageUrl,
 } from "@ostra/domain";
@@ -17,6 +21,7 @@ import {
   projectIdSchema,
   sessionIdSchema,
   taskIdSchema,
+  taskSeqSchema,
   ticketKeySchema,
 } from "@ostra/protocol";
 import type { OrganizationId, TicketKey } from "@ostra/protocol";
@@ -47,6 +52,8 @@ export type DraftApplyDeps = {
   readonly logger: Logger;
   /** A stored blob's bytes (milestone 2's blobs), for an image to attach; `null` when it's gone. */
   readonly readBlob: (organizationId: OrganizationId, blobId: string) => Promise<Uint8Array | null>;
+  /** Milestone 14 (F-159/c4): audit log for `tracker.fields-written` (names + counts only, never values). */
+  readonly audit?: AuditLog;
 };
 
 /** How far back a retry looks for the sub-tickets it made: an hour is far more than a job's retries. */
@@ -151,8 +158,42 @@ export const draftApplyHandler =
     const tracker = lookup.value.tracker;
     const caps = tracker.capabilities;
     const boardRef = boardRefOf(board);
+    const mapping = parseBoardMapping(board.statusMap);
     const ref = { externalId: externalTicketIdSchema.parse(ticketRow.externalId) };
     const taskUrl = taskPageUrl(deps.publicUrl, taskId);
+    // Milestone 14 (F-160/c3): sub-tickets take the board's child type (default `"Task"` on a
+    // GitHub repo that has it); Jira keeps its own sub-task rule.
+    let childType: string | null = null;
+    if (caps.ticketTypes && lookup.value.kind !== "jira") {
+      if (mapping?.childType !== undefined) {
+        childType = mapping.childType;
+      } else if (lookup.value.kind === "github_issues") {
+        const types = await tracker.listTicketTypes(boardRef);
+        if (types.ok) {
+          childType = defaultChildType(types.value);
+        }
+      }
+    }
+    // Milestone 14 (F-159/c4): resolve the board's Priority field write for parent & sub-tickets.
+    let priorityWrite: TicketFieldWrite | null = null;
+    if (mapping?.priorityField !== undefined) {
+      const priorityField = mapping.priorityField;
+      const wantedName = priorityField.name.trim().toLowerCase();
+      const cachedField = parseCachedFields(ticketRow.fields).find(
+        (field) => field.name.trim().toLowerCase() === wantedName && field.type === "single_select" && field.visible !== false && field.value !== null,
+      );
+      const fromField = cachedField?.type === "single_select" ? cachedField.value : null;
+      const fromPriority =
+        ticketRow.priority === null
+          ? null
+          : (Object.entries(priorityField.options).find(([, level]) => level === ticketRow.priority)?.[0] ?? null);
+      const option = fromField ?? fromPriority;
+      if (option !== null) {
+        priorityWrite = { name: priorityField.name, type: "single_select", value: option };
+      }
+    }
+    const droppedFields: { readonly ticketKey: string; readonly fieldName: string }[] = [];
+    let fieldWritesAttempted = 0;
     // Ticket 41: a write that fails records the part it stopped at, for the panel's "partly applied"
     // and "Retry sync"; a retry a member asked for looks its sub-tickets up as a queue retry does.
     let part: "images" | "description" | "sub_tickets" = "images";
@@ -215,6 +256,22 @@ export const draftApplyHandler =
       });
       if (!updated.ok) fail("writing the description", updated.error.code);
 
+      // Milestone 14 (F-159/c4): write the parent's Priority field and read back; a dropped value
+      // is reported without failing the draft.
+      if (priorityWrite !== null) {
+        fieldWritesAttempted += 1;
+        const written = await tracker.setTicketFields(boardRef, ref, [priorityWrite]);
+        if (written.ok) {
+          for (const dropped of written.value.dropped) {
+            droppedFields.push({ ticketKey: ticketRow.key, fieldName: dropped });
+          }
+        } else if (written.error.code === "unsupported") {
+          droppedFields.push({ ticketKey: ticketRow.key, fieldName: priorityWrite.name });
+        } else {
+          fail("writing ticket fields", written.error.code);
+        }
+      }
+
       part = "sub_tickets";
       // 3. The sub-tickets, once each.
       const subTicketKeys: TicketKey[] = [];
@@ -229,10 +286,27 @@ export const draftApplyHandler =
               title: sub.title,
               description: `${sub.description}\n\n${marker}`,
               ...(caps.subIssues ? { parent: ref } : {}),
+              ...(childType === null ? {} : { type: childType }),
+              ...(priorityWrite === null ? {} : { fields: [priorityWrite] }),
             });
             if (!created.ok) return fail("creating a sub-ticket", created.error.code);
             return created.value;
           })());
+        if (priorityWrite !== null && found === null) {
+          fieldWritesAttempted += 1;
+          const wantedName = priorityWrite.name.trim().toLowerCase();
+          const kept = (made.fields ?? []).find(
+            (field) =>
+              field.name.trim().toLowerCase() === wantedName &&
+              field.type === "single_select" &&
+              field.value !== null &&
+              typeof priorityWrite.value === "string" &&
+              field.value.trim().toLowerCase() === priorityWrite.value.trim().toLowerCase(),
+          );
+          if (kept === undefined) {
+            droppedFields.push({ ticketKey: made.key, fieldName: priorityWrite.name });
+          }
+        }
         if (!caps.subIssues) {
           // No sub-issues: the parent links to it instead, also for one an earlier try made but
           // couldn't link (`linkTask` is once per URL, so a link already there stays one).
@@ -272,6 +346,52 @@ export const draftApplyHandler =
               subTickets: subTicketKeys,
             },
           });
+          if (droppedFields.length > 0) {
+            const counter = await tx.task.update({
+              where: { id: taskId },
+              data: { eventSeq: { increment: 1 } },
+              select: { eventSeq: true },
+            });
+            const seq = taskSeqSchema.parse(counter.eventSeq);
+            const names = [...new Set(droppedFields.map((entry) => entry.fieldName))];
+            await tx.event.create({
+              data: {
+                organizationId,
+                projectId,
+                taskId,
+                seq,
+                sessionId: sessionIdSchema.parse(session.id),
+                sessionSeq: null,
+                leaseEpoch: null,
+                kind: "tracker.fields_notice",
+                payload: {
+                  kind: "tracker.fields_notice",
+                  draftId: context.payload.draftId,
+                  droppedFields,
+                  line: `GitHub didn't keep ${names.join(", ")} on ${String(droppedFields.length)} ${droppedFields.length === 1 ? "issue" : "issues"}.`,
+                },
+                occurredAt: new Date(deps.clock.now()),
+              },
+            });
+            const notifyPayload = JSON.stringify({ taskId, seq });
+            await tx.$executeRaw`SELECT pg_notify(${notifyChannels.taskEvents}, ${notifyPayload})`;
+          }
+        }
+        if (fieldWritesAttempted > 0 && priorityWrite !== null && deps.audit !== undefined) {
+          await deps.audit.recordInTx(tx, {
+            organizationId,
+            projectId,
+            actor: { kind: "system", id: null },
+            action: "tracker.fields-written",
+            entity: "task",
+            entityId: taskId,
+            data: {
+              draftId: context.payload.draftId,
+              fieldName: priorityWrite.name,
+              attempted: fieldWritesAttempted,
+              dropped: droppedFields.length,
+            },
+          });
         }
         await deps.notices.emitInTx(tx, {
           organizationId,
@@ -283,6 +403,7 @@ export const draftApplyHandler =
       logger.info("draft.applied", {
         subTickets: subTicketKeys.length,
         attached: draftRow.images.length - unattached.length,
+        ...(fieldWritesAttempted > 0 ? { fieldWritesAttempted, fieldsDropped: droppedFields.length } : {}),
       });
     } catch (error) {
       // The part it stopped at, for the panel; the queue retries the job, and a member's

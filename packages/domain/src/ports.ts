@@ -4,6 +4,7 @@ import type {
   AgentProfileId,
   ApprovalId,
   AutomationId,
+  BoardId,
   BulkStartId,
   ClaudeSubscriptionId,
   ChangeEntity,
@@ -32,6 +33,7 @@ import type {
   RunnerId,
   TaskId,
   TaskRepoId,
+  TicketId,
   UserId,
 } from "@ostra/protocol";
 
@@ -118,7 +120,10 @@ export type EntityId =
   | LibrarySourceId
   | LibrarySuggestionId
   // Milestone 12 (F-018): a member's Claude subscription, in its audit entries (IDs only, never its name).
-  | ClaudeSubscriptionId;
+  | ClaudeSubscriptionId
+  // Milestone 14 (F-158, F-162): boards and tickets in tracker audit entries.
+  | BoardId
+  | TicketId;
 
 /** A change to tell the panel's live views about: IDs only (ADR 0035). */
 export type ChangeNoticeInput = {

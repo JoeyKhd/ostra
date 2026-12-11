@@ -252,7 +252,7 @@ describe("GitHub Issues through the App's webhook (F-154/c2)", () => {
     );
     if (!attached.ok) throw new Error(`attach: ${attached.message}`);
     boardId = attached.boardId;
-    const mapping: BoardMapping = { ...attached.mapping, started: "label:in-progress", inReview: "label:in-review", done: "closed:completed", doneBy: "ostra", magicWord: "Closes" };
+    const mapping: BoardMapping = { ...attached.mapping, statusSource: "labels", open: ["open"], started: "label:in-progress", inReview: "label:in-review", done: "closed:completed", doneBy: "ostra", magicWord: "Closes" };
     const saved = await test.db.$transaction((tx) =>
       saveBoardMapping({ tx, scope: admin, tracker: lookup.value, notices: postgresChangeNotices, audit: postgresAuditLog, clock: systemClock }, { boardId, mapping }),
     );

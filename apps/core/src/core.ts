@@ -86,7 +86,8 @@ import { createReconcileSchedules, ensureBehindSchedule, githubWebhookHandler, r
 import { githubCommentHandler, prCommentHook, reconciledCommentHook } from "./code-host/pr-comments.ts";
 import { diffFetchHandler } from "./diff/diff-fetch.ts";
 import { createConnectionTrackers, verifyOnlyTrackers } from "./tracker/connections.ts";
-import { createPollSchedules, pollBoardHandler, trackerWebhookHandler } from "./tracker/ingest.ts";
+import { createPollSchedules, pollBoardHandler, pollProjectItemsHandler, trackerWebhookHandler } from "./tracker/ingest.ts";
+import { assignDriverHandler } from "./tracker/assign-driver.ts";
 import { githubIssuesAccessKit } from "./tracker/github-issues-access.ts";
 import { githubAppWebhookHandler } from "./tracker/github-issues-events.ts";
 import { ensureTokenRefreshes, refreshTokenHandler } from "./tracker/refresh-token.ts";
@@ -512,7 +513,15 @@ export const startCore = async (
   const tokenRefused = (input: Parameters<typeof failRefusedToken>[1]) => failRefusedToken(tokenDeps, input);
   // Milestone 13 (F-154/c2): GitHub Issues' access, read with its App's key; a 403 re-reads it and
   // fails the connection when the Issues permission is gone.
-  const githubIssuesAccess = githubIssuesAccessKit({ db, secretStore: adapters.secretStore, clock: systemClock, logger, githubApiUrl: settings.githubApiUrl });
+  const githubIssuesAccess = githubIssuesAccessKit({
+    db,
+    secretStore: adapters.secretStore,
+    clock: systemClock,
+    logger,
+    githubApiUrl: settings.githubApiUrl,
+    audit: postgresAuditLog,
+    notices,
+  });
   const accessLost = async (input: Parameters<typeof reReadGitHubIssuesAccess>[1]): Promise<boolean> => {
     const applied = await reReadGitHubIssuesAccess({ db, githubIssues: githubIssuesAccess, audit: postgresAuditLog, notices, clock: systemClock }, input);
     trackers.forget(input.connectionId);
@@ -588,11 +597,36 @@ export const startCore = async (
     // Milestone 11 (ticket 07): Jira's the same shape as Linear's, through the connection's own adapter.
     jira: trackerWebhookHandler(ingestDeps),
     // Milestone 13 (F-154/c3): GitHub Issues' events come through the App's webhook, routed to the tracker.
-    github: githubAppWebhookHandler({ ingest: ingestDeps, githubIssues: githubIssuesAccess, audit: postgresAuditLog }, githubWebhookHandler(prDeps)),
+    // Milestone 14 (F-162): non-PR `issue_comment.created` also routes `/ostra` and `@ostra` commands.
+    github: githubAppWebhookHandler(
+      {
+        ingest: ingestDeps,
+        githubIssues: githubIssuesAccess,
+        audit: postgresAuditLog,
+        issueCommands: {
+          db,
+          trackers,
+          jobs,
+          outbox: postgresCommandOutbox,
+          notices,
+          audit: postgresAuditLog,
+          clock: systemClock,
+          publicUrl: settings.publicUrl,
+          logger,
+          spendCap: roundSpendCap,
+          timers,
+        },
+      },
+      githubWebhookHandler(prDeps),
+    ),
   };
   await jobs.work("webhook.process", webhookProcessHandler({ db, clock: systemClock, handlers: webhookHandlers }));
   // Polling (ticket 14): a schedule per attached board, made here from the board rows.
   await jobs.work("tracker.poll-board", pollBoardHandler(ingestDeps), { localConcurrency: 2 });
+  // Milestone 14 (F-165): picked GitHub Projects' items poll per board with `projectsRead`.
+  await jobs.work("tracker.project-items", pollProjectItemsHandler(ingestDeps), { localConcurrency: 2 });
+  // Milestone 14 (F-164): best-effort driver assignment on task start and takeover.
+  await jobs.work("tracker.assign-driver", assignDriverHandler({ db, trackers, audit: postgresAuditLog, notices, clock: systemClock, logger }), { localConcurrency: 4 });
   const pollSchedules = createPollSchedules({
     db,
     jobs,
@@ -641,6 +675,7 @@ export const startCore = async (
       db,
       trackers,
       notices,
+      audit: postgresAuditLog,
       clock: systemClock,
       publicUrl: settings.publicUrl,
       logger,
@@ -694,7 +729,7 @@ export const startCore = async (
   trackerTimer.unref();
   // The tracker writer (ticket 15): `ticket.sync` applies each outbox row; the drain sends the rows
   // written where no queue was at hand (a task's move), every 2 s.
-  await jobs.work("ticket.sync", ticketSyncHandler({ db, trackers, clock: systemClock, publicUrl: settings.publicUrl, logger, jobs, tokenRefused, accessLost }), { localConcurrency: 4 });
+  await jobs.work("ticket.sync", ticketSyncHandler({ db, trackers, clock: systemClock, publicUrl: settings.publicUrl, logger, jobs, tokenRefused, accessLost, audit: postgresAuditLog, notices }), { localConcurrency: 4 });
   // Milestone 13 (F-154/c11): after a move on a board with a GitHub Project, the item's Status.
   await jobs.work("tracker.project-status", projectStatusHandler({ db, trackers, audit: postgresAuditLog, notices }), { localConcurrency: 2 });
   // Notifications (ticket 20): a needs-you moment fans out to its audience, and each channel delivers on its own.

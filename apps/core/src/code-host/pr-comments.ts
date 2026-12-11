@@ -1,6 +1,6 @@
 import type { Logger } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { acceptPrCommentWith, ostraMentionText } from "@ostra/domain";
+import { acceptPrCommentWith, parseIssueCommand } from "@ostra/domain";
 import type { M3Deps, SessionTimers, SpendCapSettings } from "@ostra/domain";
 import type { JobHandler } from "@ostra/jobs";
 import { repoIdSchema } from "@ostra/protocol";
@@ -50,8 +50,8 @@ export const commentSkip = (event: PrCommentEvent): string | null => {
   if (event.kind === "issue_comment" && !event.onPullRequest) {
     return "a comment on an issue, not a PR";
   }
-  if (ostraMentionText(event.comment.body) === null) {
-    return "no @ostra";
+  if (parseIssueCommand(event.comment.body) === null) {
+    return "no /ostra or @ostra";
   }
   if (!/^[0-9]+$/.test(event.comment.commentId)) {
     return "the comment's ID couldn't be read";
@@ -119,7 +119,8 @@ export const actOnComment = async (
 ): Promise<CommentOutcome> => {
   const { organizationId, connectionId, event, source } = input;
   const commentId = event.comment.commentId;
-  const text = ostraMentionText(event.comment.body);
+  const parsed = parseIssueCommand(event.comment.body);
+  const text = parsed === null ? null : parsed.rawText;
   const repo = await deps.db.repo.findFirst({ where: { organizationId, connectionId, hostRepoId: event.hostRepoId }, select: { id: true } });
   if (text === null || repo === null) {
     logger.info("pr.comment-dropped", { source, commentId, taskId: null, reason: text === null ? "no-mention" : "no-task" });

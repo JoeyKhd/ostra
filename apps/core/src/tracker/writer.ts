@@ -1,3 +1,4 @@
+import { isStatusesUnavailable } from "@ostra/adapter-github";
 import { mappedStatusId } from "@ostra/adapter-sdk";
 import type { AdapterError, AdapterResult, IdempotencyStore, Logger, MoveResult, Ticket, TicketRef, TrackerAdapter } from "@ostra/adapter-sdk";
 import type { Db, DbEnum } from "@ostra/db";
@@ -18,10 +19,10 @@ import {
   ticketWritePayloadSchema,
   writeTicketStepsInTx,
 } from "@ostra/domain";
-import type { Clock, JobQueue, TicketMoveOutcome, TicketWritePayload } from "@ostra/domain";
+import type { AuditLog, ChangeNotices, Clock, JobQueue, TicketMoveOutcome, TicketWritePayload } from "@ostra/domain";
 import { queueSettings } from "@ostra/jobs";
 import type { JobHandler, Jobs } from "@ostra/jobs";
-import { connectionIdSchema, draftIdSchema, externalTicketIdSchema, organizationIdSchema, taskIdSchema, ticketKeySchema, ticketWriteIdSchema } from "@ostra/protocol";
+import { boardIdSchema, connectionIdSchema, draftIdSchema, externalTicketIdSchema, organizationIdSchema, projectIdSchema, taskIdSchema, ticketKeySchema, ticketWriteIdSchema } from "@ostra/protocol";
 import type { ConnectionId, OrganizationId, TicketWriteId } from "@ostra/protocol";
 
 import { z } from "zod";
@@ -29,6 +30,7 @@ import { z } from "zod";
 import { killPoint } from "../kill-points.ts";
 import type { ConnectionTrackers } from "./connections.ts";
 import { hedgedCall } from "./retry.ts";
+import { applyStatusSourceFallback } from "./status-fallback.ts";
 
 // The tracker writer (F-031, F-046, ADR 0037, ticket 15): `ticket.sync` applies one `TicketWrite`
 // through the tracker adapter, with the row's idempotency key in the organization's Postgres
@@ -75,6 +77,9 @@ export type TicketWriterDeps = {
    * then marked failed, for "Retry sync" once the access is back.
    */
   readonly accessLost?: (input: { readonly organizationId: OrganizationId; readonly connectionId: ConnectionId }) => Promise<boolean>;
+  /** Milestone 14 (F-158/c5): audit log and change notices for status-source fallback on move. */
+  readonly audit?: AuditLog;
+  readonly notices?: ChangeNotices;
 };
 
 export type ApplyOutcome =
@@ -321,6 +326,35 @@ export const applyTicketWrite = async (
         // Milestone 13 (F-154/c11): a step with a Project option sets it after the move.
         return settleMove({ kind: "moved", via: moved.value.via }, moved.value.status.id, mapping.project !== undefined && data.target !== "ready");
       }
+      // Milestone 14 (F-158/c5, ADR 0077 section 1): when GitHub's issue statuses stop answering
+      // (404 or 422 naming `status`), fall back to step labels (or Open and Closed), persist on
+      // the board, audit `tracker.status-source-fallback`, and complete this move without failing.
+      if (isStatusesUnavailable(moved.error) && mapping.statusSource === "statuses") {
+        const fallback = await applyStatusSourceFallback(
+          {
+            db,
+            logger: deps.logger,
+            ...(deps.audit === undefined ? {} : { audit: deps.audit }),
+            ...(deps.notices === undefined ? {} : { notices: deps.notices }),
+          },
+          {
+            organizationId: input.organizationId,
+            projectId: projectIdSchema.parse(row.projectId),
+            boardId: boardIdSchema.parse(row.board.id),
+            externalId: row.board.externalId,
+            currentMapping: mapping,
+            tracker,
+            trigger: "move",
+          },
+        );
+        const fallbackStatuses = statusMappingOf(fallback.mapping);
+        const retryTarget = data.target === "ready" ? "started" : data.target;
+        const retried: AdapterResult<MoveResult> = await attempt(() => tracker.moveTicket(fallback.boardRef, ref, retryTarget, fallbackStatuses), true);
+        if (retried.ok) {
+          return settleMove({ kind: "moved", via: retried.value.via }, retried.value.status.id, fallback.mapping.project !== undefined && data.target !== "ready");
+        }
+        return fail(retried.error);
+      }
       if (moved.error.code !== "conflict") {
         return fail(moved.error);
       }
@@ -476,6 +510,18 @@ const adoptCreatedTicket = async (
         url: ticket.url,
         open: ticket.status.category === "open" || ticket.status.category === "started",
         trackerUpdatedAt: new Date(ticket.updatedAt),
+        ...(ticket.type === undefined ? {} : { typeId: ticket.type?.id ?? null, typeName: ticket.type?.name ?? null }),
+        ...(ticket.assignees === undefined ? {} : { assignees: ticket.assignees.map((person) => ({ id: person.id, name: person.name })) }),
+        ...(ticket.fields === undefined
+          ? {}
+          : {
+              fields: ticket.fields.map((field) => ({
+                name: field.name,
+                type: field.type,
+                value: field.type === "multi_select" && field.value !== null ? [...field.value] : field.value,
+                ...(field.visible === undefined ? {} : { visible: field.visible }),
+              })),
+            }),
       },
       update: {},
       select: { id: true },

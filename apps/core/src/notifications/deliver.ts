@@ -8,6 +8,7 @@ import {
   budgetNoticePanelWords,
   claudeTokenNoticePanelWords,
   deliveryChangeOf,
+  driverIdentity,
   fanOutNotification,
   isBudgetNoticeKind,
   isClaudeTokenNoticeKind,
@@ -71,7 +72,7 @@ export const DELIVERY_SELECT = {
       state: true,
       readAt: true,
       needsYouItemId: true,
-      member: { select: { user: { select: { email: true, name: true } } } },
+      member: { select: { user: { select: { email: true, name: true, githubUserId: true, githubLogin: true } } } },
       needsYouItem: { select: { id: true, state: true, reason: true, createdAt: true, resolvedByMemberId: true, approvalId: true, planTurnId: true } },
       task: {
         select: {
@@ -355,7 +356,10 @@ const panelOutcome = async (deps: NotifyDeps, row: DeliveryRow, change: "created
 
 type SiblingRow = {
   readonly id: string;
-  readonly notification: { readonly memberId: string; readonly member: { readonly user: { readonly email: string } } };
+  readonly notification: {
+    readonly memberId: string;
+    readonly member: { readonly user: { readonly email: string; readonly githubUserId: string | null; readonly githubLogin: string | null } };
+  };
 };
 
 /** The ticket's other pending deliveries of this moment: they ride on the lead's one comment. */
@@ -370,7 +374,10 @@ const trackerSiblings = (deps: NotifyDeps, row: DeliveryRow, itemId: string, cha
       notification: { needsYouItemId: itemId },
     },
     orderBy: { id: "asc" },
-    select: { id: true, notification: { select: { memberId: true, member: { select: { user: { select: { email: true } } } } } } },
+    select: {
+      id: true,
+      notification: { select: { memberId: true, member: { select: { user: { select: { email: true, githubUserId: true, githubLogin: true } } } } } },
+    },
   });
 
 /** The comment this task last posted for a new moment, when it's inside the window: the one to edit instead of posting again. */
@@ -420,22 +427,54 @@ const trackerOutcome = async (deps: NotifyDeps, row: DeliveryRow, change: "creat
   const board: BoardRef = boardRefOf(task.board);
   const siblings = await trackerSiblings(deps, row, item.id, change);
   const people = [
-    { memberId: memberIdSchema.parse(row.notification.memberId), email: row.notification.member.user.email },
-    ...siblings.map((sibling) => ({ memberId: memberIdSchema.parse(sibling.notification.memberId), email: sibling.notification.member.user.email })),
+    {
+      memberId: memberIdSchema.parse(row.notification.memberId),
+      email: row.notification.member.user.email,
+      githubUserId: row.notification.member.user.githubUserId,
+      githubLogin: row.notification.member.user.githubLogin,
+    },
+    ...siblings.map((sibling) => ({
+      memberId: memberIdSchema.parse(sibling.notification.memberId),
+      email: sibling.notification.member.user.email,
+      githubUserId: sibling.notification.member.user.githubUserId,
+      githubLogin: sibling.notification.member.user.githubLogin,
+    })),
   ];
-  // One lookup per delivery for the whole audience; the match is kept nowhere (ADR 0050).
+  // Milestone 14 (F-163): resolve mentions through `mentionFor` (GitHub by linked account, Linear
+  // and Jira by verified email). For multi-recipient email trackers, batch into one `findUsersByEmail`
+  // lookup (ADR 0050, F-036/c1); unlinked / unmatched members are omitted without guessing.
   const mentions = new Map<string, string>();
   if (found.value.tracker.capabilities.mentions) {
-    const users = await found.value.tracker.findUsersByEmail(board, people.map((person) => person.email));
-    if (users.ok) {
-      for (const user of users.value) {
-        mentions.set(user.email.toLowerCase(), user.mention);
+    if (found.value.kind !== "github_issues" && people.length > 1) {
+      const users = await found.value.tracker.findUsersByEmail(board, people.map((person) => person.email));
+      if (users.ok) {
+        const byEmail = new Map(users.value.map((user) => [user.email.toLowerCase(), user.mention]));
+        for (const person of people) {
+          const mention = byEmail.get(person.email.toLowerCase());
+          if (mention !== undefined) {
+            mentions.set(person.memberId, mention);
+          }
+        }
+      } else {
+        deps.logger.warn("notify.mentions-unavailable", { deliveryId: row.id, code: users.error.code });
       }
     } else {
-      deps.logger.warn("notify.mentions-unavailable", { deliveryId: row.id, code: users.error.code });
+      for (const person of people) {
+        const match = await found.value.tracker.mentionFor(
+          board,
+          driverIdentity({ email: person.email, githubUserId: person.githubUserId, githubLogin: person.githubLogin }),
+        );
+        if (match.ok) {
+          if (match.value !== null) {
+            mentions.set(person.memberId, match.value.mention);
+          }
+        } else {
+          deps.logger.warn("notify.mentions-unavailable", { deliveryId: row.id, code: match.error.code });
+        }
+      }
     }
   }
-  const recipients = people.map((person) => ({ memberId: person.memberId, email: null, trackerMention: mentions.get(person.email.toLowerCase()) ?? null }));
+  const recipients = people.map((person) => ({ memberId: person.memberId, email: null, trackerMention: mentions.get(person.memberId) ?? null }));
   const notification: MomentNotification = {
     ...(await baseNotification(deps, row, change, recipients)),
     ticket: { key: ticketKeySchema.parse(task.ticket.key) },

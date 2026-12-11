@@ -1224,6 +1224,15 @@ export const tasksRouter = router({
         entity: "task",
         entityId: input.taskId,
       });
+      // Milestone 14 (F-164): assign the ticket to the new driver on takeover when the board has `assignDriver` on.
+      if (task.ticketId !== null && task.boardId !== null && task.kind !== "refine") {
+        await ports.jobs.enqueueInTx(tx, "tracker.assign-driver", {
+          organizationId,
+          taskId: input.taskId,
+          memberId: ctx.scope.memberId,
+          event: "takeover",
+        });
+      }
       await ports.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: input.taskId });
       return { driver: ctx.scope.memberId, changed: true as const };
     });

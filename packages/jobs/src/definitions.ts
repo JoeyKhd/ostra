@@ -121,6 +121,9 @@ export const queueSettings: Readonly<Record<JobName, QueueSettings>> = {
   "claude.token-expiry": { ...base, retryLimit: 2, expireInSeconds: 600 },
   // Milestone 13 (F-154/c11): a Project's Status after a move, retried over about half an hour; the move never waits on it.
   "tracker.project-status": { ...base, retryLimit: 6, retryDelayMax: 900 },
+  // Milestone 14 (F-165, F-164): picked GitHub Projects' items poll and best-effort driver assignment.
+  "tracker.project-items": { ...base, retryLimit: 2, expireInSeconds: 180, groupConcurrency: 2 },
+  "tracker.assign-driver": { ...base, retryLimit: 5, groupConcurrency: 2 },
 };
 
 /**
