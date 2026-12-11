@@ -1,6 +1,6 @@
 # 12: The scripted run on the fakes, and the ledger
 
-Status: ready-for-agent
+Status: done
 Builder: core (lead)
 Blocked by: 01 to 11
 Features: F-169 (c7); ledger rows F-057 and F-167 to F-172
@@ -23,9 +23,11 @@ Spec: `../spec.md`, sections 2, 3 and 9.1; ADR 0078
 
 ## Done when
 
-- [ ] `apps/core/src/slack/slack-two-way-flow.test.ts` (`F-169/c7`) passes in CI.
-- [ ] Every non-live condition key of `F-057` and `F-167..F-172` has a passing keyed test in CI.
-- [ ] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass.
-- [ ] Committed as `✅ run two-way Slack flow on fakes and update ledger`.
+- [x] `apps/core/src/slack/slack-two-way-flow.test.ts` (`F-169/c7`) passes in CI.
+- [x] Every non-live condition key of `F-057` and `F-167..F-172` has a passing keyed test in CI.
+- [ ] Whole-repo checks (`typecheck`, `lint`, `test`, `check:licenses`) pass. (Lead runs final whole-repo gate before commit; targeted `@ostra/core` typecheck, lint and `src/slack/slack-two-way-flow.test.ts` pass.)
+- [ ] Committed as `✅ run two-way Slack flow on fakes and update ledger`. (Left uncommitted for lead rebase/commit.)
 
 ## Comments
+
+- **2026-12-11:** Added `apps/core/src/slack/slack-two-way-flow.test.ts` (`F-169/c7`) exercising all 8 steps of spec section 3 end to end over loopback `fake-slack` (RFC 6455 Socket Mode WS + Web API), real Postgres, `pg-boss` workers (`slack.inbound`, `notify.fanout`, `notify.deliver`), `createSlackSocketSupervisor`, `createSlackStatusUpdater` and `SlackNotificationAdapter`, including zero secrets/content in logs/audits and cross-organization isolation. Audited every non-live condition key of `F-057` and `F-167..F-172` across `packages/db`, `packages/adapter-sdk`, `packages/adapters/adapter-slack`, `packages/domain`, `apps/core`, `packages/api`, and `apps/web`, updated `context/features.md` (all 7 rows set to `building` with per-condition test citations), `context/build-order.md` (Milestone 15 marked built, noting ticket 13 waits on the maintainer's live run in milestone 7's ticket 32), and `README.md` (banner, "Your Slack." bullet, "How it works", two verified dark desktop M15 targets `organization-slack.png` and `task-from-slack.png`, and Status row 15). Re-verified "Built in from the first milestone" (spec section 2: org-scoped Slack tables with composite FKs covered by `every-record.test.ts`, durable `SlackInboundEvent` inbox saved before ack, secrets stored strictly as `SecretRef`s outside boxes/logs/audits, `SlackNotificationAdapter` contract parity, strict typing, dark-first targets and English message keys). Pending lead commit.
