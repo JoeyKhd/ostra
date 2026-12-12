@@ -6,6 +6,7 @@ import {
   extractSkillSummary,
   renderMcpServersForAgent,
   renderSkillsForAgent,
+  renderUnconnectedConnectorsForAgent,
 } from "./agent-instructions.ts";
 
 const one = [{ fullName: repoFullNameSchema.parse("ostra-test/test1"), checkoutDir: "test1", defaultBranch: "main" }];
@@ -167,5 +168,22 @@ describe("agentInstructions", () => {
     expect(truncated).toContain("- `exa` — Exa (read-only): Web search and fresh code context.");
     expect(truncated).toContain("## Available skills");
     expect(truncated).toContain("- `tdd`: Write tests before implementation.");
+  });
+
+  it("renders unconnected integration warnings when a task links to unconnected gallery services", () => {
+    expect(renderUnconnectedConnectorsForAgent([])).toBeNull();
+    const text =
+      agentInstructions("Be careful.", one, branch, null, {
+        commits: true,
+        unconnectedConnectors: [
+          { slug: "figma", title: "Figma", summary: "Read Figma designs, components, variables and Dev Mode specs directly inside tasks." },
+          { slug: "google-docs", title: "Google Docs", summary: "Search, read multi-tab Google Docs and comments, and pre-fetch linked Docs into tasks." },
+        ],
+      }) ?? "";
+    expect(text).toContain("## Unconnected integrations referenced in this task");
+    expect(text).toContain("- **Figma** (`figma`): Read Figma designs");
+    expect(text).toContain("- **Google Docs** (`google-docs`): Search, read multi-tab Google Docs");
+    expect(text).toContain("Do not guess, fabricate, or assume what is behind an inaccessible private link");
+    expect(text).toContain("connect **Figma**, **Google Docs** in **Organization › Skills and MCP › Connectors**");
   });
 });

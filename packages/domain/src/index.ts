@@ -339,6 +339,7 @@ export * from "./use-cases/slack-channels.ts";
 export * from "./slack/commands.ts";
 // Milestone 16 (F-173..F-179, ADR 0079): curated connectors gallery, project scoping, linked docs, tool-list hashing, MCP OAuth 2.1, Google Docs/Drive and Notion clients.
 export * from "./connectors/gallery.ts";
+export * from "./connectors/referenced-connectors.ts";
 export * from "./connectors/scoping.ts";
 export * from "./connectors/linked-docs.ts";
 export * from "./connectors/tool-hash.ts";

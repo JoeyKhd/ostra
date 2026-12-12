@@ -90,7 +90,7 @@ let broker: ConnectorOAuthBroker;
 let clientAProjectId: ProjectId;
 let clientBProjectId: ProjectId;
 
-let nowMs = Date.UTC(2026, 11, 11, 16, 0, 0);
+let nowMs = Date.now();
 const clock: Clock = { now: () => nowMs };
 const capturedLogs: LogRecord[] = [];
 const knownSecrets = new Set<string>();

@@ -480,6 +480,7 @@ export const startCore = async (
     },
     oauthBroker,
     builtinMcpBaseUrl: settings.corePublicUrl,
+    linkedDocs: linkedDocsDeps,
   });
   // The memory tools' endpoints (ticket 15): the sidecar's `memory_*` calls, by the task's token.
   const memoryEndpoints = handleMemoryEndpoint({

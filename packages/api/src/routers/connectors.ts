@@ -10,6 +10,7 @@ import {
   computeToolListHash,
   CONNECTOR_GALLERY,
   connectorAuditActions,
+  detectReferencedGalleryConnectors,
   diffToolListAgainstHash,
   discoverAuthorizationServerMetadata,
   exchangeAuthorizationCode,
@@ -302,7 +303,70 @@ const validateOrgProjects = async (
   return unique;
 };
 
-/** Releases idle/ready/stopped boxes in projects losing connector access; leaves running turns until done (ADR 0065, F-175/c4). */
+/** Releases idle/ready/stopped boxes whose task prompt referenced a newly connected gallery connector so the next turn picks up the MCP server without disturbing unrelated warm boxes. */
+const releaseIdleBoxesReferencingConnector = async (
+  deps: ApiDeps,
+  organizationId: OrganizationId,
+  gallerySlug: GalleryConnectorSlug | null,
+  projectScope: ConnectorProjectScope,
+  projectIds: readonly ProjectId[],
+): Promise<{ readonly released: number; readonly waiting: number }> => {
+  if (gallerySlug === null) {
+    return { released: 0, waiting: 0 };
+  }
+  if (projectScope === "selected" && projectIds.length === 0) {
+    return { released: 0, waiting: 0 };
+  }
+  const boxes = await deps.db.box.findMany({
+    where: {
+      organizationId,
+      ...(projectScope === "all" ? {} : { projectId: { in: [...projectIds] } }),
+      state: { in: [...HOLDING_BOX_STATES] },
+    },
+    select: { id: true, taskId: true, task: { select: { prompt: true } } },
+    orderBy: { id: "asc" },
+  });
+  let released = 0;
+  let waiting = 0;
+  for (const box of boxes) {
+    const prompt = box.task.prompt;
+    if (prompt === null || !detectReferencedGalleryConnectors([prompt]).some((c) => c.slug === gallerySlug)) {
+      continue;
+    }
+    const latestSession = await deps.db.session.findFirst({
+      where: { boxId: box.id, organizationId },
+      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+      select: { state: true },
+    });
+    if (latestSession?.state === "running") {
+      waiting += 1;
+      continue;
+    }
+    const res = await deps.db.$transaction((tx) =>
+      releaseBox(
+        {
+          tx,
+          outbox: deps.ports.outbox,
+          jobs: deps.ports.jobs,
+          notices: deps.ports.notices,
+          clock: deps.ports.clock,
+        },
+        {
+          organizationId,
+          taskId: taskIdSchema.parse(box.taskId),
+          boxId: boxIdSchema.parse(box.id),
+          reason: "requested",
+        },
+      ),
+    );
+    if (res.ok && res.outcome !== "already") {
+      released += 1;
+    }
+  }
+  return { released, waiting };
+};
+
+/** Releases idle/ready/stopped boxes in projects whose connector access changed; leaves running turns until done (ADR 0065, F-175/c4). */
 const releaseBoxesForProjects = async (
   deps: ApiDeps,
   organizationId: OrganizationId,
@@ -1344,6 +1408,7 @@ export const connectorsRouter = router({
                 : { kind: "gallery", authMode: "oauth", url: config.remoteUrl },
             gallerySlug: config.gallerySlug,
             projectScope: config.projectScope,
+            everyProfile: true,
             healthState: "active",
             readOnly: !config.writeEnabled,
             writeEnabled: config.writeEnabled,
@@ -1477,6 +1542,14 @@ export const connectorsRouter = router({
       await deleteSecretBestEffort(ctx.deps, organizationId, oldRef);
     }
 
+    await releaseIdleBoxesReferencingConnector(
+      ctx.deps,
+      organizationId,
+      config.gallerySlug,
+      config.projectScope,
+      config.projectIds.map((id) => projectIdSchema.parse(id)),
+    );
+
     ctx.deps.logger.info("connectors.oauth.completed", {
       organizationId,
       itemId: saved.itemId,
@@ -1554,6 +1627,7 @@ export const connectorsRouter = router({
           source: { kind: "gallery", ...(input.gallerySlug === undefined ? {} : { slug: input.gallerySlug }), authMode: "bearer_token", url: effectiveUrl },
           gallerySlug: input.gallerySlug ?? null,
           projectScope: input.projectScope,
+          everyProfile: true,
           healthState: "active",
           readOnly: !writeEnabled,
           writeEnabled,
@@ -1631,6 +1705,14 @@ export const connectorsRouter = router({
       return { itemId, name: itemName };
     });
 
+    await releaseIdleBoxesReferencingConnector(
+      ctx.deps,
+      organizationId,
+      input.gallerySlug ?? null,
+      input.projectScope,
+      projectIds,
+    );
+
     ctx.deps.logger.info("connectors.bearer.connected", {
       organizationId,
       itemId: created.itemId,
@@ -1685,6 +1767,7 @@ export const connectorsRouter = router({
           source: { kind: "gallery", slug: "notion", authMode: "notion_rest_token", builtinMcpKind: "notion-rest" },
           gallerySlug: "notion",
           projectScope: input.projectScope,
+          everyProfile: true,
           healthState: "active",
           readOnly: !input.writeEnabled,
           writeEnabled: input.writeEnabled,
@@ -1761,6 +1844,8 @@ export const connectorsRouter = router({
 
       return { itemId, name: itemName };
     });
+
+    await releaseIdleBoxesReferencingConnector(ctx.deps, organizationId, "notion", input.projectScope, projectIds);
 
     ctx.deps.logger.info("connectors.notion_rest.connected", { organizationId, itemId: created.itemId });
     return { itemId: created.itemId, name: created.name, toolNames, externalIdentity };
@@ -1839,6 +1924,7 @@ export const connectorsRouter = router({
           source: { kind: "gallery", slug: "google-docs", authMode: "google_service_account", builtinMcpKind: "google-docs" },
           gallerySlug: "google-docs",
           projectScope: input.projectScope,
+          everyProfile: true,
           healthState: "active",
           readOnly: !input.writeEnabled,
           writeEnabled: input.writeEnabled,
@@ -1915,6 +2001,8 @@ export const connectorsRouter = router({
 
       return { itemId, name: itemName };
     });
+
+    await releaseIdleBoxesReferencingConnector(ctx.deps, organizationId, "google-docs", input.projectScope, projectIds);
 
     ctx.deps.logger.info("connectors.google_sa.connected", { organizationId, itemId: created.itemId });
     return { itemId: created.itemId, name: created.name, toolNames, externalIdentity };

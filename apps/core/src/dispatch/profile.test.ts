@@ -75,7 +75,7 @@ const scopeOf = (member: SeededMember): MemberScope => ({
 
 const ports = { notices: postgresChangeNotices, audit: postgresAuditLog, clock: systemClock };
 
-const startTask = async (member: SeededMember, input: { readonly agentProfileId?: AgentProfileId; readonly runnerId?: RunnerId } = {}) =>
+const startTask = async (member: SeededMember, input: { readonly agentProfileId?: AgentProfileId; readonly runnerId?: RunnerId; readonly prompt?: string } = {}) =>
   test.db.$transaction((tx) =>
     createPromptTask(
       { tx, scope: scopeOf(member), ...ports, jobs },
@@ -403,6 +403,76 @@ describe("the spec's agent section", () => {
       await test.db.libraryItemVersion.delete({ where: { id: exaVersion.id } });
       await test.db.libraryItem.delete({ where: { id: exaItem.id } });
       await test.db.agentProfileSkill.delete({ where: { id: frontmatterSkill.id } });
+    }
+  });
+
+  it("F-178: warns the agent when a task references an unconnected gallery URL (Figma) and clears the warning once connected", async () => {
+    const modern = await personalRunner(fixture.a.member, PROTOCOL_MINOR);
+    const task = await started(fixture.a.member, {
+      agentProfileId: careful,
+      runnerId: modern.runnerId,
+      prompt: "Match the header in https://www.figma.com/design/abc123/App-Header and spec in https://docs.google.com/document/d/doc_999/edit",
+    });
+    expect(await dispatch(world.organizationId, task)).toMatchObject({ ok: true, runnerId: modern.runnerId });
+
+    // Before Figma or Google Docs are connected: both appear under `## Unconnected integrations referenced in this task`.
+    const before = await fetchSpec(task.taskId, PROTOCOL_MINOR, modern);
+    expect(before.status).toBe(200);
+    const beforeInstructions = taskSpecSchema.parse(JSON.parse(before.text)).agent.instructions ?? "";
+    expect(beforeInstructions).toContain("## Unconnected integrations referenced in this task");
+    expect(beforeInstructions).toContain("**Figma** (`figma`)");
+    expect(beforeInstructions).toContain("**Google Docs** (`google-docs`)");
+    expect(beforeInstructions).toContain("Organization › Skills and MCP › Connectors");
+
+    // Once Figma is connected on the organization, Figma moves to `## Connected MCP servers` and leaves the unconnected list.
+    const figmaItem = await test.db.libraryItem.create({
+      data: {
+        organizationId: world.organizationId,
+        kind: "mcp_server",
+        name: "figma",
+        sourceKind: "gallery",
+        source: { kind: "gallery", slug: "figma" },
+        gallerySlug: "figma",
+        readOnly: true,
+        everyProfile: true,
+        projectScope: "all",
+        healthState: "active",
+        installedByMemberId: fixture.a.admin.id,
+      },
+      select: { id: true },
+    });
+    const figmaVersion = await test.db.libraryItemVersion.create({
+      data: {
+        organizationId: world.organizationId,
+        itemId: figmaItem.id,
+        number: 1,
+        state: "current",
+        files: [],
+        serverEntry: {
+          transport: "streamable-http",
+          remoteUrl: "https://mcp.figma.com/mcp",
+          description: null,
+          variables: [],
+          headers: [],
+          fixedHeaders: {},
+        },
+        serverInputs: { variables: {}, headers: {} },
+        needsOAuth: false,
+      },
+      select: { id: true },
+    });
+    await test.db.libraryItem.update({ where: { id: figmaItem.id }, data: { currentVersionId: figmaVersion.id } });
+    try {
+      const after = await fetchSpec(task.taskId, PROTOCOL_MINOR, modern);
+      expect(after.status).toBe(200);
+      const afterInstructions = taskSpecSchema.parse(JSON.parse(after.text)).agent.instructions ?? "";
+      expect(afterInstructions).toContain("- `figma` — Figma (read-only):");
+      expect(afterInstructions).not.toContain("- **Figma** (`figma`)");
+      expect(afterInstructions).toContain("- **Google Docs** (`google-docs`)");
+    } finally {
+      await test.db.libraryItem.update({ where: { id: figmaItem.id }, data: { currentVersionId: null } });
+      await test.db.libraryItemVersion.delete({ where: { id: figmaVersion.id } });
+      await test.db.libraryItem.delete({ where: { id: figmaItem.id } });
     }
   });
 

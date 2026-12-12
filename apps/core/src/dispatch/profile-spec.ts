@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { agentProfileRoleFromDb } from "@ostra/db";
 import type { Db } from "@ostra/db";
 import type { Logger } from "@ostra/adapter-sdk";
-import { galleryConnectorBySlug, mcpProxyPathFor, profileLibraryOf, storedMcpServersSchema, storedSkillFilesSchema } from "@ostra/domain";
+import { galleryConnectorBySlug, isGalleryConnectorSlug, mcpProxyPathFor, profileLibraryOf, storedMcpServersSchema, storedSkillFilesSchema } from "@ostra/domain";
+import type { GalleryConnectorSlug } from "@ostra/domain";
 import { agentProfileIdSchema, approvalRulesSchema, blobIdSchema, organizationIdSchema, projectIdSchema, runnerLimits, taskIdSchema, taskRuleSchema } from "@ostra/protocol";
 import type { AgentProfileRole, ApprovalRule, BlobId, TaskRule, TaskSpecMcpServer, TaskSpecSkill, TurnMode } from "@ostra/protocol";
 
@@ -39,6 +40,7 @@ export type ProfileSpecParts = {
   readonly skillGuides: readonly AgentSkillGuide[];
   readonly mcpServers: readonly TaskSpecMcpServer[];
   readonly mcpGuides: readonly AgentMcpServerGuide[];
+  readonly connectedGallerySlugs: readonly GalleryConnectorSlug[];
   readonly approvalRules: readonly ApprovalRule[];
   readonly taskRules: readonly TaskRule[];
   readonly planFirst: boolean;
@@ -113,6 +115,13 @@ export const profileSpecParts = async (
     title: null,
     summary: null,
   }));
+  const connectedGallerySlugs = new Set<GalleryConnectorSlug>();
+  for (const server of servers.data) {
+    const lowerName = server.name.toLowerCase();
+    if (isGalleryConnectorSlug(lowerName)) {
+      connectedGallerySlugs.add(lowerName);
+    }
+  }
 
   const skillRows = await db.agentProfileSkill.findMany({
     where: { profileId: profile.id, organizationId: task.organizationId },
@@ -213,6 +222,13 @@ export const profileSpecParts = async (
   for (const server of library.servers) {
     mcpServers.push({ name: server.name, transport: "http", proxyPath: mcpProxyPathFor(server.name), readOnly: server.readOnly });
     const gallery = server.gallerySlug === null ? null : galleryConnectorBySlug(server.gallerySlug);
+    if (server.gallerySlug !== null && isGalleryConnectorSlug(server.gallerySlug)) {
+      connectedGallerySlugs.add(server.gallerySlug);
+    }
+    const lowerName = server.name.toLowerCase();
+    if (isGalleryConnectorSlug(lowerName)) {
+      connectedGallerySlugs.add(lowerName);
+    }
     mcpGuides.push({
       name: server.name,
       transport: "http",
@@ -241,6 +257,17 @@ export const profileSpecParts = async (
   const role: AgentProfileRole = profile.role === undefined ? "coding" : agentProfileRoleFromDb[profile.role];
   return {
     ok: true,
-    parts: { role, skills, skillGuides, mcpServers, mcpGuides, approvalRules: rules.data, taskRules, planFirst: profile.planFirst, firstTurnMode },
+    parts: {
+      role,
+      skills,
+      skillGuides,
+      mcpServers,
+      mcpGuides,
+      connectedGallerySlugs: [...connectedGallerySlugs],
+      approvalRules: rules.data,
+      taskRules,
+      planFirst: profile.planFirst,
+      firstTurnMode,
+    },
   };
 };

@@ -182,9 +182,16 @@ describe("Connectors gallery, unified library items & RBAC (F-173)", () => {
 
     const detail = await admin.library.connectors.get({ itemId: acme.itemId });
     expect(detail.profiles.map((p) => p.profileId)).toContain(profileId);
+    expect(detail.everyProfile).toBe(true);
     expect(detail.canManage).toBe(true);
     expect(detail.readOnly).toBe(true);
     expect(detail.writeEnabled).toBe(false);
+
+    // Gallery connectors start enabled on every profile (within projectScope) and can still be toggled off/on.
+    await admin.library.setEveryProfile({ itemId: globex.itemId, everyProfile: false });
+    expect((await admin.library.connectors.get({ itemId: globex.itemId })).everyProfile).toBe(false);
+    await admin.library.setEveryProfile({ itemId: globex.itemId, everyProfile: true });
+    expect((await admin.library.connectors.get({ itemId: globex.itemId })).everyProfile).toBe(true);
 
     // Clean up both test items.
     await admin.library.connectors.disconnect({ itemId: acme.itemId });

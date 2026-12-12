@@ -28,6 +28,7 @@ import {
 import type { LeaseEpoch, RunnerId, TaskId, TaskTokenResponse } from "@ostra/protocol";
 import { z } from "zod";
 
+import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import type { ConnectorOAuthBroker } from "../connectors/oauth-broker.ts";
 import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
@@ -123,6 +124,8 @@ export type TaskEndpointDeps = {
   readonly oauthBroker?: Pick<ConnectorOAuthBroker, "getValidAccessToken" | "recordInsufficientScope">;
   /** Milestone 16 (F-176, F-177, ADR 0079): base URL where sidecars reach core's built-in MCP endpoints. */
   readonly builtinMcpBaseUrl?: string;
+  /** Milestone 16 (F-178): pre-fetches Notion & Google Docs links from prompt tasks and resumed sessions into `.ostra/docs/`. */
+  readonly linkedDocs?: LinkedDocsPrefetchDeps;
 };
 
 export const handleTaskEndpoint =
@@ -242,6 +245,7 @@ export const handleTaskEndpoint =
           secretStore: deps.adapters.secretStore,
           ...(deps.specSettings === undefined ? {} : { settings: deps.specSettings }),
           ...(deps.blobs === undefined ? {} : { blobs: deps.blobs }),
+          ...(deps.linkedDocs === undefined ? {} : { linkedDocs: deps.linkedDocs }),
           logger,
         },
         { taskId: taskId.data, runnerId: caller.runnerId, leaseEpoch: query.data.leaseEpoch, minor },

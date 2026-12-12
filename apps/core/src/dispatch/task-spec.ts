@@ -5,6 +5,7 @@ import type { Db } from "@ostra/db";
 import {
   buildMemoryBlock,
   catalogEntry,
+  detectReferencedGalleryConnectors,
   INSTALLATION_NOT_LINKED,
   installationStateSelect,
   installationUsable,
@@ -18,10 +19,12 @@ import {
   taskTokensInTx,
 } from "@ostra/domain";
 import type { AgentEffortLevels, EffortModel, MemoryLimits, SpendCapSettings, TaskSpecFilesCaps } from "@ostra/domain";
-import { agentOptionsSchema, gitPersonSchema, meetingNoteIdSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, runnerLimits, sessionIdSchema, taskIdSchema, taskSpecSchema, ticketIdSchema } from "@ostra/protocol";
+import { agentOptionsSchema, gitPersonSchema, meetingNoteIdSchema, organizationIdSchema, PROTOCOL_MINOR, projectIdSchema, repoFullNameSchema, repoIdSchema, runnerLimits, sessionIdSchema, taskEventSchema, taskIdSchema, taskSpecSchema, ticketIdSchema } from "@ostra/protocol";
 import type { AgentOptions, ApiFormat, GitPerson, InputModality, LeaseEpoch, OrganizationId, ProjectId, RunnerId, TaskId, TaskSpec, TokenPrices } from "@ostra/protocol";
 import { agentEffortLevels } from "../agents/effort-levels.ts";
 import type { BlobService } from "../blobs/blob-service.ts";
+import { prefetchLinkedDocsForTask } from "../connectors/linked-docs.ts";
+import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import { copyTicketMeetingLinksToTask, materializeTaskMeetingFiles, projectHasMeetingsContext } from "../meetings/task-context.ts";
 import { agentInstructions } from "./agent-instructions.ts";
 import { specAppParts, specToolSets } from "./app-spec.ts";
@@ -83,6 +86,8 @@ export type SpecDeps = {
   readonly logger?: Logger;
   /** Milestone 9 (F-148): how many files, and bytes, the spec's `files` holds; the protocol's working values without it. */
   readonly taskFilesCaps?: TaskSpecFilesCaps;
+  /** Milestone 16 (F-178): pre-fetches Notion & Google Docs links from prompt tasks and resumed sessions into `.ostra/docs/`. */
+  readonly linkedDocs?: LinkedDocsPrefetchDeps;
 };
 
 /**
@@ -364,6 +369,36 @@ export const buildTaskSpec = async (
   }
   // Milestone 2 (ticket 18): the ticket, its images, and a reopen's restore section and template.
   const extras = await specMilestone2Parts(db, task, session);
+  const memberMessages = await db.event.findMany({
+    where: { taskId: task.id, kind: "user.message" },
+    orderBy: { seq: "asc" },
+    take: 20,
+    select: { payload: true },
+  });
+  const memberMessageTexts: string[] = [];
+  for (const row of memberMessages) {
+    const parsedEvent = taskEventSchema.safeParse(row.payload);
+    if (parsedEvent.success && parsedEvent.data.kind === "user.message" && parsedEvent.data.text.trim() !== "") {
+      memberMessageTexts.push(parsedEvent.data.text);
+    }
+  }
+  const trustedTexts = [extras.prompt ?? task.prompt ?? "", ...memberMessageTexts].filter((text) => text.trim() !== "");
+  if (deps.linkedDocs !== undefined && trustedTexts.length > 0) {
+    await prefetchLinkedDocsForTask(deps.linkedDocs, {
+      organizationId,
+      projectId,
+      taskId: parsedTaskId,
+      sessionId: sessionIdSchema.parse(session.id),
+      sources: trustedTexts.map((text) => ({ kind: "panel_message" as const, text })),
+    });
+  }
+  const referencedConnectors = detectReferencedGalleryConnectors(trustedTexts, {
+    ...(extras.ticket?.url === undefined ? {} : { ignoreUrls: [extras.ticket.url] }),
+  });
+  const connectedGallerySlugs = new Set<string>(parts.connectedGallerySlugs);
+  const unconnectedConnectors = referencedConnectors
+    .filter((connector) => !connectedGallerySlugs.has(connector.slug))
+    .map((connector) => ({ slug: connector.slug, title: connector.title, summary: connector.summary }));
   // Milestone 9 (ticket 11, F-148, ADR 0070): every file of the task, the first prompt's, and each
   // pending message's, kept to the files the spec carries.
   const fileParts = await specFileParts(db, task, session, extras.restore, deps.taskFilesCaps);
@@ -466,12 +501,13 @@ export const buildTaskSpec = async (
         task.branchName,
         folded,
         // F-078: a code task's agent commits in each repo's own style; a review or refine task commits nothing.
-        // Minor >= 3: include connected MCP server and available skill guides (never URLs or secrets).
+        // Minor >= 3: include connected MCP server, unconnected referenced integrations, and available skill guides (never URLs or secrets).
         {
           commits: task.kind === "code",
           ...(minor >= 3
             ? {
                 mcpServers: parts.mcpGuides,
+                unconnectedConnectors,
                 skills: parts.skillGuides,
                 repoSkills: !repoSkillsOff,
                 meetingTools,

@@ -662,7 +662,7 @@ const skipReasonWords = (reason: LinkedDocSkipReason): string => {
     case "cross-client-not-allowed":
       return "no connector for that provider is enabled on this project";
     case "no-connector":
-      return "no connector is connected for that provider";
+      return "no connector is connected for that provider — ask a member to connect it in Organization › Skills and MCP › Connectors if you need this document";
     case "not-a-google-doc":
       return "the Google Drive link is not a Google Doc";
     case "needs-reauth":
@@ -693,13 +693,12 @@ export const linkedDocsPromptSection = (result: LinkedDocsPrefetchResult): strin
       ),
     );
   }
-  const notableSkips = result.skipped.filter((note) => note.reason !== "no-connector");
-  if (notableSkips.length > 0) {
+  if (result.skipped.length > 0) {
     if (lines.length > 0) lines.push("");
     lines.push(
       "## Linked documents skipped",
       "",
-      ...notableSkips.map(
+      ...result.skipped.map(
         (note) => `- ${note.provider === "notion" ? "Notion" : "Google Docs"} link skipped: ${skipReasonWords(note.reason)}.`,
       ),
     );

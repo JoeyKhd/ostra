@@ -16,6 +16,13 @@ export type AgentMcpServerGuide = {
   readonly summary: string | null;
 };
 
+/** Summary of a gallery integration referenced in a task that is not connected to this agent yet. */
+export type AgentUnconnectedConnectorGuide = {
+  readonly slug: string;
+  readonly title: string;
+  readonly summary: string;
+};
+
 /** Summary of an attached profile or library skill surfaced in the agent's launch instructions. */
 export type AgentSkillGuide = {
   readonly name: string;
@@ -25,6 +32,7 @@ export type AgentSkillGuide = {
 export type AgentInstructionsOptions = {
   readonly commits?: boolean;
   readonly mcpServers?: readonly AgentMcpServerGuide[];
+  readonly unconnectedConnectors?: readonly AgentUnconnectedConnectorGuide[];
   readonly skills?: readonly AgentSkillGuide[];
   readonly repoSkills?: boolean;
   readonly meetingTools?: boolean;
@@ -214,9 +222,32 @@ export const renderMcpServersForAgent = (
   }
   lines.push(
     "",
-    "MCP tools are registered under each server's name (such as `<server>_<tool>` or `mcp__<server>__<tool>`). If your environment defers MCP tools behind a tool-search tool (`ToolSearch`), search by the server name above to load and call them. Read/write servers may ask a member for approval unless covered by a rule.",
+    "MCP tools are registered under each server's name (such as `<server>_<tool>` or `mcp__<server>__<tool>`). If your environment defers MCP tools behind a tool-search tool (`ToolSearch`), search by the server name above to load and call them. Read/write servers may ask a member for approval unless covered by a rule. If a prompt or file links to another external tool (such as Figma, Notion, Google Docs, Sentry, Linear, or Confluence) that is not connected above and cannot be read directly, do not guess its contents — ask the member to connect it in Organization › Skills and MCP › Connectors (or share the content).",
   );
   return lines.join("\n");
+};
+
+/**
+ * Renders the `## Unconnected integrations referenced in this task` section so agents never guess
+ * behind inaccessible private links (e.g. Figma, Google Docs, Notion, Sentry) and instead pause
+ * and ask a member to connect the integration first.
+ */
+export const renderUnconnectedConnectorsForAgent = (
+  connectors: readonly AgentUnconnectedConnectorGuide[],
+): string | null => {
+  if (connectors.length === 0) {
+    return null;
+  }
+  const names = connectors.map((connector) => `**${connector.title}**`).join(", ");
+  return [
+    "## Unconnected integrations referenced in this task",
+    "",
+    "This task references links from integrations that are not connected to this agent right now:",
+    "",
+    ...connectors.map((connector) => `- **${connector.title}** (\`${connector.slug}\`): ${connector.summary}`),
+    "",
+    `Do not guess, fabricate, or assume what is behind an inaccessible private link. If you need its contents to complete the task accurately, pause and ask the member (using your question tool, or in your reply) to connect ${names} in **Organization › Skills and MCP › Connectors** (or share the relevant text or screenshot) before continuing.`,
+  ].join("\n");
 };
 
 /**
@@ -269,6 +300,7 @@ export const agentInstructions = (
   );
   const tailParts = [
     renderMcpServersForAgent(options.mcpServers ?? [], { meetingTools: options.meetingTools === true }),
+    renderUnconnectedConnectorsForAgent(options.unconnectedConnectors ?? []),
     renderSkillsForAgent(options.skills ?? [], { repoSkills: options.repoSkills !== false }),
     memoryBlock,
   ].flatMap((note) => (note === null || note === "" ? [] : [note]));
