@@ -231,7 +231,9 @@ describe("createSlackSocketClient", () => {
     api.rateLimitNext(0);
 
     api.closeSocketConnection(connId, 1006);
-    await waitUntil(() => api.socketConnections().length === 1 && api.socketConnections()[0]?.id !== connId);
+    await waitUntil(
+      () => api.socketConnections().length === 1 && api.socketConnections()[0]?.id !== connId && client.state().status === "connected",
+    );
     expect(client.state().status).toBe("connected");
     expect(reconnectDelays.length).toBeGreaterThanOrEqual(1);
 
