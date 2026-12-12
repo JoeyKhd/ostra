@@ -113,7 +113,7 @@ const LINE = "my-1.5 -ml-1.5 flex min-h-7 w-fit max-w-full items-center gap-2 wh
  * (milestone 3's card, ticket 13) follows it.
  */
 export const AskingStepLine = ({ step }: { readonly step: RunStep }) => (
-  <div data-part="asking-line" className={LINE}>
+  <div data-part="asking-line" className={cn("ostra-chat-enter", LINE)}>
     <PauseIcon aria-hidden className="size-[14px] shrink-0 stroke-[1.75] text-muted" />
     {/* The trailing space keeps the words apart in the text a screen reader reads; the gap draws it. */}
     <span className="min-w-0 truncate"><Segments segments={askingStepWords(step, t)} mono="font-mono text-[13.5px] text-text" />{" "}</span>
@@ -135,7 +135,7 @@ export const LiveStepLine = ({ live, now: fixedNow, steps = null }: {
   const { openSubagents } = useTaskContext();
   if (live.waiting !== null) {
     return (
-      <div data-part="live-step">
+      <div data-part="live-step" className="ostra-chat-enter">
         <AskingStepLine step={live.waiting} />
       </div>
     );
@@ -168,7 +168,7 @@ export const LiveStepLine = ({ live, now: fixedNow, steps = null }: {
   );
   if (steps === null) {
     return (
-      <div data-part="live-step">
+      <div data-part="live-step" className="ostra-chat-enter">
         <div className={LINE}>{line}</div>
         <span className="sr-only" aria-live="polite" aria-atomic="true" data-part="live-announcement">{announced}</span>
       </div>
@@ -178,7 +178,7 @@ export const LiveStepLine = ({ live, now: fixedNow, steps = null }: {
   const open = isRunOpen(state, run);
   const listId = `steps-${run.id}`;
   return (
-    <div data-part="live-step" data-open={open ? "true" : "false"}>
+    <div data-part="live-step" data-open={open ? "true" : "false"} className="ostra-chat-enter">
       <div className="my-1.5 -ml-1.5 flex min-h-7 max-w-full items-center">
         <button
           type="button"
@@ -186,10 +186,10 @@ export const LiveStepLine = ({ live, now: fixedNow, steps = null }: {
           aria-controls={open ? listId : undefined}
           data-part="live-line"
           onClick={() => { store.toggleRun(run); }}
-          className="flex min-h-7 min-w-0 max-w-full items-center gap-2 whitespace-nowrap rounded-sm px-1.5 text-left text-ui text-text-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-teal"
+          className="flex min-h-7 min-w-0 max-w-full items-center gap-2 whitespace-nowrap rounded-sm px-1.5 text-left text-ui text-text-2 transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-teal"
         >
           {line}
-          <ChevronRightIcon aria-hidden className={cn("size-3.5 shrink-0 text-faint", open && "rotate-90")} />
+          <ChevronRightIcon aria-hidden className={cn("size-3.5 shrink-0 text-faint transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />
         </button>
         {/* Milestone 7's badge, as on the run's line: the subagents window stays one press away while they run. */}
         {run.subagents === null || openSubagents === undefined ? null : (

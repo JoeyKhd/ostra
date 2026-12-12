@@ -42,11 +42,11 @@ export const RunLine = ({ run, message }: { readonly run: RunItem; readonly mess
             aria-controls={open ? listId : undefined}
             onClick={() => { store.toggleRun(run); }}
             data-nav="run-line"
-            className={cn("min-h-11 min-w-0 flex-1 rounded-md px-1.5 py-1.5 text-left text-[14.5px] leading-[1.45] text-faint hover:bg-hover hover:text-muted", open && "text-muted")}
+            className={cn("min-h-11 min-w-0 flex-1 rounded-md px-1.5 py-1.5 text-left text-[14.5px] leading-[1.45] text-faint transition-colors duration-150 hover:bg-hover hover:text-muted", open && "text-muted")}
           >
             <span data-part="run-words">
               <Segments segments={words} mono="font-mono text-[13px] text-muted" />
-              <ChevronRightIcon aria-hidden className={cn("ml-0.5 inline size-3.5 align-[-2px] text-faint", open && "rotate-90")} />
+              <ChevronRightIcon aria-hidden className={cn("ml-0.5 inline size-3.5 align-[-2px] text-faint transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />
               {run.firstInTurn ? <TurnTime message={message} /> : null}
             </span>
           </button>
@@ -67,10 +67,10 @@ export const RunLine = ({ run, message }: { readonly run: RunItem; readonly mess
           aria-controls={open ? listId : undefined}
           onClick={() => { store.toggleRun(run); }}
           data-nav="run-line"
-          className={cn("flex min-h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-ui text-faint hover:bg-hover hover:text-muted", open && "text-muted")}
+          className={cn("flex min-h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-ui text-faint transition-colors duration-150 hover:bg-hover hover:text-muted", open && "text-muted")}
         >
           <span data-part="run-words" className="min-w-0 truncate"><Segments segments={words} mono="font-mono text-[13px] text-muted" /></span>
-          <ChevronRightIcon aria-hidden className={cn("size-3.5 shrink-0 text-faint", open && "rotate-90")} />
+          <ChevronRightIcon aria-hidden className={cn("size-3.5 shrink-0 text-faint transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />
         </button>
         {run.subagents === null || openSubagents === undefined ? null : (
           <SubagentsBadge counts={run.subagents} onOpen={() => { openSubagents(message.id, null); }} className="ml-1.5" />

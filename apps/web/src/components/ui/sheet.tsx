@@ -23,11 +23,12 @@ export type SheetContentProps = ComponentProps<typeof Dialog.Content> & {
 
 export const SheetContent = ({ side = "right", title, closeButton = true, className, children, ...props }: SheetContentProps) => (
   <Dialog.Portal>
-    <Dialog.Overlay className="fixed inset-0 z-40 bg-(--scrim)" />
+    <Dialog.Overlay className="ostra-scrim fixed inset-0 z-40 bg-(--scrim)" />
     <Dialog.Content
       aria-describedby={undefined}
+      data-side={side}
       className={cn(
-        "fixed z-50 flex flex-col border-line bg-side shadow-xl focus:outline-none",
+        "ostra-sheet fixed z-50 flex flex-col border-line bg-side shadow-xl focus:outline-none",
         side === "bottom" ? "inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-[10px] border-t" : "inset-y-0 w-[min(340px,88vw)]",
         side === "left" ? "left-0 border-r" : side === "right" ? "right-0 border-l" : null,
         className,

@@ -598,7 +598,7 @@ export const SearchPalette = ({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-(--scrim)" />
+        <Dialog.Overlay className="ostra-scrim fixed inset-0 z-40 bg-(--scrim)" />
         <Dialog.Content
           aria-describedby={undefined}
           data-testid="search-palette"
@@ -621,7 +621,7 @@ export const SearchPalette = ({
               event.preventDefault();
             }
           }}
-          className="fixed left-1/2 top-[14vh] z-50 flex max-h-[min(560px,70vh)] w-[min(680px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line-2 bg-raise shadow-(--shadow-palette) focus:outline-none max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-[118px] max-sm:max-h-none max-sm:w-full max-sm:translate-x-0 max-sm:rounded-b-none max-sm:rounded-t-[14px] max-sm:border-x-0 max-sm:border-b-0"
+          className="ostra-dialog fixed left-1/2 top-[14vh] z-50 flex max-h-[min(560px,70vh)] w-[min(680px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden rounded-xl border border-line-2 bg-raise shadow-(--shadow-palette) focus:outline-none max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-[118px] max-sm:max-h-none max-sm:w-full max-sm:translate-x-0 max-sm:rounded-b-none max-sm:rounded-t-[14px] max-sm:border-x-0 max-sm:border-b-0"
         >
           {/* On a phone the palette is a bottom sheet, from 64px under the top bar, with its grabber. */}
           <div aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-line-2 sm:hidden" />

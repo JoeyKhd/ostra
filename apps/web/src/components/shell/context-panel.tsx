@@ -36,7 +36,7 @@ export const HeadButton = ({ label, onClick, children, sheet = false }: { readon
     aria-label={label}
     title={label}
     onClick={onClick}
-    className={cn("grid shrink-0 place-items-center rounded-sm text-faint hover:bg-hover hover:text-text", sheet ? "size-11 [&_svg]:size-[19px]" : "size-7 [&_svg]:size-4", "[&_svg]:stroke-[1.75]")}
+    className={cn("grid shrink-0 place-items-center rounded-sm text-faint transition-colors duration-150 hover:bg-hover hover:text-text", sheet ? "size-11 [&_svg]:size-[19px]" : "size-7 [&_svg]:size-4", "[&_svg]:stroke-[1.75]")}
   >
     {children}
   </button>
@@ -72,7 +72,7 @@ const LastButton = ({ mode }: { readonly mode: PanelMode }) => {
       );
     case "sheet":
       return (
-        <Dialog.Close aria-label={t("shell.panel.closeNavigation")} title={t("shell.panel.closeNavigation")} className="grid size-11 shrink-0 place-items-center rounded-sm text-muted hover:bg-hover hover:text-text">
+        <Dialog.Close aria-label={t("shell.panel.closeNavigation")} title={t("shell.panel.closeNavigation")} className="grid size-11 shrink-0 place-items-center rounded-sm text-muted transition-colors duration-150 hover:bg-hover hover:text-text">
           <XIcon aria-hidden className="size-[19px] stroke-[1.75]" />
         </Dialog.Close>
       );

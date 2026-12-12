@@ -10,7 +10,7 @@ import { cn } from "@/lib/cn";
 // - `primary`: the Shell fill, at most one per page.
 // - `amber`: only the one action that answers what needs you (an approval), never anything else.
 export const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border font-medium transition-colors disabled:opacity-50 [&_svg]:size-[15px] [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border font-medium transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-150 ease-out active:scale-[0.985] disabled:opacity-50 disabled:active:scale-100 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:size-[15px] [&_svg]:shrink-0",
   {
     variants: {
       variant: {

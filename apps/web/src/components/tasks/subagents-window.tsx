@@ -177,7 +177,7 @@ export const SubagentsWindow = ({
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-(--scrim)" />
+        <Dialog.Overlay className="ostra-scrim fixed inset-0 z-40 bg-(--scrim)" />
         <Dialog.Content
           aria-describedby={undefined}
           data-testid="subagents-window"
@@ -190,7 +190,7 @@ export const SubagentsWindow = ({
             });
           }}
           onCloseAutoFocus={closeFocus}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[min(80vh,720px)] w-[min(1140px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-line-2 bg-raise shadow-(--shadow-palette) focus:outline-none"
+          className="ostra-dialog fixed left-1/2 top-1/2 z-50 flex max-h-[min(80vh,720px)] w-[min(1140px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-line-2 bg-raise shadow-(--shadow-palette) focus:outline-none"
         >
           <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line px-5">
             <Dialog.Title className="shrink-0 text-[15px] font-semibold text-text">{t("task.subagents.title")}</Dialog.Title>

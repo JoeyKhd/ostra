@@ -49,7 +49,7 @@ const OrganizationTile = ({ sheet, tabIndex, onFocus }: { readonly sheet: boolea
           tabIndex={tabIndex}
           onFocus={onFocus}
           aria-label={t("shell.switchOrganization", { name })}
-          className={cn("relative grid shrink-0 place-items-center rounded-[9px] hover:bg-hover data-[state=open]:bg-sel", sheet ? "size-11" : "size-10")}
+          className={cn("relative grid shrink-0 place-items-center rounded-[9px] transition-colors duration-150 hover:bg-hover data-[state=open]:bg-sel", sheet ? "size-11" : "size-10")}
         >
           <span aria-hidden className="logo-mark size-6" />
         </DropdownMenuTrigger>
@@ -70,7 +70,7 @@ const OrganizationTile = ({ sheet, tabIndex, onFocus }: { readonly sheet: boolea
 
 /** A tool of the rail (Search, Settings): a 36×34 target, an 18px `--muted` icon (44px in the sheet). */
 const toolClass = (sheet: boolean, lit = false): string =>
-  cn("grid shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-text [&_svg]:size-[18px] [&_svg]:stroke-[1.75]", sheet ? "size-11" : "h-[34px] w-9", lit && "bg-sel text-text hover:bg-sel");
+  cn("grid shrink-0 place-items-center rounded-lg text-muted transition-colors duration-150 hover:bg-hover hover:text-text [&_svg]:size-[18px] [&_svg]:stroke-[1.75]", sheet ? "size-11" : "h-[34px] w-9", lit && "bg-sel text-text hover:bg-sel");
 
 /**
  * The rail (app-shell.md, "The rail"): 64px on `--side`, the organization tile, New task, Search,
@@ -106,7 +106,7 @@ export const Rail = ({ sheet = false, onNavigate, onSearch }: RailProps) => {
           aria-label={waiting === null ? t(entry.name) : t("shell.rail.needsYouCount", { n: waiting })}
           aria-current={lit ? "page" : undefined}
           className={cn(
-            "relative flex shrink-0 flex-col items-center justify-center gap-[3px] rounded-[9px] text-faint hover:bg-hover hover:text-text-2 [&_svg]:size-[19px] [&_svg]:stroke-[1.75]",
+            "relative flex shrink-0 flex-col items-center justify-center gap-[3px] rounded-[9px] text-faint transition-colors duration-150 hover:bg-hover hover:text-text-2 [&_svg]:size-[19px] [&_svg]:stroke-[1.75]",
             sheet ? "h-[52px] w-[54px]" : "h-[50px] w-[54px]",
             lit && "bg-sel text-text hover:bg-sel hover:text-text",
             !lit && shell.peek === entry.space && "bg-hover text-text-2",
@@ -148,7 +148,7 @@ export const Rail = ({ sheet = false, onNavigate, onSearch }: RailProps) => {
           onFocus={() => { setStop("new-task"); }}
           onClick={navigate}
           aria-label={t("shell.newTask")}
-          className={cn("grid shrink-0 place-items-center bg-primary text-on-primary hover:bg-primary/88", sheet ? "my-1 size-9 rounded-lg" : "mt-1 size-8 rounded-[7px]")}
+          className={cn("grid shrink-0 place-items-center bg-primary text-on-primary transition-[background-color,transform] duration-150 ease-out hover:bg-primary/88 active:scale-95 motion-reduce:transition-none motion-reduce:active:scale-100", sheet ? "my-1 size-9 rounded-lg" : "mt-1 size-8 rounded-[7px]")}
         >
           <PlusIcon aria-hidden className="size-[17px] stroke-2" />
         </Link>

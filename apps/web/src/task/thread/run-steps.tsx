@@ -171,7 +171,7 @@ const StepRow = ({ step, message }: { readonly step: RunStep; readonly message: 
       {receipt === null ? null : <span data-part="step-receipt" className="shrink-0 text-sm text-muted">{receipt}</span>}
       {words.link === null ? null : words.link.opens === "subagent" ? (
         step.kind !== "subagent" || openSubagents === undefined ? null : (
-          <button type="button" aria-haspopup="dialog" aria-label={words.link.name} onClick={() => { openSubagents(message.id, step.node.id); }} className="inline-flex shrink-0 items-center gap-px text-[12.5px] text-teal hover:underline">
+          <button type="button" aria-haspopup="dialog" aria-label={words.link.name} onClick={() => { openSubagents(message.id, step.node.id); }} className="inline-flex shrink-0 items-center gap-px text-[12.5px] text-teal transition-colors duration-150 hover:underline">
             {words.link.label}
             <ChevronRightIcon aria-hidden className="size-3" />
           </button>
@@ -183,10 +183,10 @@ const StepRow = ({ step, message }: { readonly step: RunStep; readonly message: 
           aria-expanded={shown}
           aria-label={words.link.name}
           onClick={() => { store.toggleShown(step); }}
-          className="inline-flex shrink-0 items-center gap-px text-[12.5px] text-teal hover:underline"
+          className="inline-flex shrink-0 items-center gap-px text-[12.5px] text-teal transition-colors duration-150 hover:underline"
         >
           {words.link.label}
-          <ChevronRightIcon aria-hidden className="size-3" />
+          <ChevronRightIcon aria-hidden className={cn("size-3 transition-transform duration-150 ease-out motion-reduce:transition-none", shown && "rotate-90")} />
         </button>
       )}
     </>
@@ -224,7 +224,7 @@ const StepRow = ({ step, message }: { readonly step: RunStep; readonly message: 
 
 /** The run's steps under its line, in order, and the turn's footer as its last row. */
 export const RunSteps = ({ run, message, id }: { readonly run: RunItem; readonly message: TaskUIMessage; readonly id?: string }) => (
-  <div data-part="run-steps" id={id} className="mb-2.5 ml-px border-l border-line-2 pl-3.5 pt-0.5">
+  <div data-part="run-steps" id={id} className="ostra-expand mb-2.5 ml-px border-l border-line-2 pl-3.5 pt-0.5">
     <ul role="list">
       {run.steps.map((step) => <StepRow key={step.id} step={step} message={message} />)}
     </ul>

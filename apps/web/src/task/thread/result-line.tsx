@@ -158,7 +158,7 @@ const PushOpen = ({ push, id }: { readonly push: PushedData; readonly id: string
     .filter((run) => run.repoId === null || run.repoId === push.repoId)
     .map((run) => ({ id: run.id, name: run.name, status: run.status, exitCode: run.exitCode, durationMs: run.durationMs, timeoutMs: timeoutOf.get(run.checkId) ?? 600_000 }));
   return (
-    <div data-part="push-open" id={id} className="mb-2.5 ml-px border-l border-line-2 pl-3.5 pt-0.5">
+    <div data-part="push-open" id={id} className="ostra-expand mb-2.5 ml-px border-l border-line-2 pl-3.5 pt-0.5">
       <ul role="list">
         <PushRow icon={<GitCommitHorizontalIcon />} words={commit} href={`/tasks/${taskId}?tab=changes`} kind="commit" />
         {runs.map((run) => <PushRow key={run.id} icon={<ListChecksIcon />} words={pushCheckWords(run, t)} href={`/tasks/${taskId}?tab=checks`} kind="check" />)}
@@ -178,7 +178,7 @@ const PushLine = ({ result, itemId, turnAt }: { readonly result: PushResult; rea
   const openId = `push-${itemId}`;
   const phone = usePhone();
   return (
-    <div data-part="result" data-result="push" data-open={open ? "true" : "false"}>
+    <div data-part="result" data-result="push" data-open={open ? "true" : "false"} className="ostra-chat-enter">
       <button
         type="button"
         aria-expanded={open}
@@ -186,7 +186,7 @@ const PushLine = ({ result, itemId, turnAt }: { readonly result: PushResult; rea
         onClick={() => { store.toggleRun(toggle); }}
         className={cn(
           // s6.md: at 390 the push line wraps, its whole line the 44px tap target, the chevron after the last word.
-          "my-1.5 -ml-1.5 flex min-h-7 max-w-full items-center gap-2 whitespace-nowrap rounded-md px-1.5 text-ui text-faint hover:bg-hover hover:text-muted [&>svg]:size-[14px] [&>svg]:shrink-0 [&>svg]:stroke-[1.75]",
+          "my-1.5 -ml-1.5 flex min-h-7 max-w-full items-center gap-2 whitespace-nowrap rounded-md px-1.5 text-ui text-faint transition-colors duration-150 hover:bg-hover hover:text-muted [&>svg]:size-[14px] [&>svg]:shrink-0 [&>svg]:stroke-[1.75]",
           phone && "min-h-11 items-start whitespace-normal py-2",
           open && "text-muted",
         )}
@@ -194,9 +194,9 @@ const PushLine = ({ result, itemId, turnAt }: { readonly result: PushResult; rea
         {iconOf(result)}
         <span data-part="result-words" className={cn("min-w-0 truncate", phone && "whitespace-normal")}>
           <Segments segments={words.words} mono="font-mono text-[13px]" />
-          {phone ? <ChevronRightIcon aria-hidden className={cn("ml-0.5 inline size-3.5 align-[-2px] text-faint", open && "rotate-90")} /> : null}
+          {phone ? <ChevronRightIcon aria-hidden className={cn("ml-0.5 inline size-3.5 align-[-2px] text-faint transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} /> : null}
         </span>
-        {phone ? null : <ChevronRightIcon aria-hidden className={cn("text-faint", open && "rotate-90")} />}
+        {phone ? null : <ChevronRightIcon aria-hidden className={cn("text-faint transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />}
       </button>
       {open ? <PushOpen push={result.push} id={openId} /> : null}
     </div>
@@ -210,7 +210,7 @@ export const ResultLine = ({ result, itemId, turnAt = null }: { readonly result:
   const words = resultWords(result, t);
   const reviewUrl = result.kind === "review" ? (result.review.posted[0]?.url ?? null) : null;
   return (
-    <div data-part="result" data-result={result.kind} className="my-1.5 flex min-h-7 items-center gap-2 whitespace-nowrap text-ui text-faint max-sm:flex-wrap max-sm:whitespace-normal [&>svg]:size-[14px] [&>svg]:shrink-0 [&>svg]:stroke-[1.75]">
+    <div data-part="result" data-result={result.kind} className="ostra-chat-enter my-1.5 flex min-h-7 items-center gap-2 whitespace-nowrap text-ui text-faint max-sm:flex-wrap max-sm:whitespace-normal [&>svg]:size-[14px] [&>svg]:shrink-0 [&>svg]:stroke-[1.75]">
       {iconOf(result)}
       <span data-part="result-words" className="min-w-0 truncate max-sm:whitespace-normal">
         {result.kind === "review" ? <ReviewWords segments={words.words} url={reviewUrl} /> : <Segments segments={words.words} mono="font-mono text-[13px]" />}

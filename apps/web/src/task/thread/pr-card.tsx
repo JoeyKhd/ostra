@@ -63,7 +63,7 @@ export const prSizeOf = (diff: Diff | undefined, repoId: string): { readonly add
 
 /** A history line: milestone 10's result line (a 14px `--faint` icon, a 14px `--faint` line). */
 const HistoryLine = ({ icon, children, part }: { readonly icon: ReactNode; readonly children: ReactNode; readonly part: string }) => (
-  <div data-part={part} className="my-1.5 flex min-h-7 items-center gap-2 whitespace-nowrap text-ui text-faint max-sm:flex-wrap max-sm:whitespace-normal [&>svg]:size-[14px] [&>svg]:shrink-0 [&>svg]:stroke-[1.75]">
+  <div data-part={part} className="ostra-chat-enter my-1.5 flex min-h-7 items-center gap-2 whitespace-nowrap text-ui text-faint max-sm:flex-wrap max-sm:whitespace-normal [&>svg]:size-[14px] [&>svg]:shrink-0 [&>svg]:stroke-[1.75]">
     {icon}
     <span className="min-w-0 truncate max-sm:whitespace-normal">{children}</span>
   </div>

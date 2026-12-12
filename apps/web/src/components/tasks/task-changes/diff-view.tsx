@@ -136,7 +136,7 @@ const LineRow = ({
         aria-label={t("changes.commentOn", { n: anchor.line })}
         onClick={() => { onOpen({ taskRepoId: row.taskRepoId, path: row.path, ...anchor }); }}
         className={cn(
-          "absolute top-0.5 grid size-4 place-items-center rounded-[4px] bg-surface text-teal opacity-0 group-hover:opacity-100 group-focus:opacity-100",
+          "absolute top-0.5 grid size-4 place-items-center rounded-[4px] bg-surface text-teal opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus:opacity-100",
           anchor.side === "new" ? "left-[60px]" : "left-[20px]",
         )}
       >
@@ -273,7 +273,7 @@ export const CommentField = ({
   };
   const rows = Math.min(8, Math.max(2, text.split("\n").length));
   return (
-    <div className="py-2 pl-[104px] pr-3" data-field={`${target.side}:${String(target.line)}`}>
+    <div className="ostra-expand py-2 pl-[104px] pr-3" data-field={`${target.side}:${String(target.line)}`}>
       <div className="focus-box rounded-lg border border-control-line bg-surface px-3 py-2.5">
         <textarea
           // The field opens on a press, so it takes the focus then (task-changes.md).

@@ -91,7 +91,7 @@ const JumpPill = ({ need, onJump }: { readonly need: PillNeed; readonly onJump: 
     type="button"
     data-part="jump-pill"
     onClick={onJump}
-    className="pointer-events-auto inline-flex h-[30px] items-center gap-2 whitespace-nowrap rounded-[15px] border border-line-2 bg-raise pl-[11px] pr-3 text-[13.5px] font-medium text-text shadow-[var(--shadow-pop)]"
+    className="ostra-pill-enter pointer-events-auto inline-flex h-[30px] items-center gap-2 whitespace-nowrap rounded-[15px] border border-line-2 bg-raise pl-[11px] pr-3 text-[13.5px] font-medium text-text shadow-[var(--shadow-pop)] transition-[background-color,border-color,color,transform,box-shadow] duration-150 ease-out hover:-translate-y-px hover:bg-hover active:scale-[0.98] motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100"
   >
     <span aria-hidden className="size-[7px] rounded-full bg-amber" />
     {pillWords(need, t)}

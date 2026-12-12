@@ -28,7 +28,7 @@ export type TrayItemView = TrayEntry<Pick<RecordedUpload, "kind" | "text">> & {
 /** The upload's 2px bar: `--teal` on a `--line-2` track, 5px in, 4px up. */
 const Bar = ({ progress }: { readonly progress: number }) => (
   <span aria-hidden className="absolute inset-x-[5px] bottom-1 h-0.5 overflow-hidden rounded-[1px] bg-line-2">
-    <i className="block h-full bg-teal" style={{ width: `${String(Math.round(progress * 100))}%` }} />
+    <i className="block h-full bg-teal transition-[width] duration-150 ease-out motion-reduce:transition-none" style={{ width: `${String(Math.round(progress * 100))}%` }} />
   </span>
 );
 
@@ -123,7 +123,7 @@ export const TrayItem = ({ item, touch, onRemove, onRetry, onOpen, onKeyRemove }
           data-look="image"
           onDoubleClick={onOpen ?? undefined}
           className={cn(
-            "relative size-[52px] shrink-0 rounded-[6px] border bg-white outline-offset-2 focus-visible:outline-2 focus-visible:outline-teal max-md:size-14",
+            "ostra-pill-enter relative size-[52px] shrink-0 rounded-[6px] border bg-white outline-offset-2 focus-visible:outline-2 focus-visible:outline-teal max-md:size-14",
             failed ? "border-red" : "border-line-2",
           )}
         >
@@ -140,7 +140,7 @@ export const TrayItem = ({ item, touch, onRemove, onRetry, onOpen, onKeyRemove }
           {...common}
           data-look="file"
           className={cn(
-            "relative flex h-[52px] max-w-[280px] shrink-0 items-center gap-2.5 rounded-lg border bg-bg pl-2 pr-3.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-teal max-md:h-14 max-md:max-w-[264px]",
+            "ostra-pill-enter relative flex h-[52px] max-w-[280px] shrink-0 items-center gap-2.5 rounded-lg border bg-bg pl-2 pr-3.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-teal max-md:h-14 max-md:max-w-[264px]",
             failed ? "border-red" : "border-line-2",
           )}
         >

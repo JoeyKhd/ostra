@@ -121,7 +121,7 @@ const MessageBubble = ({ message, agentMessage }: { readonly message: TaskUIMess
       data-automatic={automatic ? "true" : undefined}
       data-round={round?.round.kind}
       data-number={round?.round.number}
-      className="mb-[18px] mt-6 flex flex-col items-end"
+      className="ostra-chat-bubble mb-[18px] mt-6 flex flex-col items-end"
     >
       <div className="mx-1 mb-[5px] flex min-w-0 max-w-full flex-wrap items-baseline justify-end gap-x-1.5 text-[12.5px] text-faint" data-part="bubble-by">
         <span className="font-medium text-muted" data-part="bubble-name">{name}</span>

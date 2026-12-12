@@ -449,6 +449,9 @@
 }
 
 @layer components {
+  .focus-box {
+    transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+  }
   .focus-box:has(:focus-visible) {
     outline: 2px solid var(--teal);
     outline-offset: 1px;
@@ -521,5 +524,381 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) .jira-cat-started {
     background-color: #2f74c0;
+  }
+}
+
+/*
+ * Motion grammar: quick, compositor-only transitions for state changes, chat arrivals and overlay
+ * entries/exits. Kept in a standalone `:root` block so the theme token parity test on
+ * `:root, [data-theme="dark"]` remains strictly colour-only. Spatial motion runs only under
+ * `prefers-reduced-motion: no-preference`; `@keyframes` animate `transform` (not `translate`/`scale`)
+ * so Tailwind v4's `-translate-x-1/2 -translate-y-1/2` centering composes cleanly underneath.
+ */
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --dur-fast: 120ms;
+  --dur-ui: 160ms;
+  --dur-panel: 210ms;
+}
+
+@keyframes ostra-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ostra-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes ostra-pop-in-bottom {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ostra-pop-in-top {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ostra-pop-in-left {
+  from {
+    opacity: 0;
+    transform: translate3d(4px, 0, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ostra-pop-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(-4px, 0, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ostra-pop-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes ostra-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ostra-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 2px, 0) scale(0.985);
+  }
+}
+
+@keyframes ostra-sheet-in-right {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ostra-sheet-out-right {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes ostra-sheet-in-left {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ostra-sheet-out-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes ostra-sheet-in-bottom {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ostra-sheet-out-bottom {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes ostra-peek-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-6px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ostra-collapse-open {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+  to {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+}
+
+@keyframes ostra-collapse-close {
+  from {
+    height: var(--radix-collapsible-content-height);
+    opacity: 1;
+  }
+  to {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes ostra-expand-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ostra-bubble-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ostra-chat-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ostra-pill-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@layer components {
+  .ostra-pop,
+  [data-radix-popper-content-wrapper] > [data-state] {
+    transform-origin: var(
+      --radix-dropdown-menu-content-transform-origin,
+      var(
+        --radix-popover-content-transform-origin,
+        var(
+          --radix-select-content-transform-origin,
+          var(--radix-tooltip-content-transform-origin, center)
+        )
+      )
+    );
+  }
+
+  .ostra-collapse {
+    overflow: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ostra-pop[data-state="open"],
+  .ostra-pop[data-state="delayed-open"],
+  [data-radix-popper-content-wrapper] > [data-state="open"],
+  [data-radix-popper-content-wrapper] > [data-state="delayed-open"] {
+    animation: ostra-pop-in-bottom 140ms var(--ease-out);
+  }
+  .ostra-pop[data-side="top"][data-state="open"],
+  .ostra-pop[data-side="top"][data-state="delayed-open"],
+  [data-radix-popper-content-wrapper] > [data-side="top"][data-state="open"],
+  [data-radix-popper-content-wrapper] > [data-side="top"][data-state="delayed-open"] {
+    animation-name: ostra-pop-in-top;
+  }
+  .ostra-pop[data-side="left"][data-state="open"],
+  .ostra-pop[data-side="left"][data-state="delayed-open"],
+  [data-radix-popper-content-wrapper] > [data-side="left"][data-state="open"],
+  [data-radix-popper-content-wrapper] > [data-side="left"][data-state="delayed-open"] {
+    animation-name: ostra-pop-in-left;
+  }
+  .ostra-pop[data-side="right"][data-state="open"],
+  .ostra-pop[data-side="right"][data-state="delayed-open"],
+  [data-radix-popper-content-wrapper] > [data-side="right"][data-state="open"],
+  [data-radix-popper-content-wrapper] > [data-side="right"][data-state="delayed-open"] {
+    animation-name: ostra-pop-in-right;
+  }
+  .ostra-pop[data-state="instant-open"],
+  [data-radix-popper-content-wrapper] > [data-state="instant-open"] {
+    animation: ostra-fade-in 80ms var(--ease-out);
+  }
+  .ostra-pop[data-state="closed"],
+  [data-radix-popper-content-wrapper] > [data-state="closed"] {
+    animation: ostra-pop-out 100ms var(--ease-in) forwards;
+  }
+
+  .ostra-scrim,
+  [data-state="open"][class*="bg-(--scrim)"] {
+    animation: ostra-fade-in var(--dur-ui) var(--ease-out);
+  }
+  .ostra-scrim[data-state="closed"],
+  [data-state="closed"][class*="bg-(--scrim)"] {
+    animation: ostra-fade-out var(--dur-fast) var(--ease-in) forwards;
+  }
+
+  .ostra-dialog[data-state="open"],
+  :is([role="dialog"], [role="alertdialog"])[data-state="open"]:not(.ostra-sheet):not([data-radix-popper-content-wrapper] *) {
+    animation: ostra-dialog-in 170ms var(--ease-out);
+  }
+  .ostra-dialog[data-state="closed"],
+  :is([role="dialog"], [role="alertdialog"])[data-state="closed"]:not(.ostra-sheet):not([data-radix-popper-content-wrapper] *) {
+    animation: ostra-dialog-out 110ms var(--ease-in) forwards;
+  }
+
+  .ostra-sheet[data-side="right"],
+  .ostra-sheet[data-side="right"][data-state="open"] {
+    animation: ostra-sheet-in-right var(--dur-panel) var(--ease-out);
+  }
+  .ostra-sheet[data-side="right"][data-state="closed"] {
+    animation: ostra-sheet-out-right 150ms var(--ease-in) forwards;
+  }
+  .ostra-sheet[data-side="left"],
+  .ostra-sheet[data-side="left"][data-state="open"] {
+    animation: ostra-sheet-in-left var(--dur-panel) var(--ease-out);
+  }
+  .ostra-sheet[data-side="left"][data-state="closed"] {
+    animation: ostra-sheet-out-left 150ms var(--ease-in) forwards;
+  }
+  .ostra-sheet[data-side="bottom"],
+  .ostra-sheet[data-side="bottom"][data-state="open"] {
+    animation: ostra-sheet-in-bottom var(--dur-panel) var(--ease-out);
+  }
+  .ostra-sheet[data-side="bottom"][data-state="closed"] {
+    animation: ostra-sheet-out-bottom 150ms var(--ease-in) forwards;
+  }
+
+  .ostra-peek {
+    animation: ostra-peek-in 150ms var(--ease-out);
+  }
+
+  .ostra-collapse[data-state="open"] {
+    animation: ostra-collapse-open 170ms var(--ease-out);
+  }
+  .ostra-collapse[data-state="closed"] {
+    animation: ostra-collapse-close 130ms var(--ease-in) forwards;
+  }
+
+  .ostra-expand {
+    animation: ostra-expand-in var(--dur-ui) var(--ease-out);
+  }
+
+  .ostra-chat-bubble {
+    transform-origin: bottom right;
+    animation: ostra-bubble-in 180ms var(--ease-out);
+  }
+
+  .ostra-chat-enter,
+  .thread-prose {
+    animation: ostra-chat-in var(--dur-ui) var(--ease-out);
+  }
+
+  .thread-prose[data-streaming="true"] > :is(p, ul, ol, pre, blockquote, table, h1, h2, h3) {
+    animation: ostra-fade-in 140ms var(--ease-out);
+  }
+
+  .ostra-pill-enter {
+    animation: ostra-pill-in var(--dur-ui) var(--ease-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin,
+  .animate-pulse {
+    animation: none;
   }
 }

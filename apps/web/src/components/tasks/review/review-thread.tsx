@@ -1,7 +1,7 @@
 "use client";
 
 import { MessageSquareIcon, ScanSearchIcon, WrenchIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 
 import type { FindingId } from "@ostra/protocol";
@@ -63,10 +63,21 @@ export const ReviewThread = ({
 }: ReviewThreadProps) => {
   const [text, setText] = useState("");
   const [includeDrafts, setIncludeDrafts] = useState(true);
+  const messagesBoxRef = useRef<HTMLDivElement>(null);
 
   const trimmed = text.trim();
   const reviewTaskBooting = reviewTaskState === "queued" || reviewTaskState === "preparing";
   const reviewTaskThinking = pipelineState === "ai_reviewing" || reviewTaskState === "running" || reviewTaskBooting;
+
+  useEffect(() => {
+    const box = messagesBoxRef.current;
+    if (box === null) return;
+    const distanceFromBottom = box.scrollHeight - box.scrollTop - box.clientHeight;
+    if (distanceFromBottom < 120) {
+      const reduced = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      box.scrollTo({ top: box.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+    }
+  }, [messages.length, reviewTaskThinking]);
   const canAskReviewAi =
     trimmed.length > 0 &&
     !sendingMessage &&
@@ -122,7 +133,7 @@ export const ReviewThread = ({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4" data-testid="review-thread-messages">
+      <div ref={messagesBoxRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4" data-testid="review-thread-messages">
         {messages.length === 0 ? (
           <p className="text-sm leading-relaxed text-muted" data-testid="review-thread-empty">
             {hasRuns ? t("review.thread.emptyWithRun") : t("review.thread.empty")}
@@ -132,7 +143,7 @@ export const ReviewThread = ({
             const refFinding = msg.findingId === null ? undefined : findingsById.get(msg.findingId);
             if (msg.authorKind === "system") {
               return (
-                <div key={msg.messageId} data-message-kind="system" className="border-y border-line py-2 text-xs text-faint">
+                <div key={msg.messageId} data-message-kind="system" className="ostra-chat-enter border-y border-line py-2 text-xs text-faint">
                   <span className="font-medium text-muted">{t("review.thread.systemLabel")}</span>
                   <span aria-hidden> · </span>
                   <span>{msg.body}</span>
@@ -144,7 +155,7 @@ export const ReviewThread = ({
               const isMe = msg.member !== null && msg.member.memberId === meId;
               const name = isMe ? t("review.thread.you") : (msg.member?.name ?? t("taskPage.someone"));
               return (
-                <div key={msg.messageId} data-message-kind="member" className="rounded-lg border border-line bg-surface px-3 py-2.5">
+                <div key={msg.messageId} data-message-kind="member" className="ostra-chat-enter rounded-lg border border-line bg-surface px-3 py-2.5">
                   <div className="mb-1 flex items-center gap-2 text-xs text-faint">
                     <span aria-hidden className="inline-grid size-[18px] shrink-0 place-items-center rounded-full bg-line-2 text-[9px] font-semibold text-text">
                       {msg.member?.initials ?? initials(name)}
@@ -179,7 +190,7 @@ export const ReviewThread = ({
           })
         )}
         {reviewTaskThinking ? (
-          <div className="flex items-center gap-2 text-xs text-muted" data-testid="review-thread-thinking" role="status">
+          <div className="ostra-chat-enter flex items-center gap-2 text-xs text-muted" data-testid="review-thread-thinking" role="status">
             <Spin />
             <span>{t("review.thread.thinking")}</span>
           </div>
@@ -188,7 +199,7 @@ export const ReviewThread = ({
 
       <div className="shrink-0 border-t border-line bg-bg p-3" data-testid="review-thread-composer">
         {activeFinding === null ? null : (
-          <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-line-2 bg-surface px-2.5 py-1 text-xs" data-testid="discussing-finding-chip">
+          <div className="ostra-expand mb-2 flex items-center justify-between gap-2 rounded-md border border-line-2 bg-surface px-2.5 py-1 text-xs" data-testid="discussing-finding-chip">
             <span className="min-w-0 truncate text-text">
               {t("review.thread.discussing", { title: activeFinding.title })}
             </span>

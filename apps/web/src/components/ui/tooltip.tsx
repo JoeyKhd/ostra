@@ -44,7 +44,7 @@ export const Tooltip = ({
         <TooltipPrimitive.Content
           {...(side === undefined ? {} : { side })}
           sideOffset={6}
-          className={cn("z-50 max-w-[280px] rounded-md border border-line-2 bg-raise px-2.5 py-1.5 text-sm text-text shadow-(--shadow-pop)", className)}
+          className={cn("ostra-pop z-50 max-w-[280px] rounded-md border border-line-2 bg-raise px-2.5 py-1.5 text-sm text-text shadow-(--shadow-pop)", className)}
         >
           {content}
         </TooltipPrimitive.Content>

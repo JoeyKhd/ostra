@@ -86,7 +86,7 @@ export const TrayNoteLine = ({ note, onDismiss, className }: { readonly note: Tr
   if (note === null) return null;
   const red = note.kind === "refused" || note.kind === "runner";
   return (
-    <p className={cn("flex items-start gap-[7px] text-sm", red ? "text-red" : "text-muted", className)} data-testid="composer-note" data-note={note.kind}>
+    <p className={cn("ostra-expand flex items-start gap-[7px] text-sm", red ? "text-red" : "text-muted", className)} data-testid="composer-note" data-note={note.kind}>
       {!red ? (
         <ImageOffIcon aria-hidden className="mt-0.5 size-[14px] shrink-0 stroke-[1.75] text-faint" />
       ) : (

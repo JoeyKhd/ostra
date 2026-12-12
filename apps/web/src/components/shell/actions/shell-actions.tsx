@@ -242,11 +242,11 @@ export const ShellActions = ({ me, children }: { readonly me: RouterOutputs["me"
       {/* One polite live region: what an action did, and a new needs-you item. */}
       <div role="status" aria-live="polite" data-testid="shell-toast" className="pointer-events-none fixed bottom-4 right-4 z-50 max-w-[min(420px,calc(100vw-32px))]">
         {toast === null ? null : (
-          <p key={toast.id} className="rounded-lg border border-line-2 bg-raise px-3.5 py-2.5 text-ui text-text shadow-(--shadow-pop)">{toast.text}</p>
+          <p key={toast.id} className="ostra-pill-enter rounded-lg border border-line-2 bg-raise px-3.5 py-2.5 text-ui text-text shadow-(--shadow-pop)">{toast.text}</p>
         )}
       </div>
       {pending === null ? null : (
-        <div aria-hidden data-testid="shortcut-pending" className="fixed bottom-3 left-3 z-50 rounded-md border border-line-2 bg-surface p-1">
+        <div aria-hidden data-testid="shortcut-pending" className="ostra-pill-enter fixed bottom-3 left-3 z-50 rounded-md border border-line-2 bg-surface p-1">
           <KeyCap>{pending}</KeyCap>
         </div>
       )}

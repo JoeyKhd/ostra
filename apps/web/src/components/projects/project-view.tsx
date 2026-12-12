@@ -3,7 +3,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CircleDashedIcon,
   GitMergeIcon,
@@ -137,7 +136,7 @@ const BandIcon = ({ group, open }: { readonly group: TaskGroup; readonly open: b
     case "in-review":
       return <GitPullRequestIcon aria-hidden className={cn(bandIcon, "text-muted")} />;
     case "finished":
-      return open ? <ChevronDownIcon aria-hidden className={cn(bandIcon, "text-muted")} /> : <ChevronRightIcon aria-hidden className={cn(bandIcon, "text-muted")} />;
+      return <ChevronRightIcon aria-hidden className={cn(bandIcon, "text-muted transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />;
     default:
       return group satisfies never;
   }
@@ -177,11 +176,11 @@ const GroupSection = ({ group, now, wide }: { readonly group: Group; readonly no
     <Collapsible.Root open={open} onOpenChange={setOpen} asChild>
       <section data-group={group.group} className="mt-[14px] first:mt-0">
         <h2 className="text-body">
-          <Collapsible.Trigger className={cn(bandClass, "hover:bg-hover")}>
+          <Collapsible.Trigger className={cn(bandClass, "transition-colors duration-150 hover:bg-hover")}>
             <BandLabel group={group.group} count={group.tasks.length} open={open} />
           </Collapsible.Trigger>
         </h2>
-        <Collapsible.Content>{rows}</Collapsible.Content>
+        <Collapsible.Content className="ostra-collapse">{rows}</Collapsible.Content>
       </section>
     </Collapsible.Root>
   );

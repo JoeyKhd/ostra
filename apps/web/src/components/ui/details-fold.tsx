@@ -35,13 +35,13 @@ export const DetailsFold = ({
         aria-expanded={open}
         aria-controls={id}
         onClick={() => { setOpen(!open); }}
-        className="-ml-1.5 flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[13.5px] font-medium text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal max-sm:min-h-11"
+        className="-ml-1.5 flex min-h-[30px] max-w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[13.5px] font-medium text-muted transition-colors duration-150 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal max-sm:min-h-11"
       >
-        <ChevronRightIcon aria-hidden className={cn("size-[15px] shrink-0 text-faint transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+        <ChevronRightIcon aria-hidden className={cn("size-[15px] shrink-0 text-faint transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />
         <span className="text-text">{t("common.details")}</span>
         {what === undefined ? null : <span className="ml-1 min-w-0 truncate text-[13px] font-normal text-faint">{what}</span>}
       </button>
-      <div id={id} hidden={!open} className="pb-1 pt-1">
+      <div id={id} hidden={!open} className="ostra-expand pb-1 pt-1">
         {children}
       </div>
     </div>

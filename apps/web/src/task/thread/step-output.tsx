@@ -18,7 +18,7 @@ import type { StepLinkKind } from "./words";
 // Agent output is untrusted: it's text, never markup, and nothing here loads anything.
 
 /** The `.out` box: at the subject's x (94px in from the opened run's frame), `--surface`, mono 12.5px. */
-const OUT = "mb-1.5 ml-[94px] mt-0.5 max-h-80 overflow-auto rounded-lg border border-line bg-surface font-mono text-[12.5px] leading-[1.6]";
+const OUT = "ostra-expand mb-1.5 ml-[94px] mt-0.5 max-h-80 overflow-auto rounded-lg border border-line bg-surface font-mono text-[12.5px] leading-[1.6]";
 
 // Terminal colours and cursor moves (CSI and OSC sequences), and every other control character but
 // the newline and the tab, as milestone 3's checks strip them (`@ostra/domain`'s `outputLines`).
@@ -146,7 +146,7 @@ export const StepOutput = ({ step, opens }: { readonly step: RunStep; readonly o
     }
     case "thought":
       // The whole thought, as the agent wrote it: 14px `--muted`, with the opened run's left line.
-      return <p data-part="step-thought" className="mb-1.5 ml-[94px] mt-0.5 whitespace-pre-wrap break-words border-l border-line-2 pl-3.5 text-ui text-muted">{step.text}</p>;
+      return <p data-part="step-thought" className="ostra-expand mb-1.5 ml-[94px] mt-0.5 whitespace-pre-wrap break-words border-l border-line-2 pl-3.5 text-ui text-muted">{step.text}</p>;
     case "setup":
       return <OutputBlock text={step.output.map((line) => line.text).join("")} follow={step.state === "running"} />;
     case "pr-text":

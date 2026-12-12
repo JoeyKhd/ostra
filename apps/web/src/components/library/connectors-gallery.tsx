@@ -63,7 +63,7 @@ const ConnectorCard = ({ entry, installed, admin, onConnect, onSuggest }: {
       data-connector-card={entry.slug}
       data-featured={featured ? "true" : "false"}
       className={cn(
-        "flex min-w-0 flex-col gap-[7px] rounded-[8px] border px-3 pb-2.5 pt-[11px]",
+        "flex min-w-0 flex-col gap-[7px] rounded-[8px] border px-3 pb-2.5 pt-[11px] transition-colors duration-150",
         featured ? "border-line-2 bg-raise" : "border-line bg-surface",
       )}
     >
@@ -79,7 +79,7 @@ const ConnectorCard = ({ entry, installed, admin, onConnect, onSuggest }: {
         {connected > 0 && tone !== null ? (
           <span
             data-testid={`connector-connected-badge-${entry.slug}`}
-            className="inline-flex h-5 items-center gap-[5px] whitespace-nowrap rounded-[4px] border border-line-2 bg-bg px-1.5 text-[11.5px] font-medium text-text-2"
+            className="ostra-pill-enter inline-flex h-5 items-center gap-[5px] whitespace-nowrap rounded-[4px] border border-line-2 bg-bg px-1.5 text-[11.5px] font-medium text-text-2"
           >
             <Dot tone={tone} className="size-1.5 shadow-none" />
             {t("library.connectors.connectedCount", { n: connected })}

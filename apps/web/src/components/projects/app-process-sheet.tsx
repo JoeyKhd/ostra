@@ -199,11 +199,12 @@ export const AppProcessSheet = ({ projectId, mode, processes, repos, serviceCoun
 
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-40 bg-(--scrim)" />
+      <Dialog.Overlay className="ostra-scrim fixed inset-0 z-40 bg-(--scrim)" />
       <Dialog.Content
         aria-describedby={undefined}
         data-testid="app-process-sheet"
-        className="fixed inset-y-0 right-0 z-50 flex w-[min(440px,100vw)] flex-col border-l border-line-2 bg-bg shadow-(--shadow-palette) focus:outline-none max-sm:inset-x-0 max-sm:top-auto max-sm:h-[100dvh] max-sm:w-full max-sm:border-l-0"
+        data-side="right"
+        className="ostra-sheet fixed inset-y-0 right-0 z-50 flex w-[min(440px,100vw)] flex-col border-l border-line-2 bg-bg shadow-(--shadow-palette) focus:outline-none max-sm:inset-x-0 max-sm:top-auto max-sm:h-[100dvh] max-sm:w-full max-sm:border-l-0"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           requestAnimationFrame(() => { document.getElementById(`${id}-name`)?.focus(); });

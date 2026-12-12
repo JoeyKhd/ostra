@@ -702,7 +702,7 @@ export const PrBar = (props: PrBarProps) => {
             data-action="pr-summary"
             className="flex h-[38px] min-w-0 flex-1 items-center gap-2 rounded-lg pl-2 pr-1.5 text-left text-[13.5px] text-text-2 hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-teal"
           >
-            <ChevronRightIcon aria-hidden className={cn("size-[15px] shrink-0 text-faint transition-transform motion-reduce:transition-none", open && "rotate-90 text-muted")} />
+            <ChevronRightIcon aria-hidden className={cn("size-[15px] shrink-0 text-faint transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90 text-muted")} />
             <GitHubMark className="size-4 text-text" />
             <Label bar={bar} />
             <Size size={props.size} className="mr-1 @max-[700px]:hidden" />
@@ -734,7 +734,7 @@ export const PrBar = (props: PrBarProps) => {
       {refusal === null ? null : <p role="alert" className="pb-[11px] pl-[46px] pr-3.5 text-[12.5px] leading-[1.45] text-red" data-part="pr-ask-refused">{refusal}</p>}
       <AiRefused aiAsk={props.aiAsk} className="pb-[11px] pl-[46px] pr-3.5" />
       {open ? (
-        <div id={bodyId} className="pb-3 pl-4 pr-4 pt-3.5">
+        <div id={bodyId} className="ostra-expand pb-3 pl-4 pr-4 pt-3.5">
           <Summary props={props} onAsk={canAsk ? openAsk : null} />
         </div>
       ) : null}

@@ -38,7 +38,7 @@ export const FailureLine = ({ failure, retried = false }: { readonly failure: Tu
   const words = failureWords(failure, t, { agent: agent.name, retried });
   const step = failure.cause === "step" ? failure.step : null;
   return (
-    <div data-part="failure" data-cause={failure.cause} className="-mt-0.5 mb-2 flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap text-ui text-muted">
+    <div data-part="failure" data-cause={failure.cause} className="ostra-chat-enter -mt-0.5 mb-2 flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap text-ui text-muted">
       <CircleXIcon aria-hidden className="size-[14px] shrink-0 text-red" />
       <span className="shrink-0 text-red">{words.title}</span>
       {words.subject === null ? null : <span className="min-w-0 shrink truncate font-mono text-[13px] text-text-2" title={step?.fullSubject ?? words.subject}>{words.subject}</span>}
@@ -114,7 +114,7 @@ const AnswerAnyway = ({ toolCallId, label }: { readonly toolCallId: string | nul
           {label}
         </button>
       )}
-      {open ? <div className="basis-full whitespace-normal">{card}</div> : null}
+      {open ? <div className="ostra-expand basis-full whitespace-normal">{card}</div> : null}
     </>
   );
 };
@@ -138,7 +138,7 @@ export const NoticeLine = ({ notice }: { readonly notice: TurnNotice }) => {
   const { project, capMicroUsd } = useThreadParts();
   const words = noticeWords(notice, t, { project, capMicroUsd });
   return (
-    <div data-part="notice" data-cause={notice.cause} className="mb-2 mt-0.5 flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 text-ui text-muted">
+    <div data-part="notice" data-cause={notice.cause} className="ostra-chat-enter mb-2 mt-0.5 flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 text-ui text-muted">
       <span aria-hidden className="flex shrink-0 text-muted [&_svg]:size-[14px]">{noticeIcon(notice)}</span>
       <span className="min-w-0">{words.text}</span>
       {words.action === null ? null : <NoticeAction kind={words.action.kind} label={words.action.label} notice={notice} />}

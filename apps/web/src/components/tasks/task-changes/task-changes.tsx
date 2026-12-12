@@ -270,7 +270,7 @@ export const ReviewBar = ({ drafts, review }: { readonly drafts: readonly DiffCo
   const notDriver = review.delivery.kind === "not-driver";
   const tooMany = drafts.length > MAX_SEND;
   return (
-    <div data-review-bar>
+    <div data-review-bar className="ostra-expand">
       <div className="flex min-h-[52px] flex-wrap items-center gap-3 rounded-lg border border-line-2 bg-surface px-3.5 py-2.5">
         <MessageSquareIcon aria-hidden className="size-[15px] shrink-0 stroke-[1.75] text-muted" />
         <div className="min-w-0 flex-1">
@@ -474,7 +474,7 @@ export const DiffBrowser = ({
       {deleted === null && footerNode === null ? null : (
         <div className="mt-3 shrink-0">
           {deleted === null ? null : (
-            <p className="mb-2 flex items-center gap-1 text-xs text-muted" role="status">
+            <p className="ostra-expand mb-2 flex items-center gap-1 text-xs text-muted" role="status">
               {t("changes.deleted")}
               <Button variant="link" className="text-xs font-normal" onClick={() => { onUndoDelete(deleted); setDeleted(null); }}>
                 {t("changes.undo")}

@@ -48,7 +48,7 @@ export const NavLink = ({ href, icon, children, end, exact = false, current, tit
       {...(title === undefined ? {} : { title })}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center whitespace-nowrap rounded-sm font-medium text-text-2 hover:bg-hover hover:text-text [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg]:text-faint",
+        "flex items-center whitespace-nowrap rounded-sm font-medium text-text-2 transition-colors duration-150 hover:bg-hover hover:text-text [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg]:text-faint",
         density === "sheet" ? "h-11 gap-3 px-2.5 text-[15px] [&_svg]:size-[18px]" : "h-7 gap-2.5 px-2 text-ui [&_svg]:size-4",
         active && "bg-sel text-text hover:bg-sel [&_svg]:text-text",
       )}

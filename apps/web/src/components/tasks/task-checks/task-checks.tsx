@@ -2,7 +2,6 @@
 
 import {
   ArrowUpRightIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -206,8 +205,9 @@ export const FixRow = ({ failing, agent, delivery, state, downloadUrl, onFix, on
   </div>
 );
 
-const Chevron = ({ open }: { readonly open: boolean }) =>
-  open ? <ChevronDownIcon aria-hidden className="size-[14px] shrink-0 stroke-[1.75] text-muted" /> : <ChevronRightIcon aria-hidden className="size-[14px] shrink-0 stroke-[1.75] text-muted" />;
+const Chevron = ({ open }: { readonly open: boolean }) => (
+  <ChevronRightIcon aria-hidden className={cn("size-[14px] shrink-0 stroke-[1.75] text-muted transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-90")} />
+);
 
 /** A summary's parts: failures first in red, passes in green, joined by faint dots. */
 const SummaryParts = ({ checks }: { readonly checks: readonly CheckRunView[] }) =>
@@ -306,7 +306,7 @@ export const TurnSection = ({ turn, newest, now, repos, fix }: TurnSectionProps)
               }}
             >
               <Collapsible.Trigger className="w-full text-left">{row}</Collapsible.Trigger>
-              <Collapsible.Content>
+              <Collapsible.Content className="ostra-collapse">
                 <CheckOutput check={check} />
               </Collapsible.Content>
             </Collapsible.Root>
@@ -332,7 +332,7 @@ export const TurnSection = ({ turn, newest, now, repos, fix }: TurnSectionProps)
         <span className="ml-auto flex items-center gap-1.5 text-[12.5px]">{running ? <span className="text-muted">{t("checks.running")}</span> : <SummaryParts checks={turn.checks} />}</span>
         {running ? null : <span className="ml-3 font-mono text-xs text-faint">{formatCheckDuration(turnTotalMs(turn))}</span>}
       </Collapsible.Trigger>
-      <Collapsible.Content>
+      <Collapsible.Content className="ostra-collapse">
         {sections === null
           ? rowsOf(turn.checks)
           : sections.map((section) => (

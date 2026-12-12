@@ -28,7 +28,7 @@ export const Peek = () => {
       data-shell-peek={space}
       onPointerEnter={control.hold}
       onPointerLeave={control.leave}
-      className="fixed bottom-2 left-[70px] top-2 z-40 w-60 overflow-hidden rounded-[10px] border border-line-2 bg-raise shadow-(--shadow-pop)"
+      className="ostra-peek fixed bottom-2 left-[70px] top-2 z-40 w-60 overflow-hidden rounded-[10px] border border-line-2 bg-raise shadow-(--shadow-pop)"
     >
       <SpacePanel space={space} mode="peek" onNavigate={control.close} />
     </div>
@@ -54,8 +54,8 @@ export const RailOverlay = () => {
   if (!open) return null;
   return (
     <>
-      <div aria-hidden onClick={hide} className="fixed inset-y-0 left-16 right-0 z-30 bg-(--scrim)" />
-      <div className="fixed inset-y-0 left-16 z-40 border-r border-line bg-bg" style={{ width: shell.choice.width }}>
+      <div aria-hidden onClick={hide} className="ostra-scrim fixed inset-y-0 left-16 right-0 z-30 bg-(--scrim)" />
+      <div data-side="left" className="ostra-sheet fixed inset-y-0 left-16 z-40 border-r border-line bg-bg" style={{ width: shell.choice.width }}>
         <SpacePanel space={shell.space} mode="overlay" onNavigate={hide} />
       </div>
     </>

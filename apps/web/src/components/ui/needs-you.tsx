@@ -93,7 +93,7 @@ export const NeedsYou = ({ title, children, actions, footer, className, item, ne
       aria-labelledby={titleId}
       tabIndex={focusOnAppear ? -1 : undefined}
       className={cn(
-        "border-l-(length:--rule-needs-you)",
+        "ostra-chat-enter border-l-(length:--rule-needs-you)",
         // In the thread the ring shows for the keyboard only: a block that takes the focus as it appears draws none for a pointer.
         inThread ? "mb-2 mt-3 py-0.5 pl-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal" : "pl-3 focus:outline-2 focus:outline-offset-2 focus:outline-teal",
         tone === "amber" ? "border-amber" : "border-line-2",

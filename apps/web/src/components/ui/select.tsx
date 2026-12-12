@@ -15,14 +15,14 @@ export const SelectGroup = SelectPrimitive.Group;
 export const SelectTrigger = ({ className, children, ...props }: ComponentProps<typeof SelectPrimitive.Trigger>) => (
   <SelectPrimitive.Trigger
     className={cn(
-      "inline-flex h-[30px] min-w-0 items-center gap-2 rounded-md border border-control-line bg-transparent px-2.5 text-left text-body text-text hover:bg-hover focus-visible:border-faint disabled:opacity-50 data-[placeholder]:text-faint [&_svg]:size-[15px] [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
+      "group inline-flex h-[30px] min-w-0 items-center gap-2 rounded-md border border-control-line bg-transparent px-2.5 text-left text-body text-text transition-colors duration-150 hover:bg-hover focus-visible:border-faint disabled:opacity-50 data-[placeholder]:text-faint [&_svg]:size-[15px] [&_svg]:shrink-0 [&_svg]:stroke-[1.75]",
       className,
     )}
     {...props}
   >
     {children}
     <SelectPrimitive.Icon asChild>
-      <ChevronDownIcon aria-hidden className="ml-auto text-muted" />
+      <ChevronDownIcon aria-hidden className="ml-auto text-muted transition-transform duration-150 ease-out group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
     </SelectPrimitive.Icon>
   </SelectPrimitive.Trigger>
 );
@@ -33,7 +33,7 @@ export const SelectContent = ({ className, children, position = "popper", sideOf
       position={position}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-md border border-line-2 bg-raise p-1 text-body text-text shadow-(--shadow-pop)",
+        "ostra-pop z-50 max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-md border border-line-2 bg-raise p-1 text-body text-text shadow-(--shadow-pop)",
         className,
       )}
       {...props}
@@ -46,7 +46,7 @@ export const SelectContent = ({ className, children, position = "popper", sideOf
 export const SelectItem = ({ className, children, ...props }: ComponentProps<typeof SelectPrimitive.Item>) => (
   <SelectPrimitive.Item
     className={cn(
-      "relative flex h-[30px] cursor-default select-none items-center gap-2 rounded-sm pl-2 pr-7 text-text outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-teal data-[disabled]:opacity-50 data-[highlighted]:bg-sel [&_svg]:size-[14px] [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg]:text-muted",
+      "relative flex h-[30px] cursor-default select-none items-center gap-2 rounded-sm pl-2 pr-7 text-text outline-none transition-colors duration-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-teal data-[disabled]:opacity-50 data-[highlighted]:bg-sel [&_svg]:size-[14px] [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg]:text-muted",
       className,
     )}
     {...props}
