@@ -8,11 +8,22 @@ import { startGitUpstream } from "@ostra/adapter-sdk/testing";
 import { decideEnvironmentProposal, ONBOARDING_HOST_LINE, postgresAuditLog, postgresChangeNotices, startOnboarding } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import type { SeededMember } from "@ostra/db/testing";
-import { boxIdSchema, environmentProposalIdSchema, repoIdSchema, environmentProposalResponseSchema, leaseEpochSchema, memberIdSchema, runnerPaths } from "@ostra/protocol";
+import {
+  boxIdSchema,
+  environmentProposalIdSchema,
+  environmentProposalResponseSchema,
+  leaseEpochSchema,
+  memberIdSchema,
+  memoryProposalResponseSchema,
+  repoIdSchema,
+  repoMemoryMapSaveResponseSchema,
+  runnerPaths,
+} from "@ostra/protocol";
 import type { EnvironmentProposal, EnvironmentProposalId, RepoId, TaskId } from "@ostra/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { buildTaskSpec } from "../dispatch/task-spec.ts";
+import { handleMemoryEndpoint } from "../memory/endpoints.ts";
 import { handleEnvironmentProposalEndpoint } from "../runner-http/environment-proposal.ts";
 import { FakeModelProvider } from "../testing/fake-adapters.ts";
 import { postJson, startGateway } from "../testing/harness.ts";
@@ -44,6 +55,7 @@ beforeAll(async () => {
   h.codeHost.repoFiles.set(`${REPO}@main:AGENTS.md`, "# Agents\n");
   gateway = await startGateway(h.db, h.test.url, {}, (gw) => [
     handleEnvironmentProposalEndpoint({ db: h.db, tokens: gw.context.tokens, taskTokens: gw.context.taskTokens, jobs: h.jobs, notices: postgresChangeNotices, clock: h.clock, secretStore: h.secretStore, logger: h.logger }),
+    handleMemoryEndpoint({ db: h.db, tokens: gw.context.tokens, taskTokens: gw.context.taskTokens, secretStore: h.secretStore, audit: postgresAuditLog, clock: h.clock, logger: h.logger }),
   ]);
 });
 
@@ -146,8 +158,10 @@ describe("F-113: starting the onboarding task", () => {
     const spec = await buildTaskSpec({ db: h.db, codeHost: h.codeHost, secretStore: h.secretStore }, { taskId, runnerId: h.runner.runnerId, leaseEpoch: leaseEpochSchema.parse(1) });
     if (!spec.ok) throw new Error(spec.message);
     expect(spec.spec.snapshot).toBeUndefined();
-    expect(spec.spec.tools).toEqual(["environment", "pr-text"]);
+    expect(spec.spec.tools).toEqual(["environment", "pr-text", "memory", "app"]);
     expect(spec.spec.commitPaths).toEqual(["AGENTS.md"]);
+    expect(spec.spec.prompt).toContain("memory_save_repo_map");
+    expect(spec.spec.prompt).toContain("memory_propose");
     expect(spec.spec.prompt).not.toContain(ONBOARDING_HOST_LINE);
 
     // On a host's box: no host cache either, and the prompt says services aren't started there.
@@ -312,4 +326,54 @@ describe("F-113: the decision", () => {
       await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, 60_000);
+
+  it("F-186/c2, F-111/c1: an onboarding task saves a repo map and proposes project memory through core's memory endpoints", async () => {
+    const taskId = await start();
+    const { token } = await lease(taskId, "docker");
+
+    const mapAnswer = await postJson(
+      `${gateway.url}${runnerPaths.taskMemoryRepoMaps(taskId)}`,
+      {
+        repo: REPO,
+        summary: "Core service repository handling job dispatch and webhook ingestion.",
+        architecture: "apps/core HTTP gateway talks to Postgres and sibling repo ostra-test/test2.",
+        commands: "pnpm test",
+        keyPaths: ["AGENTS.md", "src/index.ts"],
+        analyzedSha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      },
+      token,
+    );
+    expect(mapAnswer.status).toBe(200);
+    const savedMap = repoMemoryMapSaveResponseSchema.parse(mapAnswer.body);
+    expect(savedMap).toMatchObject({ repoId: h.world.repoId, version: 1, verified: false });
+
+    const proposalAnswer = await postJson(
+      `${gateway.url}${runnerPaths.taskMemoryProposals(taskId)}`,
+      {
+        title: "Cross-repo contract between test1 and test2",
+        body: "test1 publishes schema changes that test2 consumes during build.",
+        kind: "architecture",
+        scope: "project",
+        relatesTo: null,
+        relation: null,
+      },
+      token,
+    );
+    expect(proposalAnswer.status).toBe(200);
+    const proposedNote = memoryProposalResponseSchema.parse(proposalAnswer.body);
+    expect("proposalId" in proposedNote).toBe(true);
+
+    const storedMap = await h.db.repoMemoryMap.findUniqueOrThrow({
+      where: {
+        organizationId_projectId_repoId: {
+          organizationId: h.world.organizationId,
+          projectId: h.world.projectId,
+          repoId: h.world.repoId,
+        },
+      },
+    });
+    expect(storedMap.sourceTaskId).toBe(taskId);
+    expect(storedMap.summary).toContain("Core service repository");
+    await h.db.repoMemoryMap.delete({ where: { id: storedMap.id } });
+  });
 });

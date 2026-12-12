@@ -9,7 +9,10 @@ import { requireOrganizationAdmin } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import { detectEnvironment, pathsToRead } from "../environment/detect.ts";
 import type { DetectedEnvironment } from "../environment/detect.ts";
+import { pathsToReadWithOverview, synthesizeInitialRepoMap } from "../environment/detect-repo-map.ts";
 import { draftFromRepos } from "../environment/repo-drafts.ts";
+import { scanMemoryText } from "../memory/secret-scan.ts";
+import { organizationSecretValues } from "../memory/store.ts";
 import type { Ports } from "../ports.ts";
 import { ensureBuiltInAgentProfile } from "./agent-profiles.ts";
 import { newProjectCodeProfileInTx } from "../claude/setup.ts";
@@ -102,6 +105,30 @@ export const readRepoDetection = async (
 export const detectRepoEnvironment = async (codeHost: CodeHostAdapter, access: RepoAccess, ref: string): Promise<DetectedEnvironment> => {
   const read = await readRepoDetection(codeHost, access, ref);
   return read.ok ? read.detection : detectionWithoutFiles(read.reason);
+};
+
+/** Reads the repo's files for project creation: environment detection plus overview files for the Day-0 repo map. */
+const readRepoForProjectCreation = async (
+  codeHost: CodeHostAdapter,
+  access: RepoAccess,
+  ref: string,
+): Promise<{
+  readonly detection: DetectedEnvironment;
+  readonly tree: readonly string[] | null;
+  readonly files: ReadonlyMap<string, string>;
+}> => {
+  const listed = await codeHost.listTree(access, ref);
+  const tree = listed.ok ? listed.value : null;
+  const read = await codeHost.readFiles(access, ref, pathsToReadWithOverview(tree));
+  if (!read.ok) {
+    return {
+      detection: detectionWithoutFiles(`its files could not be read: ${read.error.message}`),
+      tree,
+      files: new Map(),
+    };
+  }
+  const files = new Map(read.value.files.map((file) => [file.path, file.content] as const));
+  return { detection: detectEnvironment({ tree, files }), tree, files };
 };
 
 /** A draft with nothing read from the repo, and why (F-112): what detection says when it can't read it. */
@@ -208,14 +235,22 @@ export const createProject: CreateProject = async (deps, input) => {
   const builtInKindProfiles = await ensureBuiltInKindProfilesInTx(tx, organizationId);
   const poolId = await ensureDefaultPool(tx, organizationId);
 
-  // F-112: each repo's files, through its own App's installation, in the project's order.
-  const detections = [];
+  // F-112 & F-186: each repo's files, through its own App's installation, in the project's order
+  // (one batched `readFiles` call per repo for both environment detection and Day-0 repo maps).
+  const detections: {
+    readonly fullName: RepoFullName;
+    readonly detection: DetectedEnvironment;
+    readonly tree: readonly string[] | null;
+    readonly files: ReadonlyMap<string, string>;
+  }[] = [];
   for (const entry of reached) {
     const fullName = repoFullNameSchema.parse(entry.hostRepo.fullName);
-    detections.push({
-      fullName,
-      detection: await detectRepoEnvironment(deps.adapters.codeHost, { app: entry.app, installationId: entry.installationId, repo: fullName }, entry.hostRepo.defaultBranch),
-    });
+    const scanned = await readRepoForProjectCreation(
+      deps.adapters.codeHost,
+      { app: entry.app, installationId: entry.installationId, repo: fullName },
+      entry.hostRepo.defaultBranch,
+    );
+    detections.push({ fullName, ...scanned });
   }
   const detection = detections[0]?.detection ?? detectionWithoutFiles("the project has no repo");
   const draft = draftFromRepos(detections);
@@ -238,6 +273,13 @@ export const createProject: CreateProject = async (deps, input) => {
   // Each repo at its place in the order (F-098), each in its own folder.
   const taken = new Set<string>();
   let firstRepoId: RepoId | null = null;
+  const createdRepos: {
+    readonly repoId: RepoId;
+    readonly fullName: RepoFullName;
+    readonly tree: readonly string[] | null;
+    readonly files: ReadonlyMap<string, string>;
+    readonly detection: DetectedEnvironment;
+  }[] = [];
   for (const [position, entry] of reached.entries()) {
     const checkoutDir = position === 0 ? checkoutDirOf(entry.hostRepo.fullName) : checkoutDirFor(repoFullNameSchema.parse(entry.hostRepo.fullName), taken);
     taken.add(checkoutDir);
@@ -255,10 +297,87 @@ export const createProject: CreateProject = async (deps, input) => {
       },
       select: { id: true },
     });
-    firstRepoId ??= repoIdSchema.parse(created.id);
+    const repoId = repoIdSchema.parse(created.id);
+    firstRepoId ??= repoId;
+    const scanned = detections[position];
+    if (scanned !== undefined) {
+      createdRepos.push({
+        repoId,
+        fullName: scanned.fullName,
+        tree: scanned.tree,
+        files: scanned.files,
+        detection: scanned.detection,
+      });
+    }
   }
   if (firstRepoId === null) {
     throw new Error("a project has a first repo");
+  }
+  // F-186 (ADR 0082): seed compact, secret-scanned Day-0 RepoMemoryMaps so every session starts
+  // oriented without waiting for a human to author the first note. Skips empty/bare stubs and
+  // strips tainted doc files if a README happens to contain a secret-shaped token.
+  const allRepoNames = createdRepos.map((repo) => repo.fullName);
+  const initialMapCandidates = createdRepos.flatMap((repo) => {
+    const siblingRepos = allRepoNames.filter((name) => name !== repo.fullName);
+    const map = synthesizeInitialRepoMap({
+      projectName: input.name,
+      fullName: repo.fullName,
+      siblingRepos,
+      tree: repo.tree,
+      files: repo.files,
+      detection: repo.detection,
+    });
+    return map === null ? [] : [{ repo, siblingRepos, map }];
+  });
+  if (initialMapCandidates.length > 0) {
+    const secretValues = await organizationSecretValues(tx, deps.adapters.secretStore, organizationId);
+    const seededAt = new Date(deps.clock.now());
+    const DOC_FILES = new Set(["README.md", "readme.md", "AGENTS.md"]);
+    for (const candidate of initialMapCandidates) {
+      let chosen: typeof candidate.map | null = candidate.map;
+      const initialScan = scanMemoryText(
+        [chosen.summary, chosen.architecture, chosen.commands, ...chosen.keyPaths],
+        secretValues,
+      );
+      if (!initialScan.ok) {
+        const strippedFiles = new Map([...candidate.repo.files.entries()].filter(([filePath]) => !DOC_FILES.has(filePath)));
+        const fallback = synthesizeInitialRepoMap({
+          projectName: input.name,
+          fullName: candidate.repo.fullName,
+          siblingRepos: candidate.siblingRepos,
+          tree: candidate.repo.tree,
+          files: strippedFiles,
+          detection: candidate.repo.detection,
+        });
+        if (
+          fallback !== null &&
+          scanMemoryText([fallback.summary, fallback.architecture, fallback.commands, ...fallback.keyPaths], secretValues).ok
+        ) {
+          chosen = fallback;
+        } else {
+          chosen = null;
+        }
+      }
+      if (chosen !== null) {
+        await tx.repoMemoryMap.create({
+          data: {
+            organizationId,
+            projectId,
+            repoId: candidate.repo.repoId,
+            summary: chosen.summary,
+            architecture: chosen.architecture,
+            commands: chosen.commands,
+            keyPaths: [...chosen.keyPaths],
+            analyzedSha: null,
+            version: 1,
+            verified: false,
+            updatedByMemberId: null,
+            createdAt: seededAt,
+            updatedAt: seededAt,
+          },
+        });
+      }
+    }
   }
   await tx.projectPool.create({ data: { organizationId, projectId, poolId } });
   // The environment starts as a draft: the setup script and base image detected from each repo, to

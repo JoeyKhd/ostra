@@ -2029,6 +2029,11 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       logger: log,
       ...listen,
     });
+    const requestedToolSets = taskSpecToolSets(taskSpec);
+    const serveMemoryTools =
+      taskSpec.memory !== undefined && taskSpec.memory !== null
+        ? taskSpec.memory.tools
+        : taskSpec.memory === null && agent?.capabilities.memory === "mcp" && requestedToolSets.includes("memory");
     mcp = await startMcpTools({
       taskId: taskSpec.taskId,
       repos: taskSpec.repos.map((repo) => ({ repoId: repo.repoId, fullName: repo.fullName, prTemplate: repo.prTemplate })),
@@ -2041,7 +2046,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         void emit(event);
       },
       // Minor 5 (tickets 22 and 23): exactly the tool sets the spec names, and core's endpoints for the new ones.
-      tools: taskSpecToolSets(taskSpec),
+      tools: requestedToolSets,
       team: deps.link.team,
       ...(deps.link.meetings === undefined ? {} : { meetings: deps.link.meetings }),
       // Minor 7 (ticket 12): the box's app, which is there once the box is ready; the agent starts after that.
@@ -2052,8 +2057,9 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         screenshot: (input) => (pictures === undefined ? Promise.resolve({ text: BOX_NOT_READY, isError: true }) : pictures.screenshotForTool(input)),
         record: (input) => (pictures === undefined ? Promise.resolve({ text: BOX_NOT_READY, isError: true }) : pictures.recordForTool(input)),
       },
-      // Minor 3 (ticket 20, F-110): the memory tools, when the spec offers them.
-      ...(taskSpec.memory?.tools === true
+      // Minor 3 (ticket 20, F-110) & F-186: the memory tools, when the spec offers them or when a
+      // minor-3+ empty project (`memory: null`) runs an MCP agent with the `memory` toolset.
+      ...(serveMemoryTools
         ? {
             memory: {
               link: deps.link.memory,

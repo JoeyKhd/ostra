@@ -1,6 +1,8 @@
 import {
   CI_FILES_DIR,
   markedBlock,
+  MEMORY_PROPOSE_TOOL,
+  MEMORY_SAVE_REPO_MAP_TOOL,
   ONE_ORIGIN_RULE,
   PROPOSE_ENVIRONMENT_TOOL,
   roundFraming,
@@ -199,6 +201,10 @@ export const onboardingPrompt = (input: { readonly repos: readonly DraftEnvironm
       ].join("\n"),
     ),
     ...onboardingAppLines(input.appProcesses ?? []),
+    [
+      `While inspecting each repository, call ${MEMORY_SAVE_REPO_MAP_TOOL} once per repository with a concise summary, architecture layout, key commands, key paths and current git HEAD SHA (analyzedSha) — keep it compact (a few KiB at most, no raw file dumps or secrets) and note how repositories or services connect.`,
+      `If you find non-obvious project conventions, domain terms or cross-repository contracts future tasks should know, propose 1–3 brief notes with ${MEMORY_PROPOSE_TOOL}.`,
+    ].join("\n"),
     [
       `When the setup runs and the checks pass, call the ${PROPOSE_ENVIRONMENT_TOOL} tool once with each repository's setup script, checks and the names of the variables it needs.`,
       "Never put a variable's value, a token or a key in the proposal: name the variable, and a project admin sets its value.",

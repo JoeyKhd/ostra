@@ -1399,11 +1399,11 @@ export const taskSpecReviewFixture: TaskSpec = {
   tools: ["review", "memory"],
 };
 
-/** An onboarding task's spec: a code task that proposes its environment and commits only `AGENTS.md`. */
+/** An onboarding task's spec: a code task that proposes its environment, seeds memory, and commits only `AGENTS.md`. */
 export const taskSpecOnboardingFixture: TaskSpec = {
   ...taskSpecMinor3Fixture,
   kind: "code",
-  tools: ["environment", "pr-text"],
+  tools: ["environment", "pr-text", "memory"],
   commitPaths: ["AGENTS.md"],
 };
 

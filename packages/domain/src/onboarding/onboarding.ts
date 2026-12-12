@@ -51,8 +51,8 @@ import { appendServerEvent } from "../use-cases/server-events.ts";
 // and its snapshot as they are; an onboarding proposal supersedes only another onboarding one.
 // Scripts, commands, notes and the agent's words never reach a log line.
 
-/** The sidecar's tools for an onboarding task: the proposal, and the PR's text for its `AGENTS.md` PR. */
-export const ONBOARDING_TOOLS = ["environment", "pr-text"] as const satisfies readonly OstraToolSet[];
+/** The sidecar's tools for an onboarding task: the proposal, PR text for `AGENTS.md`, and memory seeding. */
+export const ONBOARDING_TOOLS = ["environment", "pr-text", "memory"] as const satisfies readonly OstraToolSet[];
 
 /** The only paths an onboarding turn commits, in every repo (ADR 0038). */
 export const ONBOARDING_COMMIT_PATHS = ["AGENTS.md"] as const;

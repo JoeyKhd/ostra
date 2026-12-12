@@ -167,7 +167,7 @@ describe("F-140: the task spec", () => {
     expect(isTaskOfferable(at7, 6)).toMatchObject({ offerable: false, reason: "app-processes", minMinor: 7 });
 
     // An agent that can't reach ostra's MCP server gets the processes and the screenshots, no tools.
-    const plain = await specOf({ db: h.db, codeHost: h.codeHost, secretStore: h.secretStore }, task.taskId, 7);
+    const plain = await specOf({ db: h.db, codeHost: h.codeHost, secretStore: h.secretStore, agentMemory: () => "index-only" }, task.taskId, 7);
     expect(plain.environment.appProcesses?.map((process) => process.name)).toEqual(["web", "api"]);
     expect(plain.tools).toBeUndefined();
 
@@ -276,12 +276,12 @@ describe("F-140: onboarding", () => {
       ["api", 3001, "npm run api", false],
       ["docs", 4000, "npm run docs", false],
     ]);
-    expect(spec.tools).toEqual(["environment", "pr-text", "app"]);
+    expect(spec.tools).toEqual(["environment", "pr-text", "memory", "app"]);
     expect(spec.prompt).not.toContain(ONBOARDING_NO_APP_TOOLS_LINE);
     // A minor-6 runner's box has no app tools: the agent leaves the processes out.
     const old = await specOf(mcpSpecDeps(), taskId, 6);
     expect(old.prompt).toContain(ONBOARDING_NO_APP_TOOLS_LINE);
-    expect(old.tools).toEqual(["environment", "pr-text"]);
+    expect(old.tools).toEqual(["environment", "pr-text", "memory"]);
 
     // The agent's turn through core's real ingest: it starts the declared processes in order, each
     // ready, and takes the primary's screenshot. The event log, the stored attachment and the

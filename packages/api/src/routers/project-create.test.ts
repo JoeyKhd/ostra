@@ -124,4 +124,75 @@ describe("F-086: creating a project", () => {
       harness.fakes.tracker.adapter = saved;
     }
   });
+
+  it("F-186/c1: creating a project seeds compact, secret-scanned Day-0 repo maps with sibling relationships", async () => {
+    const prevWeb = harness.fakes.codeHost.files.get("ostra-test/web");
+    const prevApi = harness.fakes.codeHost.files.get("ostra-test/api");
+    const fakeSecret = `ghp_${"A".repeat(36)}`;
+    harness.fakes.codeHost.files.set(
+      "ostra-test/web",
+      new Map([
+        [
+          "package.json",
+          JSON.stringify({
+            name: "storefront",
+            description: "Next.js storefront UI talking to the billing API",
+            packageManager: "pnpm@10.0.0",
+            scripts: { dev: "next dev", test: "vitest run", lint: "eslint ." },
+          }),
+        ],
+        ["README.md", "# Storefront\n\nCustomer-facing Next.js web application.\n"],
+      ]),
+    );
+    harness.fakes.codeHost.files.set(
+      "ostra-test/api",
+      new Map([
+        [
+          "package.json",
+          JSON.stringify({
+            name: "billing-api",
+            description: "Billing HTTP service for invoices and webhooks",
+            scripts: { test: "vitest run" },
+          }),
+        ],
+        ["README.md", `# Billing API\n\nExample leaked token ${fakeSecret} should never enter memory.\n`],
+      ]),
+    );
+    try {
+      const admin = await harness.as(harness.fixture.a.admin);
+      const created = await admin.projects.create({
+        name: "Seeded Memory Project",
+        slug: "seeded-memory",
+        access: "open",
+        repo: repoInput("ostra-test/web"),
+        moreRepos: [repoInput("ostra-test/api")],
+      });
+      const repos = await harness.test.db.repo.findMany({
+        where: { projectId: created.projectId },
+        orderBy: { position: "asc" },
+        select: { id: true, fullName: true },
+      });
+      const maps = await harness.test.db.repoMemoryMap.findMany({
+        where: { projectId: created.projectId },
+      });
+      expect(maps).toHaveLength(2);
+      const mapByRepo = new Map(maps.map((map) => [map.repoId, map] as const));
+      const [webRepo, apiRepo] = repos;
+      const webMap = webRepo === undefined ? undefined : mapByRepo.get(webRepo.id);
+      const apiMap = apiRepo === undefined ? undefined : mapByRepo.get(apiRepo.id);
+      expect(webRepo?.fullName).toBe("ostra-test/web");
+      expect(webMap?.version).toBe(1);
+      expect(webMap?.verified).toBe(false);
+      expect(webMap?.summary).toContain("Next.js storefront UI");
+      expect(webMap?.summary).toContain("ostra-test/api");
+      expect(webMap?.commands).toContain("pnpm test");
+      expect(apiRepo?.fullName).toBe("ostra-test/api");
+      expect(apiMap?.summary).toContain("Billing HTTP service");
+      expect(apiMap?.summary).not.toContain(fakeSecret);
+      expect(apiMap?.architecture).not.toContain(fakeSecret);
+    } finally {
+      if (prevWeb !== undefined) harness.fakes.codeHost.files.set("ostra-test/web", prevWeb);
+      if (prevApi !== undefined) harness.fakes.codeHost.files.set("ostra-test/api", prevApi);
+    }
+  });
 });
