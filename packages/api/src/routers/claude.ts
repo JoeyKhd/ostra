@@ -167,23 +167,36 @@ export const claudeRouter = router({
     const { db, ports } = ctx.deps;
     const scope = ctx.scope;
     const now = ports.clock.now();
-    const rows = await db.claudeSubscription.findMany({
-      where: { organizationId: scope.organizationId },
-      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-      include: { projects: { select: { project: { select: { id: true, organizationId: true, name: true, access: true } } } } },
-    });
-    const organization = await db.organization.findUniqueOrThrow({ where: { id: scope.organizationId }, select: { name: true } });
-    const subscriptions = [];
-    for (const row of rows) {
-      const subscriptionId = claudeSubscriptionIdSchema.parse(row.id);
-      const share = await ostraShareOfWindow(db, { organizationId: scope.organizationId, memberId: scope.memberId, subscriptionId, now });
-      // The tasks it paid are the caller's own; one in a project they can no longer open stays in the sums, unnamed.
-      const topTasks = await db.task.findMany({
-        where: { id: { in: (share?.top ?? []).map((task) => task.taskId) }, organizationId: scope.organizationId },
-        select: { id: true, title: true, project: { select: { id: true, organizationId: true, access: true } } },
-      });
-      const topTitles = new Map(topTasks.filter((task) => visibleProjects(scope, [projectAccessOf(task.project)]).length === 1).map((task) => [task.id, task.title]));
-      subscriptions.push({
+    const [rows, organization, switchOn] = await Promise.all([
+      db.claudeSubscription.findMany({
+        where: { organizationId: scope.organizationId },
+        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+        include: { projects: { select: { project: { select: { id: true, organizationId: true, name: true, access: true } } } } },
+      }),
+      db.organization.findUniqueOrThrow({ where: { id: scope.organizationId }, select: { name: true } }),
+      memberSubscriptionsOnInTx(db, scope.organizationId),
+    ]);
+    const parsedRows = rows.map((row) => ({ row, subscriptionId: claudeSubscriptionIdSchema.parse(row.id) }));
+    const shares = await Promise.all(
+      parsedRows.map(({ subscriptionId }) =>
+        ostraShareOfWindow(db, { organizationId: scope.organizationId, memberId: scope.memberId, subscriptionId, now }),
+      ),
+    );
+    // The tasks it paid are the caller's own; one in a project they can no longer open stays in the sums, unnamed.
+    const topTaskIds = [...new Set(shares.flatMap((share) => (share?.top ?? []).map((task) => task.taskId)))];
+    const topTasks =
+      topTaskIds.length === 0
+        ? []
+        : await db.task.findMany({
+            where: { id: { in: topTaskIds }, organizationId: scope.organizationId },
+            select: { id: true, title: true, project: { select: { id: true, organizationId: true, access: true } } },
+          });
+    const topTitles = new Map(
+      topTasks.filter((task) => visibleProjects(scope, [projectAccessOf(task.project)]).length === 1).map((task) => [task.id, task.title] as const),
+    );
+    const subscriptions = parsedRows.map(({ row, subscriptionId }, index) => {
+      const share = shares[index] ?? null;
+      return {
         id: subscriptionId,
         name: row.name,
         method: row.method === "sign_in" ? ("sign-in" as const) : ("pasted" as const),
@@ -230,9 +243,9 @@ export const claudeRouter = router({
                   return title === undefined ? [] : [{ taskId: taskIdSchema.parse(task.taskId), projectId: task.projectId, title, turns: task.turns, tokens: task.tokens }];
                 }),
               },
-      });
-    }
-    return { subscriptions, switchOn: await memberSubscriptionsOnInTx(db, scope.organizationId), organizationName: organization.name };
+      };
+    });
+    return { subscriptions, switchOn, organizationName: organization.name };
   }),
   signIn: signInRouter,
   /** Connects a pasted `claude setup-token` token: checked by Claude's profile read, kept a year. */

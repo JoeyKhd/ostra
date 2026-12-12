@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { secretRefSchema } from "@ostra/adapter-sdk";
+import { Prisma } from "@ostra/db";
 import {
   acceptUpdate,
   addSource,
@@ -31,6 +33,7 @@ import {
   setSourceRule,
   SOURCE_RULES,
   sourcePolicyOf,
+  storedServerInputsSchema,
   subjectOfSource,
   suggestItem,
   SUGGESTION_NOTE_MAX,
@@ -45,6 +48,7 @@ import {
   librarySourceIdSchema,
   librarySuggestionIdSchema,
   memberIdSchema,
+  projectIdSchema,
   sha256HexSchema,
 } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
@@ -54,7 +58,7 @@ import { z } from "zod";
 import { blobBytes } from "../services/blob-store-view.ts";
 import { libraryDepsOf } from "../services/library-deps.ts";
 import { adminProcedure, memberProcedure, router, unwrap } from "../trpc/init.ts";
-import { connectorsRouter } from "./connectors.ts";
+import { connectorsRouter, releaseBoxesForProjects } from "./connectors.ts";
 import { fileTextOf, libraryItemSelect, libraryItemViews } from "./library-views.ts";
 
 // F-145, F-146 (milestone 8, ticket 30; ADR 0069, Q315 to Q324): the skills and MCP library, and
@@ -225,22 +229,23 @@ const suggestionsRouter = router({
       sourcePolicyOf(db, organizationId),
     ]);
     const names = new Map(members.map((member) => [member.id, member.user.name] as const));
-    const views = [];
-    for (const row of rows) {
-      const parsed = parseLibraryReference(row.reference);
-      views.push({
-        suggestionId: librarySuggestionIdSchema.parse(row.id),
-        reference: row.reference,
-        note: row.note,
-        state: row.state,
-        sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, policy)),
-        suggestedBy: { memberId: memberIdSchema.parse(row.memberId), name: names.get(row.memberId) ?? null },
-        createdAt: row.createdAt.getTime(),
-        decidedBy: row.decidedByMemberId === null ? null : { memberId: memberIdSchema.parse(row.decidedByMemberId), name: names.get(row.decidedByMemberId) ?? null },
-        decidedAt: row.decidedAt?.getTime() ?? null,
-        itemId: row.itemId === null ? null : libraryItemIdSchema.parse(row.itemId),
-      });
-    }
+    const views = await Promise.all(
+      rows.map(async (row) => {
+        const parsed = parseLibraryReference(row.reference);
+        return {
+          suggestionId: librarySuggestionIdSchema.parse(row.id),
+          reference: row.reference,
+          note: row.note,
+          state: row.state,
+          sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, policy)),
+          suggestedBy: { memberId: memberIdSchema.parse(row.memberId), name: names.get(row.memberId) ?? null },
+          createdAt: row.createdAt.getTime(),
+          decidedBy: row.decidedByMemberId === null ? null : { memberId: memberIdSchema.parse(row.decidedByMemberId), name: names.get(row.decidedByMemberId) ?? null },
+          decidedAt: row.decidedAt?.getTime() ?? null,
+          itemId: row.itemId === null ? null : libraryItemIdSchema.parse(row.itemId),
+        };
+      }),
+    );
     return [...views.filter((view) => view.state === "open"), ...views.filter((view) => view.state !== "open")];
   }),
 
@@ -264,22 +269,22 @@ const suggestionsRouter = router({
       sourcePolicyOf(db, organizationId),
     ]);
     const names = new Map(members.map((member) => [member.id, member.user.name] as const));
-    const views = [];
-    for (const row of rows) {
-      const parsed = parseLibraryReference(row.reference);
-      views.push({
-        suggestionId: librarySuggestionIdSchema.parse(row.id),
-        reference: row.reference,
-        note: row.note,
-        state: row.state,
-        sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, policy)),
-        createdAt: row.createdAt.getTime(),
-        decidedBy: row.decidedByMemberId === null ? null : { memberId: memberIdSchema.parse(row.decidedByMemberId), name: names.get(row.decidedByMemberId) ?? null },
-        decidedAt: row.decidedAt?.getTime() ?? null,
-        itemId: row.itemId === null ? null : libraryItemIdSchema.parse(row.itemId),
-      });
-    }
-    return views;
+    return Promise.all(
+      rows.map(async (row) => {
+        const parsed = parseLibraryReference(row.reference);
+        return {
+          suggestionId: librarySuggestionIdSchema.parse(row.id),
+          reference: row.reference,
+          note: row.note,
+          state: row.state,
+          sourceAllowed: parsed.ok && (await referenceAllowed(db, organizationId, parsed.value, policy)),
+          createdAt: row.createdAt.getTime(),
+          decidedBy: row.decidedByMemberId === null ? null : { memberId: memberIdSchema.parse(row.decidedByMemberId), name: names.get(row.decidedByMemberId) ?? null },
+          decidedAt: row.decidedAt?.getTime() ?? null,
+          itemId: row.itemId === null ? null : libraryItemIdSchema.parse(row.itemId),
+        };
+      }),
+    );
   }),
 
   /** Installed (the item an install of it made) or dismissed, with its audit entry. */
@@ -463,6 +468,10 @@ export const libraryRouter = router({
   /** A library server marked read-only, or not: plan mode may call a read-only one's tools. */
   setReadOnly: adminProcedure.input(z.strictObject({ itemId: libraryItemIdSchema, readOnly: z.boolean() })).mutation(async ({ ctx, input }) => {
     const set = unwrap(await setReadOnly(libraryDepsOf(ctx.deps), ctx.scope, input), itemCodes);
+    await ctx.deps.db.libraryItem.updateMany({
+      where: { id: input.itemId, organizationId: ctx.scope.organizationId, kind: "mcp_server", removedAt: null },
+      data: { writeEnabled: !set.readOnly },
+    });
     return { readOnly: set.readOnly };
   }),
 
@@ -491,7 +500,83 @@ export const libraryRouter = router({
 
   /** Out of the library and off every profile; tasks lose it at their next session. */
   remove: adminProcedure.input(itemInput).mutation(async ({ ctx, input }) => {
+    const organizationId = ctx.scope.organizationId;
+    const mcpSnapshot = await ctx.deps.db.libraryItem.findFirst({
+      where: { id: input.itemId, organizationId, kind: "mcp_server", removedAt: null },
+      select: {
+        id: true,
+        projectScope: true,
+        projects: { select: { projectId: true } },
+        currentVersion: { select: { serverInputs: true } },
+        versions: { select: { serverInputs: true } },
+        oauthGrant: {
+          select: {
+            id: true,
+            accessTokenSecretRef: true,
+            refreshTokenSecretRef: true,
+          },
+        },
+        oauthAttempts: { select: { codeVerifierSecretRef: true } },
+      },
+    });
     const removed = unwrap(await removeItem(libraryDepsOf(ctx.deps), ctx.scope, input), itemCodes);
+
+    if (mcpSnapshot !== null) {
+      const refsToDelete = new Set<string>();
+      if (mcpSnapshot.oauthGrant !== null) {
+        refsToDelete.add(mcpSnapshot.oauthGrant.accessTokenSecretRef);
+        if (mcpSnapshot.oauthGrant.refreshTokenSecretRef !== null) {
+          refsToDelete.add(mcpSnapshot.oauthGrant.refreshTokenSecretRef);
+        }
+      }
+      for (const attempt of mcpSnapshot.oauthAttempts) {
+        refsToDelete.add(attempt.codeVerifierSecretRef);
+      }
+      const inputPayloads: unknown[] = [
+        mcpSnapshot.currentVersion?.serverInputs,
+        ...mcpSnapshot.versions.map((version) => version.serverInputs),
+      ];
+      for (const payload of inputPayloads) {
+        const parsedInputs = storedServerInputsSchema.safeParse(payload);
+        if (!parsedInputs.success) continue;
+        for (const entry of Object.values(parsedInputs.data.headers)) {
+          if (entry.kind === "secret") refsToDelete.add(entry.ref);
+        }
+        for (const entry of Object.values(parsedInputs.data.variables)) {
+          if (entry.kind === "secret") refsToDelete.add(entry.ref);
+        }
+      }
+
+      const affectedProjectIds =
+        mcpSnapshot.projectScope === "all"
+          ? (await ctx.deps.db.project.findMany({ where: { organizationId }, select: { id: true } })).map((p) => projectIdSchema.parse(p.id))
+          : mcpSnapshot.projects.map((p) => projectIdSchema.parse(p.projectId));
+
+      await ctx.deps.db.$transaction(async (tx) => {
+        await tx.oAuthGrant.deleteMany({ where: { organizationId, itemId: mcpSnapshot.id } });
+        await tx.oAuthAttempt.deleteMany({ where: { organizationId, itemId: mcpSnapshot.id } });
+        await tx.libraryItemProject.deleteMany({ where: { organizationId, itemId: mcpSnapshot.id } });
+        await tx.libraryItem.update({
+          where: { id: mcpSnapshot.id },
+          data: {
+            everyProfile: false,
+            healthState: "disconnected",
+            pendingToolNames: Prisma.DbNull,
+            pendingToolListHash: null,
+          },
+        });
+      });
+
+      for (const rawRef of refsToDelete) {
+        const parsedRef = secretRefSchema.safeParse(rawRef);
+        if (parsedRef.success) {
+          await ctx.deps.ports.adapters.secretStore.delete(organizationId, parsedRef.data).catch(() => undefined);
+        }
+      }
+
+      await releaseBoxesForProjects(ctx.deps, organizationId, affectedProjectIds);
+    }
+
     return { removedAt: removed.removedAt };
   }),
 

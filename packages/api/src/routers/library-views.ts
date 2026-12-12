@@ -14,10 +14,11 @@ import {
   storedToolNamesSchema,
   storedVersionDiffSchema,
   subjectOfSource,
+  visibleProjects,
 } from "@ostra/domain";
 import type { LeftOutReason, LibrarySource, MemberScope, ServerUpdateTest, StoredVersionDiff } from "@ostra/domain";
 import type { Db, Prisma } from "@ostra/db";
-import { agentProfileIdSchema, libraryItemIdSchema, libraryItemVersionIdSchema, memberIdSchema } from "@ostra/protocol";
+import { agentProfileIdSchema, libraryItemIdSchema, libraryItemVersionIdSchema, memberIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { AgentProfileId, LibraryItemId, LibraryItemVersionId, MemberId, OrganizationId } from "@ostra/protocol";
 import { z } from "zod";
 
@@ -136,11 +137,13 @@ export const libraryItemSelect = {
   source: true,
   everyProfile: true,
   readOnly: true,
+  projectScope: true,
   installedAt: true,
   installedByMemberId: true,
   currentVersion: { select: versionSelect },
   versions: { where: { state: "available" }, orderBy: { number: "desc" }, take: 1, select: { id: true, number: true, fetchedAt: true, commitSha: true, registryVersion: true, needsOAuth: true, diff: true } },
   profiles: { orderBy: { attachedAt: "asc" }, select: { profileId: true, attachedAt: true } },
+  projects: { select: { projectId: true } },
 } as const satisfies Prisma.LibraryItemSelect;
 
 export type LibraryItemRow = Prisma.LibraryItemGetPayload<{ select: typeof libraryItemSelect }>;
@@ -220,14 +223,38 @@ const updateOf = (row: LibraryItemRow, sourceAllowed: boolean, withDiff: boolean
  */
 export const libraryItemViews = async (db: Db, scope: MemberScope, rows: readonly LibraryItemRow[], options: { readonly withDiff: boolean }): Promise<LibraryItemView[]> => {
   const organizationId = scope.organizationId;
-  const [policy, visible, installers] = await Promise.all([
+  const needsProjectFilter = scope.role !== "admin" && rows.some((row) => row.projectScope === "selected");
+  const [policy, visible, installers, orgProjects] = await Promise.all([
     sourcePolicyOf(db, organizationId),
     profilesForMember(db, scope, { projectId: null }),
     db.member.findMany({ where: { organizationId, id: { in: [...new Set(rows.map((row) => row.installedByMemberId))] } }, select: { id: true, user: { select: { name: true } } } }),
+    needsProjectFilter
+      ? db.project.findMany({ where: { organizationId }, select: { id: true, access: true } })
+      : Promise.resolve([]),
   ]);
+  const allowedProjectIds = needsProjectFilter
+    ? new Set<string>(
+        visibleProjects(
+          scope,
+          orgProjects.map((project) => ({
+            id: projectIdSchema.parse(project.id),
+            organizationId,
+            access: project.access,
+          })),
+        ).map((project) => project.id),
+      )
+    : null;
+  const visibleRows =
+    allowedProjectIds === null
+      ? rows
+      : rows.filter(
+          (row) =>
+            row.projectScope !== "selected" ||
+            row.projects.some((link) => allowedProjectIds.has(link.projectId)),
+        );
   const profileNames = new Map<string, string>(visible.map((profile) => [profile.profileId, profile.name]));
   const installerNames = new Map(installers.map((member) => [member.id, member.user.name] as const));
-  return rows.map((row) => {
+  return visibleRows.map((row) => {
     const source = librarySourceSchema.safeParse(row.source);
     const sourceAllowed = source.success && permits(policy, subjectOfSource(source.data)).allowed;
     const version = row.currentVersion;

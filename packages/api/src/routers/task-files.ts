@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import { modelImageInput, requestTicketUpdates, retryTicketFiles, ticketFileLimits, ticketFileSourceKey } from "@ostra/domain";
+import {
+  catalogEntry,
+  modelImageInput,
+  modelNameOfColumns,
+  modelNameText,
+  offeredSubscriptionModel,
+  requestTicketUpdates,
+  retryTicketFiles,
+  ticketFileLimits,
+  ticketFileSourceKey,
+} from "@ostra/domain";
 import type { FileLimits, ModelImageInput } from "@ostra/domain";
 import type { Db } from "@ostra/db";
 import { mapEventToStored } from "@ostra/db";
@@ -348,16 +358,49 @@ export const urlsInText = (text: string): readonly string[] => {
 const recordCommentsSchema = z.array(z.object({ id: z.string() })).catch([]);
 
 /** The task's model now: its newest session's, else its profile's; with its name and image input. */
-const taskModelOf = async (db: Db, organizationId: OrganizationId, task: { readonly id: string; readonly agentProfileId: string | null }) => {
-  const session = await db.session.findFirst({ where: { taskId: task.id }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], select: { modelId: true, agentProfileId: true } });
+const taskModelOf = async (
+  db: Db,
+  organizationId: OrganizationId,
+  task: { readonly id: string; readonly agentProfileId: string | null },
+): Promise<{ readonly name: string; readonly imageInput: ModelImageInput } | null> => {
+  const session = await db.session.findFirst({
+    where: { taskId: task.id, organizationId },
+    orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+    select: { modelId: true, agentProfileId: true, subscriptionModel: true },
+  });
   const profileId = session?.agentProfileId ?? task.agentProfileId;
-  const modelId =
-    session?.modelId ?? (profileId === null ? null : ((await db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { modelId: true } }))?.modelId ?? null));
+  const profile =
+    session?.modelId !== undefined && session.modelId !== null
+      ? null
+      : profileId === null
+        ? null
+        : await db.agentProfile.findFirst({
+            where: { id: profileId, organizationId },
+            select: { adapter: true, paidBy: true, modelId: true, modelCatalogId: true, modelCustomName: true },
+          });
+  const modelId = session?.modelId ?? profile?.modelId ?? null;
   const model =
     modelId === null
       ? null
       : await db.model.findFirst({ where: { id: modelId, organizationId }, select: { displayName: true, endpointModelId: true, adminImageInput: true, catalogInputModalities: true } });
-  return model === null ? null : { name: model.displayName ?? model.endpointModelId, imageInput: modelImageInput(model) };
+  if (model !== null) {
+    return { name: model.displayName ?? model.endpointModelId, imageInput: modelImageInput(model) };
+  }
+  if (profile === null) {
+    return null;
+  }
+  if (profile.paidBy === "member_subscription") {
+    const entry = catalogEntry(profile.adapter);
+    const sub =
+      entry === null
+        ? null
+        : session?.subscriptionModel !== undefined && session.subscriptionModel !== null
+          ? (entry.subscriptionModels.find((candidate) => candidate.endpointModelId === session.subscriptionModel) ?? offeredSubscriptionModel(entry, modelNameOfColumns(profile)))
+          : offeredSubscriptionModel(entry, modelNameOfColumns(profile));
+    return sub === null ? null : { name: sub.displayName, imageInput: "yes" };
+  }
+  const unpinned = modelNameOfColumns(profile);
+  return unpinned === null ? null : { name: modelNameText(unpinned), imageInput: "unknown" };
 };
 
 export const ticketContextProcedure = taskProcedure("read", taskInput).query(async ({ ctx, input }): Promise<TicketContextView | null> => {
@@ -516,7 +559,8 @@ const pressInput = z.strictObject({
 });
 
 /** The newest round so far: the press's answer is the round after it. */
-const lastRoundOf = async (db: Db, taskId: TaskId): Promise<number> => (await db.taskTicketRead.findFirst({ where: { taskId }, orderBy: { round: "desc" }, select: { round: true } }))?.round ?? 0;
+const lastRoundOf = async (db: Db, organizationId: OrganizationId, taskId: TaskId): Promise<number> =>
+  (await db.taskTicketRead.findFirst({ where: { taskId, organizationId }, orderBy: { round: "desc" }, select: { round: true } }))?.round ?? 0;
 
 const pressCodes = {
   "not-found": "NOT_FOUND",
@@ -529,7 +573,7 @@ const pressCodes = {
 /** "Send ticket updates" (F-149/c8): the driver's, while the task runs or waits. */
 export const ticketUpdatesProcedure = taskProcedure("read", pressInput).mutation(async ({ ctx, input }) => {
   const { db, ports } = ctx.deps;
-  const afterRound = await lastRoundOf(db, input.taskId);
+  const afterRound = await lastRoundOf(db, ctx.scope.organizationId, input.taskId);
   const pressed = unwrap(await requestTicketUpdates({ db, jobs: ports.jobs }, ctx.scope, { taskId: input.taskId, requestId: input.requestId ?? randomUUID() }), pressCodes);
   return { requestId: pressed.requestId, afterRound };
 });
@@ -537,7 +581,7 @@ export const ticketUpdatesProcedure = taskProcedure("read", pressInput).mutation
 /** "Retry" (F-149/c3): the driver's, while a failed file of the ticket waits for one. */
 export const retryTicketFilesProcedure = taskProcedure("read", pressInput).mutation(async ({ ctx, input }) => {
   const { db, ports } = ctx.deps;
-  const afterRound = await lastRoundOf(db, input.taskId);
+  const afterRound = await lastRoundOf(db, ctx.scope.organizationId, input.taskId);
   const pressed = unwrap(await retryTicketFiles({ db, jobs: ports.jobs }, ctx.scope, { taskId: input.taskId, requestId: input.requestId ?? randomUUID() }), pressCodes);
   return { requestId: pressed.requestId, afterRound };
 });

@@ -1,5 +1,5 @@
 import type { Db } from "@ostra/db";
-import { diffCommentsForMember, diffLineAt, parseUnifiedDiff, saveDiffComment, sendDiffCommentsWith, storedDiffInTx, taskDiffs } from "@ostra/domain";
+import { diffLineAt, parseUnifiedDiff, saveDiffComment, sendDiffCommentsWith, storedDiffInTx, taskDiffs } from "@ostra/domain";
 import type { StoredDiff } from "@ostra/domain";
 import { TRPCError } from "@trpc/server";
 import { diffCommentIdSchema, gitShaSchema, memberIdSchema, repoIdSchema, runnerLimits, taskIdSchema, taskRepoIdSchema } from "@ostra/protocol";
@@ -54,34 +54,91 @@ const commentsRouter = router({
    */
   list: taskProcedure("read", taskInput).query(async ({ ctx, input }) => {
     const { db } = ctx.deps;
-    const views = (await diffCommentsForMember(db, ctx.scope, { taskId: input.taskId })) ?? [];
-    const ids = views.map((view) => view.commentId);
-    const [rows, repos] = await Promise.all([
-      ids.length === 0 ? [] : db.diffComment.findMany({ where: { id: { in: ids } }, select: { id: true, createdAt: true, updatedAt: true } }),
-      db.taskRepo.findMany({ where: { taskId: input.taskId, organizationId: ctx.scope.organizationId }, select: { id: true, repoId: true, repo: { select: { fullName: true } } } }),
+    const organizationId = ctx.scope.organizationId;
+    const [rawRows, repos] = await Promise.all([
+      db.diffComment.findMany({
+        where: {
+          taskId: input.taskId,
+          organizationId,
+          OR: [{ state: "sent" }, { state: "draft", memberId: ctx.scope.memberId }],
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          taskRepoId: true,
+          memberId: true,
+          path: true,
+          side: true,
+          line: true,
+          headSha: true,
+          body: true,
+          state: true,
+          sentInSeq: true,
+          outdatedAt: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      db.taskRepo.findMany({ where: { taskId: input.taskId, organizationId }, select: { id: true, repoId: true, repo: { select: { fullName: true } } } }),
     ]);
-    const authorIds = [...new Set(views.map((view) => view.memberId))];
-    const authors = authorIds.length === 0 ? [] : await db.member.findMany({ where: { id: { in: authorIds }, organizationId: ctx.scope.organizationId }, select: { id: true, user: { select: { name: true } } } });
-    const times = new Map(rows.map((row) => [row.id, row]));
-    const diffs = new Map<string, StoredDiff | null>();
-    const lineOf = async (view: (typeof views)[number]) => {
-      const repo = repos.find((candidate) => candidate.id === view.taskRepoId);
+    const rows = rawRows.flatMap((row) =>
+      row.state === "deleted"
+        ? []
+        : [
+            {
+              commentId: diffCommentIdSchema.parse(row.id),
+              taskRepoId: taskRepoIdSchema.parse(row.taskRepoId),
+              memberId: row.memberId,
+              path: row.path,
+              side: row.side,
+              line: row.line,
+              headSha: row.headSha,
+              body: row.body,
+              state: row.state,
+              sentInSeq: row.sentInSeq,
+              outdated: row.outdatedAt !== null,
+              createdAt: row.createdAt,
+              updatedAt: row.updatedAt,
+            },
+          ],
+    );
+    const repoById = new Map(repos.map((repo) => [repo.id, repo] as const));
+    const authorIds = [...new Set(rows.map((row) => row.memberId))];
+    const diffTargets = new Map<string, { readonly repoId: string; readonly headSha: string }>();
+    for (const row of rows) {
+      if (!row.outdated && row.state !== "sent") continue;
+      const repo = repoById.get(row.taskRepoId);
+      if (repo === undefined) continue;
+      const key = `${repo.repoId}:${row.headSha}`;
+      if (!diffTargets.has(key)) {
+        diffTargets.set(key, { repoId: repo.repoId, headSha: row.headSha });
+      }
+    }
+    const [authors, diffEntries] = await Promise.all([
+      authorIds.length === 0
+        ? Promise.resolve([])
+        : db.member.findMany({ where: { id: { in: authorIds }, organizationId }, select: { id: true, user: { select: { name: true } } } }),
+      Promise.all(
+        [...diffTargets.entries()].map(async ([key, target]): Promise<readonly [string, StoredDiff | null]> => [
+          key,
+          await storedDiffInTx(db, repoIdSchema.parse(target.repoId), target.headSha),
+        ]),
+      ),
+    ]);
+    const authorById = new Map(authors.map((author) => [author.id, author.user.name] as const));
+    const diffs = new Map(diffEntries);
+    const lineOf = (view: (typeof rows)[number]) => {
+      const repo = repoById.get(view.taskRepoId);
       if (repo === undefined) {
         return null;
       }
-      const key = `${repo.repoId}:${view.headSha}`;
-      if (!diffs.has(key)) {
-        diffs.set(key, await storedDiffInTx(db, repoIdSchema.parse(repo.repoId), view.headSha));
-      }
-      const diff = diffs.get(key) ?? null;
+      const diff = diffs.get(`${repo.repoId}:${view.headSha}`) ?? null;
       const line = diff === null ? null : diffLineAt(diff, view.path, view.side, view.line);
       return line === null ? null : { kind: line.kind, text: line.text };
     };
-    const comments = [];
-    for (const view of views) {
-      const repo = repos.find((candidate) => candidate.id === view.taskRepoId);
-      const time = times.get(view.commentId);
-      comments.push({
+    const comments = rows.map((view) => {
+      const repo = repoById.get(view.taskRepoId);
+      return {
         commentId: view.commentId,
         taskRepoId: view.taskRepoId,
         repo: repo?.repo.fullName ?? "",
@@ -97,14 +154,14 @@ const commentsRouter = router({
          * The line as it was when the comment was written: an outdated comment's quote, and a sent
          * one's in the thread, under the message that carried it (`sentInSeq`). `null` for a draft.
          */
-        quoted: view.outdated || view.state === "sent" ? await lineOf(view) : null,
+        quoted: view.outdated || view.state === "sent" ? lineOf(view) : null,
         sentInSeq: view.sentInSeq,
         mine: view.memberId === ctx.scope.memberId,
-        author: { memberId: memberIdSchema.parse(view.memberId), name: authors.find((author) => author.id === view.memberId)?.user.name ?? "" },
-        createdAt: time?.createdAt.getTime() ?? null,
-        updatedAt: time?.updatedAt.getTime() ?? null,
-      });
-    }
+        author: { memberId: memberIdSchema.parse(view.memberId), name: authorById.get(view.memberId) ?? "" },
+        createdAt: view.createdAt.getTime(),
+        updatedAt: view.updatedAt.getTime(),
+      };
+    });
     return { comments, draftCount: comments.filter((comment) => comment.state === "draft").length, maxPerSend: runnerLimits.diffCommentsPerSendMax, maxChars: runnerLimits.diffCommentMaxChars };
   }),
 

@@ -3,6 +3,7 @@ import {
   budgetMonthOf,
   chooseModelProvider,
   confirmUpgradeChoice,
+  loadListedModelsInTx,
   loadProviderList,
   modelNameKey,
   modelNameSchema,
@@ -104,28 +105,43 @@ const choiceToConfirmSchema = z.object({
 
 /** The upgrade's choices still to confirm, on the default list and on each project's own (ADR 0065). */
 const loadChoicesToConfirm = async (db: Db, organizationId: OrganizationId): Promise<z.infer<typeof choiceToConfirmSchema>[]> => {
-  const [choices, providers, displayNames] = await Promise.all([
+  const [choices, providers, displayNames, entries, models] = await Promise.all([
     db.modelChoice.findMany({
       where: { organizationId, needsConfirm: true },
-      select: { projectId: true, modelId: true, project: { select: { name: true } } },
+      select: { projectId: true, modelId: true, project: { select: { name: true, ownProviders: true } } },
       orderBy: [{ projectId: "asc" }, { modelKey: "asc" }],
     }),
     db.modelProvider.findMany({ where: { organizationId }, select: { id: true, name: true } }),
     modelDisplayNames(db, organizationId),
+    db.providerListEntry.findMany({ where: { organizationId }, select: { projectId: true, providerId: true }, orderBy: { createdAt: "asc" } }),
+    loadListedModelsInTx(db, organizationId),
   ]);
+  if (choices.length === 0) {
+    return [];
+  }
   const providerName = new Map(providers.map((provider) => [provider.id, provider.name] as const));
+  const modelById = new Map(models.map((model) => [model.modelId, model] as const));
+  const listByProject = new Map<string | null, Set<string>>();
+  for (const entry of entries) {
+    const list = listByProject.get(entry.projectId) ?? new Set<string>();
+    list.add(entry.providerId);
+    listByProject.set(entry.projectId, list);
+  }
   const rows: z.infer<typeof choiceToConfirmSchema>[] = [];
   for (const choice of choices) {
-    const projectId = choice.projectId === null ? null : projectIdSchema.parse(choice.projectId);
-    const state = await loadProviderList(db, organizationId, projectId);
-    const kept = state?.models.find((model) => model.modelId === choice.modelId);
-    if (state === null || kept === undefined) {
+    if (choice.projectId !== null && choice.project === null) {
       continue;
     }
+    const kept = modelById.get(modelIdSchema.parse(choice.modelId));
+    if (kept === undefined) {
+      continue;
+    }
+    const projectId = choice.projectId === null ? null : projectIdSchema.parse(choice.projectId);
+    const listProjectId = choice.project?.ownProviders === true ? choice.projectId : null;
+    const onList = listByProject.get(listProjectId) ?? new Set<string>();
     const key = modelNameKey(kept.name);
-    const onList = new Set<string>(state.list);
     const alternatives = new Map<string, { providerId: ProviderId; name: string; modelId: ModelId }>();
-    for (const model of state.models) {
+    for (const model of models) {
       if (model.listed && model.providerId !== kept.providerId && onList.has(model.providerId) && modelNameKey(model.name) === key && !alternatives.has(model.providerId)) {
         alternatives.set(model.providerId, { providerId: model.providerId, name: providerName.get(model.providerId) ?? "", modelId: model.modelId });
       }

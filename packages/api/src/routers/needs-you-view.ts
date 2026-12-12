@@ -165,13 +165,13 @@ type Loaded = {
 };
 
 /** The events a page of items reads, in four queries by task and kind (never by a payload scan). */
-const loadEvents = async (db: Db, taskIds: readonly string[], kinds: readonly string[]) => {
+const loadEvents = async (db: Db, organizationId: OrganizationId, taskIds: readonly string[], kinds: readonly string[]) => {
   if (taskIds.length === 0 || kinds.length === 0) {
     return [];
   }
   const rows: unknown = await db.$queryRaw`
     SELECT "taskId", "kind", "payload" FROM "event"
-    WHERE "taskId" = ANY(${[...taskIds]}::text[]) AND "kind" = ANY(${[...kinds]}::text[])
+    WHERE "organizationId" = ${organizationId} AND "taskId" = ANY(${[...taskIds]}::text[]) AND "kind" = ANY(${[...kinds]}::text[])
     ORDER BY "seq" DESC LIMIT 5000`;
   return z.array(z.object({ taskId: z.string(), kind: z.string(), payload: z.unknown() })).parse(rows);
 };
@@ -213,8 +213,8 @@ export const loadNeedsYouViews = async (
     db.member.findMany({ where: { organizationId, id: { in: [...memberIds] } }, select: { id: true, user: { select: { name: true } } } }),
     db.agentProfile.findMany({ where: { organizationId, id: { in: profileIds } }, select: { id: true, adapter: true } }),
     approvalIds.length === 0 ? [] : db.approval.findMany({ where: { organizationId, id: { in: approvalIds } } }),
-    loadEvents(db, taskIds, kinds),
-    stalledTaskIds.length === 0 ? [] : db.event.groupBy({ by: ["taskId"], where: { taskId: { in: stalledTaskIds } }, _max: { occurredAt: true } }),
+    loadEvents(db, organizationId, taskIds, kinds),
+    stalledTaskIds.length === 0 ? [] : db.event.groupBy({ by: ["taskId"], where: { organizationId, taskId: { in: stalledTaskIds } }, _max: { occurredAt: true } }),
     closedTaskIds.length === 0
       ? []
       : db.auditEntry.findMany({
@@ -286,7 +286,7 @@ export const loadNeedsYouViews = async (
 
   // An approval from before milestone 3 has no stored subject: its tool call's command is the line.
   const missingSubject = approvals.filter((approval) => approval.subjectKind === null && !loaded.requested.get(approval.id)?.subject).map((approval) => approval.taskId);
-  const doing: ReadonlyMap<TaskId, Doing> = missingSubject.length === 0 ? new Map() : await loadDoingByTask(db, missingSubject);
+  const doing: ReadonlyMap<TaskId, Doing> = missingSubject.length === 0 ? new Map() : await loadDoingByTask(db, organizationId, missingSubject);
 
   const projectName = new Map(projects.map((project) => [project.id, project.name] as const));
   const memberName = new Map(members.map((member) => [member.id, member.user.name] as const));

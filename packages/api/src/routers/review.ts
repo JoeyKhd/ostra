@@ -145,51 +145,62 @@ export const reviewRouter = router({
     if (task?.kind !== "code") {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such code task" });
     }
-    const repos = await db.taskRepo.findMany({
-      where: { taskId: task.id, organizationId, prNumber: { not: null } },
-      orderBy: { createdAt: "asc" },
-      select: { id: true, repoId: true, prNumber: true, prUrl: true, prTitle: true, headSha: true, state: true, branchName: true, baseBranch: true, repo: { select: { fullName: true } } },
-    });
-    const repoIds = repos.map((repo) => repo.id);
-    const diffs = unwrap(await taskDiffs({ db, jobs: ports.jobs }, ctx.scope, { taskId: ctx.task.taskId }), { "not-found": "NOT_FOUND" });
-    const [ciRuns, findings, reviewers, runs] = await Promise.all([
-      db.ciRun.findMany({ where: { organizationId, taskRepoId: { in: repoIds } }, select: { taskRepoId: true, headSha: true, state: true, checks: true, firstSeenAt: true, completedAt: true } }),
-      db.finding.findMany({
-        where: { organizationId, taskRepoId: { in: repoIds } },
-        orderBy: [{ createdAt: "asc" }],
-        select: {
-          id: true,
-          taskRepoId: true,
-          path: true,
-          line: true,
-          side: true,
-          severity: true,
-          title: true,
-          body: true,
-          suggestion: true,
-          postedAs: true,
-          state: true,
-          resolvedInRunId: true,
-          attachmentIds: true,
-          reviewRun: { select: { id: true, round: true, state: true, reviewTaskId: true } },
-        },
+    const [repos, diffsResult, runs, ticket, criteria] = await Promise.all([
+      db.taskRepo.findMany({
+        where: { taskId: task.id, organizationId, prNumber: { not: null } },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, repoId: true, prNumber: true, prUrl: true, prTitle: true, headSha: true, state: true, branchName: true, baseBranch: true, repo: { select: { fullName: true } } },
       }),
-      db.taskReviewer.findMany({
-        where: { organizationId, taskRepoId: { in: repoIds } },
-        orderBy: [{ updatedAt: "asc" }],
-        select: { taskRepoId: true, githubUserId: true, login: true, teamSlug: true, memberId: true, source: true, lastReviewState: true },
-      }),
+      taskDiffs({ db, jobs: ports.jobs }, ctx.scope, { taskId: ctx.task.taskId }),
       db.reviewRun.findMany({ where: { organizationId, codeTaskId: task.id }, orderBy: { round: "asc" }, select: { id: true, round: true, state: true, summary: true, blocking: true, nits: true, postedAt: true, heads: true } }),
+      task.ticketId === null ? Promise.resolve(null) : db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, title: true, url: true, description: true } }),
+      acceptedCriteriaOfTicketInTx(db, task.ticketId),
     ]);
-    const names = await nameMap(ctx, organizationId, reviewers.map((reviewer) => reviewer.memberId));
+    const diffs = unwrap(diffsResult, { "not-found": "NOT_FOUND" });
+    const repoIds = repos.map((repo) => repo.id);
+    const [ciRuns, findings, reviewers] = await Promise.all([
+      repoIds.length === 0
+        ? Promise.resolve([])
+        : db.ciRun.findMany({ where: { organizationId, taskRepoId: { in: repoIds } }, select: { taskRepoId: true, headSha: true, state: true, checks: true, firstSeenAt: true, completedAt: true } }),
+      repoIds.length === 0
+        ? Promise.resolve([])
+        : db.finding.findMany({
+            where: { organizationId, taskRepoId: { in: repoIds } },
+            orderBy: [{ createdAt: "asc" }],
+            select: {
+              id: true,
+              taskRepoId: true,
+              path: true,
+              line: true,
+              side: true,
+              severity: true,
+              title: true,
+              body: true,
+              suggestion: true,
+              postedAs: true,
+              state: true,
+              resolvedInRunId: true,
+              attachmentIds: true,
+              reviewRun: { select: { id: true, round: true, state: true, reviewTaskId: true } },
+            },
+          }),
+      repoIds.length === 0
+        ? Promise.resolve([])
+        : db.taskReviewer.findMany({
+            where: { organizationId, taskRepoId: { in: repoIds } },
+            orderBy: [{ updatedAt: "asc" }],
+            select: { taskRepoId: true, githubUserId: true, login: true, teamSlug: true, memberId: true, source: true, lastReviewState: true },
+          }),
+    ]);
     // Milestone 8 (F-121, ticket 16): each finding's screenshots, the review task's own, in the same project.
     const attachmentIdsOf = (finding: { readonly attachmentIds: unknown }): readonly string[] => findingAttachmentIdsSchema.parse(finding.attachmentIds);
     const reviewTaskIds = [...new Set(findings.flatMap((finding) => (finding.reviewRun.reviewTaskId === null || attachmentIdsOf(finding).length === 0 ? [] : [taskIdSchema.parse(finding.reviewRun.reviewTaskId)])))];
-    const findingAttachments = await attachmentViewsOf(db, organizationId, reviewTaskIds, [...new Set(findings.flatMap(attachmentIdsOf))]);
+    const [names, findingAttachments] = await Promise.all([
+      nameMap(ctx, organizationId, reviewers.map((reviewer) => reviewer.memberId)),
+      attachmentViewsOf(db, organizationId, reviewTaskIds, [...new Set(findings.flatMap(attachmentIdsOf))]),
+    ]);
     const attachmentsOfFinding = (finding: { readonly attachmentIds: unknown; readonly reviewRun: { readonly reviewTaskId: string | null } }) =>
       attachmentIdsOf(finding).flatMap((id) => findingAttachments.filter((attachment) => attachment.taskId === finding.reviewRun.reviewTaskId && attachment.attachmentId === id));
-    const ticket = task.ticketId === null ? null : await db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, title: true, url: true, description: true } });
-    const criteria = await acceptedCriteriaOfTicketInTx(db, task.ticketId);
     const limits = limitsOf(ctx);
     return {
       taskId: ctx.task.taskId,
@@ -355,26 +366,54 @@ export const reviewRouter = router({
     if (task?.kind !== "code") {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such code task" });
     }
-    const allRepos = await db.taskRepo.findMany({
-      where: { taskId: task.id, organizationId },
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        repoId: true,
-        prNumber: true,
-        prUrl: true,
-        prTitle: true,
-        headSha: true,
-        state: true,
-        ahead: true,
-        branchName: true,
-        baseBranch: true,
-        repo: { select: { fullName: true } },
-      },
-    });
+    const [allRepos, diffsResult, runs, reviewMessages, reviewTask, draftDiffComments, askFacts, resolvedReviewProfileId, ticket, criteria] = await Promise.all([
+      db.taskRepo.findMany({
+        where: { taskId: task.id, organizationId },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          repoId: true,
+          prNumber: true,
+          prUrl: true,
+          prTitle: true,
+          headSha: true,
+          state: true,
+          ahead: true,
+          branchName: true,
+          baseBranch: true,
+          repo: { select: { fullName: true } },
+        },
+      }),
+      taskDiffs({ db, jobs: ports.jobs }, ctx.scope, { taskId: ctx.task.taskId }),
+      db.reviewRun.findMany({
+        where: { organizationId, codeTaskId: task.id },
+        orderBy: { round: "asc" },
+        select: { id: true, round: true, state: true, summary: true, blocking: true, nits: true, createdAt: true, postedAt: true, askedByMemberId: true, heads: true },
+      }),
+      db.reviewMessage.findMany({
+        where: { organizationId, codeTaskId: task.id },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, codeTaskId: true, reviewRunId: true, authorKind: true, findingId: true, memberId: true, body: true, meta: true, createdAt: true },
+      }),
+      db.task.findFirst({
+        where: { organizationId, reviewOfTaskId: task.id, kind: "review" },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, state: true, planState: true },
+      }),
+      diffCommentsForMember(db, ctx.scope, { taskId: ctx.task.taskId }),
+      aiReviewAskFactsInTx(db, ports.adapters.codeHost.capabilities, {
+        id: task.id,
+        state: task.state,
+        subState: task.subState,
+        needsYouReason: task.needsYouReason,
+      }),
+      reviewProfileInTx(db, { organizationId, defaultReviewProfileId: task.project.defaultReviewProfileId }, task.agentProfileId),
+      task.ticketId === null ? Promise.resolve(null) : db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, title: true, url: true, description: true } }),
+      acceptedCriteriaOfTicketInTx(db, task.ticketId),
+    ]);
+    const diffs = unwrap(diffsResult, { "not-found": "NOT_FOUND" });
     const allRepoIds = allRepos.map((repo) => repo.id);
-    const diffs = unwrap(await taskDiffs({ db, jobs: ports.jobs }, ctx.scope, { taskId: ctx.task.taskId }), { "not-found": "NOT_FOUND" });
-    const [ciRuns, findings, reviewers, runs, reviewMessages, reviewTask, draftDiffComments, askFacts] = await Promise.all([
+    const [ciRuns, findings, reviewers, initialReviewProfile, reviewTaskAnswerable, heldTurns] = await Promise.all([
       allRepoIds.length === 0
         ? Promise.resolve([])
         : db.ciRun.findMany({ where: { organizationId, taskRepoId: { in: allRepoIds } }, select: { taskRepoId: true, headSha: true, state: true, checks: true, firstSeenAt: true, completedAt: true } }),
@@ -409,28 +448,11 @@ export const reviewRouter = router({
             orderBy: [{ updatedAt: "asc" }],
             select: { taskRepoId: true, githubUserId: true, login: true, teamSlug: true, memberId: true, source: true, lastReviewState: true },
           }),
-      db.reviewRun.findMany({
-        where: { organizationId, codeTaskId: task.id },
-        orderBy: { round: "asc" },
-        select: { id: true, round: true, state: true, summary: true, blocking: true, nits: true, createdAt: true, postedAt: true, askedByMemberId: true, heads: true },
-      }),
-      db.reviewMessage.findMany({
-        where: { organizationId, codeTaskId: task.id },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        select: { id: true, codeTaskId: true, reviewRunId: true, authorKind: true, findingId: true, memberId: true, body: true, meta: true, createdAt: true },
-      }),
-      db.task.findFirst({
-        where: { organizationId, reviewOfTaskId: task.id, kind: "review" },
-        orderBy: { createdAt: "asc" },
-        select: { id: true, state: true, planState: true },
-      }),
-      diffCommentsForMember(db, ctx.scope, { taskId: ctx.task.taskId }),
-      aiReviewAskFactsInTx(db, ports.adapters.codeHost.capabilities, {
-        id: task.id,
-        state: task.state,
-        subState: task.subState,
-        needsYouReason: task.needsYouReason,
-      }),
+      loadAgentProfileView(db, organizationId, resolvedReviewProfileId),
+      reviewTask === null ? Promise.resolve(null) : loadApprovalsAndPlan(ctx.deps, { id: reviewTask.id, organizationId, planState: reviewTask.planState }),
+      reviewTask === null
+        ? Promise.resolve([])
+        : db.heldTurn.findMany({ where: { taskId: reviewTask.id, organizationId, releasedAt: null }, orderBy: { heldAt: "asc" }, select: { id: true, origin: true, heldAt: true } }),
     ]);
 
     const visibleRepos = allRepos.filter(
@@ -448,30 +470,21 @@ export const reviewRouter = router({
       ...runs.map((run) => run.askedByMemberId),
       ...reviewMessages.map((msg) => msg.memberId),
     ];
-    const names = await nameMap(ctx, organizationId, memberIdsToName);
-
     const attachmentIdsOf = (finding: { readonly attachmentIds: unknown }): readonly string[] => findingAttachmentIdsSchema.parse(finding.attachmentIds);
     const reviewTaskIds = [...new Set(findings.flatMap((finding) => (finding.reviewRun.reviewTaskId === null || attachmentIdsOf(finding).length === 0 ? [] : [taskIdSchema.parse(finding.reviewRun.reviewTaskId)])))];
-    const findingAttachments = await attachmentViewsOf(db, organizationId, reviewTaskIds, [...new Set(findings.flatMap(attachmentIdsOf))]);
+    const [names, findingAttachments, reviewProfile] = await Promise.all([
+      nameMap(ctx, organizationId, memberIdsToName),
+      attachmentViewsOf(db, organizationId, reviewTaskIds, [...new Set(findings.flatMap(attachmentIdsOf))]),
+      initialReviewProfile !== null
+        ? Promise.resolve(initialReviewProfile)
+        : (async () => {
+            await db.$transaction((tx) => ensureBuiltInKindProfilesInTx(tx, organizationId));
+            const refreshedProfileId = await reviewProfileInTx(db, { organizationId, defaultReviewProfileId: task.project.defaultReviewProfileId }, task.agentProfileId);
+            return loadAgentProfileView(db, organizationId, refreshedProfileId);
+          })(),
+    ]);
     const attachmentsOfFinding = (finding: { readonly attachmentIds: unknown; readonly reviewRun: { readonly reviewTaskId: string | null } }) =>
       attachmentIdsOf(finding).flatMap((id) => findingAttachments.filter((attachment) => attachment.taskId === finding.reviewRun.reviewTaskId && attachment.attachmentId === id));
-
-    const resolvedReviewProfileId = await reviewProfileInTx(db, { organizationId, defaultReviewProfileId: task.project.defaultReviewProfileId }, task.agentProfileId);
-    const [initialReviewProfile, ticket, criteria, reviewTaskAnswerable, heldTurns] = await Promise.all([
-      loadAgentProfileView(db, organizationId, resolvedReviewProfileId),
-      task.ticketId === null ? Promise.resolve(null) : db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, title: true, url: true, description: true } }),
-      acceptedCriteriaOfTicketInTx(db, task.ticketId),
-      reviewTask === null ? Promise.resolve(null) : loadApprovalsAndPlan(ctx.deps, { id: reviewTask.id, organizationId, planState: reviewTask.planState }),
-      reviewTask === null
-        ? Promise.resolve([])
-        : db.heldTurn.findMany({ where: { taskId: reviewTask.id, organizationId, releasedAt: null }, orderBy: { heldAt: "asc" }, select: { id: true, origin: true, heldAt: true } }),
-    ]);
-    let reviewProfile = initialReviewProfile;
-    if ((reviewProfile?.model ?? null) === null) {
-      await db.$transaction((tx) => ensureBuiltInKindProfilesInTx(tx, organizationId));
-      const refreshedProfileId = await reviewProfileInTx(db, { organizationId, defaultReviewProfileId: task.project.defaultReviewProfileId }, task.agentProfileId);
-      reviewProfile = await loadAgentProfileView(db, organizationId, refreshedProfileId);
-    }
 
     const latestRun = runs.at(-1) ?? null;
     const requestedRound = input.round !== undefined && runs.some((run) => run.round === input.round) ? input.round : null;
@@ -791,40 +804,49 @@ export const taskRoundsProcedure = taskProcedure("read", taskInput).query(async 
   const { db } = ctx.deps;
   const organizationId = ctx.scope.organizationId;
   const rounds = await db.taskRound.findMany({ where: { organizationId, taskId: input.taskId }, orderBy: [{ createdAt: "asc" }, { number: "asc" }] });
-  const [ciRuns, findings, capped, held, changes] = await Promise.all([
-    rounds.some((round) => round.kind === "ci")
-      ? db.ciRun.findMany({ where: { organizationId, taskRepo: { taskId: input.taskId } }, select: { headSha: true, checks: true, logBlobIds: true, taskRepo: { select: { repo: { select: { fullName: true } } } } } })
-      : [],
+  const turnSessions = [...new Set(rounds.flatMap((round) => (round.state === "started" && round.turnId !== null ? [round.turnId] : [])))];
+  const [ciRuns, findings, capped, held, changes, marks, turns] = await Promise.all([
+    rounds.length === 0
+      ? Promise.resolve([])
+      : db.ciRun.findMany({
+          where: { organizationId, taskRepo: { taskId: input.taskId } },
+          orderBy: { firstSeenAt: "asc" },
+          select: { headSha: true, state: true, checks: true, logBlobIds: true, firstSeenAt: true, taskRepo: { select: { repo: { select: { fullName: true } } } } },
+        }),
     rounds.some((round) => round.kind === "findings")
       ? db.finding.findMany({ where: { organizationId, reviewRunId: { in: rounds.filter((round) => round.kind === "findings").map((round) => round.causeRef) } }, orderBy: { createdAt: "asc" }, select: { id: true, reviewRunId: true, path: true, line: true, severity: true, title: true } })
-      : [],
-    db.event.findMany({ where: { organizationId, taskId: input.taskId, kind: "round.capped" }, orderBy: { seq: "asc" }, select: { payload: true, occurredAt: true } }),
-    db.heldTurn.findMany({
-      where: { organizationId, taskId: input.taskId, origin: { in: ["automatic_round", "changes_requested"] } },
-      orderBy: { heldAt: "asc" },
-      select: { origin: true, budgetId: true, heldAt: true, releasedAt: true, budget: { select: { projectId: true } } },
-    }),
-    db.auditEntry.findMany({ where: { organizationId, entityId: input.taskId, action: "pr.changes-requested" }, select: { actorId: true, data: true } }),
+      : Promise.resolve([]),
+    rounds.length === 0
+      ? Promise.resolve([])
+      : db.event.findMany({ where: { organizationId, taskId: input.taskId, kind: "round.capped" }, orderBy: { seq: "asc" }, select: { payload: true, occurredAt: true } }),
+    rounds.length === 0
+      ? Promise.resolve([])
+      : db.heldTurn.findMany({
+          where: { organizationId, taskId: input.taskId, origin: { in: ["automatic_round", "changes_requested"] } },
+          orderBy: { heldAt: "asc" },
+          select: { origin: true, budgetId: true, heldAt: true, releasedAt: true, budget: { select: { projectId: true } } },
+        }),
+    rounds.length === 0
+      ? Promise.resolve([])
+      : db.auditEntry.findMany({ where: { organizationId, entityId: input.taskId, action: "pr.changes-requested" }, select: { actorId: true, data: true } }),
+    turnSessions.length === 0
+      ? Promise.resolve([])
+      : db.event.findMany({
+          where: { organizationId, taskId: input.taskId, OR: [{ sessionId: { in: turnSessions }, kind: { in: ["turn.started", "session.saved", "session.ended"] } }, { kind: "git.pushed" }] },
+          orderBy: { seq: "asc" },
+          select: { seq: true, sessionId: true, kind: true, payload: true, createdAt: true },
+        }),
+    turnSessions.length === 0
+      ? Promise.resolve([])
+      : db.turn.findMany({ where: { organizationId, taskId: input.taskId, sessionId: { in: turnSessions } }, select: { sessionId: true, startSeq: true, endedAt: true } }),
   ]);
   const reviewers = changes.flatMap((entry) => {
     const data = changesAuditSchema.safeParse(entry.data);
     return data.success ? [{ reviewId: String(data.data.reviewId), memberId: entry.actorId }] : [];
   });
-  // Ticket 41: each round's pushed head (the first head CI saw after it), and who raised a budget that released a hold.
-  const heads = rounds.length === 0 ? [] : await db.ciRun.findMany({ where: { organizationId, taskRepo: { taskId: input.taskId } }, orderBy: { firstSeenAt: "asc" }, select: { headSha: true, state: true, checks: true, firstSeenAt: true } });
   // Ticket 41: each started round's turn, in the session it ran in (`TaskRound.turnId`), its end, and
   // the work saved after it (`session.saved`, or `session.ended` on a session's last turn) with the
   // branch heads pushed in between, so a turn that moved no branch says so.
-  const turnSessions = [...new Set(rounds.flatMap((round) => (round.state === "started" && round.turnId !== null ? [round.turnId] : [])))];
-  const marks =
-    turnSessions.length === 0
-      ? []
-      : await db.event.findMany({
-          where: { organizationId, taskId: input.taskId, OR: [{ sessionId: { in: turnSessions }, kind: { in: ["turn.started", "session.saved", "session.ended"] } }, { kind: "git.pushed" }] },
-          orderBy: { seq: "asc" },
-          select: { seq: true, sessionId: true, kind: true, payload: true, createdAt: true },
-        });
-  const turns = turnSessions.length === 0 ? [] : await db.turn.findMany({ where: { organizationId, taskId: input.taskId, sessionId: { in: turnSessions } }, select: { sessionId: true, startSeq: true, endedAt: true } });
   const branchPushes = marks.flatMap((mark) => {
     const pushed = pushedEventSchema.safeParse(mark.payload);
     return pushed.success && pushed.data.ref.startsWith("refs/heads/") ? [{ seq: mark.seq, headSha: pushed.data.headSha }] : [];
@@ -904,7 +926,7 @@ export const taskRoundsProcedure = taskProcedure("read", taskInput).query(async 
       // The hold this round had, released or not: made with the round, before the next one.
       const hold = held.find((turn) => turn.origin === origin && turn.heldAt.getTime() >= createdAt - 5_000 && turn.heldAt.getTime() < next) ?? null;
       // What the round's turn pushed: the first head CI saw after the round, before the next one.
-      const pushed = round.state === "started" ? (heads.find((head) => head.firstSeenAt.getTime() > createdAt && head.firstSeenAt.getTime() < next) ?? null) : null;
+      const pushed = round.state === "started" ? (ciRuns.find((head) => head.firstSeenAt.getTime() > createdAt && head.firstSeenAt.getTime() < next) ?? null) : null;
       const heldReason: HeldReason | null = heldTurn === null ? null : { kind: "budget", scope: heldTurn.budget.projectId === null ? "organization" : "project" };
       // A held round's turn starts at its release; any other started round's, at the round.
       const turn = round.state === "started" && round.turnId !== null ? turnOf(round.turnId, hold?.releasedAt?.getTime() ?? createdAt) : null;

@@ -1,4 +1,4 @@
-import { BOX_SIZE_MAX, BOX_SIZE_MIN, poolQueueInTx, projectPoolsInTx, slotHoldingBoxStates } from "@ostra/domain";
+import { BOX_SIZE_MAX, BOX_SIZE_MIN, poolQueueInTx, projectPoolsInTx, slotHoldingBoxStates, visibleProjects } from "@ostra/domain";
 import { boxSizeNameSchema, executorKindSchema, poolIdSchema, projectIdSchema, PROTOCOL_MINOR, runnerIdSchema } from "@ostra/protocol";
 import type { BoxSizeName, ExecutorKind, OrganizationId } from "@ostra/protocol";
 import { z } from "zod";
@@ -102,7 +102,7 @@ export const fleetUseRouter = router({
     const db = ctx.deps.db;
     const organizationId = ctx.scope.organizationId;
     const [projects, boxes, runners] = await Promise.all([
-      db.project.findMany({ where: { organizationId, defaultBoxSize: { not: null } }, orderBy: [{ name: "asc" }, { id: "asc" }], select: { id: true, name: true, defaultBoxSize: true } }),
+      db.project.findMany({ where: { organizationId, defaultBoxSize: { not: null } }, orderBy: [{ name: "asc" }, { id: "asc" }], select: { id: true, name: true, access: true, defaultBoxSize: true } }),
       db.box.groupBy({ by: ["size"], where: { organizationId, state: { in: slotHolding }, size: { not: null } }, _count: { _all: true } }),
       db.runner.findMany({
         where: { organizationId, revokedAt: null, state: { in: [...liveStates] } },
@@ -110,9 +110,19 @@ export const fleetUseRouter = router({
         select: { id: true, name: true, executor: true, minor: true, state: true, cpuMillis: true, memoryMiB: true },
       }),
     ]);
+    const visible = visibleProjects(
+      ctx.scope,
+      projects.map((project) => ({
+        id: projectIdSchema.parse(project.id),
+        organizationId,
+        access: project.access,
+        name: project.name,
+        defaultBoxSize: project.defaultBoxSize,
+      })),
+    );
     const sizes = boxSizeNameSchema.options.map((name: BoxSizeName) => ({
       name,
-      projects: projects.filter((project) => project.defaultBoxSize === name).map((project) => ({ id: projectIdSchema.parse(project.id), name: project.name })),
+      projects: visible.filter((project) => project.defaultBoxSize === name).map((project) => ({ id: project.id, name: project.name })),
       boxesNow: boxes.find((row) => row.size === name)?._count._all ?? 0,
     }));
     const enforcing = runners.filter(enforcesSizes);

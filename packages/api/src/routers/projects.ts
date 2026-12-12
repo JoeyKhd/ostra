@@ -90,12 +90,23 @@ type InstallationOfRepo = {
   readonly removedByMemberId: string | null;
 };
 
-/** Each repo's installation, by repo ID (F-136). */
-const installationsOfRepos = async (db: Context["deps"]["db"], organizationId: string, projectId: string): Promise<ReadonlyMap<string, InstallationOfRepo>> => {
-  const rows = await db.repo.findMany({
-    where: { organizationId, projectId },
-    select: { id: true, installation: { select: { accountLogin: true, accountKind: true, state: true, removedByMemberId: true } } },
-  });
+type RepoWithInstallation = { readonly id: string; readonly installation: InstallationOfRepo };
+
+const installationSelect = { accountLogin: true, accountKind: true, state: true, removedByMemberId: true } as const;
+
+/** Each repo's installation, by repo ID (F-136). Reuses already-loaded rows when passed. */
+const installationsOfRepos = async (
+  db: Context["deps"]["db"],
+  organizationId: string,
+  projectId: string,
+  loaded?: readonly RepoWithInstallation[],
+): Promise<ReadonlyMap<string, InstallationOfRepo>> => {
+  const rows =
+    loaded ??
+    (await db.repo.findMany({
+      where: { organizationId, projectId },
+      select: { id: true, installation: { select: installationSelect } },
+    }));
   return new Map(rows.map((row) => [row.id, row.installation] as const));
 };
 
@@ -244,12 +255,14 @@ export const projectsRouter = router({
       rows.map((row) => ({ id: projectIdSchema.parse(row.id), organizationId, access: row.access, row })),
     );
     const ids = visible.map((project) => project.id);
-    const counts = await db.task.groupBy({
-      by: ["projectId", "state"],
-      where: { organizationId, projectId: { in: ids }, state: { notIn: [...finishedStates] } },
-      _count: { _all: true },
-    });
-    const inbox = await inboxCounts(ctx.deps, organizationId, ids);
+    const [counts, inbox] = await Promise.all([
+      db.task.groupBy({
+        by: ["projectId", "state"],
+        where: { organizationId, projectId: { in: ids }, state: { notIn: [...finishedStates] } },
+        _count: { _all: true },
+      }),
+      inboxCounts(ctx.deps, organizationId, ids),
+    ]);
     const countOf = (projectId: string, states: readonly string[]): number =>
       counts.filter((row) => row.projectId === projectId && states.includes(row.state)).reduce((sum, row) => sum + row._count._all, 0);
     return visible.map(({ row }) => ({
@@ -274,23 +287,36 @@ export const projectsRouter = router({
       const project = await db.project.findFirstOrThrow({
         where: { id: input.projectId, organizationId },
         include: {
-          repos: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] },
+          repos: { orderBy: [{ position: "asc" }, { createdAt: "asc" }], include: { installation: { select: installationSelect } } },
           environment: { select: { status: true } },
           pools: { include: { pool: { select: { id: true, name: true, isDefault: true } } } },
         },
       });
-      const profile = await loadAgentProfileView(db, organizationId, project.defaultCodeProfileId);
-      // Read at every page load, and reused for 10 minutes (`BRANCH_RULES_CACHE_MS`).
-      const checkedRepos = await checkProjectRepos({ db, clock: ctx.deps.ports.clock, adapters: ctx.deps.ports.adapters }, { organizationId, projectId: input.projectId, force: false });
-      const installationOf = await installationsOfRepos(db, organizationId, input.projectId);
-      const promptBoard = await promptTicketBoardViewInTx(db, organizationId, input.projectId);
-      const promptBoardRow = promptBoard === null ? null : await db.board.findFirst({ where: { id: promptBoard.id, organizationId }, select: { connection: { select: ticketConnectionSelect } } });
-      const promptTicketBoard = promptBoard === null ? null : { ...promptBoard, connection: promptBoardRow === null ? null : ticketConnectionOf(promptBoardRow.connection) };
-      const [needsYou, running, active] = await Promise.all([
+      const distinctProfileIds = [
+        ...new Set(
+          [project.defaultCodeProfileId, project.defaultRefineProfileId, project.defaultReviewProfileId].filter((id): id is string => id !== null),
+        ),
+      ];
+      const [profileEntries, checkedRepos, installationOf, promptTicketBoard, needsYou, running, active, inbox] = await Promise.all([
+        Promise.all(
+          distinctProfileIds.map(async (profileId) => [profileId, await loadAgentProfileView(db, organizationId, profileId)] as const),
+        ),
+        // Read at every page load, and reused for 10 minutes (`BRANCH_RULES_CACHE_MS`).
+        checkProjectRepos({ db, clock: ctx.deps.ports.clock, adapters: ctx.deps.ports.adapters }, { organizationId, projectId: input.projectId, force: false }),
+        installationsOfRepos(db, organizationId, input.projectId, project.repos),
+        (async () => {
+          const promptBoard = await promptTicketBoardViewInTx(db, organizationId, input.projectId);
+          if (promptBoard === null) return null;
+          const promptBoardRow = await db.board.findFirst({ where: { id: promptBoard.id, organizationId }, select: { connection: { select: ticketConnectionSelect } } });
+          return { ...promptBoard, connection: promptBoardRow === null ? null : ticketConnectionOf(promptBoardRow.connection) };
+        })(),
         db.task.count({ where: { organizationId, projectId: project.id, state: "needs_you" } }),
         db.task.count({ where: { organizationId, projectId: project.id, state: { in: ["running", "preparing"] } } }),
         db.task.count({ where: { organizationId, projectId: project.id, state: { notIn: [...finishedStates] } } }),
+        inboxCounts(ctx.deps, organizationId, [project.id]),
       ]);
+      const profileById = new Map(profileEntries);
+      const profile = project.defaultCodeProfileId === null ? null : (profileById.get(project.defaultCodeProfileId) ?? null);
       return {
         id: projectIdSchema.parse(project.id),
         name: project.name,
@@ -301,15 +327,15 @@ export const projectsRouter = router({
         needsYouCount: needsYou,
         runningCount: running,
         activeCount: active,
-        inboxCount: (await inboxCounts(ctx.deps, organizationId, [project.id])).get(project.id) ?? 0,
+        inboxCount: inbox.get(project.id) ?? 0,
         createdAt: project.createdAt.getTime(),
         environmentStatus: project.environment === null ? null : project.environment.status,
         pools: project.pools.map((link) => ({ poolId: link.pool.id, name: link.pool.name, isDefault: link.pool.isDefault })),
         defaultCodeProfile: profile,
         defaultProfiles: {
-          refine: await loadAgentProfileView(db, organizationId, project.defaultRefineProfileId),
+          refine: project.defaultRefineProfileId === null ? null : (profileById.get(project.defaultRefineProfileId) ?? null),
           code: profile,
-          review: await loadAgentProfileView(db, organizationId, project.defaultReviewProfileId),
+          review: project.defaultReviewProfileId === null ? null : (profileById.get(project.defaultReviewProfileId) ?? null),
         },
         repoSkills: project.repoSkills,
         promptTicketBoardId: promptTicketBoard?.id ?? null,

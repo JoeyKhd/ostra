@@ -572,6 +572,21 @@ const saveThroughBoard = async (deps: ApiDeps, scope: MemberScope, boardId: Boar
   });
 };
 
+const PROBE_STATUSES_CONCURRENCY = 8;
+
+/** Runs `fn` over `items` with at most `concurrency` calls in flight at once. */
+const mapWithConcurrency = async <T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> => {
+  const entries = items.entries();
+  const results: R[] = [];
+  const worker = async (): Promise<void> => {
+    for (const [index, item] of entries) {
+      results[index] = await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, concurrency), items.length) }, () => worker()));
+  return results;
+};
+
 /** Per status of a workflow, as a target: the statuses a route reaches it from, those none does, and whether a global transition goes there. */
 const statusReachOf = (workflow: TrackerWorkflow) =>
   workflow.statuses.map((target) => {
@@ -632,12 +647,10 @@ export const boardsRouter = router({
           // Milestone 14 (F-158/c1): probe each GitHub repo's issue statuses availability.
           const statusesAvailable = new Map<string, boolean>(
             connection.kind === "github_issues" && tracker !== null
-              ? await Promise.all(
-                  boards.map(async (board): Promise<readonly [string, boolean]> => {
-                    const probed = await tracker.tracker.probeStatuses({ externalId: board.externalId });
-                    return [board.externalId, probed.ok && probed.value.available];
-                  }),
-                )
+              ? await mapWithConcurrency(boards, PROBE_STATUSES_CONCURRENCY, async (board): Promise<readonly [string, boolean]> => {
+                  const probed = await tracker.tracker.probeStatuses({ externalId: board.externalId });
+                  return [board.externalId, probed.ok && probed.value.available];
+                })
               : [],
           );
           return {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  agentDisplayName,
   agentSteersMidTurn,
   aiReviewAskFactsInTx,
   aiReviewAskRefusal,
@@ -47,7 +48,9 @@ import {
   cancelQueuedTask,
   catalogEntry,
   modelNameOfColumns,
+  modelNameText,
   offeredSubscriptionModel,
+  profileMcpServersSchema,
   appendMemberMessageInTx,
   filesToBindInTx,
   modelImageInput,
@@ -56,10 +59,11 @@ import {
   steerFileFields,
   uploadsOfInTx,
 } from "@ostra/domain";
-import type { TaskLifecycle, WaitingView } from "@ostra/domain";
-import { effortLevelFromDb, mapEventToStored, mapTask } from "@ostra/db";
+import type { ModelImageInput, TaskLifecycle, WaitingView } from "@ostra/domain";
+import { agentProfileRoleFromDb, effortLevelFromDb, mapEventToStored, mapTask } from "@ostra/db";
 import type { Tx } from "@ostra/db";
 import {
+  agentProfileIdSchema,
   approvalDecisionSchema,
   approvalIdSchema,
   approvalOptionSchema,
@@ -79,7 +83,7 @@ import {
   sessionIdSchema,
   taskIdSchema,
 } from "@ostra/protocol";
-import type { EffortLevel, OrganizationId, StoredEvent, TaskId } from "@ostra/protocol";
+import type { EffortLevel, ModelId, OrganizationId, StoredEvent, TaskId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { startCheckProcedure } from "./task-start-check.ts";
 import { runnerChoicesProcedure } from "./task-runner-choices.ts";
@@ -92,7 +96,7 @@ import { loadLinkedMeetingNotesForTask } from "./meetings.ts";
 import { GOING_SESSION_STATES, waitsForReopen } from "./task-reopen-state.ts";
 import { z } from "zod";
 
-import { loadAgentProfileView } from "./agent-profile-view.ts";
+import type { AgentProfileView } from "./agent-profile-view.ts";
 import { ciOfHead } from "./ci-jobs.ts";
 import { loadDoingByTask } from "./task-doing.ts";
 import { loadChecksView } from "./task-checks.ts";
@@ -158,7 +162,7 @@ const lockTask = async (tx: Tx, taskId: TaskId, organizationId: OrganizationId) 
   if (!Array.isArray(locked) || locked.length === 0) {
     return null;
   }
-  return tx.task.findUniqueOrThrow({ where: { id: taskId } });
+  return tx.task.findFirstOrThrow({ where: { id: taskId, organizationId } });
 };
 
 const lifecycleOf = (task: Parameters<typeof taskFromColumns>[0]): TaskLifecycle => {
@@ -330,38 +334,68 @@ export const tasksRouter = router({
       where: { organizationId, projectId: input.projectId },
       orderBy: { createdAt: "desc" },
       take: 500,
-      include: { repos: { select: { repoId: true, state: true, prNumber: true, prUrl: true } } },
+      select: {
+        id: true,
+        projectId: true,
+        ticketId: true,
+        ticketKey: true,
+        title: true,
+        kind: true,
+        reviewOfTaskId: true,
+        state: true,
+        subState: true,
+        needsYouReason: true,
+        stoppedReason: true,
+        dispatchWait: true,
+        runnerId: true,
+        driverMemberId: true,
+        creatorMemberId: true,
+        createdAt: true,
+        updatedAt: true,
+        repos: { select: { repoId: true, state: true, prNumber: true, prUrl: true } },
+      },
     });
     const ids = rows.map((row) => row.id);
     const live = rows.filter((row) => row.state === "running" || row.state === "preparing" || row.state === "needs_you").map((row) => row.id);
-    const doing = await loadDoingByTask(db, live);
-
-    const [leases, pinned, members] = await Promise.all([
-      db.lease.findMany({
-        where: { organizationId, taskId: { in: ids }, state: "active" },
-        select: { taskId: true, runnerId: true, acceptedAt: true, grantedAt: true },
-      }),
-      db.runner.findMany({ where: { organizationId, id: { in: rows.flatMap((row) => (row.runnerId === null ? [] : [row.runnerId])) } }, select: { id: true } }),
-      db.member.findMany({
-        where: { organizationId, id: { in: rows.flatMap((row) => (row.driverMemberId === null ? [] : [row.driverMemberId])) } },
-        select: { id: true, user: { select: { name: true } } },
-      }),
+    const pinnedIds = [...new Set(rows.flatMap((row) => (row.runnerId === null ? [] : [row.runnerId])))];
+    const driverIds = [...new Set(rows.flatMap((row) => (row.driverMemberId === null ? [] : [row.driverMemberId])))];
+    // Milestone 11 (F-152/c4): each task's ticket's tracker, for the live list's mark (ticket-chips.md, "Sidebar, live").
+    const [doing, leases, pinnedRunners, members, places, connections] = await Promise.all([
+      loadDoingByTask(db, organizationId, live),
+      ids.length === 0
+        ? Promise.resolve([])
+        : db.lease.findMany({
+            where: { organizationId, taskId: { in: ids }, state: "active" },
+            select: {
+              taskId: true,
+              runnerId: true,
+              acceptedAt: true,
+              grantedAt: true,
+              runner: { select: { id: true, name: true, kind: true, executor: true } },
+            },
+          }),
+      pinnedIds.length === 0
+        ? Promise.resolve([])
+        : db.runner.findMany({
+            where: { organizationId, id: { in: pinnedIds } },
+            select: { id: true, name: true, kind: true, executor: true },
+          }),
+      driverIds.length === 0
+        ? Promise.resolve([])
+        : db.member.findMany({
+            where: { organizationId, id: { in: driverIds } },
+            select: { id: true, user: { select: { name: true } } },
+          }),
+      queuePlacesOf(db, organizationId, rows),
+      taskTicketConnectionsOf(ctx.deps, organizationId, rows),
     ]);
-    const runnerIds = new Set([...leases.map((lease) => lease.runnerId), ...pinned.map((runner) => runner.id)]);
-    const runners = await db.runner.findMany({
-      where: { organizationId, id: { in: [...runnerIds] } },
-      select: { id: true, name: true, kind: true, executor: true },
-    });
-    const runnerById = new Map(runners.map((runner) => [runner.id, runner] as const));
-    const leaseRunner = new Map(leases.map((lease) => [lease.taskId, lease.runnerId] as const));
     const leaseOf = new Map(leases.map((lease) => [lease.taskId, lease] as const));
+    const pinnedRunnerById = new Map(pinnedRunners.map((runner) => [runner.id, runner] as const));
     const driverName = new Map(members.map((member) => [member.id, member.user.name] as const));
 
-    const places = await queuePlacesOf(db, organizationId, rows);
-    // Milestone 11 (F-152/c4): each task's ticket's tracker, for the live list's mark (ticket-chips.md, "Sidebar, live").
-    const connections = await taskTicketConnectionsOf(ctx.deps, organizationId, rows);
     const summaries = rows.map((row) => {
-      const runner = runnerById.get(leaseRunner.get(row.id) ?? row.runnerId ?? "");
+      const lease = leaseOf.get(row.id);
+      const runner = lease?.runner ?? (row.runnerId === null ? undefined : pinnedRunnerById.get(row.runnerId));
       const id = taskIdSchema.parse(row.id);
       return {
         id,
@@ -380,10 +414,11 @@ export const tasksRouter = router({
         stoppedReason: row.stoppedReason,
         group: groupOf(row.state),
         // Milestone 12 (F-018/c11): a subscription limit's reset only to the task's payer.
-        waiting: ((): WaitingView => {
-          const lease = leaseOf.get(row.id);
-          return waitingForViewer(waitingFor(row, lease === undefined ? null : { ...lease, runner: runnerById.get(lease.runnerId) }), viewerPays(row, ctx.scope.memberId));
-        })(),
+        waiting: ((): WaitingView =>
+          waitingForViewer(
+            waitingFor(row, lease === undefined ? null : { acceptedAt: lease.acceptedAt, grantedAt: lease.grantedAt, runner: lease.runner }),
+            viewerPays(row, ctx.scope.memberId),
+          ))(),
         /** Milestone 5 (F-067): its place in its pool's queue now, or `null`. */
         queue: places.get(row.id) ?? null,
         doing: doing.get(id) ?? null,
@@ -426,91 +461,160 @@ export const tasksRouter = router({
       throw notFoundTask();
     }
     const session = task.sessions[0];
-    // The agent and model of the newest session, or the project's default code profile before there's one.
-    const profileId =
-      session?.agentProfileId ??
-      (await db.project.findFirst({ where: { id: task.projectId, organizationId }, select: { defaultCodeProfileId: true } }))?.defaultCodeProfileId ??
-      null;
+    const parsedTaskId = taskIdSchema.parse(task.id);
+    const parsedProjectId = projectIdSchema.parse(task.projectId);
     // F-104: the members who passed a review check, by name.
     const approverIds = [...new Set(task.repos.flatMap((repo) => repo.reviewChecks.flatMap((check) => (check.approverMemberId === null ? [] : [check.approverMemberId]))))];
-    const reviewers = new Map(
-      (approverIds.length === 0 ? [] : await db.member.findMany({ where: { organizationId, id: { in: approverIds } }, select: { id: true, user: { select: { name: true } } } })).map(
-        (member) => [member.id, member.user.name] as const,
-      ),
-    );
-    const [driver, creator, lease, agent, profileRow, rawSlackThread] = await Promise.all([
-      task.driverMemberId === null ? null : db.member.findFirst({ where: { id: task.driverMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
-      task.creatorMemberId === null ? null : db.member.findFirst({ where: { id: task.creatorMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
-      db.lease.findFirst({ where: { taskId: task.id, state: "active" }, include: { runner: { select: { id: true, name: true, kind: true, executor: true } } } }),
-      loadAgentProfileView(db, organizationId, profileId),
-      profileId === null
-        ? null
-        : db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { paidBy: true, modelCatalogId: true, modelCustomName: true } }),
-      db.slackTaskThread.findFirst({
-        where: { organizationId, projectId: task.projectId, taskId: task.id },
-        select: {
-          installationId: true,
-          slackChannelId: true,
-          threadTs: true,
-          originKind: true,
-          installation: { select: { teamName: true } },
-        },
-      }),
-    ]);
-    const slackProjectChannel =
-      rawSlackThread !== null && rawSlackThread.originKind === "channel"
-        ? await db.slackProjectChannel.findFirst({
-            where: { organizationId, installationId: rawSlackThread.installationId, slackChannelId: rawSlackThread.slackChannelId },
-            select: { channelName: true },
-          })
-        : null;
-    const slackThread =
-      rawSlackThread === null
-        ? null
-        : {
-            workspaceName: rawSlackThread.installation.teamName,
-            channelName: slackProjectChannel?.channelName ?? null,
-            originKind: rawSlackThread.originKind,
-            threadUrl: `https://slack.com/archives/${encodeURIComponent(rawSlackThread.slackChannelId)}/p${encodeURIComponent(rawSlackThread.threadTs.replace(".", ""))}`,
-          };
-    const pinnedRunner = lease === null && task.runnerId !== null ? await db.runner.findFirst({ where: { id: task.runnerId, organizationId }, select: { id: true, name: true, kind: true, executor: true } }) : null;
-    const runner = lease === null ? pinnedRunner : lease.runner;
-    const [extras, followUp, reviewAsk] = await Promise.all([
-      loadTaskExtras(ctx.deps, task, agent?.model?.id ?? null, runner?.name ?? null),
+    const [
+      profileRow,
+      reviewerRows,
+      driver,
+      creator,
+      { lease, runner },
+      slackThread,
+      followUp,
+      reviewAsk,
+      prefs,
+      meetingNotes,
+      answerable,
+      otherActive,
+      queuePlaces,
+      usage,
+    ] = await Promise.all([
+      // The agent and model of the newest session, or the project's default code profile before there's one.
+      (async () => {
+        const profileId =
+          session?.agentProfileId ??
+          (await db.project.findFirst({ where: { id: task.projectId, organizationId }, select: { defaultCodeProfileId: true } }))?.defaultCodeProfileId ??
+          null;
+        if (profileId === null) return null;
+        return db.agentProfile.findFirst({
+          where: { id: profileId, organizationId },
+          select: {
+            id: true,
+            name: true,
+            role: true,
+            adapter: true,
+            builtInKind: true,
+            mcpServers: true,
+            paidBy: true,
+            modelCatalogId: true,
+            modelCustomName: true,
+            model: { select: { id: true, displayName: true, endpointModelId: true, adminImageInput: true, catalogInputModalities: true } },
+          },
+        });
+      })(),
+      approverIds.length === 0
+        ? Promise.resolve([])
+        : db.member.findMany({ where: { organizationId, id: { in: approverIds } }, select: { id: true, user: { select: { name: true } } } }),
+      task.driverMemberId === null
+        ? Promise.resolve(null)
+        : db.member.findFirst({ where: { id: task.driverMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
+      task.creatorMemberId === null
+        ? Promise.resolve(null)
+        : db.member.findFirst({ where: { id: task.creatorMemberId, organizationId }, select: { id: true, user: { select: { name: true } } } }),
+      (async () => {
+        const activeLease = await db.lease.findFirst({
+          where: { taskId: task.id, organizationId, state: "active" },
+          include: { runner: { select: { id: true, name: true, kind: true, executor: true } } },
+        });
+        if (activeLease !== null) {
+          return { lease: activeLease, runner: activeLease.runner };
+        }
+        const pinnedRunner =
+          task.runnerId === null
+            ? null
+            : await db.runner.findFirst({ where: { id: task.runnerId, organizationId }, select: { id: true, name: true, kind: true, executor: true } });
+        return { lease: null, runner: pinnedRunner };
+      })(),
+      (async () => {
+        const rawSlackThread = await db.slackTaskThread.findFirst({
+          where: { organizationId, projectId: task.projectId, taskId: task.id },
+          select: {
+            installationId: true,
+            slackChannelId: true,
+            threadTs: true,
+            originKind: true,
+            installation: { select: { teamName: true } },
+          },
+        });
+        if (rawSlackThread === null) return null;
+        const slackProjectChannel =
+          rawSlackThread.originKind === "channel"
+            ? await db.slackProjectChannel.findFirst({
+                where: { organizationId, installationId: rawSlackThread.installationId, slackChannelId: rawSlackThread.slackChannelId },
+                select: { channelName: true },
+              })
+            : null;
+        return {
+          workspaceName: rawSlackThread.installation.teamName,
+          channelName: slackProjectChannel?.channelName ?? null,
+          originKind: rawSlackThread.originKind,
+          threadUrl: `https://slack.com/archives/${encodeURIComponent(rawSlackThread.slackChannelId)}/p${encodeURIComponent(rawSlackThread.threadTs.replace(".", ""))}`,
+        };
+      })(),
       loadFollowUp(db, organizationId, task, ctx.deps.settings.team.roundLimits),
       task.kind === "code" ? aiReviewAskFactsInTx(db, ctx.deps.ports.adapters.codeHost.capabilities, task).then(aiReviewAskRefusal) : Promise.resolve("not-in-review" as const),
+      db.member.findFirst({ where: { id: ctx.scope.memberId, organizationId }, select: { prSummaryOpen: true, taskDetailsOpen: true } }),
+      // Milestone 17 (F-182): linked meeting notes (direct + via ticket + refine origin).
+      loadLinkedMeetingNotesForTask(db, organizationId, parsedProjectId, parsedTaskId),
+      // Milestone 3 (ticket 35): the approvals, questions and plan the page answers from, and the task's rules.
+      loadApprovalsAndPlan(ctx.deps, task),
+      task.ticketId === null
+        ? Promise.resolve(0)
+        : db.task.count({
+            where: { organizationId, projectId: task.projectId, ticketId: task.ticketId, kind: "code", id: { not: task.id }, state: { notIn: [...finishedTaskStates] } },
+          }),
+      queuePlacesOf(db, organizationId, [task]),
+      loadUsageView(ctx.deps, ctx.scope, { id: parsedTaskId, creatorMemberId: task.creatorMemberId }),
     ]);
-    // F-155, F-156: the pull request bar, and the member's two remembered disclosures.
-    // Milestone 17 (F-182): linked meeting notes (direct + via ticket + refine origin).
-    const [prBar, reviewPipeline, prefs, meetingNotes] = await Promise.all([
+    const reviewers = new Map(reviewerRows.map((member) => [member.id, member.user.name] as const));
+    const parsedMcpServers = profileRow === null ? null : profileMcpServersSchema.safeParse(profileRow.mcpServers);
+    const agent: AgentProfileView | null =
+      profileRow === null
+        ? null
+        : {
+            id: agentProfileIdSchema.parse(profileRow.id),
+            name: profileRow.name,
+            role: agentProfileRoleFromDb[profileRow.role],
+            adapter: profileRow.adapter,
+            agentName: agentDisplayName(profileRow.adapter),
+            builtInKind: profileRow.builtInKind === "refine" || profileRow.builtInKind === "review" ? profileRow.builtInKind : null,
+            mcpServers: parsedMcpServers?.success === true ? parsedMcpServers.data.map((server) => server.name) : [],
+            model:
+              profileRow.model === null
+                ? null
+                : {
+                    id: modelIdSchema.parse(profileRow.model.id),
+                    name: profileRow.model.displayName ?? profileRow.model.endpointModelId,
+                    imageInput: modelImageInput(profileRow.model),
+                  },
+          };
+    const profilePaidBy = profileRow?.paidBy ?? null;
+    const effectiveModelId = session?.modelId ?? profileRow?.model?.id ?? null;
+    // F-155, F-156, F-137, F-148, F-018: run remaining profile/followUp-dependent views in parallel.
+    const [extras, prBar, reviewPipeline, effortLevels, messageFiles, paidBy] = await Promise.all([
+      loadTaskExtras(ctx.deps, task, profileRow?.model?.id ?? null, runner?.name ?? null),
       loadPrBarView(ctx.deps, ctx.scope, task, followUp.aiReview),
       loadReviewPipelineSummary(db, organizationId, task, followUp.aiReview?.taskId ?? null),
-      db.member.findFirst({ where: { id: ctx.scope.memberId, organizationId }, select: { prSummaryOpen: true, taskDetailsOpen: true } }),
-      loadLinkedMeetingNotesForTask(db, organizationId, projectIdSchema.parse(task.projectId), taskIdSchema.parse(task.id)),
+      // F-137: the levels of the model the newest session runs, or the profile's before there's one.
+      taskEffortLevels(ctx.deps, organizationId, effectiveModelId, agent?.adapter ?? null, profileRow),
+      // Milestone 9 (F-148/c5, c9, ticket 14): the same model's image input, and whether the runner takes files.
+      messageFilesOfTask(ctx.deps, organizationId, {
+        modelId: effectiveModelId,
+        adapter: agent?.adapter ?? null,
+        runner: runner === null ? null : { id: runner.id, name: runner.name },
+        profile: profileRow,
+        subscriptionModel: session?.subscriptionModel ?? null,
+      }),
+      loadPaidByView(db, ctx.scope, task, session, profilePaidBy, ctx.deps.ports.clock.now()),
     ]);
-    const profilePaidBy = profileRow?.paidBy ?? null;
-    // F-137: the levels of the model the newest session runs, or the profile's before there's one.
-    const effortLevels = await taskEffortLevels(ctx.deps, organizationId, session?.modelId ?? agent?.model?.id ?? null, agent?.adapter ?? null, profileRow);
-    // Milestone 9 (F-148/c5, c9, ticket 14): the same model's image input, and whether the runner takes files.
-    const messageFiles = await messageFilesOfTask(ctx.deps, organizationId, {
-      modelId: session?.modelId ?? agent?.model?.id ?? null,
-      adapter: agent?.adapter ?? null,
-      runner: runner === null ? null : { id: runner.id, name: runner.name },
-    });
-    // Milestone 3 (ticket 35): the approvals, questions and plan the page answers from, and the task's rules.
-    const answerable = await loadApprovalsAndPlan(ctx.deps, task);
     const isDriver = task.driverMemberId === ctx.scope.memberId;
     const state = task.state;
     // The composer reads these and never works out which from the state (ADR 0036): a limit or a crash
     // that ended the session leaves nothing to stop, and a task in review, merged or done has none running.
     const newestSession = extras.sessions.at(-1);
     const endedByLimitOrCrash = newestSession !== undefined && (newestSession.state === "crashed" || newestSession.limit !== null);
-    const otherActive =
-      task.ticketId === null
-        ? 0
-        : await db.task.count({
-            where: { organizationId, projectId: task.projectId, ticketId: task.ticketId, kind: "code", id: { not: task.id }, state: { notIn: [...finishedTaskStates] } },
-          });
     // F-066 (ticket 24): a merged task reopens on a fresh branch from each merged repo's base; one
     // whose repos record no merge has no base to start from, and stays blocked as before.
     const mergedRepo = task.repos.some((repo) => repo.state === "merged");
@@ -529,8 +633,8 @@ export const tasksRouter = router({
     // What the caller may do: send and interrupt as the driver of a task with a session going, answer
     // approvals as any member, take over as any member who isn't the driver, stop until it is stopped.
     return {
-      id: taskIdSchema.parse(task.id),
-      projectId: projectIdSchema.parse(task.projectId),
+      id: parsedTaskId,
+      projectId: parsedProjectId,
       key: task.ticketKey ?? shortKeyOf(task.id),
       title: task.title,
       kind: task.kind,
@@ -583,9 +687,9 @@ export const tasksRouter = router({
        * or its starter's own Claude subscriptions, named to every viewer by the starter; which one,
        * the pin, the order, the wait's reset and the move lines' names to the starter alone.
        */
-      paidBy: await loadPaidByView(db, ctx.scope, task, session, profilePaidBy, ctx.deps.ports.clock.now()),
+      paidBy,
       /** Milestone 5 (F-067): its place in its pool's queue now, or `null`. */
-      queue: (await queuePlacesOf(db, organizationId, [task])).get(task.id) ?? null,
+      queue: queuePlaces.get(task.id) ?? null,
       branchName: task.branchName,
       /** The newest event's seq: the live tail resumes after what a history page returned. */
       headSeq: task.eventSeq,
@@ -666,7 +770,7 @@ export const tasksRouter = router({
       needsYou: task.needsYouItems.map((item) => ({ id: needsYouItemIdSchema.parse(item.id), reason: item.reason, audience: item.audience, approvalId: item.approvalId, summary: item.summary })),
       ...extras,
       /** F-084 (ticket 39): the task's tokens in four kinds, spend and agent time, in total and per turn; estimates are marked. */
-      usage: await loadUsageView(ctx.deps, ctx.scope, { id: taskIdSchema.parse(task.id), creatorMemberId: task.creatorMemberId }),
+      usage,
       /** What the page answers: open approvals with their rule, subject and options, open questions, the plan, and the task's rules. */
       ...answerable,
       capabilities: {
@@ -741,11 +845,13 @@ export const tasksRouter = router({
     // The oldest page reaches back to the start of the log, so what came before the first turn (the
     // prompt, the environment's setup) is on it.
     const from = hasOlder && oldest !== undefined ? oldest.startSeq : 0;
-    const rows = await db.event.findMany({
-      where: { taskId: input.taskId, organizationId, seq: { gte: from, ...(input.beforeSeq === undefined ? {} : { lt: input.beforeSeq }) } },
-      orderBy: { seq: "asc" },
-    });
-    const task = await db.task.findUniqueOrThrow({ where: { id: input.taskId }, select: { eventSeq: true, creatorMemberId: true } });
+    const [rows, task] = await Promise.all([
+      db.event.findMany({
+        where: { taskId: input.taskId, organizationId, seq: { gte: from, ...(input.beforeSeq === undefined ? {} : { lt: input.beforeSeq }) } },
+        orderBy: { seq: "asc" },
+      }),
+      db.task.findFirstOrThrow({ where: { id: input.taskId, organizationId }, select: { eventSeq: true, creatorMemberId: true } }),
+    ]);
     // Milestone 12 (F-018/c11): a subscription's figures, ID and reset only to the task's payer.
     const events: StoredEvent[] = eventsForViewer(rows.map(mapEventToStored), viewerPays(task, ctx.scope.memberId));
     return {
@@ -776,18 +882,20 @@ export const tasksRouter = router({
   ).query(async ({ ctx, input }) => {
     const { db } = ctx.deps;
     const limit = input.limit ?? EVENT_LOG_PAGE;
-    const rows = await db.event.findMany({
-      where: {
-        taskId: input.taskId,
-        organizationId: ctx.scope.organizationId,
-        seq: { gt: input.afterSeq ?? 0 },
-        ...(input.kinds === undefined || input.kinds.length === 0 ? {} : { kind: { in: input.kinds } }),
-      },
-      orderBy: { seq: "asc" },
-      take: limit + 1,
-    });
+    const [rows, task] = await Promise.all([
+      db.event.findMany({
+        where: {
+          taskId: input.taskId,
+          organizationId: ctx.scope.organizationId,
+          seq: { gt: input.afterSeq ?? 0 },
+          ...(input.kinds === undefined || input.kinds.length === 0 ? {} : { kind: { in: input.kinds } }),
+        },
+        orderBy: { seq: "asc" },
+        take: limit + 1,
+      }),
+      db.task.findFirstOrThrow({ where: { id: input.taskId, organizationId: ctx.scope.organizationId }, select: { creatorMemberId: true } }),
+    ]);
     const page = rows.slice(0, limit);
-    const task = await db.task.findUniqueOrThrow({ where: { id: input.taskId }, select: { creatorMemberId: true } });
     // Milestone 12 (F-018/c11): a subscription's figures, ID and reset only to the task's payer.
     const events: StoredEvent[] = eventsForViewer(page.map(mapEventToStored), viewerPays(task, ctx.scope.memberId));
     return {
@@ -1044,13 +1152,13 @@ export const tasksRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "Only the driver can send. Take over first" });
       }
       const sent = await tx.event.findFirst({
-        where: { taskId: task.id, kind: "user.message", payload: { path: ["clientMessageId"], equals: input.clientMessageId } },
+        where: { taskId: task.id, organizationId, kind: "user.message", payload: { path: ["clientMessageId"], equals: input.clientMessageId } },
         select: { seq: true },
       });
       if (sent !== null) {
         return { seq: sent.seq, duplicate: true as const };
       }
-      const { lease, session } = await activeLeaseAndSession(tx, task.id);
+      const { lease, session } = await activeLeaseAndSession(tx, organizationId, task.id);
       const lifecycle = lifecycleOf(task);
       if (lifecycle.status.state !== "running" && lifecycle.status.state !== "needs_you") {
         throw new TRPCError({ code: "CONFLICT", message: "The task isn't running: there is no session to send to" });
@@ -1215,7 +1323,7 @@ export const tasksRouter = router({
       if (task.driverMemberId !== ctx.scope.memberId) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Only the driver can interrupt. Take over first" });
       }
-      const { lease, session } = await activeLeaseAndSession(tx, task.id);
+      const { lease, session } = await activeLeaseAndSession(tx, organizationId, task.id);
       if (lease === null || session === null || lifecycleOf(task).status.state !== "running") {
         throw new TRPCError({ code: "CONFLICT", message: "There is no running turn to interrupt" });
       }
@@ -1246,7 +1354,7 @@ export const tasksRouter = router({
       if (task.driverMemberId === ctx.scope.memberId) {
         return { driver: ctx.scope.memberId, changed: false as const };
       }
-      const session = await tx.session.findFirst({ where: { taskId: task.id }, orderBy: { startedAt: "desc" }, select: { id: true } });
+      const session = await tx.session.findFirst({ where: { taskId: task.id, organizationId }, orderBy: { startedAt: "desc" }, select: { id: true } });
       if (session === null) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The task has no session yet" });
       }
@@ -1291,15 +1399,46 @@ export const tasksRouter = router({
 const messageFilesOfTask = async (
   deps: ApiDeps,
   organizationId: OrganizationId,
-  input: { readonly modelId: string | null; readonly adapter: string | null; readonly runner: { readonly id: string; readonly name: string } | null },
+  input: {
+    readonly modelId: string | null;
+    readonly adapter: string | null;
+    readonly runner: { readonly id: string; readonly name: string } | null;
+    readonly profile?: { readonly paidBy: "key" | "member_subscription"; readonly modelCatalogId: string | null; readonly modelCustomName: string | null } | null;
+    readonly subscriptionModel?: string | null;
+  },
 ) => {
-  const model =
+  const [model, takesFiles] = await Promise.all([
     input.modelId === null
-      ? null
-      : await deps.db.model.findFirst({ where: { id: input.modelId, organizationId }, select: { id: true, displayName: true, endpointModelId: true, adminImageInput: true, catalogInputModalities: true } });
-  const takesFiles = input.runner === null ? true : await runnerTakesFilesInTx(deps.db, input.runner.id);
+      ? Promise.resolve(null)
+      : deps.db.model.findFirst({ where: { id: input.modelId, organizationId }, select: { id: true, displayName: true, endpointModelId: true, adminImageInput: true, catalogInputModalities: true } }),
+    input.runner === null ? Promise.resolve(true) : runnerTakesFilesInTx(deps.db, input.runner.id),
+  ]);
+  const resolvedModel = ((): { readonly id: ModelId; readonly name: string; readonly imageInput: ModelImageInput } | null => {
+    if (model !== null) {
+      return { id: modelIdSchema.parse(model.id), name: model.displayName ?? model.endpointModelId, imageInput: modelImageInput(model) };
+    }
+    if (input.profile === undefined || input.profile === null) {
+      return null;
+    }
+    if (input.profile.paidBy === "member_subscription") {
+      const entry = input.adapter === null ? null : catalogEntry(input.adapter);
+      const sub =
+        entry === null
+          ? null
+          : input.subscriptionModel !== undefined && input.subscriptionModel !== null
+            ? (entry.subscriptionModels.find((candidate) => candidate.endpointModelId === input.subscriptionModel) ?? offeredSubscriptionModel(entry, modelNameOfColumns(input.profile)))
+            : offeredSubscriptionModel(entry, modelNameOfColumns(input.profile));
+      return sub === null ? null : { id: modelIdSchema.parse(sub.endpointModelId), name: sub.displayName, imageInput: "yes" };
+    }
+    const unpinned = modelNameOfColumns(input.profile);
+    if (unpinned === null) {
+      return null;
+    }
+    const text = modelNameText(unpinned);
+    return { id: modelIdSchema.parse(text.replace(/\s+/g, "-")), name: text, imageInput: "unknown" };
+  })();
   return {
-    model: model === null ? null : { id: modelIdSchema.parse(model.id), name: model.displayName ?? model.endpointModelId, imageInput: modelImageInput(model) },
+    model: resolvedModel,
     agentTakesImages: input.adapter !== null && deps.messageFiles.agentTakesImages(input.adapter),
     oldRunner: input.runner === null || takesFiles ? null : input.runner.name,
   };
@@ -1358,11 +1497,11 @@ const sessionAdapterInTx = async (tx: Tx, profileId: string | null, organization
   profileId === null ? null : ((await tx.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { adapter: true } }))?.adapter ?? null);
 
 /** The lease and the session a send, an interrupt or an answer goes through. */
-const activeLeaseAndSession = async (tx: Tx, taskId: string) => {
+const activeLeaseAndSession = async (tx: Tx, organizationId: OrganizationId, taskId: string) => {
   const [lease, session] = await Promise.all([
-    tx.lease.findFirst({ where: { taskId, state: "active" }, select: { runnerId: true, epoch: true } }),
+    tx.lease.findFirst({ where: { taskId, organizationId, state: "active" }, select: { runnerId: true, epoch: true } }),
     tx.session.findFirst({
-      where: { taskId, state: { in: ["starting", "running", "waiting", "idle"] } },
+      where: { taskId, organizationId, state: { in: ["starting", "running", "waiting", "idle"] } },
       select: { id: true, state: true, agentProfileId: true, providerId: true, modelId: true },
     }),
   ]);
@@ -1383,12 +1522,15 @@ export const approvalsRouter = router({
     .input(z.strictObject({ approvalId: approvalIdSchema, decision: approvalDecisionSchema, reason: z.string().max(runnerLimits.denyReasonMaxChars * 2).optional() }))
     .mutation(async ({ ctx, input }) => {
       const { db, ports, settings } = ctx.deps;
-      const found = await db.approval.findFirst({ where: { id: input.approvalId, organizationId: ctx.scope.organizationId }, select: { options: true } });
-      const options = z.array(approvalOptionSchema).safeParse(found?.options ?? []);
-      const option = options.success ? options.data.find((candidate) => candidate.decision === input.decision) : undefined;
+      const found = await db.approval.findFirst({ where: { id: input.approvalId, organizationId: ctx.scope.organizationId }, select: { projectId: true, options: true } });
       if (found === null) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such approval" });
       }
+      await loadProjectAccess(db, ctx.scope, projectIdSchema.parse(found.projectId), "read").catch(() => {
+        throw new TRPCError({ code: "NOT_FOUND", message: "No such approval" });
+      });
+      const options = z.array(approvalOptionSchema).safeParse(found.options);
+      const option = options.success ? options.data.find((candidate) => candidate.decision === input.decision) : undefined;
       if (option === undefined) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "The agent offered no such option" });
       }

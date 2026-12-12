@@ -3,14 +3,15 @@ import {
   archiveNote,
   buildMemoryIndex,
   canArchiveNote,
+  canWriteNote,
   classifyMemoryScope,
   decideProposal,
   loadBlockNotes,
   proposeRememberThis,
   rankNotes,
-  readNoteForMember,
   relatedNotes,
   rememberThis,
+  requireProjectAccess,
   saveNote,
   saveRepoMemoryMap,
 } from "@ostra/domain";
@@ -42,7 +43,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import type { Context } from "../trpc/context.ts";
-import { loadProjectAccess, memberProcedure, router, taskProcedure } from "../trpc/init.ts";
+import { denied, loadProjectAccess, memberProcedure, router, taskProcedure } from "../trpc/init.ts";
 import { boardProjectIds } from "./home-board.ts";
 
 // F-109, F-110, F-111 (ticket 29; ADR 0044 amended): memory in the panel. A scope's notes, searched
@@ -124,19 +125,42 @@ type ScopeInput = { readonly scope: MemoryScope; readonly projectId?: ProjectId 
 
 const scopeInputSchema = z.strictObject({ scope: memoryScopeSchema, projectId: projectIdSchema.optional() });
 
-/** The scope's project, after its access check: `null` for the organization's own memory. */
-const scopeProject = async (ctx: Pick<Context, "deps"> & { readonly scope: MemberScope }, input: ScopeInput): Promise<ProjectId | null> => {
+/** The scope's project and access mode, after its access check: `null` for the organization's own memory. */
+const scopeProjectWithAccess = async (
+  ctx: Pick<Context, "deps"> & { readonly scope: MemberScope },
+  input: ScopeInput,
+): Promise<{ readonly projectId: ProjectId | null; readonly projectAccess: ReadonlyMap<string, "open" | "restricted"> }> => {
   if (input.scope === "organization") {
     if (input.projectId !== undefined) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "An organization's memory names no project" });
     }
-    return null;
+    return { projectId: null, projectAccess: new Map() };
   }
   if (input.projectId === undefined) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "A project's memory names its project" });
   }
-  return (await loadProjectAccess(ctx.deps.db, ctx.scope, input.projectId, "read")).projectId;
+  const row = await ctx.deps.db.project.findFirst({
+    where: { id: input.projectId, organizationId: ctx.scope.organizationId },
+    select: { id: true, access: true },
+  });
+  if (row === null) {
+    throw denied("not-found", "project");
+  }
+  const projectId = projectIdSchema.parse(row.id);
+  const checked = requireProjectAccess(
+    ctx.scope,
+    { id: projectId, organizationId: ctx.scope.organizationId, access: row.access },
+    "read",
+  );
+  if (!checked.ok) {
+    throw denied(checked.code, "project");
+  }
+  return { projectId, projectAccess: new Map([[projectId, row.access]]) };
 };
+
+/** The scope's project, after its access check: `null` for the organization's own memory. */
+const scopeProject = async (ctx: Pick<Context, "deps"> & { readonly scope: MemberScope }, input: ScopeInput): Promise<ProjectId | null> =>
+  (await scopeProjectWithAccess(ctx, input)).projectId;
 
 const namesOf = async (db: DbOrTx, organizationId: OrganizationId, ids: readonly (string | null)[]): Promise<ReadonlyMap<string, string>> => {
   const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
@@ -219,14 +243,6 @@ const noteViews = async (db: DbOrTx, scope: MemberScope, rows: readonly NoteRow[
   });
 };
 
-const projectAccessOf = async (db: DbOrTx, organizationId: OrganizationId, projectId: ProjectId | null): Promise<ReadonlyMap<string, "open" | "restricted">> => {
-  if (projectId === null) {
-    return new Map();
-  }
-  const project = await db.project.findFirstOrThrow({ where: { id: projectId, organizationId }, select: { access: true } });
-  return new Map([[projectId, project.access]]);
-};
-
 type ProposalRow = Awaited<ReturnType<DbOrTx["memoryProposal"]["findMany"]>>[number];
 
 const proposalViews = async (db: DbOrTx, organizationId: OrganizationId, rows: readonly ProposalRow[]): Promise<ProposalView[]> => {
@@ -294,7 +310,9 @@ const versionSources = async (db: Db, scope: MemberScope, proposalIds: readonly 
   const open = new Set(visible ?? []);
   for (const proposal of proposals) {
     const task = proposal.taskId === null ? undefined : taskOf.get(proposal.taskId);
-    const agentMade = proposal.sourceKind === "agent" || proposal.sourceKind === "closing_turn";
+    const agentMade =
+      (proposal.sourceKind === "agent" || proposal.sourceKind === "closing_turn") &&
+      !(proposal.proposedByMemberId !== null && proposal.taskId === null);
     out.set(proposal.id, {
       kind: proposal.sourceKind,
       agent: agentMade ? agentDisplayName(task === undefined || task.agentProfileId === null ? "opencode" : (adapterOf.get(task.agentProfileId) ?? "opencode")) : null,
@@ -394,48 +412,72 @@ export const memoryRouter = router({
     .query(async ({ ctx, input }) => {
       const { db } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
-      const projectId = await scopeProject(ctx, input);
+      const { projectId, projectAccess } = await scopeProjectWithAccess(ctx, input);
       const status = input.status ?? "active";
       const query = input.query?.trim() ?? "";
       const includeRepoNotes = input.scope === "project";
-      let ids: readonly string[] | null = null;
       if (query !== "") {
-        const ranked = await rankNotes(
-          db,
-          {
-            kind: "scope",
-            organizationId,
-            scope: input.scope,
-            projectId,
-            includeRepoNotes,
-            ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
-            status,
-          },
-          query,
-          MAX_NOTES,
-        );
+        const [ranked, openProposalCount] = await Promise.all([
+          rankNotes(
+            db,
+            {
+              kind: "scope",
+              organizationId,
+              scope: input.scope,
+              projectId,
+              includeRepoNotes,
+              ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+              status,
+            },
+            query,
+            MAX_NOTES,
+          ),
+          openProposals(db, organizationId, projectId),
+        ]);
         if (ranked.length === 0) {
-          return { notes: [], openProposals: await openProposals(db, organizationId, projectId) };
+          return { notes: [], openProposals: openProposalCount };
         }
-        ids = ranked.map((note) => note.noteId);
+        const ids = ranked.map((note) => note.noteId);
+        const rankById = new Map<string, number>(ids.map((id, index) => [id, index] as const));
+        const rows = await db.memoryNote.findMany({
+          where: {
+            organizationId,
+            scope: includeRepoNotes ? { in: ["project", "repo"] } : input.scope,
+            projectId,
+            status,
+            ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+            ...(input.kinds === undefined ? {} : { kind: { in: input.kinds } }),
+            id: { in: [...ids] },
+          },
+          orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+          take: MAX_NOTES,
+        });
+        const ordered = [...rows].sort(
+          (x, y) => (rankById.get(x.id) ?? Number.MAX_SAFE_INTEGER) - (rankById.get(y.id) ?? Number.MAX_SAFE_INTEGER),
+        );
+        return {
+          notes: await noteViews(db, ctx.scope, ordered, projectAccess),
+          openProposals: openProposalCount,
+        };
       }
-      const rows = await db.memoryNote.findMany({
-        where: {
-          organizationId,
-          scope: includeRepoNotes ? { in: ["project", "repo"] } : input.scope,
-          projectId,
-          status,
-          ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
-          ...(input.kinds === undefined ? {} : { kind: { in: input.kinds } }),
-          ...(ids === null ? {} : { id: { in: [...ids] } }),
-        },
-        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-        take: MAX_NOTES,
-      });
-      const ordered = ids === null ? rows : [...rows].sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
+      const [rows, openProposalCount] = await Promise.all([
+        db.memoryNote.findMany({
+          where: {
+            organizationId,
+            scope: includeRepoNotes ? { in: ["project", "repo"] } : input.scope,
+            projectId,
+            status,
+            ...(input.repoId === undefined ? {} : { repoId: input.repoId }),
+            ...(input.kinds === undefined ? {} : { kind: { in: input.kinds } }),
+          },
+          orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+          take: MAX_NOTES,
+        }),
+        openProposals(db, organizationId, projectId),
+      ]);
       return {
-        notes: await noteViews(db, ctx.scope, ordered, await projectAccessOf(db, organizationId, projectId)),
-        openProposals: await openProposals(db, organizationId, projectId),
+        notes: await noteViews(db, ctx.scope, rows, projectAccess),
+        openProposals: openProposalCount,
       };
     }),
 
@@ -476,22 +518,38 @@ export const memoryRouter = router({
     .query(async ({ ctx, input }) => {
       const { db } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
-      if ((await readNoteForMember(db, ctx.scope, input.noteId)) === null) {
+      const row = await db.memoryNote.findFirst({ where: { id: input.noteId, organizationId } });
+      if (row === null) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such note" });
       }
-      const row = await db.memoryNote.findFirstOrThrow({ where: { id: input.noteId, organizationId } });
-      const projectId = row.projectId === null ? null : projectIdSchema.parse(row.projectId);
-      const [view] = await noteViews(db, ctx.scope, [row], await projectAccessOf(db, organizationId, projectId));
+      const projectAccess = new Map<string, "open" | "restricted">();
+      if (row.projectId !== null) {
+        const project = await db.project.findFirst({ where: { id: row.projectId, organizationId }, select: { id: true, access: true } });
+        if (
+          project === null ||
+          !canWriteNote(ctx.scope, {
+            organizationId,
+            project: { id: projectIdSchema.parse(project.id), organizationId, access: project.access },
+            authorMemberId: row.authorMemberId === null ? null : memberIdSchema.parse(row.authorMemberId),
+          })
+        ) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "No such note" });
+        }
+        projectAccess.set(project.id, project.access);
+      }
+      const [[view], versions, uses] = await Promise.all([
+        noteViews(db, ctx.scope, [row], projectAccess),
+        db.memoryNoteVersion.findMany({ where: { noteId: row.id, organizationId }, orderBy: { version: "desc" } }),
+        // A use is a read or a search hit (ADR 0044, Q91): its place in the index or the always block isn't.
+        db.memoryUse.groupBy({ by: ["taskId"], where: { organizationId, noteId: row.id, via: { in: ["read", "search"] } } }),
+      ]);
       if (view === undefined) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such note" });
       }
-      const versions = await db.memoryNoteVersion.findMany({ where: { noteId: row.id, organizationId }, orderBy: { version: "desc" } });
-      const [uses, sources] = await Promise.all([
-        // A use is a read or a search hit (ADR 0044, Q91): its place in the index or the always block isn't.
-        db.memoryUse.groupBy({ by: ["taskId"], where: { organizationId, noteId: row.id, via: { in: ["read", "search"] } } }),
+      const [sources, names] = await Promise.all([
         versionSources(db, ctx.scope, versions.flatMap((version) => (version.proposalId === null ? [] : [version.proposalId]))),
+        namesOf(db, organizationId, versions.map((version) => version.editedByMemberId)),
       ]);
-      const names = await namesOf(db, organizationId, versions.map((version) => version.editedByMemberId));
       return {
         ...view,
         usedInTasks: uses.length,

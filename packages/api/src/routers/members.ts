@@ -186,7 +186,22 @@ const adminExtras = async (
 };
 
 /** How many past invitations the page lists after the pending ones. */
-const PAST_INVITATIONS = 20;
+const PAST_INVITATIONS_CAP = 20;
+
+const invitationSelect = {
+  id: true,
+  email: true,
+  role: true,
+  status: true,
+  expiresAt: true,
+  createdAt: true,
+  acceptedAt: true,
+  acceptedUserId: true,
+  revokedAt: true,
+  revokedByMemberId: true,
+  projectGrants: true,
+  user: { select: { name: true } },
+} as const;
 
 export const membersRouter = router({
   /** The members (any member). Removed ones on request, for history; addresses for admins only. */
@@ -296,44 +311,38 @@ export const membersRouter = router({
     const { db, ports } = ctx.deps;
     const organizationId = ctx.scope.organizationId;
     const now = ports.clock.now();
-    const rows = await db.invitation.findMany({
-      where: { organizationId },
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        email: true,
-        role: true,
-        status: true,
-        expiresAt: true,
-        createdAt: true,
-        acceptedAt: true,
-        acceptedUserId: true,
-        revokedAt: true,
-        revokedByMemberId: true,
-        projectGrants: true,
-        user: { select: { name: true } },
-      },
-    });
-    const viewed = rows.map((row) => ({ row, lifecycle: invitationLifecycleOf(row, now) }));
+    const [pendingRows, pastRows] = await Promise.all([
+      db.invitation.findMany({
+        where: { organizationId, status: "pending" },
+        orderBy: { createdAt: "desc" },
+        select: invitationSelect,
+      }),
+      db.invitation.findMany({
+        where: { organizationId, status: { not: "pending" } },
+        orderBy: { createdAt: "desc" },
+        take: PAST_INVITATIONS_CAP,
+        select: invitationSelect,
+      }),
+    ]);
+    const viewed = [...pendingRows, ...pastRows].map((row) => ({ row, lifecycle: invitationLifecycleOf(row, now) }));
     const pending = viewed.filter((entry) => entry.lifecycle.state === "pending");
-    const past = viewed.filter((entry) => entry.lifecycle.state !== "pending").slice(0, PAST_INVITATIONS);
+    const past = viewed
+      .filter((entry) => entry.lifecycle.state !== "pending")
+      .sort((a, b) => b.row.createdAt.getTime() - a.row.createdAt.getTime())
+      .slice(0, PAST_INVITATIONS_CAP);
     const shown = [...pending, ...past];
     const grantsOf = (value: unknown) => {
       const parsed = projectGrantsSchema.safeParse(value);
       return parsed.success ? parsed.data : [];
     };
     const projectIds = [...new Set(shown.flatMap((entry) => grantsOf(entry.row.projectGrants).map((grant) => grant.projectId)))];
-    const projects = new Map(
-      (await db.project.findMany({ where: { organizationId, id: { in: projectIds } }, select: { id: true, name: true } })).map((project) => [project.id, project.name] as const),
-    );
-    const acceptors = new Map(
-      (
-        await db.user.findMany({
-          where: { id: { in: shown.flatMap((entry) => (entry.row.acceptedUserId === null ? [] : [entry.row.acceptedUserId])) } },
-          select: { id: true, name: true },
-        })
-      ).map((user) => [user.id, user.name] as const),
-    );
+    const acceptorIds = [...new Set(shown.flatMap((entry) => (entry.row.acceptedUserId === null ? [] : [entry.row.acceptedUserId])))];
+    const [projectRows, acceptorRows] = await Promise.all([
+      projectIds.length === 0 ? Promise.resolve([]) : db.project.findMany({ where: { organizationId, id: { in: projectIds } }, select: { id: true, name: true } }),
+      acceptorIds.length === 0 ? Promise.resolve([]) : db.user.findMany({ where: { id: { in: acceptorIds } }, select: { id: true, name: true } }),
+    ]);
+    const projects = new Map(projectRows.map((project) => [project.id, project.name] as const));
+    const acceptors = new Map(acceptorRows.map((user) => [user.id, user.name] as const));
     return shown.map(({ row, lifecycle }) => ({
       handle: invitationHandleOf(row.id),
       email: row.email,

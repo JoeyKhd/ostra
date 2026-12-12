@@ -703,62 +703,89 @@ const notesRouter = router({
       ...(matchedIds === null ? {} : { id: { in: [...matchedIds] } }),
     };
 
-    const pagedWhere: Prisma.MeetingNoteWhereInput =
-      cursor === null
-        ? baseWhere
-        : {
-            AND: [
-              baseWhere,
-              {
-                OR: [
-                  { createdAt: { lt: cursor.at } },
-                  { createdAt: cursor.at, id: { lt: cursor.id } },
-                ],
-              },
-            ],
-          };
-
-    const [total, rows] = await Promise.all([
-      db.meetingNote.count({ where: baseWhere }),
-      db.meetingNote.findMany({
-        where: pagedWhere,
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: input.limit + 1,
+    const noteSelect = {
+      id: true,
+      projectId: true,
+      meetingSourceId: true,
+      googleDocId: true,
+      googleDocUrl: true,
+      meetingCode: true,
+      sourceKind: true,
+      title: true,
+      meetingStartedAt: true,
+      meetingEndedAt: true,
+      attendanceTrust: true,
+      decisions: true,
+      actionItems: true,
+      transcriptBlobId: true,
+      autoRefineTriggeredAt: true,
+      lastSyncedAt: true,
+      syncErrorCode: true,
+      createdAt: true,
+      updatedAt: true,
+      ticketLinks: {
+        orderBy: { createdAt: "asc" },
+        take: 10,
         select: {
-          id: true,
-          projectId: true,
-          meetingSourceId: true,
-          googleDocId: true,
-          googleDocUrl: true,
-          meetingCode: true,
-          sourceKind: true,
-          title: true,
-          meetingStartedAt: true,
-          meetingEndedAt: true,
-          attendanceTrust: true,
-          decisions: true,
-          actionItems: true,
-          transcriptBlobId: true,
-          autoRefineTriggeredAt: true,
-          lastSyncedAt: true,
-          syncErrorCode: true,
-          createdAt: true,
-          updatedAt: true,
-          ticketLinks: {
-            orderBy: { createdAt: "asc" },
-            take: 10,
-            select: {
-              linkSource: true,
-              ticket: { select: { id: true, key: true, title: true } },
-            },
-          },
-          draftTickets: { select: { externalTicketId: true } },
-          _count: { select: { ticketLinks: true, taskLinks: true, draftTickets: true } },
+          linkSource: true,
+          ticket: { select: { id: true, key: true, title: true } },
         },
-      }),
-    ]);
+      },
+      draftTickets: { select: { externalTicketId: true } },
+      _count: { select: { ticketLinks: true, taskLinks: true, draftTickets: true } },
+    } as const satisfies Prisma.MeetingNoteSelect;
 
-    const page = rows.slice(0, input.limit);
+    let total: number;
+    let page: Prisma.MeetingNoteGetPayload<{ select: typeof noteSelect }>[];
+    let hasMore: boolean;
+
+    if (matchedIds !== null) {
+      const rankById = new Map(matchedIds.map((id, index) => [id, index] as const));
+      const matchedRows = await db.meetingNote.findMany({
+        where: baseWhere,
+        select: noteSelect,
+      });
+      const ordered = [...matchedRows].sort(
+        (a, b) => (rankById.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rankById.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+      );
+      total = ordered.length;
+      let afterCursor = ordered;
+      if (cursor !== null) {
+        const cursorIdx = ordered.findIndex((row) => row.id === cursor.id);
+        afterCursor = cursorIdx >= 0 ? ordered.slice(cursorIdx + 1) : ordered;
+      }
+      page = afterCursor.slice(0, input.limit);
+      hasMore = afterCursor.length > input.limit;
+    } else {
+      const pagedWhere: Prisma.MeetingNoteWhereInput =
+        cursor === null
+          ? baseWhere
+          : {
+              AND: [
+                baseWhere,
+                {
+                  OR: [
+                    { createdAt: { lt: cursor.at } },
+                    { createdAt: cursor.at, id: { lt: cursor.id } },
+                  ],
+                },
+              ],
+            };
+
+      const [counted, rows] = await Promise.all([
+        db.meetingNote.count({ where: baseWhere }),
+        db.meetingNote.findMany({
+          where: pagedWhere,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: input.limit + 1,
+          select: noteSelect,
+        }),
+      ]);
+      total = counted;
+      page = rows.slice(0, input.limit);
+      hasMore = rows.length > input.limit;
+    }
+
     const last = page.at(-1);
 
     return {
@@ -793,7 +820,7 @@ const notesRouter = router({
         createdAt: row.createdAt.getTime(),
         updatedAt: row.updatedAt.getTime(),
       })),
-      nextCursor: rows.length > input.limit && last !== undefined ? encodeNoteCursor(last.createdAt, last.id) : null,
+      nextCursor: hasMore && last !== undefined ? encodeNoteCursor(last.createdAt, last.id) : null,
       total,
     };
   }),
@@ -1494,17 +1521,18 @@ const notesRouter = router({
         },
       });
 
-      // Ensure a canonical fenced snapshot blob exists and bind `.ostra/meetings/<slug>.md` to the task.
+      // Ensure a canonical fenced snapshot blob exists and matches the current rendered Markdown.
+      const renderedSha256 = createHash("sha256").update(renderedSnapshot.markdown, "utf8").digest("hex");
       let snapshotBlobId = note.snapshotBlobId;
       let snapshotSize = renderedSnapshot.bytes;
-      let snapshotSha256 = createHash("sha256").update(renderedSnapshot.markdown, "utf8").digest("hex");
+      let snapshotSha256 = renderedSha256;
 
       if (snapshotBlobId !== null) {
         const existingBlob = await tx.blob.findFirst({
           where: { id: snapshotBlobId, organizationId },
           select: { id: true, size: true, sha256: true },
         });
-        if (existingBlob !== null) {
+        if (existingBlob?.sha256 === renderedSha256) {
           snapshotSize = existingBlob.size;
           snapshotSha256 = existingBlob.sha256;
         } else {
@@ -1652,7 +1680,22 @@ const notesRouter = router({
     const now = new Date(ports.clock.now());
     const sourceRef = `meeting:${input.meetingNoteId}#decision-${String(input.decisionIndex)}`;
 
-    const proposalId = await db.$transaction(async (tx) => {
+    const proposal = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "meeting_note" WHERE "id" = ${input.meetingNoteId} AND "organizationId" = ${organizationId} FOR UPDATE`;
+      const existing = await tx.memoryProposal.findFirst({
+        where: {
+          organizationId,
+          projectId: input.projectId,
+          sourceRef,
+          state: "proposed",
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { id: true, title: true },
+      });
+      if (existing !== null) {
+        return { proposalId: proposalIdSchema.parse(existing.id), title: existing.title };
+      }
+
       const created = await tx.memoryProposal.create({
         data: {
           organizationId,
@@ -1679,10 +1722,16 @@ const notesRouter = router({
         entityId: id,
         data: { scope: "project", source: "meeting_decision", meetingNoteId: input.meetingNoteId },
       });
-      return id;
+      await ports.notices.emitInTx(tx, {
+        organizationId,
+        projectId: input.projectId,
+        entity: "project",
+        entityId: input.projectId,
+      });
+      return { proposalId: id, title: titleParsed.data };
     });
 
-    return { proposalId, title: titleParsed.data, kind: "decision" as const };
+    return { proposalId: proposal.proposalId, title: proposal.title, kind: "decision" as const };
   }),
 });
 

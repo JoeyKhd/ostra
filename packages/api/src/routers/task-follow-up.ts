@@ -1,5 +1,16 @@
 import type { Db, DbEnum } from "@ostra/db";
-import { dispatchWaitFromDb, followUpOf, openTaskPrsInTx, reviewHeadsSchema, reviewProfileInTx, reviewableTaskReposInTx } from "@ostra/domain";
+import {
+  catalogEntry,
+  dispatchWaitFromDb,
+  followUpOf,
+  modelNameOfColumns,
+  modelNameText,
+  offeredSubscriptionModel,
+  openTaskPrsInTx,
+  reviewHeadsSchema,
+  reviewProfileInTx,
+  reviewableTaskReposInTx,
+} from "@ostra/domain";
 import type { DispatchWaitCode, ReviewHead } from "@ostra/domain";
 import { readAgentMessage } from "@ostra/domain/agent-message";
 import { memberIdSchema, reviewRunIdSchema, taskEventSchema, taskIdSchema } from "@ostra/protocol";
@@ -88,6 +99,7 @@ const runSelect = { id: true, round: true, state: true, blocking: true, nits: tr
  */
 const pushesSinceOf = async (
   db: Db,
+  organizationId: OrganizationId,
   codeTaskId: string,
   run: { readonly heads: unknown; readonly createdAt: Date },
   open: readonly { readonly repoId: string; readonly headSha: string }[],
@@ -95,7 +107,7 @@ const pushesSinceOf = async (
   const heads: readonly ReviewHead[] = reviewHeadsSchema.safeParse(run.heads).data ?? [];
   const read = new Set(heads.map((head) => head.headSha));
   const pushed = (
-    await db.event.findMany({ where: { taskId: codeTaskId, kind: "git.pushed", createdAt: { gt: run.createdAt } }, select: { payload: true } })
+    await db.event.findMany({ where: { taskId: codeTaskId, organizationId, kind: "git.pushed", createdAt: { gt: run.createdAt } }, select: { payload: true } })
   ).flatMap((row) => {
     const event = taskEventSchema.safeParse(row.payload);
     return event.success && event.data.kind === "git.pushed" && event.data.ref === `refs/heads/${event.data.branch}` && !read.has(event.data.headSha) ? [event.data.headSha] : [];
@@ -190,7 +202,7 @@ export const loadFollowUp = async (
   const currentHeads = reviewable.map((repo) => ({ repoId: repo.repoId, headSha: repo.headSha }));
   const [asker, pushesSince, profile] = await Promise.all([
     askedBy === null ? null : db.member.findFirst({ where: { id: askedBy, organizationId }, select: { id: true, user: { select: { name: true } } } }),
-    run === null ? 0 : pushesSinceOf(db, task.id, run, currentHeads),
+    run === null ? 0 : pushesSinceOf(db, organizationId, task.id, run, currentHeads),
     profileOf(db, organizationId, task),
   ]);
   return {
@@ -267,6 +279,21 @@ const profileOf = async (db: Db, organizationId: OrganizationId, task: { readonl
   if (code === null) return null;
   const profileId = await reviewProfileInTx(db, code.project, code.agentProfileId);
   if (profileId === null) return null;
-  const profile = await db.agentProfile.findFirst({ where: { id: profileId, organizationId }, select: { name: true, model: { select: { displayName: true, endpointModelId: true } } } });
-  return profile === null ? null : { name: profile.name, model: profile.model === null ? null : (profile.model.displayName ?? profile.model.endpointModelId) };
+  const profile = await db.agentProfile.findFirst({
+    where: { id: profileId, organizationId },
+    select: { name: true, adapter: true, paidBy: true, modelCatalogId: true, modelCustomName: true, model: { select: { displayName: true, endpointModelId: true } } },
+  });
+  if (profile === null) return null;
+  const model = ((): string | null => {
+    if (profile.model !== null) {
+      return profile.model.displayName ?? profile.model.endpointModelId;
+    }
+    const modelName = modelNameOfColumns(profile);
+    if (profile.paidBy === "member_subscription") {
+      const entry = catalogEntry(profile.adapter);
+      return entry === null ? null : (offeredSubscriptionModel(entry, modelName)?.displayName ?? null);
+    }
+    return modelName === null ? null : modelNameText(modelName);
+  })();
+  return { name: profile.name, model };
 };

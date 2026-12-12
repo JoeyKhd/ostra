@@ -19,7 +19,6 @@ import {
   runnerAgentsFromDb,
   runnerRoom,
   slotHoldingBoxStates,
-  DEFAULT_PERSONAL_RUNNER_SLOTS,
 } from "@ostra/domain";
 import type { MemberScope } from "@ostra/domain";
 import { agentFailedReasonSchema, agentNameSchema, joinTokenIdSchema, memberIdSchema, poolIdSchema, projectIdSchema, runnerIdSchema, taskIdSchema } from "@ostra/protocol";
@@ -99,7 +98,7 @@ const runnerYouMayRun = async (db: Db, scope: MemberScope, runnerId: RunnerId): 
 };
 
 /** What the fleet view's lines and slots read from the settings. */
-const viewSettings = (deps: ApiDeps) => ({ sameUser: deps.settings.devHostPoolSameUser, personalSlots: DEFAULT_PERSONAL_RUNNER_SLOTS });
+const viewSettings = (deps: ApiDeps) => ({ sameUser: deps.settings.devHostPoolSameUser, personalSlots: deps.settings.personalRunnerCapacity });
 
 /** What an `agent.prepared` or `agent.prepare_failed` entry's data says: the agent, its version and why it failed. */
 const auditAgentDataSchema = z.looseObject({ agent: agentNameSchema, version: z.string(), reason: agentFailedReasonSchema.optional() });
@@ -223,7 +222,7 @@ export const runnersRouter = router({
         where: { organizationId, id: { in: [row.approvedByMemberId, row.drainedByMemberId, row.joinToken?.createdByMemberId ?? null].filter((id): id is string => id !== null) } },
         select: { id: true, user: { select: { name: true } } },
       }),
-      fleetInTx(ctx.deps.db, organizationId, { runnerIds: [runnerId] }, { now: ctx.deps.ports.clock.now(), personalSlots: DEFAULT_PERSONAL_RUNNER_SLOTS }),
+      fleetInTx(ctx.deps.db, organizationId, { runnerIds: [runnerId] }, { now: ctx.deps.ports.clock.now(), personalSlots: ctx.deps.settings.personalRunnerCapacity }),
       // Milestone 12 (F-018/c3): the agent images it built and keeps (`docker`), newest first.
       ctx.deps.db.agentImage.findMany({
         where: { organizationId, runnerId: row.id },

@@ -268,19 +268,30 @@ const parseServers = (value: unknown): ProfileMcpServer[] => {
   return parsed.success ? parsed.data : [];
 };
 
-/** The model a start's profile runs, by name: its model row's, or a subscription's as its agent offers it (milestone 12). */
-export const startModelName = (row: {
-  readonly adapter: string;
-  readonly paidBy: "key" | "member_subscription";
-  readonly modelCatalogId: string | null;
-  readonly modelCustomName: string | null;
-  readonly model: { readonly endpointModelId: string; readonly displayName: string | null } | null;
-}): string | null => {
+/** The model a start's profile runs, by name: its model row's, a resolved key model's, or a subscription's as its agent offers it (milestone 12). */
+export const startModelName = (
+  row: {
+    readonly adapter: string;
+    readonly paidBy: "key" | "member_subscription";
+    readonly modelCatalogId: string | null;
+    readonly modelCustomName: string | null;
+    readonly model: { readonly endpointModelId: string; readonly displayName: string | null } | null;
+  },
+  resolvedModel?: { readonly endpointModelId: string; readonly displayName: string | null } | null,
+): string | null => {
   if (row.paidBy === "member_subscription") {
     const entry = catalogEntry(row.adapter);
     return entry === null ? null : (offeredSubscriptionModel(entry, modelNameOfColumns(row))?.displayName ?? null);
   }
-  return row.model === null ? null : (row.model.displayName ?? row.model.endpointModelId);
+  const model = row.model ?? resolvedModel ?? null;
+  if (model !== null) {
+    return model.displayName ?? model.endpointModelId;
+  }
+  if (resolvedModel === undefined) {
+    const name = modelNameOfColumns(row);
+    return name === null ? null : modelNameText(name);
+  }
+  return null;
 };
 
 /** The editor's Paid by line (F-018/c5): the switch, and members with one connected, of all. Counts only. */
@@ -306,84 +317,105 @@ type Names = ReadonlyMap<string, string>;
 
 /** The audit entries that say who last changed each profile, and who created and archived it. */
 const loadAuditTrail = async (db: AgentProfileDb, organizationId: OrganizationId, ids: readonly string[]) => {
+  if (ids.length === 0) {
+    const names: Names = new Map();
+    return { entries: [], names };
+  }
   const entries = await db.auditEntry.findMany({
     where: { organizationId, entity: "agent-profile", entityId: { in: [...ids] }, action: { in: ["agent-profile.created", "agent-profile.updated", "agent-profile.archived", "agent-profile.model-set"] } },
     orderBy: { createdAt: "desc" },
     select: { entityId: true, action: true, actorId: true, createdAt: true },
   });
   const actorIds = [...new Set(entries.flatMap((entry) => (entry.actorId === null ? [] : [entry.actorId])))];
-  const members = await db.member.findMany({ where: { organizationId, id: { in: actorIds } }, select: { id: true, user: { select: { name: true } } } });
+  const members =
+    actorIds.length === 0
+      ? []
+      : await db.member.findMany({ where: { organizationId, id: { in: actorIds } }, select: { id: true, user: { select: { name: true } } } });
   const names: Names = new Map(members.map((member) => [member.id, member.user.name] as const));
   return { entries, names };
+};
+
+const toRowsWithTrail = async (
+  db: AgentProfileDb,
+  scope: MemberScope,
+  rows: readonly ProfileRow[],
+): Promise<{ readonly rows: z.infer<typeof profileRowSchema>[]; readonly trail: Awaited<ReturnType<typeof loadAuditTrail>> }> => {
+  const ids = rows.map((row) => row.id);
+  const organizationId = scope.organizationId;
+  const [projectRows, trail] = await Promise.all([
+    ids.length === 0
+      ? Promise.resolve([])
+      : db.project.findMany({
+          where: { organizationId, OR: defaultKinds.map(({ column }) => ({ [column]: { in: ids } })) },
+          select: { id: true, name: true, access: true, defaultRefineProfileId: true, defaultCodeProfileId: true, defaultReviewProfileId: true },
+        }),
+    loadAuditTrail(db, organizationId, ids),
+  ]);
+  const visible = visibleProjects(
+    scope,
+    projectRows.map((row) => ({ id: projectIdSchema.parse(row.id), organizationId, access: row.access, row })),
+  );
+  const { entries, names } = trail;
+  return {
+    trail,
+    rows: rows.map((row) => {
+      const last = entries.find((entry) => entry.entityId === row.id);
+      const action = last?.action.replace("agent-profile.", "");
+      return {
+        id: agentProfileIdSchema.parse(row.id),
+        name: row.name,
+        role: agentProfileRoleFromDb[row.role],
+        adapter: row.adapter,
+        agentName: agentDisplayName(row.adapter),
+        builtIn: row.builtIn,
+        model:
+          row.model === null
+            ? null
+            : {
+                id: modelIdSchema.parse(row.model.id),
+                endpointModelId: row.model.endpointModelId,
+                displayName: row.model.displayName,
+                providerId: providerIdSchema.parse(row.model.provider.id),
+                providerName: row.model.provider.name,
+                apiFormat: apiFormatFromDb[row.model.provider.apiFormat],
+              },
+        modelName: profileModelName(row),
+        provider: row.provider === null ? null : { providerId: providerIdSchema.parse(row.provider.id), name: row.provider.name },
+        effort: effortLevelFromDb[row.effort],
+        paidBy: agentPaidByFromDb[row.paidBy],
+        agentOptions: agentOptionsOf(row.agentOptions),
+        planFirst: row.planFirst,
+        closingTurn: row.closingTurn,
+        runnerLabels: [...row.runnerLabels],
+        access:
+          row.access === "everyone"
+            ? { kind: "everyone" as const }
+            : {
+                kind: "listed" as const,
+                members: row.members.map(({ member }) => ({ memberId: memberIdSchema.parse(member.id), name: member.user.name, initials: initialsOf(member.user.name) })),
+              },
+        archivedAt: epoch(row.archivedAt),
+        createdAt: row.createdAt.getTime(),
+        rules: parseRules(row.approvalRules).map((rule) => ({ ruleId: rule.ruleId, name: rule.name, tool: rule.tool, preset: rule.preset ?? null, match: rule.match })),
+        skills: row.skills.map((skill) => skill.name),
+        mcpServers: parseServers(row.mcpServers).map((server) => ({ name: server.name, transport: server.transport, readOnly: server.readOnly })),
+        defaults: visible.flatMap(({ row: project }) =>
+          defaultKinds.flatMap(({ kind, column }) => (project[column] === row.id ? [{ projectId: projectIdSchema.parse(project.id), projectName: project.name, kind }] : [])),
+        ),
+        lastEdit:
+          last === undefined || action === undefined
+            ? null
+            : lastEditSchema.parse({ action, actorName: last.actorId === null ? null : (names.get(last.actorId) ?? null), at: last.createdAt.getTime() }),
+      };
+    }),
+  };
 };
 
 const toRow = async (
   db: AgentProfileDb,
   scope: MemberScope,
   rows: readonly ProfileRow[],
-): Promise<z.infer<typeof profileRowSchema>[]> => {
-  const ids = rows.map((row) => row.id);
-  const organizationId = scope.organizationId;
-  const projectRows = await db.project.findMany({
-    where: { organizationId, OR: defaultKinds.map(({ column }) => ({ [column]: { in: ids } })) },
-    select: { id: true, name: true, access: true, defaultRefineProfileId: true, defaultCodeProfileId: true, defaultReviewProfileId: true },
-  });
-  const visible = visibleProjects(
-    scope,
-    projectRows.map((row) => ({ id: projectIdSchema.parse(row.id), organizationId, access: row.access, row })),
-  );
-  const { entries, names } = await loadAuditTrail(db, organizationId, ids);
-  return rows.map((row) => {
-    const last = entries.find((entry) => entry.entityId === row.id);
-    const action = last?.action.replace("agent-profile.", "");
-    return {
-      id: agentProfileIdSchema.parse(row.id),
-      name: row.name,
-      role: agentProfileRoleFromDb[row.role],
-      adapter: row.adapter,
-      agentName: agentDisplayName(row.adapter),
-      builtIn: row.builtIn,
-      model:
-        row.model === null
-          ? null
-          : {
-              id: modelIdSchema.parse(row.model.id),
-              endpointModelId: row.model.endpointModelId,
-              displayName: row.model.displayName,
-              providerId: providerIdSchema.parse(row.model.provider.id),
-              providerName: row.model.provider.name,
-              apiFormat: apiFormatFromDb[row.model.provider.apiFormat],
-            },
-      modelName: profileModelName(row),
-      provider: row.provider === null ? null : { providerId: providerIdSchema.parse(row.provider.id), name: row.provider.name },
-      effort: effortLevelFromDb[row.effort],
-      paidBy: agentPaidByFromDb[row.paidBy],
-      agentOptions: agentOptionsOf(row.agentOptions),
-      planFirst: row.planFirst,
-      closingTurn: row.closingTurn,
-      runnerLabels: [...row.runnerLabels],
-      access:
-        row.access === "everyone"
-          ? { kind: "everyone" as const }
-          : {
-              kind: "listed" as const,
-              members: row.members.map(({ member }) => ({ memberId: memberIdSchema.parse(member.id), name: member.user.name, initials: initialsOf(member.user.name) })),
-            },
-      archivedAt: epoch(row.archivedAt),
-      createdAt: row.createdAt.getTime(),
-      rules: parseRules(row.approvalRules).map((rule) => ({ ruleId: rule.ruleId, name: rule.name, tool: rule.tool, preset: rule.preset ?? null, match: rule.match })),
-      skills: row.skills.map((skill) => skill.name),
-      mcpServers: parseServers(row.mcpServers).map((server) => ({ name: server.name, transport: server.transport, readOnly: server.readOnly })),
-      defaults: visible.flatMap(({ row: project }) =>
-        defaultKinds.flatMap(({ kind, column }) => (project[column] === row.id ? [{ projectId: projectIdSchema.parse(project.id), projectName: project.name, kind }] : [])),
-      ),
-      lastEdit:
-        last === undefined || action === undefined
-          ? null
-          : lastEditSchema.parse({ action, actorName: last.actorId === null ? null : (names.get(last.actorId) ?? null), at: last.createdAt.getTime() }),
-    };
-  });
-};
+): Promise<z.infer<typeof profileRowSchema>[]> => (await toRowsWithTrail(db, scope, rows)).rows;
 
 // ---------- the editor's input ----------
 
@@ -606,25 +638,27 @@ export const agentProfilesRouter = router({
     .query(async ({ ctx, input }) => {
       const { db } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
-      const usable = await profilesForMember(db, ctx.scope, { projectId: null });
+      const [usable, [row]] = await Promise.all([
+        profilesForMember(db, ctx.scope, { projectId: null }),
+        loadRows(db, organizationId, [input.profileId]),
+      ]);
       const archivedOk = ctx.scope.role === "admin";
-      const [row] = await loadRows(db, organizationId, [input.profileId]);
       if (row === undefined || (row.archivedAt === null ? !usable.some((profile) => profile.profileId === input.profileId) : !archivedOk)) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such agent profile" });
       }
-      const [base] = await toRow(db, ctx.scope, [row]);
+      const blobIds = row.skills.flatMap((skill) => z.array(z.object({ blobId: z.string() })).catch([]).parse(skill.files).map((file) => file.blobId));
+      const [{ rows: [base], trail }, usedBy, blobs, library, memberSubscriptions] = await Promise.all([
+        toRowsWithTrail(db, ctx.scope, [row]),
+        db.task.count({ where: { organizationId, agentProfileId: row.id } }),
+        blobIds.length === 0
+          ? Promise.resolve([])
+          : db.blob.findMany({ where: { organizationId, id: { in: blobIds } }, select: { id: true, size: true } }),
+        loadProfileLibrary(db, organizationId, input.profileId),
+        ctx.scope.role === "admin" ? memberSubscriptionsLine(db, organizationId, ctx.deps.ports.clock.now()) : Promise.resolve(null),
+      ]);
       if (base === undefined) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such agent profile" });
       }
-      const [usedBy, trail, blobs, library] = await Promise.all([
-        db.task.count({ where: { organizationId, agentProfileId: row.id } }),
-        loadAuditTrail(db, organizationId, [row.id]),
-        db.blob.findMany({
-          where: { organizationId, id: { in: row.skills.flatMap((skill) => z.array(z.object({ blobId: z.string() })).catch([]).parse(skill.files).map((file) => file.blobId)) } },
-          select: { id: true, size: true },
-        }),
-        loadProfileLibrary(db, organizationId, input.profileId),
-      ]);
       const sizeOf = new Map(blobs.map((blob) => [blob.id, blob.size] as const));
       const created = trail.entries.findLast((entry) => entry.action === "agent-profile.created");
       const archived = trail.entries.find((entry) => entry.action === "agent-profile.archived");
@@ -655,7 +689,7 @@ export const agentProfilesRouter = router({
             ? subscriptionEffortOptionsOf(ctx.deps.agentEffort, row.adapter, modelNameOfColumns(row), effortLevelFromDb[row.effort])
             : effortOptionsOf(ctx.deps.agentEffort, row.adapter, row.model, effortLevelFromDb[row.effort]),
         library,
-        memberSubscriptions: ctx.scope.role === "admin" ? await memberSubscriptionsLine(db, organizationId, ctx.deps.ports.clock.now()) : null,
+        memberSubscriptions,
       };
     }),
 
@@ -731,6 +765,40 @@ export const agentProfilesRouter = router({
         },
       });
       const byId = new Map(rows.map((row) => [row.id, row] as const));
+      const resolvedModelIdByProfileId = new Map<string, ModelId>();
+      if (list !== null) {
+        for (const row of rows) {
+          if (row.paidBy !== "key" || row.model !== null) {
+            continue;
+          }
+          const name = modelNameOfColumns(row);
+          if (name === null) {
+            continue;
+          }
+          const resolved = resolveProfileModel(
+            list.list,
+            list.choices,
+            list.models,
+            name,
+            row.providerId === null ? null : providerIdSchema.parse(row.providerId),
+          );
+          if (resolved.ok) {
+            resolvedModelIdByProfileId.set(row.id, resolved.modelId);
+          }
+        }
+      }
+      const resolvedModelIds = [...new Set(resolvedModelIdByProfileId.values())];
+      const resolvedModels =
+        resolvedModelIds.length === 0
+          ? new Map<string, { readonly endpointModelId: string; readonly displayName: string | null }>()
+          : new Map(
+              (
+                await db.model.findMany({
+                  where: { organizationId: ctx.scope.organizationId, id: { in: resolvedModelIds } },
+                  select: { id: true, endpointModelId: true, displayName: true },
+                })
+              ).map((model) => [model.id, model] as const),
+            );
       // F-135 (ADR 0065 amended 2026-11-20): the project's list decides which profiles run here, so
       // a profile on a provider it doesn't allow isn't offered.
       const allowed = list === null ? null : new Set<string>(list.list);
@@ -740,6 +808,8 @@ export const agentProfilesRouter = router({
         return providerId === null || allowed.has(providerId);
       }).map((profile) => {
         const row = byId.get(profile.profileId);
+        const resolvedModelId = row === undefined ? undefined : resolvedModelIdByProfileId.get(row.id);
+        const resolvedModel = list === null ? undefined : resolvedModelId === undefined ? null : (resolvedModels.get(resolvedModelId) ?? null);
         return {
           profileId: profile.profileId,
           name: profile.name,
@@ -749,7 +819,7 @@ export const agentProfilesRouter = router({
           ruleCount: shownRuleCount(approvalRulesSchema.catch([]).parse(row?.approvalRules ?? [])),
           isDefault: profile.profileId === defaultId,
           agentName: agentDisplayName(row?.adapter ?? ""),
-          modelName: row === undefined ? null : startModelName(row),
+          modelName: row === undefined ? null : startModelName(row, resolvedModel),
           paidBy: row === undefined ? ("key" as const) : agentPaidByFromDb[row.paidBy],
           providerName: row?.provider?.name ?? null,
           automationRefusal: null,
@@ -933,13 +1003,38 @@ export const agentProfilesRouter = router({
     .query(async ({ ctx }) => {
       const { db } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
-      const [rows, providers, projects] = await Promise.all([
+      const [rows, providers, projects, entries, choices, listedModels] = await Promise.all([
         db.model.findMany({ where: { organizationId, listed: true }, select: { id: true, providerId: true, catalogId: true, endpointModelId: true, displayName: true }, orderBy: { id: "asc" } }),
         db.modelProvider.findMany({ where: { organizationId }, select: { id: true, name: true } }),
-        db.project.findMany({ where: { organizationId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+        db.project.findMany({ where: { organizationId }, select: { id: true, name: true, ownProviders: true }, orderBy: { name: "asc" } }),
+        db.providerListEntry.findMany({ where: { organizationId }, select: { projectId: true, providerId: true }, orderBy: { createdAt: "asc" } }),
+        db.modelChoice.findMany({ where: { organizationId }, select: { projectId: true, modelKey: true, modelId: true } }),
+        loadListedModelsInTx(db, organizationId),
       ]);
       const providerName = new Map(providers.map((provider) => [provider.id, provider.name] as const));
-      const lists = await Promise.all(projects.map(async (project) => ({ project, state: await loadProviderList(db, organizationId, projectIdSchema.parse(project.id)) })));
+      const listByProject = new Map<string | null, ProviderId[]>();
+      for (const entry of entries) {
+        const list = listByProject.get(entry.projectId) ?? [];
+        list.push(providerIdSchema.parse(entry.providerId));
+        listByProject.set(entry.projectId, list);
+      }
+      const choicesByProject = new Map<string | null, { readonly modelKey: string; readonly modelId: ModelId }[]>();
+      for (const choice of choices) {
+        const list = choicesByProject.get(choice.projectId) ?? [];
+        list.push({ modelKey: choice.modelKey, modelId: modelIdSchema.parse(choice.modelId) });
+        choicesByProject.set(choice.projectId, list);
+      }
+      const lists = projects.map((project) => {
+        const listKey = project.ownProviders ? project.id : null;
+        return {
+          project,
+          state: {
+            list: listByProject.get(listKey) ?? [],
+            choices: choicesByProject.get(listKey) ?? [],
+            models: listedModels,
+          },
+        };
+      });
       const byKey = new Map<string, { name: ModelName; displayName: string; providers: { providerId: ProviderId; name: string; modelId: ModelId; endpointModelId: string }[] }>();
       for (const row of rows) {
         const name = modelNameOfModel(row);
@@ -963,14 +1058,11 @@ export const agentProfilesRouter = router({
           displayName: entry.displayName,
           providers: entry.providers.sort((x, y) => x.name.localeCompare(y.name)),
           projectsWithout: lists.flatMap(({ project, state }) =>
-            state === null || resolveProjectModel(state.list, state.choices, state.models, entry.name).ok ? [] : [{ projectId: projectIdSchema.parse(project.id), name: project.name }],
+            resolveProjectModel(state.list, state.choices, state.models, entry.name).ok ? [] : [{ projectId: projectIdSchema.parse(project.id), name: project.name }],
           ),
-          projects: lists.flatMap(({ project, state }) => {
-            if (state === null) {
-              return [];
-            }
+          projects: lists.map(({ project, state }) => {
             const resolved = resolveProjectModel(state.list, state.choices, state.models, entry.name);
-            return [{ projectId: projectIdSchema.parse(project.id), name: project.name, providerName: resolved.ok ? (providerName.get(resolved.providerId) ?? "") : null }];
+            return { projectId: projectIdSchema.parse(project.id), name: project.name, providerName: resolved.ok ? (providerName.get(resolved.providerId) ?? "") : null };
           }),
         }));
     }),
@@ -996,20 +1088,29 @@ export const agentProfilesRouter = router({
     .query(async ({ ctx }) => {
       const { db } = ctx.deps;
       const organizationId = ctx.scope.organizationId;
-      const [providers, projects] = await Promise.all([
+      const [providers, projects, entries] = await Promise.all([
         db.modelProvider.findMany({ where: { organizationId }, select: { id: true, name: true, apiFormat: true }, orderBy: { name: "asc" } }),
-        db.project.findMany({ where: { organizationId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+        db.project.findMany({ where: { organizationId }, select: { id: true, name: true, ownProviders: true }, orderBy: { name: "asc" } }),
+        db.providerListEntry.findMany({ where: { organizationId }, select: { projectId: true, providerId: true }, orderBy: { createdAt: "asc" } }),
       ]);
-      const lists = await Promise.all(projects.map(async (project) => ({ project, state: await loadProviderList(db, organizationId, projectIdSchema.parse(project.id)) })));
+      const listByProject = new Map<string | null, Set<string>>();
+      for (const entry of entries) {
+        const list = listByProject.get(entry.projectId) ?? new Set<string>();
+        list.add(entry.providerId);
+        listByProject.set(entry.projectId, list);
+      }
       return providers.map((provider) => ({
         providerId: providerIdSchema.parse(provider.id),
         name: provider.name,
         apiFormat: apiFormatFromDb[provider.apiFormat],
-        projects: lists.map(({ project, state }) => ({
-          projectId: projectIdSchema.parse(project.id),
-          name: project.name,
-          allowed: state?.list.some((providerId) => providerId === provider.id) ?? false,
-        })),
+        projects: projects.map((project) => {
+          const allowed = listByProject.get(project.ownProviders ? project.id : null)?.has(provider.id) ?? false;
+          return {
+            projectId: projectIdSchema.parse(project.id),
+            name: project.name,
+            allowed,
+          };
+        }),
       }));
     }),
 

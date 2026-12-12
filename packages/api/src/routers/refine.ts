@@ -29,6 +29,7 @@ import type { DraftItemKey, OrganizationId, ProjectId } from "@ostra/protocol";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { highestRole } from "../auth/roles.ts";
 import type { ApiDeps } from "../trpc/context.ts";
 import { router, taskProcedure } from "../trpc/init.ts";
 
@@ -81,47 +82,76 @@ const loadProjectMembersForMatch = async (
   const members =
     project.access === "open"
       ? await deps.db.member.findMany({
-          where: { organizationId },
+          where: { organizationId, state: "active" },
           select: { id: true, user: { select: { email: true, name: true, githubLogin: true } } },
         })
-      : await deps.db.member.findMany({
-          where: {
-            organizationId,
-            OR: [{ role: "admin" }, { projectMembers: { some: { projectId } } }],
-          },
-          select: { id: true, user: { select: { email: true, name: true, githubLogin: true } } },
-        });
+      : (
+          await deps.db.member.findMany({
+            where: { organizationId, state: "active" },
+            select: {
+              id: true,
+              role: true,
+              projectMemberships: { where: { projectId }, select: { id: true } },
+              user: { select: { email: true, name: true, githubLogin: true } },
+            },
+          })
+        ).filter((m) => highestRole(m.role) === "admin" || m.projectMemberships.length > 0);
 
   const wantedEmails = new Set(suggestedEmails.map((email) => email.trim().toLowerCase()).filter((e) => e !== ""));
   const trackerUsersByEmail = new Map<string, Partial<Record<TrackerKind, string | null>>>();
 
   // Best-effort tracker user lookup via `mentionFor` for Linear/Jira boards on suggested emails.
   if (wantedEmails.size > 0) {
-    const checkedKinds = new Set<string>();
+    const uniqueBoards: { readonly boardId: string; readonly externalId: string; readonly connectionId: string; readonly trackerKind: TrackerKind }[] = [];
+    const checkedBoards = new Set<string>();
     for (const board of boards) {
       if (board.trackerKind === "github_issues") {
         continue;
       }
       const dedupeKey = `${board.connectionId}:${board.externalId}`;
-      if (checkedKinds.has(dedupeKey)) continue;
-      checkedKinds.add(dedupeKey);
+      if (checkedBoards.has(dedupeKey)) continue;
+      checkedBoards.add(dedupeKey);
+      uniqueBoards.push(board);
+    }
 
-      const lookup = await deps.trackers.forConnection(organizationId, connectionIdSchema.parse(board.connectionId));
-      if (!lookup.ok) continue;
+    const uniqueConnectionIds = [...new Set(uniqueBoards.map((board) => board.connectionId))];
+    const trackerEntries = await Promise.all(
+      uniqueConnectionIds.map(async (connectionId) => {
+        const lookup = await deps.trackers.forConnection(organizationId, connectionIdSchema.parse(connectionId));
+        return [connectionId, lookup.ok ? lookup.tracker.tracker : null] as const;
+      }),
+    );
+    const trackerByConnection = new Map(trackerEntries);
 
-      for (const email of wantedEmails) {
-        try {
-          const match = await lookup.tracker.tracker.mentionFor(
-            { externalId: board.externalId },
-            driverIdentity({ email, githubUserId: null, githubLogin: null }),
-          );
-          if (match.ok && match.value !== null) {
-            const existing = trackerUsersByEmail.get(email) ?? {};
-            trackerUsersByEmail.set(email, { ...existing, [board.trackerKind]: match.value.userId });
-          }
-        } catch {
-          // Best-effort pre-match: never block draft review on a tracker lookup failure.
+    const emails = [...wantedEmails];
+    const matches = await Promise.all(
+      uniqueBoards.flatMap((board) => {
+        const tracker = trackerByConnection.get(board.connectionId);
+        if (tracker === null || tracker === undefined) {
+          return [];
         }
+        return emails.map(async (email) => {
+          try {
+            const match = await tracker.mentionFor(
+              { externalId: board.externalId },
+              driverIdentity({ email, githubUserId: null, githubLogin: null }),
+            );
+            if (match.ok && match.value !== null) {
+              return { email, trackerKind: board.trackerKind, userId: match.value.userId } as const;
+            }
+          } catch {
+            // Best-effort pre-match: never block draft review on a tracker lookup failure.
+          }
+          return null;
+        });
+      }),
+    );
+
+    for (const match of matches) {
+      if (match === null) continue;
+      const existing = trackerUsersByEmail.get(match.email) ?? {};
+      if (existing[match.trackerKind] === undefined) {
+        trackerUsersByEmail.set(match.email, { ...existing, [match.trackerKind]: match.userId });
       }
     }
   }
@@ -205,7 +235,7 @@ export const refineRouter = router({
     const projectId = projectIdSchema.parse(task.projectId);
     const meetingNoteId = meetingNoteIdSchema.parse(task.meetingNoteId);
 
-    const [meetingNote, versions, existingDraftTickets, boards] = await Promise.all([
+    const [meetingNote, versionSummaries, existingDraftTickets, boards] = await Promise.all([
       db.meetingNote.findFirst({
         where: { id: meetingNoteId, organizationId, projectId },
         select: { id: true, title: true, meetingStartedAt: true, attendanceTrust: true, googleDocUrl: true, sourceKind: true },
@@ -217,12 +247,6 @@ export const refineRouter = router({
           id: true,
           version: true,
           source: true,
-          description: true,
-          acceptanceCriteria: true,
-          edgeCases: true,
-          openQuestions: true,
-          subTickets: true,
-          proposedTickets: true,
           createdAt: true,
         },
       }),
@@ -233,13 +257,32 @@ export const refineRouter = router({
       loadProjectBoards(ctx.deps, organizationId, projectId),
     ]);
 
-    const chosen =
+    const chosenSummary =
       input.version === undefined || input.version === null
-        ? (versions.at(-1) ?? null)
-        : (versions.find((row) => row.version === input.version) ?? null);
-    if (input.version !== undefined && input.version !== null && chosen === null) {
+        ? (versionSummaries.at(-1) ?? null)
+        : (versionSummaries.find((row) => row.version === input.version) ?? null);
+    if (input.version !== undefined && input.version !== null && chosenSummary === null) {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such draft version." });
     }
+
+    const chosen =
+      chosenSummary === null
+        ? null
+        : await db.refineDraft.findFirst({
+            where: { id: chosenSummary.id, taskId: task.id, organizationId },
+            select: {
+              id: true,
+              version: true,
+              source: true,
+              description: true,
+              acceptanceCriteria: true,
+              edgeCases: true,
+              openQuestions: true,
+              subTickets: true,
+              proposedTickets: true,
+              createdAt: true,
+            },
+          });
 
     const parsedDraft = chosen === null ? null : draftOfRow(chosen);
     const proposedTickets = parsedDraft?.proposedTickets ?? [];
@@ -327,7 +370,7 @@ export const refineRouter = router({
       members: members.map((member) => ({
         memberId: member.memberId,
         displayName: member.displayName ?? null,
-        email: member.email,
+        email: ctx.scope.role === "admin" ? member.email : null,
         githubLogin: member.githubLogin ?? null,
       })),
     };

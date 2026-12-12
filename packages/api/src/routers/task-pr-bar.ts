@@ -128,7 +128,7 @@ export const loadPrBarView = async (
   const memberIds = [...new Set(task.repos.flatMap((repo) => repo.taskReviewers.flatMap((row) => (row.memberId === null ? [] : [row.memberId]))))];
   const [members, coAuthors, project] = await Promise.all([
     memberIds.length === 0 ? [] : db.member.findMany({ where: { organizationId: scope.organizationId, id: { in: memberIds } }, select: { id: true, user: { select: { name: true } } } }),
-    db.taskCoAuthor.findMany({ where: { taskId: task.id }, select: { memberId: true } }),
+    db.taskCoAuthor.findMany({ where: { taskId: task.id, organizationId: scope.organizationId }, select: { memberId: true } }),
     db.project.findFirst({ where: { id: task.projectId, organizationId: scope.organizationId }, select: { aiReview: true } }),
   ]);
   const names = new Map(members.map((member) => [member.id, member.user.name] as const));

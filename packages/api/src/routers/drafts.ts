@@ -104,11 +104,11 @@ export const draftsRouter = router({
     if (input.version !== null && chosen === null) {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such version of the draft" });
     }
-    const row = chosen === null ? null : await db.refineDraft.findUniqueOrThrow({ where: { id: chosen.id } });
+    const row = chosen === null ? null : await db.refineDraft.findFirstOrThrow({ where: { id: chosen.id, organizationId } });
     const fields: RefineDraft | null = row === null ? null : draftOfRow(row);
     // Ticket 34: the newest agent version's fields, so the editor marks what a member changed without a second call.
     const newestAgent = versions.findLast((version) => version.source === "agent") ?? null;
-    const agentRow = newestAgent === null ? null : newestAgent.id === row?.id ? row : await db.refineDraft.findUnique({ where: { id: newestAgent.id } });
+    const agentRow = newestAgent === null ? null : newestAgent.id === row?.id ? row : await db.refineDraft.findFirst({ where: { id: newestAgent.id, organizationId } });
     const agentFields = agentRow === null ? null : draftOfRow(agentRow);
     const appliedEvent =
       row === null
@@ -259,7 +259,7 @@ export const draftsRouter = router({
     const max = ctx.deps.settings.team.draftImagesMax;
     // Counted before the upload too, so a full draft stores no blob; the domain counts again under the lock.
     const latest = await ctx.deps.db.refineDraft.findFirst({ where: { taskId: ctx.task.taskId, organizationId: ctx.scope.organizationId }, orderBy: { version: "desc" }, select: { id: true } });
-    if (latest !== null && (await ctx.deps.db.refineDraftImage.count({ where: { draftId: latest.id } })) >= max) {
+    if (latest !== null && (await ctx.deps.db.refineDraftImage.count({ where: { draftId: latest.id, organizationId: ctx.scope.organizationId } })) >= max) {
       throw new TRPCError({ code: "BAD_REQUEST", message: `A draft holds at most ${String(max)} images` });
     }
     const stored = await ctx.deps.blobStore.upload({ organizationId: ctx.scope.organizationId, purpose: "draft-image", bytes });

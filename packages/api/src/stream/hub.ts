@@ -140,6 +140,7 @@ export const createStreamHub = (input: CreateStreamHubInput): StreamHub => {
   const groups = new Map<TaskId, Group>();
   const creating = new Map<TaskId, Promise<Group>>();
   const changeSubscribers = new Set<ChangeSubscriber>();
+  let changeInit: Promise<void> | null = null;
   let changeCursor = 0;
   let dirtyChanges = false;
 
@@ -525,9 +526,23 @@ export const createStreamHub = (input: CreateStreamHubInput): StreamHub => {
     },
     subscribeChanges: async (subscriber) => {
       if (changeSubscribers.size === 0) {
-        // The first watcher starts at the newest notice: older ones are history a refetch covers.
-        const newest = await db.changeNotice.aggregate({ _max: { seq: true } });
-        changeCursor = Number(newest._max.seq ?? 0);
+        let pending = changeInit;
+        if (pending === null) {
+          // The first watcher starts at the newest notice: older ones are history a refetch covers.
+          pending = db.changeNotice.aggregate({ _max: { seq: true } }).then((newest) => {
+            if (changeSubscribers.size === 0) {
+              changeCursor = Number(newest._max.seq ?? 0);
+            }
+          });
+          changeInit = pending;
+        }
+        try {
+          await pending;
+        } finally {
+          if (changeInit === pending) {
+            changeInit = null;
+          }
+        }
       }
       changeSubscribers.add(subscriber);
       return () => {

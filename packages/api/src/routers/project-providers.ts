@@ -9,6 +9,7 @@ import {
   modelNameText,
   previewProviderChange,
   profileModelName,
+  profilesForMember,
   resolveProfileModel,
   setProjectProviders,
 } from "@ostra/domain";
@@ -156,9 +157,15 @@ const whatHappensOf = async (
   const releasedProviders = new Set<string>();
   let released = 0;
   if (input.removed.size > 0 && input.projectIds.length > 0) {
-    const boxes = await db.box.findMany({ where: { organizationId, projectId: { in: [...input.projectIds] }, state: { in: [...HOLDING_STATES] } }, select: { id: true } });
+    const boxes = await db.box.findMany({
+      where: { organizationId, projectId: { in: [...input.projectIds] }, state: { in: [...HOLDING_STATES] } },
+      select: {
+        id: true,
+        sessions: { orderBy: [{ startedAt: "desc" }, { id: "desc" }], take: 1, select: { providerId: true, state: true } },
+      },
+    });
     for (const box of boxes) {
-      const session = await db.session.findFirst({ where: { boxId: box.id, organizationId }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], select: { providerId: true, state: true } });
+      const session = box.sessions[0] ?? null;
       const providerId = session?.providerId ?? null;
       if (session !== null && providerId !== null && session.state !== "running" && input.removed.has(providerId)) {
         released += 1;
@@ -240,9 +247,13 @@ export type ProfileModelUse = {
  * The models the organization's live profiles use, once each: by name for the profiles saved
  * before, and once per provider for those that name their provider (ADR 0065 amended 2026-11-20).
  */
-export const profileModelUses = async (db: DbOrTx, organizationId: OrganizationId): Promise<readonly ProfileModelUse[]> => {
+export const profileModelUses = async (db: Db, scope: MemberScope, projectId: ProjectId): Promise<readonly ProfileModelUse[]> => {
+  const usable = await profilesForMember(db, scope, { projectId });
+  if (usable.length === 0) {
+    return [];
+  }
   const profiles = await db.agentProfile.findMany({
-    where: { organizationId, archivedAt: null },
+    where: { organizationId: scope.organizationId, archivedAt: null, id: { in: usable.map((profile) => profile.profileId) } },
     select: { name: true, modelCatalogId: true, modelCustomName: true, model: { select: { catalogId: true, endpointModelId: true } }, provider: { select: { id: true, name: true } } },
   });
   const byKey = new Map<string, { readonly name: ModelName; readonly pinned: ProfileModelUse["pinned"]; readonly profiles: string[] }>();
@@ -262,26 +273,29 @@ export const profileModelUses = async (db: DbOrTx, organizationId: OrganizationI
 };
 
 /** A project's providers and what serves each model, as anyone who can open it reads them. */
-export const loadProjectProviders = async (db: Db, organizationId: OrganizationId, projectId: ProjectId, logos: ModelLogos): Promise<ProjectProvidersView> => {
+export const loadProjectProviders = async (db: Db, scope: MemberScope, projectId: ProjectId, logos: ModelLogos): Promise<ProjectProvidersView> => {
+  const organizationId = scope.organizationId;
   const state = await loadProviderList(db, organizationId, projectId);
   if (state === null) {
     throw new TRPCError({ code: "NOT_FOUND", message: "No such project" });
   }
   const [rows, names, confirms, displayNames] = await Promise.all([
     db.modelProvider.findMany({ where: { organizationId, id: { in: [...state.list] } }, orderBy: { name: "asc" } }),
-    profileModelUses(db, organizationId),
+    profileModelUses(db, scope, projectId),
     db.modelChoice.findMany({ where: { organizationId, projectId: state.listProjectId, needsConfirm: true }, select: { modelKey: true } }),
     modelDisplayNames(db, organizationId),
   ]);
   const providerName = new Map(rows.map((row) => [row.id, row.name] as const));
   const unconfirmed = new Set(confirms.map((row) => row.modelKey));
+  const allowedProviders = new Set<string>(state.list);
+  const visibleUses = scope.role === "admin" ? names : names.filter((use) => use.pinned === null || allowedProviders.has(use.pinned.providerId));
   return {
     mode: state.own ? "own" : "default",
     providers: rows.map((row) => {
       const provider = mapModelProvider(row);
       return { providerId: provider.id, name: provider.name, host: hostOf(provider.baseUrl), apiFormat: provider.apiFormat };
     }),
-    models: names.map(({ name, pinned, profiles }) => {
+    models: visibleUses.map(({ name, pinned, profiles }) => {
       const resolved = resolveProfileModel(state.list, state.choices, state.models, name, pinned?.providerId ?? null);
       return {
         name,
@@ -324,7 +338,7 @@ export const projectProviderProcedures = {
   /** Which providers serve the project, and which serves each model: anyone who can open it. */
   providers: projectProcedure("read", z.strictObject({ projectId: projectIdSchema }))
     .output(projectProvidersViewSchema)
-    .query(async ({ ctx, input }) => loadProjectProviders(ctx.deps.db, ctx.scope.organizationId, input.projectId, await modelLogos(ctx.deps.catalog))),
+    .query(async ({ ctx, input }) => loadProjectProviders(ctx.deps.db, ctx.scope, input.projectId, await modelLogos(ctx.deps.catalog))),
 
   /** What a save would do (organization admins): every model whose provider changes. Reads only. */
   previewProviders: projectProcedure("read", z.strictObject({ projectId: projectIdSchema, mode: modeSchema }))

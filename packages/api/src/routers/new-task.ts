@@ -1,4 +1,4 @@
-import { allowedOf, atLimit, choiceSubscriptionOf, choiceSubscriptionSelect, chooseSubscription, memberSubscriptionsOnInTx } from "@ostra/domain";
+import { allowedOf, atLimit, choiceSubscriptionOf, choiceSubscriptionSelect, chooseSubscription, memberSubscriptionsOnInTx, profilesForMember } from "@ostra/domain";
 import type { ChoiceSubscription } from "@ostra/domain";
 import { agentProfileIdSchema, claudeSubscriptionIdSchema, projectIdSchema, subscriptionWindowSchema } from "@ostra/protocol";
 import type { ClaudeSubscriptionId } from "@ostra/protocol";
@@ -112,8 +112,11 @@ export const newTaskRouter = router({
       const { db, ports } = ctx.deps;
       const scope = ctx.scope;
       const now = ports.clock.now();
-      const profile = await db.agentProfile.findFirst({ where: { id: input.profileId, organizationId: scope.organizationId }, select: { paidBy: true } });
-      if (profile === null) {
+      const [usable, profile] = await Promise.all([
+        profilesForMember(db, scope, { projectId: input.projectId }),
+        db.agentProfile.findFirst({ where: { id: input.profileId, organizationId: scope.organizationId, archivedAt: null }, select: { paidBy: true } }),
+      ]);
+      if (profile === null || !usable.some((candidate) => candidate.profileId === input.profileId)) {
         throw new TRPCError({ code: "NOT_FOUND", message: "No such agent profile" });
       }
       if (profile.paidBy === "key") {
@@ -157,7 +160,9 @@ export const newTaskRouter = router({
         };
       };
       const views = allowed.map(viewOf);
-      const notAllowed = subscriptions.filter((subscription) => subscription.state.state !== "ended" && !subscription.forProject).map((subscription) => rowOf.get(subscription.id)?.name ?? "");
+      const notAllowed = subscriptions
+        .filter((subscription) => subscription.state.state !== "ended" && !subscription.forProject)
+        .map((subscription) => rowOf.get(subscription.id)?.name ?? "");
       const base = { state: "ready" as const, projectName: project.name, allowed: views, notAllowed, showPaidBy: allowed.length >= 2, pin };
       if (choice.kind === "wait") {
         const automatic = pin === null ? null : choose(null);

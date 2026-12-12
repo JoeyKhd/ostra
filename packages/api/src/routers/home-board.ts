@@ -181,7 +181,26 @@ export const loadBoardColumn = async (
   }
   const tasks = await db.task.findMany({
     where: { organizationId, id: { in: [...page.ids] } },
-    include: { repos: { select: { prNumber: true }, orderBy: { createdAt: "asc" } }, project: { select: { id: true, name: true } } },
+    select: {
+      id: true,
+      projectId: true,
+      ticketId: true,
+      ticketKey: true,
+      title: true,
+      kind: true,
+      reviewOfTaskId: true,
+      state: true,
+      subState: true,
+      needsYouReason: true,
+      stoppedReason: true,
+      dispatchWait: true,
+      runnerId: true,
+      driverMemberId: true,
+      creatorMemberId: true,
+      updatedAt: true,
+      repos: { select: { prNumber: true }, orderBy: { createdAt: "asc" } },
+      project: { select: { id: true, name: true } },
+    },
   });
   const byId = new Map(tasks.map((task) => [task.id, task] as const));
   const connections = await taskTicketConnectionsOf(deps, organizationId, tasks);
@@ -199,7 +218,7 @@ export const loadBoardColumn = async (
 
   const [members, doing, runners, pools, leases, stops, items, ciRepos] = await Promise.all([
     db.member.findMany({ where: { organizationId, id: { in: driverIds } }, select: { id: true, user: { select: { name: true } } } }),
-    loadDoingByTask(db, liveIds),
+    loadDoingByTask(db, organizationId, liveIds),
     db.runner.findMany({ where: { organizationId, id: { in: queuedTasks.flatMap((task) => (task.runnerId === null ? [] : [task.runnerId])) } }, select: { id: true, name: true, kind: true } }),
     queuedTasks.length === 0
       ? []

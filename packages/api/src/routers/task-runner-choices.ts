@@ -1,15 +1,17 @@
 import {
   boxFootprint,
+  catalogEntry,
   chooseRunner,
-  DEFAULT_PERSONAL_RUNNER_SLOTS,
   dispatchWaitSchema,
   fits,
   fleetInTx,
+  modelImageInput,
+  modelImageInputSchema,
+  modelNameOfColumns,
+  offeredSubscriptionModel,
   poolsInTx,
   projectPoolsInTx,
   projectSizeInTx,
-  modelImageInput,
-  modelImageInputSchema,
   resolveProfileModelInTx,
   resolveStartProfileInTx,
   runnerRoom,
@@ -69,7 +71,7 @@ export const runnerChoicesSchema = z.object({
    * project's providers serve it), by name, and whether it sees images (`yes`, `no`, `unknown`:
    * unknown counts as no), for the new-task box's note; `null` when nothing serves it.
    */
-  model: z.object({ id: modelIdSchema, name: z.string(), imageInput: modelImageInputSchema }).nullable(),
+  model: z.object({ id: modelIdSchema.nullable(), name: z.string(), imageInput: modelImageInputSchema }).nullable(),
   /** Whether the profile's agent takes images in its prompt (its adapter's `promptImages`). */
   agentTakesImages: z.boolean(),
 });
@@ -97,11 +99,16 @@ export const runnerChoicesProcedure = projectProcedure("read", z.strictObject({ 
       if (!resolved.ok) {
         throw new TRPCError({ code: resolved.error === "forbidden" ? "FORBIDDEN" : "PRECONDITION_FAILED", message: resolved.message });
       }
-      const profile = await tx.agentProfile.findFirstOrThrow({ where: { id: resolved.profileId, organizationId }, select: { runnerLabels: true, adapter: true, paidBy: true } });
+      const profile = await tx.agentProfile.findFirstOrThrow({
+        where: { id: resolved.profileId, organizationId },
+        select: { runnerLabels: true, adapter: true, paidBy: true, modelCatalogId: true, modelCustomName: true },
+      });
       const [serviceCount, size, served] = await Promise.all([
         tx.service.count({ where: { projectId, organizationId } }),
         projectSizeInTx(tx, organizationId, projectId),
-        resolveProfileModelInTx(tx, { organizationId, projectId, profileId: resolved.profileId }),
+        profile.paidBy === "member_subscription"
+          ? Promise.resolve(null)
+          : resolveProfileModelInTx(tx, { organizationId, projectId, profileId: resolved.profileId }),
       ]);
       const task: ChooseTask = {
         id: PICKER_TASK_ID,
@@ -114,7 +121,7 @@ export const runnerChoicesProcedure = projectProcedure("read", z.strictObject({ 
         agent: taskAgentOf(profile.adapter),
         size: size === null ? null : { name: size.name, footprint: boxFootprint(size.limits, Array.from({ length: serviceCount }, () => null)) },
       };
-      const options = { now, personalSlots: DEFAULT_PERSONAL_RUNNER_SLOTS };
+      const options = { now, personalSlots: ctx.deps.settings.personalRunnerCapacity };
 
       // "A pool": each of the project's pools in its order, alone, then all of them for the nearest miss.
       const projectPools = await projectPoolsInTx(tx, organizationId, projectId);
@@ -148,7 +155,7 @@ export const runnerChoicesProcedure = projectProcedure("read", z.strictObject({ 
         options,
       );
       // Milestone 12 (F-018): the member's own Claude subscription is theirs to use on their own runner, as the start allows.
-      const providerAllowed = profile.paidBy === "member_subscription" || (served.ok && served.allowOnPersonalRunners);
+      const providerAllowed = profile.paidBy === "member_subscription" || (served !== null && served.ok && served.allowOnPersonalRunners);
       // Milestone 9 (Q340): a task with files goes only to a runner at protocol minor 8.
       const takesFiles = new Map(await Promise.all(owned.map(async (row) => [row.id, await runnerTakesFilesInTx(tx, row.id)] as const)));
       const personal = owned.flatMap((row) => {
@@ -170,13 +177,25 @@ export const runnerChoicesProcedure = projectProcedure("read", z.strictObject({ 
         return [{ runnerId: runner.id, name: row.name, canRun: block === null, reason: block, busy: Math.max(0, runner.slots - room.slots), slots: runner.slots, takesFiles: takesFiles.get(row.id) ?? false }];
       });
       // Milestone 9 (F-148/c5): the model the task would start on, and whether it sees images.
-      const model = served.ok
-        ? await tx.model.findFirst({ where: { id: served.modelId, organizationId }, select: { id: true, displayName: true, endpointModelId: true, adminImageInput: true, catalogInputModalities: true } })
-        : null;
+      const model = await (async (): Promise<RunnerChoices["model"]> => {
+        if (profile.paidBy === "member_subscription") {
+          const entry = catalogEntry(profile.adapter);
+          const sub = entry === null ? null : offeredSubscriptionModel(entry, modelNameOfColumns(profile));
+          return sub === null ? null : { id: null, name: sub.displayName, imageInput: "yes" };
+        }
+        if (served?.ok !== true) {
+          return null;
+        }
+        const row = await tx.model.findFirst({
+          where: { id: served.modelId, organizationId },
+          select: { id: true, displayName: true, endpointModelId: true, adminImageInput: true, catalogInputModalities: true },
+        });
+        return row === null ? null : { id: modelIdSchema.parse(row.id), name: row.displayName ?? row.endpointModelId, imageInput: modelImageInput(row) };
+      })();
       return {
         pool: { canRun: all.kind === "runner", reason: nearest, pools: perPool },
         personal,
-        model: model === null ? null : { id: modelIdSchema.parse(model.id), name: model.displayName ?? model.endpointModelId, imageInput: modelImageInput(model) },
+        model,
         agentTakesImages: ctx.deps.messageFiles.agentTakesImages(profile.adapter),
       };
     });

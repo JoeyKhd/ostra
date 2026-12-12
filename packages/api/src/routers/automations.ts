@@ -10,7 +10,6 @@ import {
   isTimeZone,
   minimumIntervalOk,
   nextOccurrence,
-  openCachedChildrenInTx,
   parseCron,
   parseIntakeFilter,
   parsePayloadFilter,
@@ -443,29 +442,60 @@ const dryRunView = async (
     }),
   ]);
   const ticketOf = new Map(tickets.map((ticket) => [ticket.id, ticket] as const));
-  const connections = await ticketConnectionsOf(deps, scope.organizationId, tickets.map((ticket) => ticket.connectionId));
+  const candidateExternalIds =
+    input.taskKind === "code"
+      ? [
+          ...new Set(
+            result.rows.flatMap((row) => {
+              if (row.outcome.kind === "would-skip") return [];
+              const ticket = ticketOf.get(row.ticketId);
+              return ticket === undefined ? [] : [ticket.externalId];
+            }),
+          ),
+        ]
+      : [];
+  const [connections, childCounts] = await Promise.all([
+    ticketConnectionsOf(deps, scope.organizationId, tickets.map((ticket) => ticket.connectionId)),
+    candidateExternalIds.length === 0
+      ? Promise.resolve([])
+      : deps.db.ticket.groupBy({
+          by: ["connectionId", "parentExternalId"],
+          where: {
+            organizationId: scope.organizationId,
+            open: true,
+            removedAt: null,
+            parentExternalId: { in: candidateExternalIds },
+          },
+          _count: { _all: true },
+        }),
+  ]);
+  const childrenByParent = new Map<string, number>();
+  for (const count of childCounts) {
+    if (count.parentExternalId !== null) {
+      childrenByParent.set(`${count.connectionId}:${count.parentExternalId}`, count._count._all);
+    }
+  }
   const taskOf = new Map(tasks.flatMap((task) => (task.ticketId === null ? [] : [[task.ticketId, task.id] as const])));
-  const rows: DryRunView["rows"] = [];
-  for (const row of result.rows) {
+  const rows: DryRunView["rows"] = result.rows.map((row) => {
     const ticket = ticketOf.get(row.ticketId);
-    rows.push({
+    return {
       ticketId: row.ticketId,
       key: row.key,
       title: ticket?.title ?? row.key,
       connection: ticket === undefined ? null : (connections.get(ticket.connectionId) ?? null),
-      outcome: await outcomeOf(deps, row, ticket, taskOf, input.taskKind),
-    });
-  }
+      outcome: outcomeOf(row, ticket, taskOf, childrenByParent, input.taskKind),
+    };
+  });
   return { rows, total: result.total, wouldStart: rows.filter((row) => row.outcome.kind === "would-start").length };
 };
 
-const outcomeOf = async (
-  deps: ApiDeps,
+const outcomeOf = (
   row: DryRunRow,
   ticket: { readonly connectionId: string; readonly externalId: string } | undefined,
   taskOf: ReadonlyMap<string, string>,
+  childrenByParent: ReadonlyMap<string, number>,
   taskKind: "code" | "refine",
-): Promise<z.infer<typeof dryRunOutcomeSchema>> => {
+): z.infer<typeof dryRunOutcomeSchema> => {
   const outcome = row.outcome;
   if (outcome.kind === "would-skip") {
     if (outcome.reason === "has-task") {
@@ -475,7 +505,7 @@ const outcomeOf = async (
     return { kind: "would-skip", reason: outcome.reason };
   }
   if (taskKind === "code" && ticket !== undefined) {
-    const children = await openCachedChildrenInTx(deps.db, ticket);
+    const children = childrenByParent.get(`${ticket.connectionId}:${ticket.externalId}`) ?? 0;
     if (children > 0) {
       return { kind: "would-skip", reason: "has-sub-issues", subIssues: children };
     }
@@ -780,22 +810,91 @@ export const automationsRouter = router({
       const last = page.at(-1);
       // The task each skip was about: the newest one made before it, of the ticket or of the automation;
       // for a webhook's repeat of a key, the task the key's first request started.
+      const dupKeys = [
+        ...new Set(
+          page.flatMap((run) => (run.state === "skipped" && run.skipReason === "duplicate" && run.idempotencyKeyHash !== null ? [run.idempotencyKeyHash] : [])),
+        ),
+      ];
+      const hasTaskRuns = page.filter((run) => run.state === "skipped" && run.skipReason === "has_task" && run.ticketId !== null);
+      const hasTaskTicketIds = [...new Set(hasTaskRuns.flatMap((run) => (run.ticketId === null ? [] : [run.ticketId])))];
+      const maxHasTaskAt = hasTaskRuns.reduce<Date | null>((max, run) => (max === null || run.createdAt > max ? run.createdAt : max), null);
+      const lastOpenRuns = page.filter((run) => run.state === "skipped" && run.skipReason === "last_open");
+      const minLastOpenAt = lastOpenRuns.reduce<Date | null>((min, run) => (min === null || run.createdAt < min ? run.createdAt : min), null);
+      const maxLastOpenAt = lastOpenRuns.reduce<Date | null>((max, run) => (max === null || run.createdAt > max ? run.createdAt : max), null);
+      const [dupOriginals, ticketTasks, automationTasksInWindow, automationTaskBefore] = await Promise.all([
+        dupKeys.length === 0
+          ? Promise.resolve([])
+          : db.automationRun.findMany({
+              where: { organizationId, automationId: ctx.automation.automationId, idempotencyKeyHash: { in: dupKeys }, taskId: { not: null } },
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+              select: { idempotencyKeyHash: true, createdAt: true, task: { select: { id: true, state: true } } },
+            }),
+        hasTaskTicketIds.length === 0 || maxHasTaskAt === null
+          ? Promise.resolve([])
+          : db.task.findMany({
+              where: { organizationId, ticketId: { in: hasTaskTicketIds }, createdAt: { lte: maxHasTaskAt } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              select: { id: true, ticketId: true, state: true, createdAt: true },
+            }),
+        minLastOpenAt === null || maxLastOpenAt === null
+          ? Promise.resolve([])
+          : db.task.findMany({
+              where: { organizationId, automationId: ctx.automation.automationId, createdAt: { gte: minLastOpenAt, lte: maxLastOpenAt } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              select: { id: true, state: true, createdAt: true },
+            }),
+        minLastOpenAt === null
+          ? Promise.resolve(null)
+          : db.task.findFirst({
+              where: { organizationId, automationId: ctx.automation.automationId, createdAt: { lt: minLastOpenAt } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              select: { id: true, state: true, createdAt: true },
+            }),
+      ]);
+      const dupByHash = new Map<string, { readonly createdAt: Date; readonly task: { readonly id: string; readonly state: string } }[]>();
+      for (const row of dupOriginals) {
+        if (row.idempotencyKeyHash === null || row.task === null) continue;
+        const list = dupByHash.get(row.idempotencyKeyHash);
+        if (list === undefined) {
+          dupByHash.set(row.idempotencyKeyHash, [{ createdAt: row.createdAt, task: row.task }]);
+        } else {
+          list.push({ createdAt: row.createdAt, task: row.task });
+        }
+      }
+      const tasksByTicket = new Map<string, { readonly id: string; readonly state: string; readonly createdAt: Date }[]>();
+      for (const task of ticketTasks) {
+        if (task.ticketId === null) continue;
+        const list = tasksByTicket.get(task.ticketId);
+        if (list === undefined) {
+          tasksByTicket.set(task.ticketId, [task]);
+        } else {
+          list.push(task);
+        }
+      }
+      const automationTasks = automationTaskBefore === null ? automationTasksInWindow : [...automationTasksInWindow, automationTaskBefore];
       const blockedBy = new Map<string, { readonly id: TaskId; readonly shortId: string; readonly state: string }>();
       for (const run of page) {
         if (run.state === "skipped" && run.skipReason === "duplicate" && run.idempotencyKeyHash !== null) {
-          const first = await db.automationRun.findFirst({
-            where: { organizationId, automationId: run.automationId, idempotencyKeyHash: run.idempotencyKeyHash, taskId: { not: null }, createdAt: { lte: run.createdAt } },
-            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-            select: { task: { select: { id: true, state: true } } },
-          });
-          if (first?.task !== null && first?.task !== undefined) blockedBy.set(run.id, { id: taskIdSchema.parse(first.task.id), shortId: shortIdOf(first.task.id), state: first.task.state });
+          const first = dupByHash.get(run.idempotencyKeyHash)?.find((candidate) => candidate.createdAt <= run.createdAt);
+          if (first !== undefined) {
+            blockedBy.set(run.id, { id: taskIdSchema.parse(first.task.id), shortId: shortIdOf(first.task.id), state: first.task.state });
+          }
           continue;
         }
-        if (run.state !== "skipped" || (run.skipReason !== "has_task" && run.skipReason !== "last_open")) continue;
-        const scope = run.skipReason === "has_task" ? (run.ticketId === null ? null : { ticketId: run.ticketId }) : { automationId: run.automationId };
-        if (scope === null) continue;
-        const blocking = await db.task.findFirst({ where: { organizationId, ...scope, createdAt: { lte: run.createdAt } }, orderBy: { createdAt: "desc" }, select: { id: true, state: true } });
-        if (blocking !== null) blockedBy.set(run.id, { id: taskIdSchema.parse(blocking.id), shortId: shortIdOf(blocking.id), state: blocking.state });
+        if (run.state !== "skipped") continue;
+        if (run.skipReason === "has_task" && run.ticketId !== null) {
+          const blocking = tasksByTicket.get(run.ticketId)?.find((candidate) => candidate.createdAt <= run.createdAt);
+          if (blocking !== undefined) {
+            blockedBy.set(run.id, { id: taskIdSchema.parse(blocking.id), shortId: shortIdOf(blocking.id), state: blocking.state });
+          }
+          continue;
+        }
+        if (run.skipReason === "last_open") {
+          const blocking = automationTasks.find((candidate) => candidate.createdAt <= run.createdAt);
+          if (blocking !== undefined) {
+            blockedBy.set(run.id, { id: taskIdSchema.parse(blocking.id), shortId: shortIdOf(blocking.id), state: blocking.state });
+          }
+        }
       }
       return {
         runs: page.map((run) => ({

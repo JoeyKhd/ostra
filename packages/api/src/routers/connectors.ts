@@ -1,10 +1,11 @@
 import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { SecretRef } from "@ostra/adapter-sdk";
 import { Prisma } from "@ostra/db";
-import type { Db, DbEnum } from "@ostra/db";
+import type { Db, DbEnum, DbOrTx } from "@ostra/db";
 import {
   buildGoogleWebOAuthAuthorizeUrl,
   buildOAuthAuthorizeUrl,
+  callOut,
   canonicalizeMcpResource,
   cimdClientIdFor,
   computeToolListHash,
@@ -15,15 +16,22 @@ import {
   discoverAuthorizationServerMetadata,
   exchangeAuthorizationCode,
   exchangeGoogleOAuthCode,
+  extractGoogleServiceAccountSecretRef,
   galleryConnectorBySlug,
   galleryConnectorSlugSchema,
   generateOAuthState,
   generatePkceS256,
+  GOOGLE_DRIVE_SCOPE_FILE,
+  GOOGLE_DRIVE_SCOPE_READONLY,
+  GOOGLE_DRIVE_SCOPE_RW,
+  GOOGLE_SA_HEADER_KEY,
+  GOOGLE_SA_SECRET_VAR,
   googleDocsScopes,
   hashOAuthState,
   isGalleryConnectorSlug,
   isLoopbackOrigin,
   isPublicHttpsOrigin,
+  jsonOf,
   mergeOAuthScopes,
   mintGoogleServiceAccountToken,
   notionMcpGetSelf,
@@ -111,8 +119,6 @@ const SECRET_PURPOSE_BEARER = "library-connector-bearer";
 const SECRET_PURPOSE_NOTION_REST = "library-connector-notion-rest";
 const SECRET_PURPOSE_GOOGLE_SA = "library-connector-google-sa";
 
-const GOOGLE_SA_HEADER_KEY = "X-Ostra-Google-Service-Account";
-
 /** Display-safe external identity summary kept on `LibraryItem.externalIdentity` (never secrets). */
 const externalIdentitySchema = z.looseObject({
   workspaceId: z.string().nullable().optional(),
@@ -120,6 +126,8 @@ const externalIdentitySchema = z.looseObject({
   botId: z.string().nullable().optional(),
   botName: z.string().nullable().optional(),
   accountLabel: z.string().nullable().optional(),
+  accountEmail: z.string().nullable().optional(),
+  workspaceDomain: z.string().nullable().optional(),
   serviceAccountEmail: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
 });
@@ -130,6 +138,8 @@ export type ConnectorExternalIdentity = {
   readonly botId: string | null;
   readonly botName: string | null;
   readonly accountLabel: string | null;
+  readonly accountEmail?: string | null;
+  readonly workspaceDomain?: string | null;
   readonly serviceAccountEmail: string | null;
   readonly projectId: string | null;
 };
@@ -235,10 +245,96 @@ const parseExternalIdentity = (raw: unknown): ConnectorExternalIdentity | null =
     botId: parsed.data.botId ?? null,
     botName: parsed.data.botName ?? null,
     accountLabel: parsed.data.accountLabel ?? null,
+    ...(parsed.data.accountEmail !== undefined && parsed.data.accountEmail !== null ? { accountEmail: parsed.data.accountEmail } : {}),
+    ...(parsed.data.workspaceDomain !== undefined && parsed.data.workspaceDomain !== null ? { workspaceDomain: parsed.data.workspaceDomain } : {}),
     serviceAccountEmail: parsed.data.serviceAccountEmail ?? null,
     projectId: parsed.data.projectId ?? null,
   };
 };
+
+const googleExtraIdentitySchema = z.looseObject({
+  email: z.string().optional(),
+  accountEmail: z.string().optional(),
+  account_email: z.string().optional(),
+  workspaceDomain: z.string().optional(),
+  hd: z.string().optional(),
+});
+
+const googleDriveAboutSchema = z.looseObject({
+  user: z
+    .looseObject({
+      emailAddress: z.string().optional(),
+    })
+    .optional(),
+});
+
+const resolveGoogleOAuthAccountIdentity = async (
+  outbound: OutboundDeps,
+  accessToken: string,
+  extraFields: Readonly<Record<string, unknown>>,
+  googleApiUrl: string | null,
+): Promise<{ readonly accountEmail: string | null; readonly workspaceDomain: string | null }> => {
+  const parsedExtra = googleExtraIdentitySchema.safeParse(extraFields);
+  let emailCandidate =
+    nonEmptyTrimmed(parsedExtra.success ? parsedExtra.data.accountEmail : undefined) ??
+    nonEmptyTrimmed(parsedExtra.success ? parsedExtra.data.account_email : undefined) ??
+    nonEmptyTrimmed(parsedExtra.success ? parsedExtra.data.email : undefined);
+  const explicitDomain =
+    nonEmptyTrimmed(parsedExtra.success ? parsedExtra.data.workspaceDomain : undefined) ??
+    nonEmptyTrimmed(parsedExtra.success ? parsedExtra.data.hd : undefined);
+
+  if (emailCandidate === null) {
+    try {
+      const endpoints = resolveGoogleEndpoints(googleApiUrl);
+      const url = new URL(`${endpoints.driveBaseUrl}/drive/v3/about`);
+      url.searchParams.set("fields", "user(emailAddress)");
+      const res = await callOut(outbound, url.toString(), {
+        method: "GET",
+        headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" },
+        maxBytes: 64 * 1024,
+        signal: AbortSignal.timeout(5_000),
+        followRedirects: false,
+      });
+      if (res.ok && res.answer.status >= 200 && res.answer.status < 300) {
+        const parsedAbout = googleDriveAboutSchema.safeParse(jsonOf(res.answer.bytes));
+        if (parsedAbout.success) {
+          emailCandidate = nonEmptyTrimmed(parsedAbout.data.user?.emailAddress);
+        }
+      }
+    } catch {
+      // Best-effort email resolution; never fail OAuth completion if Drive about is unavailable.
+    }
+  }
+
+  const normalizedEmail = emailCandidate?.includes("@") === true ? emailCandidate.toLowerCase() : null;
+  let workspaceDomain: string | null = null;
+  if (explicitDomain !== null) {
+    const cleaned = explicitDomain.toLowerCase().replace(/^@+/, "");
+    if (cleaned.includes(".")) {
+      workspaceDomain = cleaned;
+    }
+  }
+  if (workspaceDomain === null && normalizedEmail !== null) {
+    const at = normalizedEmail.lastIndexOf("@");
+    const derived = at > 0 ? normalizedEmail.slice(at + 1) : "";
+    if (derived.includes(".")) {
+      workspaceDomain = derived;
+    }
+  }
+  return { accountEmail: normalizedEmail, workspaceDomain };
+};
+
+const toExternalIdentityJson = (identity: ConnectorExternalIdentity): Prisma.InputJsonObject => ({
+  workspaceId: identity.workspaceId,
+  workspaceName: identity.workspaceName,
+  botId: identity.botId,
+  botName: identity.botName,
+  accountLabel: identity.accountLabel,
+  ...(identity.accountEmail !== undefined && identity.accountEmail !== null ? { accountEmail: identity.accountEmail } : {}),
+  ...(identity.workspaceDomain !== undefined && identity.workspaceDomain !== null ? { workspaceDomain: identity.workspaceDomain } : {}),
+  serviceAccountEmail: identity.serviceAccountEmail,
+  projectId: identity.projectId,
+});
 
 const parsePendingToolDiff = (raw: unknown): ConnectorPendingToolsDiff | null => {
   if (raw === null || raw === undefined) return null;
@@ -323,7 +419,16 @@ const releaseIdleBoxesReferencingConnector = async (
       ...(projectScope === "all" ? {} : { projectId: { in: [...projectIds] } }),
       state: { in: [...HOLDING_BOX_STATES] },
     },
-    select: { id: true, taskId: true, task: { select: { prompt: true } } },
+    select: {
+      id: true,
+      taskId: true,
+      task: { select: { prompt: true } },
+      sessions: {
+        orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+        take: 1,
+        select: { state: true },
+      },
+    },
     orderBy: { id: "asc" },
   });
   let released = 0;
@@ -333,11 +438,7 @@ const releaseIdleBoxesReferencingConnector = async (
     if (prompt === null || !detectReferencedGalleryConnectors([prompt]).some((c) => c.slug === gallerySlug)) {
       continue;
     }
-    const latestSession = await deps.db.session.findFirst({
-      where: { boxId: box.id, organizationId },
-      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
-      select: { state: true },
-    });
+    const latestSession = box.sessions[0];
     if (latestSession?.state === "running") {
       waiting += 1;
       continue;
@@ -367,7 +468,7 @@ const releaseIdleBoxesReferencingConnector = async (
 };
 
 /** Releases idle/ready/stopped boxes in projects whose connector access changed; leaves running turns until done (ADR 0065, F-175/c4). */
-const releaseBoxesForProjects = async (
+export const releaseBoxesForProjects = async (
   deps: ApiDeps,
   organizationId: OrganizationId,
   projectIds: readonly ProjectId[],
@@ -377,17 +478,21 @@ const releaseBoxesForProjects = async (
   }
   const boxes = await deps.db.box.findMany({
     where: { organizationId, projectId: { in: [...projectIds] }, state: { in: [...HOLDING_BOX_STATES] } },
-    select: { id: true, taskId: true },
+    select: {
+      id: true,
+      taskId: true,
+      sessions: {
+        orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+        take: 1,
+        select: { state: true },
+      },
+    },
     orderBy: { id: "asc" },
   });
   let released = 0;
   let waiting = 0;
   for (const box of boxes) {
-    const latestSession = await deps.db.session.findFirst({
-      where: { boxId: box.id, organizationId },
-      orderBy: [{ startedAt: "desc" }, { id: "desc" }],
-      select: { state: true },
-    });
+    const latestSession = box.sessions[0];
     if (latestSession?.state === "running") {
       waiting += 1;
       continue;
@@ -418,7 +523,7 @@ const releaseBoxesForProjects = async (
 
 /** Selects a unique `LibraryItem` name for an organization (supporting multiple connections per gallery slug, F-173/c4). */
 const pickUniqueItemName = async (
-  db: Db,
+  db: DbOrTx,
   organizationId: OrganizationId,
   gallerySlug: GalleryConnectorSlug | null,
   label: string | null | undefined,
@@ -1295,12 +1400,20 @@ export const connectorsRouter = router({
       const descriptors = builtinConnectorToolDescriptors("google-docs", config.writeEnabled);
       toolNames = descriptors.map((t) => t.name);
       toolListHash = computeToolListHash(descriptors);
+      const googleIdentity = await resolveGoogleOAuthAccountIdentity(
+        outbound,
+        tokenResult.accessToken,
+        tokenResult.extraFields,
+        ctx.deps.settings.connectors.googleApiUrl,
+      );
       externalIdentity = {
         workspaceId: null,
         workspaceName: null,
         botId: null,
         botName: null,
-        accountLabel: "Google Workspace OAuth",
+        accountLabel: googleIdentity.accountEmail ?? "Google Workspace OAuth",
+        ...(googleIdentity.accountEmail === null ? {} : { accountEmail: googleIdentity.accountEmail }),
+        ...(googleIdentity.workspaceDomain === null ? {} : { workspaceDomain: googleIdentity.workspaceDomain }),
         serviceAccountEmail: null,
         projectId: null,
       };
@@ -1340,16 +1453,23 @@ export const connectorsRouter = router({
 
     // Store tokens strictly in SecretStoreAdapter.
     const accessTokenRef = await storeSecretOrThrow(ctx.deps, organizationId, SECRET_PURPOSE_OAUTH_ACCESS, tokenResult.accessToken);
-    const refreshTokenRef =
-      tokenResult.refreshToken === null
-        ? null
-        : await storeSecretOrThrow(ctx.deps, organizationId, SECRET_PURPOSE_OAUTH_REFRESH, tokenResult.refreshToken);
+    let refreshTokenRef: SecretRef | null = null;
+    if (tokenResult.refreshToken !== null) {
+      try {
+        refreshTokenRef = await storeSecretOrThrow(ctx.deps, organizationId, SECRET_PURPOSE_OAUTH_REFRESH, tokenResult.refreshToken);
+      } catch (err) {
+        await deleteSecretBestEffort(ctx.deps, organizationId, accessTokenRef);
+        throw err;
+      }
+    }
 
     const scopesGranted = tokenResult.scopes.length > 0 ? tokenResult.scopes : attempt.scopesRequested;
     const expiresAt = tokenResult.expiresAtMs === null ? null : new Date(tokenResult.expiresAtMs);
 
     const oldSecretRefs: string[] = [];
-    const saved = await ctx.deps.db.$transaction(async (tx) => {
+    let saved: { readonly itemId: LibraryItemId; readonly name: string };
+    try {
+      saved = await ctx.deps.db.$transaction(async (tx) => {
       let itemId: string;
       let itemName: string;
       const isNew = attempt.itemId === null;
@@ -1384,7 +1504,7 @@ export const connectorsRouter = router({
             pendingToolListHash: null,
             lastHealthCheckAt: now,
             lastErrorCode: null,
-            ...(externalIdentity === null ? {} : { externalIdentity }),
+            ...(externalIdentity === null ? {} : { externalIdentity: toExternalIdentityJson(externalIdentity) }),
           },
         });
         if (existing.currentVersionId !== null) {
@@ -1395,7 +1515,7 @@ export const connectorsRouter = router({
         }
       } else {
         const gallery = config.gallerySlug === null ? null : galleryConnectorBySlug(config.gallerySlug);
-        itemName = await pickUniqueItemName(ctx.deps.db, organizationId, config.gallerySlug, config.label, config.remoteUrl);
+        itemName = await pickUniqueItemName(tx, organizationId, config.gallerySlug, config.label, config.remoteUrl);
         const createdItem = await tx.libraryItem.create({
           data: {
             organizationId,
@@ -1412,7 +1532,7 @@ export const connectorsRouter = router({
             healthState: "active",
             readOnly: !config.writeEnabled,
             writeEnabled: config.writeEnabled,
-            externalIdentity: externalIdentity ?? Prisma.DbNull,
+            externalIdentity: externalIdentity === null ? Prisma.DbNull : toExternalIdentityJson(externalIdentity),
             toolListHash,
             lastHealthCheckAt: now,
             installedByMemberId: ctx.scope.memberId,
@@ -1537,6 +1657,11 @@ export const connectorsRouter = router({
 
       return { itemId: brandedItemId, name: itemName };
     });
+    } catch (err) {
+      await deleteSecretBestEffort(ctx.deps, organizationId, accessTokenRef);
+      await deleteSecretBestEffort(ctx.deps, organizationId, refreshTokenRef);
+      throw err;
+    }
 
     for (const oldRef of oldSecretRefs) {
       await deleteSecretBestEffort(ctx.deps, organizationId, oldRef);
@@ -1615,95 +1740,101 @@ export const connectorsRouter = router({
     const secretRef = await storeSecretOrThrow(ctx.deps, organizationId, SECRET_PURPOSE_BEARER, headerValue);
     const writeEnabled = input.writeEnabled ?? false;
     const toolListHash = computeToolListHash(fetched.tools);
-    const itemName = await pickUniqueItemName(ctx.deps.db, organizationId, input.gallerySlug ?? null, input.label, effectiveUrl);
 
-    const created = await ctx.deps.db.$transaction(async (tx) => {
-      const item = await tx.libraryItem.create({
-        data: {
-          organizationId,
-          kind: "mcp_server",
-          name: itemName,
-          sourceKind: input.gallerySlug !== undefined ? "gallery" : "registry",
-          source: { kind: "gallery", ...(input.gallerySlug === undefined ? {} : { slug: input.gallerySlug }), authMode: "bearer_token", url: effectiveUrl },
-          gallerySlug: input.gallerySlug ?? null,
-          projectScope: input.projectScope,
-          everyProfile: true,
-          healthState: "active",
-          readOnly: !writeEnabled,
-          writeEnabled,
-          externalIdentity: externalIdentity ?? Prisma.DbNull,
-          toolListHash,
-          lastHealthCheckAt: now,
-          installedByMemberId: ctx.scope.memberId,
-          installedAt: now,
-        },
-        select: { id: true },
-      });
-
-      const version = await tx.libraryItemVersion.create({
-        data: {
-          organizationId,
-          itemId: item.id,
-          number: 1,
-          state: "current",
-          serverEntry: {
-            transport: "streamable-http",
-            remoteUrl: effectiveUrl,
-            description: gallery?.summary ?? null,
-            variables: [],
-            headers: [{ name: headerName, isSecret: true, isRequired: true, description: "Connector bearer token" }],
-            fixedHeaders: {},
+    let created: { readonly itemId: LibraryItemId; readonly name: string };
+    try {
+      created = await ctx.deps.db.$transaction(async (tx) => {
+        const itemName = await pickUniqueItemName(tx, organizationId, input.gallerySlug ?? null, input.label, effectiveUrl);
+        const item = await tx.libraryItem.create({
+          data: {
+            organizationId,
+            kind: "mcp_server",
+            name: itemName,
+            sourceKind: input.gallerySlug !== undefined ? "gallery" : "registry",
+            source: { kind: "gallery", ...(input.gallerySlug === undefined ? {} : { slug: input.gallerySlug }), authMode: "bearer_token", url: effectiveUrl },
+            gallerySlug: input.gallerySlug ?? null,
+            projectScope: input.projectScope,
+            everyProfile: true,
+            healthState: "active",
+            readOnly: !writeEnabled,
+            writeEnabled,
+            externalIdentity: externalIdentity === null ? Prisma.DbNull : toExternalIdentityJson(externalIdentity),
+            toolListHash,
+            lastHealthCheckAt: now,
+            installedByMemberId: ctx.scope.memberId,
+            installedAt: now,
           },
-          serverInputs: {
-            variables: {},
-            headers: { [headerName]: { kind: "secret", ref: secretRef } },
-          },
-          toolNames: [...fetched.names],
-          needsOAuth: false,
-          fetchedAt: now,
-          decidedByMemberId: ctx.scope.memberId,
-          decidedAt: now,
-        },
-        select: { id: true },
-      });
-      await tx.libraryItem.update({ where: { id: item.id }, data: { currentVersionId: version.id } });
+          select: { id: true },
+        });
 
-      if (input.projectScope === "selected" && projectIds.length > 0) {
-        await tx.libraryItemProject.createMany({
-          data: projectIds.map((projectId) => ({
+        const version = await tx.libraryItemVersion.create({
+          data: {
             organizationId,
             itemId: item.id,
-            projectId,
-            addedByMemberId: ctx.scope.memberId,
-          })),
+            number: 1,
+            state: "current",
+            serverEntry: {
+              transport: "streamable-http",
+              remoteUrl: effectiveUrl,
+              description: gallery?.summary ?? null,
+              variables: [],
+              headers: [{ name: headerName, isSecret: true, isRequired: true, description: "Connector bearer token" }],
+              fixedHeaders: {},
+            },
+            serverInputs: {
+              variables: {},
+              headers: { [headerName]: { kind: "secret", ref: secretRef } },
+            },
+            toolNames: [...fetched.names],
+            needsOAuth: false,
+            fetchedAt: now,
+            decidedByMemberId: ctx.scope.memberId,
+            decidedAt: now,
+          },
+          select: { id: true },
         });
-      }
+        await tx.libraryItem.update({ where: { id: item.id }, data: { currentVersionId: version.id } });
 
-      const itemId = libraryItemIdSchema.parse(item.id);
-      await ctx.deps.ports.audit.recordInTx(tx, {
-        organizationId,
-        projectId: null,
-        actor: { kind: "member", id: ctx.scope.memberId },
-        action: connectorAuditActions.connected,
-        entity: "library-item",
-        entityId: itemId,
-        data: {
-          gallerySlug: input.gallerySlug ?? "custom",
-          authMode: "bearer_token",
-          projectScope: input.projectScope,
-          projectCount: projectIds.length,
-          writeEnabled,
-        },
-      });
-      await ctx.deps.ports.notices.emitInTx(tx, {
-        organizationId,
-        projectId: null,
-        entity: "organization",
-        entityId: organizationId,
-      });
+        if (input.projectScope === "selected" && projectIds.length > 0) {
+          await tx.libraryItemProject.createMany({
+            data: projectIds.map((projectId) => ({
+              organizationId,
+              itemId: item.id,
+              projectId,
+              addedByMemberId: ctx.scope.memberId,
+            })),
+          });
+        }
 
-      return { itemId, name: itemName };
-    });
+        const itemId = libraryItemIdSchema.parse(item.id);
+        await ctx.deps.ports.audit.recordInTx(tx, {
+          organizationId,
+          projectId: null,
+          actor: { kind: "member", id: ctx.scope.memberId },
+          action: connectorAuditActions.connected,
+          entity: "library-item",
+          entityId: itemId,
+          data: {
+            gallerySlug: input.gallerySlug ?? "custom",
+            authMode: "bearer_token",
+            projectScope: input.projectScope,
+            projectCount: projectIds.length,
+            writeEnabled,
+          },
+        });
+        await ctx.deps.ports.notices.emitInTx(tx, {
+          organizationId,
+          projectId: null,
+          entity: "organization",
+          entityId: organizationId,
+        });
+
+        return { itemId, name: itemName };
+      });
+    } catch (err) {
+      await deleteSecretBestEffort(ctx.deps, organizationId, secretRef);
+      throw err;
+    }
 
     await releaseIdleBoxesReferencingConnector(
       ctx.deps,
@@ -1754,96 +1885,102 @@ export const connectorsRouter = router({
     const toolNames = descriptors.map((t) => t.name);
     const toolListHash = computeToolListHash(descriptors);
     const remoteUrl = builtinRemoteUrlFor("notion-rest");
-    const itemName = await pickUniqueItemName(ctx.deps.db, organizationId, "notion", input.label, remoteUrl);
     const gallery = galleryConnectorBySlug("notion");
 
-    const created = await ctx.deps.db.$transaction(async (tx) => {
-      const item = await tx.libraryItem.create({
-        data: {
-          organizationId,
-          kind: "mcp_server",
-          name: itemName,
-          sourceKind: "gallery",
-          source: { kind: "gallery", slug: "notion", authMode: "notion_rest_token", builtinMcpKind: "notion-rest" },
-          gallerySlug: "notion",
-          projectScope: input.projectScope,
-          everyProfile: true,
-          healthState: "active",
-          readOnly: !input.writeEnabled,
-          writeEnabled: input.writeEnabled,
-          externalIdentity,
-          toolListHash,
-          lastHealthCheckAt: now,
-          installedByMemberId: ctx.scope.memberId,
-          installedAt: now,
-        },
-        select: { id: true },
-      });
-
-      const version = await tx.libraryItemVersion.create({
-        data: {
-          organizationId,
-          itemId: item.id,
-          number: 1,
-          state: "current",
-          serverEntry: {
-            transport: "streamable-http",
-            remoteUrl,
-            description: gallery?.summary ?? null,
-            variables: [],
-            headers: [{ name: "Authorization", isSecret: true, isRequired: true, description: "Notion internal REST token" }],
-            fixedHeaders: {},
+    let created: { readonly itemId: LibraryItemId; readonly name: string };
+    try {
+      created = await ctx.deps.db.$transaction(async (tx) => {
+        const itemName = await pickUniqueItemName(tx, organizationId, "notion", input.label, remoteUrl);
+        const item = await tx.libraryItem.create({
+          data: {
+            organizationId,
+            kind: "mcp_server",
+            name: itemName,
+            sourceKind: "gallery",
+            source: { kind: "gallery", slug: "notion", authMode: "notion_rest_token", builtinMcpKind: "notion-rest" },
+            gallerySlug: "notion",
+            projectScope: input.projectScope,
+            everyProfile: true,
+            healthState: "active",
+            readOnly: !input.writeEnabled,
+            writeEnabled: input.writeEnabled,
+            externalIdentity: toExternalIdentityJson(externalIdentity),
+            toolListHash,
+            lastHealthCheckAt: now,
+            installedByMemberId: ctx.scope.memberId,
+            installedAt: now,
           },
-          serverInputs: {
-            variables: {},
-            headers: { Authorization: { kind: "secret", ref: secretRef } },
-          },
-          toolNames: [...toolNames],
-          needsOAuth: false,
-          fetchedAt: now,
-          decidedByMemberId: ctx.scope.memberId,
-          decidedAt: now,
-        },
-        select: { id: true },
-      });
-      await tx.libraryItem.update({ where: { id: item.id }, data: { currentVersionId: version.id } });
+          select: { id: true },
+        });
 
-      if (input.projectScope === "selected" && projectIds.length > 0) {
-        await tx.libraryItemProject.createMany({
-          data: projectIds.map((projectId) => ({
+        const version = await tx.libraryItemVersion.create({
+          data: {
             organizationId,
             itemId: item.id,
-            projectId,
-            addedByMemberId: ctx.scope.memberId,
-          })),
+            number: 1,
+            state: "current",
+            serverEntry: {
+              transport: "streamable-http",
+              remoteUrl,
+              description: gallery?.summary ?? null,
+              variables: [],
+              headers: [{ name: "Authorization", isSecret: true, isRequired: true, description: "Notion internal REST token" }],
+              fixedHeaders: {},
+            },
+            serverInputs: {
+              variables: {},
+              headers: { Authorization: { kind: "secret", ref: secretRef } },
+            },
+            toolNames: [...toolNames],
+            needsOAuth: false,
+            fetchedAt: now,
+            decidedByMemberId: ctx.scope.memberId,
+            decidedAt: now,
+          },
+          select: { id: true },
         });
-      }
+        await tx.libraryItem.update({ where: { id: item.id }, data: { currentVersionId: version.id } });
 
-      const itemId = libraryItemIdSchema.parse(item.id);
-      await ctx.deps.ports.audit.recordInTx(tx, {
-        organizationId,
-        projectId: null,
-        actor: { kind: "member", id: ctx.scope.memberId },
-        action: connectorAuditActions.connected,
-        entity: "library-item",
-        entityId: itemId,
-        data: {
-          gallerySlug: "notion",
-          authMode: "notion_rest_token",
-          projectScope: input.projectScope,
-          projectCount: projectIds.length,
-          writeEnabled: input.writeEnabled,
-        },
-      });
-      await ctx.deps.ports.notices.emitInTx(tx, {
-        organizationId,
-        projectId: null,
-        entity: "organization",
-        entityId: organizationId,
-      });
+        if (input.projectScope === "selected" && projectIds.length > 0) {
+          await tx.libraryItemProject.createMany({
+            data: projectIds.map((projectId) => ({
+              organizationId,
+              itemId: item.id,
+              projectId,
+              addedByMemberId: ctx.scope.memberId,
+            })),
+          });
+        }
 
-      return { itemId, name: itemName };
-    });
+        const itemId = libraryItemIdSchema.parse(item.id);
+        await ctx.deps.ports.audit.recordInTx(tx, {
+          organizationId,
+          projectId: null,
+          actor: { kind: "member", id: ctx.scope.memberId },
+          action: connectorAuditActions.connected,
+          entity: "library-item",
+          entityId: itemId,
+          data: {
+            gallerySlug: "notion",
+            authMode: "notion_rest_token",
+            projectScope: input.projectScope,
+            projectCount: projectIds.length,
+            writeEnabled: input.writeEnabled,
+          },
+        });
+        await ctx.deps.ports.notices.emitInTx(tx, {
+          organizationId,
+          projectId: null,
+          entity: "organization",
+          entityId: organizationId,
+        });
+
+        return { itemId, name: itemName };
+      });
+    } catch (err) {
+      await deleteSecretBestEffort(ctx.deps, organizationId, secretRef);
+      throw err;
+    }
 
     await releaseIdleBoxesReferencingConnector(ctx.deps, organizationId, "notion", input.projectScope, projectIds);
 
@@ -1911,96 +2048,102 @@ export const connectorsRouter = router({
     const toolNames = descriptors.map((t) => t.name);
     const toolListHash = computeToolListHash(descriptors);
     const remoteUrl = builtinRemoteUrlFor("google-docs");
-    const itemName = await pickUniqueItemName(ctx.deps.db, organizationId, "google-docs", input.label, remoteUrl);
     const gallery = galleryConnectorBySlug("google-docs");
 
-    const created = await ctx.deps.db.$transaction(async (tx) => {
-      const item = await tx.libraryItem.create({
-        data: {
-          organizationId,
-          kind: "mcp_server",
-          name: itemName,
-          sourceKind: "gallery",
-          source: { kind: "gallery", slug: "google-docs", authMode: "google_service_account", builtinMcpKind: "google-docs" },
-          gallerySlug: "google-docs",
-          projectScope: input.projectScope,
-          everyProfile: true,
-          healthState: "active",
-          readOnly: !input.writeEnabled,
-          writeEnabled: input.writeEnabled,
-          externalIdentity,
-          toolListHash,
-          lastHealthCheckAt: now,
-          installedByMemberId: ctx.scope.memberId,
-          installedAt: now,
-        },
-        select: { id: true },
-      });
-
-      const version = await tx.libraryItemVersion.create({
-        data: {
-          organizationId,
-          itemId: item.id,
-          number: 1,
-          state: "current",
-          serverEntry: {
-            transport: "streamable-http",
-            remoteUrl,
-            description: gallery?.summary ?? null,
-            variables: [],
-            headers: [{ name: GOOGLE_SA_HEADER_KEY, isSecret: true, isRequired: true, description: "GCP Service Account JSON key" }],
-            fixedHeaders: {},
+    let created: { readonly itemId: LibraryItemId; readonly name: string };
+    try {
+      created = await ctx.deps.db.$transaction(async (tx) => {
+        const itemName = await pickUniqueItemName(tx, organizationId, "google-docs", input.label, remoteUrl);
+        const item = await tx.libraryItem.create({
+          data: {
+            organizationId,
+            kind: "mcp_server",
+            name: itemName,
+            sourceKind: "gallery",
+            source: { kind: "gallery", slug: "google-docs", authMode: "google_service_account", builtinMcpKind: "google-docs" },
+            gallerySlug: "google-docs",
+            projectScope: input.projectScope,
+            everyProfile: true,
+            healthState: "active",
+            readOnly: !input.writeEnabled,
+            writeEnabled: input.writeEnabled,
+            externalIdentity: toExternalIdentityJson(externalIdentity),
+            toolListHash,
+            lastHealthCheckAt: now,
+            installedByMemberId: ctx.scope.memberId,
+            installedAt: now,
           },
-          serverInputs: {
-            variables: {},
-            headers: { [GOOGLE_SA_HEADER_KEY]: { kind: "secret", ref: secretRef } },
-          },
-          toolNames: [...toolNames],
-          needsOAuth: false,
-          fetchedAt: now,
-          decidedByMemberId: ctx.scope.memberId,
-          decidedAt: now,
-        },
-        select: { id: true },
-      });
-      await tx.libraryItem.update({ where: { id: item.id }, data: { currentVersionId: version.id } });
+          select: { id: true },
+        });
 
-      if (input.projectScope === "selected" && projectIds.length > 0) {
-        await tx.libraryItemProject.createMany({
-          data: projectIds.map((projectId) => ({
+        const version = await tx.libraryItemVersion.create({
+          data: {
             organizationId,
             itemId: item.id,
-            projectId,
-            addedByMemberId: ctx.scope.memberId,
-          })),
+            number: 1,
+            state: "current",
+            serverEntry: {
+              transport: "streamable-http",
+              remoteUrl,
+              description: gallery?.summary ?? null,
+              variables: [],
+              headers: [{ name: GOOGLE_SA_HEADER_KEY, isSecret: true, isRequired: true, description: "GCP Service Account JSON key" }],
+              fixedHeaders: {},
+            },
+            serverInputs: {
+              variables: { [GOOGLE_SA_SECRET_VAR]: { kind: "secret", ref: secretRef } },
+              headers: { [GOOGLE_SA_HEADER_KEY]: { kind: "secret", ref: secretRef } },
+            },
+            toolNames: [...toolNames],
+            needsOAuth: false,
+            fetchedAt: now,
+            decidedByMemberId: ctx.scope.memberId,
+            decidedAt: now,
+          },
+          select: { id: true },
         });
-      }
+        await tx.libraryItem.update({ where: { id: item.id }, data: { currentVersionId: version.id } });
 
-      const itemId = libraryItemIdSchema.parse(item.id);
-      await ctx.deps.ports.audit.recordInTx(tx, {
-        organizationId,
-        projectId: null,
-        actor: { kind: "member", id: ctx.scope.memberId },
-        action: connectorAuditActions.connected,
-        entity: "library-item",
-        entityId: itemId,
-        data: {
-          gallerySlug: "google-docs",
-          authMode: "google_service_account",
-          projectScope: input.projectScope,
-          projectCount: projectIds.length,
-          writeEnabled: input.writeEnabled,
-        },
-      });
-      await ctx.deps.ports.notices.emitInTx(tx, {
-        organizationId,
-        projectId: null,
-        entity: "organization",
-        entityId: organizationId,
-      });
+        if (input.projectScope === "selected" && projectIds.length > 0) {
+          await tx.libraryItemProject.createMany({
+            data: projectIds.map((projectId) => ({
+              organizationId,
+              itemId: item.id,
+              projectId,
+              addedByMemberId: ctx.scope.memberId,
+            })),
+          });
+        }
 
-      return { itemId, name: itemName };
-    });
+        const itemId = libraryItemIdSchema.parse(item.id);
+        await ctx.deps.ports.audit.recordInTx(tx, {
+          organizationId,
+          projectId: null,
+          actor: { kind: "member", id: ctx.scope.memberId },
+          action: connectorAuditActions.connected,
+          entity: "library-item",
+          entityId: itemId,
+          data: {
+            gallerySlug: "google-docs",
+            authMode: "google_service_account",
+            projectScope: input.projectScope,
+            projectCount: projectIds.length,
+            writeEnabled: input.writeEnabled,
+          },
+        });
+        await ctx.deps.ports.notices.emitInTx(tx, {
+          organizationId,
+          projectId: null,
+          entity: "organization",
+          entityId: organizationId,
+        });
+
+        return { itemId, name: itemName };
+      });
+    } catch (err) {
+      await deleteSecretBestEffort(ctx.deps, organizationId, secretRef);
+      throw err;
+    }
 
     await releaseIdleBoxesReferencingConnector(ctx.deps, organizationId, "google-docs", input.projectScope, projectIds);
 
@@ -2094,7 +2237,15 @@ export const connectorsRouter = router({
     const organizationId = ctx.scope.organizationId;
     const item = await ctx.deps.db.libraryItem.findFirst({
       where: { id: input.itemId, organizationId, kind: "mcp_server", removedAt: null },
-      select: { id: true, currentVersionId: true, currentVersion: { select: { serverEntry: true } } },
+      select: {
+        id: true,
+        gallerySlug: true,
+        projectScope: true,
+        projects: { select: { projectId: true } },
+        currentVersionId: true,
+        currentVersion: { select: { serverEntry: true } },
+        oauthGrant: { select: { id: true, scopesGranted: true, scopesNeeded: true } },
+      },
     });
     if (item === null) {
       throw notFound("connector");
@@ -2102,7 +2253,28 @@ export const connectorsRouter = router({
 
     const parsedEntry = storedServerEntrySchema.safeParse(item.currentVersion?.serverEntry);
     const builtinKind = parsedEntry.success ? builtinKindFromRemoteUrl(parsedEntry.data.remoteUrl) : null;
-    const builtinTools = builtinKind === null ? null : builtinConnectorToolDescriptors(builtinKind, input.writeEnabled);
+    const galleryEntry =
+      item.gallerySlug !== null && isGalleryConnectorSlug(item.gallerySlug)
+        ? galleryConnectorBySlug(item.gallerySlug)
+        : null;
+
+    let missingWriteScopes: readonly string[] = [];
+    if (input.writeEnabled && item.oauthGrant !== null) {
+      const granted = new Set(item.oauthGrant.scopesGranted);
+      if (builtinKind === "google-docs") {
+        missingWriteScopes = googleDocsScopes(true).filter(
+          (scope) =>
+            !granted.has(scope) &&
+            !((scope === GOOGLE_DRIVE_SCOPE_FILE || scope === GOOGLE_DRIVE_SCOPE_READONLY) && granted.has(GOOGLE_DRIVE_SCOPE_RW)),
+        );
+      } else if (galleryEntry?.oauthHints?.writeScopes !== undefined && galleryEntry.oauthHints.writeScopes.length > 0) {
+        missingWriteScopes = galleryEntry.oauthHints.writeScopes.filter((scope) => !granted.has(scope));
+      }
+    }
+
+    const needsWriteReauth = input.writeEnabled && item.oauthGrant !== null && missingWriteScopes.length > 0;
+    const builtinTools =
+      builtinKind === null || needsWriteReauth ? null : builtinConnectorToolDescriptors(builtinKind, input.writeEnabled);
 
     await ctx.deps.db.$transaction(async (tx) => {
       await tx.libraryItem.update({
@@ -2110,9 +2282,18 @@ export const connectorsRouter = router({
         data: {
           writeEnabled: input.writeEnabled,
           readOnly: !input.writeEnabled,
+          ...(needsWriteReauth ? { healthState: "needs_reauth", lastErrorCode: "insufficient_scope" } : {}),
           ...(builtinTools === null ? {} : { toolListHash: computeToolListHash(builtinTools) }),
         },
       });
+      if (needsWriteReauth && item.oauthGrant !== null) {
+        await tx.oAuthGrant.update({
+          where: { id: item.oauthGrant.id },
+          data: {
+            scopesNeeded: [...mergeOAuthScopes(item.oauthGrant.scopesNeeded, missingWriteScopes)],
+          },
+        });
+      }
       if (builtinTools !== null && item.currentVersionId !== null) {
         await tx.libraryItemVersion.update({
           where: { id: item.currentVersionId },
@@ -2126,7 +2307,7 @@ export const connectorsRouter = router({
         action: connectorAuditActions.writeChanged,
         entity: "library-item",
         entityId: input.itemId,
-        data: { writeEnabled: input.writeEnabled },
+        data: { writeEnabled: input.writeEnabled, needsReauth: needsWriteReauth },
       });
       await ctx.deps.ports.notices.emitInTx(tx, {
         organizationId,
@@ -2135,6 +2316,14 @@ export const connectorsRouter = router({
         entityId: organizationId,
       });
     });
+
+    if (!input.writeEnabled) {
+      const affectedProjectIds =
+        item.projectScope === "all"
+          ? (await ctx.deps.db.project.findMany({ where: { organizationId }, select: { id: true } })).map((p) => projectIdSchema.parse(p.id))
+          : item.projects.map((p) => projectIdSchema.parse(p.projectId));
+      await releaseBoxesForProjects(ctx.deps, organizationId, affectedProjectIds);
+    }
 
     return { itemId: input.itemId, writeEnabled: input.writeEnabled, readOnly: !input.writeEnabled };
   }),
@@ -2268,6 +2457,7 @@ export const connectorsRouter = router({
       select: {
         id: true,
         gallerySlug: true,
+        healthState: true,
         writeEnabled: true,
         toolListHash: true,
         currentVersionId: true,
@@ -2277,6 +2467,7 @@ export const connectorsRouter = router({
             id: true,
             resource: true,
             tokenEndpoint: true,
+            expiresAt: true,
             accessTokenSecretRef: true,
             refreshTokenSecretRef: true,
             clientRegistration: { select: { clientId: true, clientSecretRef: true } },
@@ -2288,6 +2479,22 @@ export const connectorsRouter = router({
       throw notFound("connector");
     }
 
+    const persistHealthUpdate = async (data: Prisma.LibraryItemUpdateInput, nextState: ConnectorHealthState): Promise<void> => {
+      if (nextState !== item.healthState) {
+        await ctx.deps.db.$transaction(async (tx) => {
+          await tx.libraryItem.update({ where: { id: item.id }, data });
+          await ctx.deps.ports.notices.emitInTx(tx, {
+            organizationId,
+            projectId: null,
+            entity: "organization",
+            entityId: organizationId,
+          });
+        });
+      } else {
+        await ctx.deps.db.libraryItem.update({ where: { id: item.id }, data });
+      }
+    };
+
     const entryParsed = storedServerEntrySchema.safeParse(item.currentVersion?.serverEntry);
     const inputsParsed = storedServerInputsSchema.safeParse(item.currentVersion?.serverInputs);
     const prevToolsParsed = storedToolNamesSchema.safeParse(item.currentVersion?.toolNames);
@@ -2297,13 +2504,120 @@ export const connectorsRouter = router({
 
     // Built-in Google Docs (Service Account or 3LO OAuth)
     if (builtinKind === "google-docs") {
+      const refreshGoogleGrant = async (): Promise<
+        { readonly kind: "refreshed"; readonly accessToken: string } | { readonly kind: "invalid_grant" } | { readonly kind: "failed" }
+      > => {
+        const grant = item.oauthGrant;
+        const refreshSecretRef = grant?.refreshTokenSecretRef ?? null;
+        if (grant === null || refreshSecretRef === null) {
+          return { kind: "failed" };
+        }
+        const refreshToken = await readSecretOrNull(ctx.deps, organizationId, refreshSecretRef);
+        if (refreshToken === null) {
+          return { kind: "failed" };
+        }
+        const clientSecret = await readSecretOrNull(ctx.deps, organizationId, grant.clientRegistration.clientSecretRef);
+        const endpoints = resolveGoogleEndpoints(ctx.deps.settings.connectors.googleApiUrl);
+        const tokenEndpoint = ctx.deps.settings.connectors.googleApiUrl !== null ? endpoints.tokenUrl : grant.tokenEndpoint;
+        const refreshed = await refreshOAuthToken(outbound, {
+          tokenEndpoint,
+          refreshToken,
+          clientId: grant.clientRegistration.clientId,
+          clientSecret,
+          nowMs,
+        });
+        if (refreshed.ok) {
+          const newAccessRef = await storeSecretOrThrow(ctx.deps, organizationId, SECRET_PURPOSE_OAUTH_ACCESS, refreshed.accessToken);
+          let newRefreshRef = grant.refreshTokenSecretRef;
+          let storedNewRefreshRef: SecretRef | null = null;
+          if (refreshed.refreshToken !== null) {
+            try {
+              storedNewRefreshRef = await storeSecretOrThrow(ctx.deps, organizationId, SECRET_PURPOSE_OAUTH_REFRESH, refreshed.refreshToken);
+              newRefreshRef = storedNewRefreshRef;
+            } catch (err) {
+              await deleteSecretBestEffort(ctx.deps, organizationId, newAccessRef);
+              throw err;
+            }
+          }
+          const oldAccessRef = grant.accessTokenSecretRef;
+          const oldRefreshRef = grant.refreshTokenSecretRef;
+          try {
+            await ctx.deps.db.oAuthGrant.update({
+              where: { id: grant.id },
+              data: {
+                accessTokenSecretRef: newAccessRef,
+                refreshTokenSecretRef: newRefreshRef,
+                expiresAt: refreshed.expiresAtMs === null ? null : new Date(refreshed.expiresAtMs),
+                lastRefreshedAt: now,
+              },
+            });
+          } catch (err) {
+            await deleteSecretBestEffort(ctx.deps, organizationId, newAccessRef);
+            await deleteSecretBestEffort(ctx.deps, organizationId, storedNewRefreshRef);
+            throw err;
+          }
+          if (oldAccessRef !== newAccessRef) {
+            await deleteSecretBestEffort(ctx.deps, organizationId, oldAccessRef);
+          }
+          if (storedNewRefreshRef !== null && oldRefreshRef !== newRefreshRef) {
+            await deleteSecretBestEffort(ctx.deps, organizationId, oldRefreshRef);
+          }
+          return { kind: "refreshed", accessToken: refreshed.accessToken };
+        }
+        if (refreshed.kind === "oauth-error" && refreshed.isInvalidGrant) {
+          await deleteSecretBestEffort(ctx.deps, organizationId, grant.accessTokenSecretRef);
+          await deleteSecretBestEffort(ctx.deps, organizationId, grant.refreshTokenSecretRef);
+          await ctx.deps.db.$transaction(async (tx) => {
+            await tx.libraryItem.update({
+              where: { id: item.id },
+              data: { healthState: "needs_reauth", lastHealthCheckAt: now, lastErrorCode: "invalid_grant" },
+            });
+            await ctx.deps.ports.audit.recordInTx(tx, {
+              organizationId,
+              projectId: null,
+              actor: { kind: "member", id: ctx.scope.memberId },
+              action: connectorAuditActions.refreshFailed,
+              entity: "library-item",
+              entityId: input.itemId,
+              data: { errorCode: "invalid_grant" },
+            });
+            if (item.healthState !== "needs_reauth") {
+              await ctx.deps.ports.notices.emitInTx(tx, {
+                organizationId,
+                projectId: null,
+                entity: "organization",
+                entityId: organizationId,
+              });
+            }
+          });
+          return { kind: "invalid_grant" };
+        }
+        return { kind: "failed" };
+      };
+
       let accessToken: string | null = null;
+      let refreshedAlready = false;
       if (item.oauthGrant !== null) {
-        accessToken = await readSecretOrNull(ctx.deps, organizationId, item.oauthGrant.accessTokenSecretRef);
-      } else if (inputsParsed.success) {
-        const saInput = inputsParsed.data.headers[GOOGLE_SA_HEADER_KEY];
-        if (saInput?.kind === "secret") {
-          const saJson = await readSecretOrNull(ctx.deps, organizationId, saInput.ref);
+        const expired = item.oauthGrant.expiresAt !== null && item.oauthGrant.expiresAt.getTime() <= nowMs + 60_000;
+        if (!expired) {
+          accessToken = await readSecretOrNull(ctx.deps, organizationId, item.oauthGrant.accessTokenSecretRef);
+        }
+        if (accessToken === null) {
+          const refreshed = await refreshGoogleGrant();
+          if (refreshed.kind === "invalid_grant") {
+            return { itemId: input.itemId, healthState: "needs_reauth" as const, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
+          }
+          if (refreshed.kind === "refreshed") {
+            accessToken = refreshed.accessToken;
+            refreshedAlready = true;
+          } else if (expired) {
+            accessToken = await readSecretOrNull(ctx.deps, organizationId, item.oauthGrant.accessTokenSecretRef);
+          }
+        }
+      } else {
+        const saRef = extractGoogleServiceAccountSecretRef(item.currentVersion?.serverInputs);
+        if (saRef !== null) {
+          const saJson = await readSecretOrNull(ctx.deps, organizationId, saRef);
           const parsedSa = saJson === null ? null : parseGoogleServiceAccountKey(saJson);
           if (parsedSa?.ok === true) {
             const minted = await mintGoogleServiceAccountToken(outbound, parsedSa.key, {
@@ -2318,25 +2632,37 @@ export const connectorsRouter = router({
         }
       }
       if (accessToken === null) {
-        await ctx.deps.db.libraryItem.update({
-          where: { id: item.id },
-          data: { healthState: "needs_reauth", lastHealthCheckAt: now, lastErrorCode: "credentials_unavailable" },
-        });
+        await persistHealthUpdate(
+          { healthState: "needs_reauth", lastHealthCheckAt: now, lastErrorCode: "credentials_unavailable" },
+          "needs_reauth",
+        );
         return { itemId: input.itemId, healthState: "needs_reauth" as const, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
       }
-      const check = await searchGoogleDocs(outbound, accessToken, {
+      let check = await searchGoogleDocs(outbound, accessToken, {
         pageSize: 1,
         apiBaseUrlOverride: ctx.deps.settings.connectors.googleApiUrl,
       });
-      const nextState: ConnectorHealthState = check.ok ? "active" : check.error.kind === "unauthorized" ? "needs_reauth" : "active";
-      await ctx.deps.db.libraryItem.update({
-        where: { id: item.id },
-        data: {
+      if (!check.ok && check.error.kind === "unauthorized" && item.oauthGrant !== null && !refreshedAlready) {
+        const refreshed = await refreshGoogleGrant();
+        if (refreshed.kind === "invalid_grant") {
+          return { itemId: input.itemId, healthState: "needs_reauth" as const, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
+        }
+        if (refreshed.kind === "refreshed") {
+          check = await searchGoogleDocs(outbound, refreshed.accessToken, {
+            pageSize: 1,
+            apiBaseUrlOverride: ctx.deps.settings.connectors.googleApiUrl,
+          });
+        }
+      }
+      const nextState: ConnectorHealthState = check.ok ? "active" : check.error.kind === "unauthorized" ? "needs_reauth" : item.healthState;
+      await persistHealthUpdate(
+        {
           healthState: nextState,
           lastHealthCheckAt: now,
           lastErrorCode: check.ok ? null : check.error.kind,
         },
-      });
+        nextState,
+      );
       return { itemId: input.itemId, healthState: nextState, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
     }
 
@@ -2345,22 +2671,22 @@ export const connectorsRouter = router({
       const authInput = inputsParsed.success ? inputsParsed.data.headers["Authorization"] : undefined;
       const token = authInput?.kind === "secret" ? await readSecretOrNull(ctx.deps, organizationId, authInput.ref) : null;
       if (token === null) {
-        await ctx.deps.db.libraryItem.update({
-          where: { id: item.id },
-          data: { healthState: "needs_reauth", lastHealthCheckAt: now, lastErrorCode: "credentials_unavailable" },
-        });
+        await persistHealthUpdate(
+          { healthState: "needs_reauth", lastHealthCheckAt: now, lastErrorCode: "credentials_unavailable" },
+          "needs_reauth",
+        );
         return { itemId: input.itemId, healthState: "needs_reauth" as const, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
       }
       const me = await notionRestGetMe(outbound, token, { apiBaseUrlOverride: ctx.deps.settings.connectors.notionApiUrl });
-      const nextState: ConnectorHealthState = me.ok ? "active" : me.error.kind === "unauthorized" ? "needs_reauth" : "active";
-      await ctx.deps.db.libraryItem.update({
-        where: { id: item.id },
-        data: {
+      const nextState: ConnectorHealthState = me.ok ? "active" : me.error.kind === "unauthorized" ? "needs_reauth" : item.healthState;
+      await persistHealthUpdate(
+        {
           healthState: nextState,
           lastHealthCheckAt: now,
           lastErrorCode: me.ok ? null : me.error.kind,
         },
-      });
+        nextState,
+      );
       return { itemId: input.itemId, healthState: nextState, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
     }
 
@@ -2443,6 +2769,14 @@ export const connectorsRouter = router({
               entityId: input.itemId,
               data: { errorCode: "invalid_grant" },
             });
+            if (item.healthState !== "needs_reauth") {
+              await ctx.deps.ports.notices.emitInTx(tx, {
+                organizationId,
+                projectId: null,
+                entity: "organization",
+                entityId: organizationId,
+              });
+            }
           });
           return { itemId: input.itemId, healthState: "needs_reauth" as const, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
         }
@@ -2450,10 +2784,10 @@ export const connectorsRouter = router({
     }
 
     if (fetched.kind === "unauthorized") {
-      await ctx.deps.db.libraryItem.update({
-        where: { id: item.id },
-        data: { healthState: "needs_reauth", lastHealthCheckAt: now, lastErrorCode: "unauthorized" },
-      });
+      await persistHealthUpdate(
+        { healthState: "needs_reauth", lastHealthCheckAt: now, lastErrorCode: "unauthorized" },
+        "needs_reauth",
+      );
       return { itemId: input.itemId, healthState: "needs_reauth" as const, toolNames: previousNames, pendingToolDiff: null, lastHealthCheckAt: nowMs };
     }
 
@@ -2518,9 +2852,8 @@ export const connectorsRouter = router({
       };
     }
 
-    await ctx.deps.db.libraryItem.update({
-      where: { id: item.id },
-      data: {
+    await persistHealthUpdate(
+      {
         healthState: "active",
         toolListHash: diff.currentHash,
         pendingToolNames: Prisma.DbNull,
@@ -2528,7 +2861,8 @@ export const connectorsRouter = router({
         lastHealthCheckAt: now,
         lastErrorCode: null,
       },
-    });
+      "active",
+    );
     if (item.currentVersionId !== null) {
       await ctx.deps.db.libraryItemVersion.update({
         where: { id: item.currentVersionId },
@@ -2652,7 +2986,7 @@ export const connectorsRouter = router({
       });
     });
 
-    for (const ref of refsToDelete) {
+    for (const ref of new Set(refsToDelete)) {
       await deleteSecretBestEffort(ctx.deps, organizationId, ref);
     }
 

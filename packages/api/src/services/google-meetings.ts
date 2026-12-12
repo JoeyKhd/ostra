@@ -5,6 +5,7 @@ import type { Db, DbOrTx, Tx } from "@ostra/db";
 import {
   classifyAttendanceDetailed,
   connectorAllowedInProject,
+  extractGoogleServiceAccountSecretRef,
   extractLinkedTicketKeys,
   formatTranscriptEntries,
   getGoogleDocument,
@@ -21,6 +22,7 @@ import {
   refreshOAuthToken,
   renderMeetingNoteForAgent,
   resolveGoogleEndpoints,
+  storedServerEntrySchema,
 } from "@ostra/domain";
 import type {
   AttachedBoardForMatching,
@@ -63,6 +65,7 @@ import type { ApiDeps } from "../trpc/context.ts";
 const DRIVE_FOLDER_ID_PATTERN = /^[A-Za-z0-9_-]{4,128}$/;
 
 const GOOGLE_GALLERY_SLUGS = new Set(["google-docs", "google-drive"]);
+const GOOGLE_BUILTIN_REMOTE_URL = "builtin://google-docs";
 
 /** Normalizes a Google Drive folder URL or bare folder ID into the folder ID, or `null` if invalid. */
 export const normalizeDriveFolderId = (raw: string): string | null => {
@@ -149,10 +152,10 @@ export type ResolvedGoogleConnection = {
 
 const externalIdentitySchema = z
   .looseObject({
-    workspaceDomain: z.string().optional(),
-    domain: z.string().optional(),
-    accountEmail: z.string().optional(),
-    email: z.string().optional(),
+    workspaceDomain: z.string().nullish(),
+    domain: z.string().nullish(),
+    accountEmail: z.string().nullish(),
+    email: z.string().nullish(),
   })
   .nullable()
   .optional();
@@ -163,7 +166,7 @@ const workspaceDomainsOf = (externalIdentity: unknown): readonly string[] => {
     return [];
   }
   const domains = new Set<string>();
-  const addDomain = (raw: string | undefined): void => {
+  const addDomain = (raw: string | null | undefined): void => {
     const cleaned = raw?.trim().toLowerCase().replace(/^@+/, "") ?? "";
     if (cleaned !== "" && cleaned.includes(".")) {
       domains.add(cleaned);
@@ -172,7 +175,7 @@ const workspaceDomainsOf = (externalIdentity: unknown): readonly string[] => {
   addDomain(parsed.data.workspaceDomain);
   addDomain(parsed.data.domain);
   for (const email of [parsed.data.accountEmail, parsed.data.email]) {
-    if (email !== undefined) {
+    if (email !== undefined && email !== null) {
       const at = email.lastIndexOf("@");
       if (at > 0) {
         addDomain(email.slice(at + 1));
@@ -184,9 +187,14 @@ const workspaceDomainsOf = (externalIdentity: unknown): readonly string[] => {
 
 const isGoogleLibraryItem = (row: {
   readonly gallerySlug: string | null;
-  readonly oauthGrant: { readonly id: string } | null;
-}): boolean =>
-  (row.gallerySlug !== null && GOOGLE_GALLERY_SLUGS.has(row.gallerySlug)) || row.oauthGrant !== null;
+  readonly currentVersion: { readonly serverEntry: unknown } | null;
+}): boolean => {
+  if (row.gallerySlug !== null && GOOGLE_GALLERY_SLUGS.has(row.gallerySlug)) {
+    return true;
+  }
+  const entry = storedServerEntrySchema.safeParse(row.currentVersion?.serverEntry);
+  return entry.success && entry.data.remoteUrl === GOOGLE_BUILTIN_REMOTE_URL;
+};
 
 /**
  * Lists Google connections in `organizationId` that are allowed for `projectId` (ADR 0065).
@@ -200,8 +208,12 @@ export const listProjectGoogleConnections = async (
   const rows = await db.libraryItem.findMany({
     where: {
       organizationId,
+      kind: "mcp_server",
       removedAt: null,
-      OR: [{ gallerySlug: { in: [...GOOGLE_GALLERY_SLUGS] } }, { oauthGrant: { isNot: null } }],
+      OR: [
+        { gallerySlug: { in: [...GOOGLE_GALLERY_SLUGS] } },
+        { currentVersion: { is: { serverEntry: { path: ["remoteUrl"], equals: GOOGLE_BUILTIN_REMOTE_URL } } } },
+      ],
     },
     orderBy: [{ installedAt: "asc" }, { id: "asc" }],
     select: {
@@ -212,7 +224,7 @@ export const listProjectGoogleConnections = async (
       projectScope: true,
       externalIdentity: true,
       projects: { select: { projectId: true } },
-      oauthGrant: { select: { id: true } },
+      currentVersion: { select: { serverEntry: true } },
     },
   });
 
@@ -249,7 +261,7 @@ export const resolveGoogleConnectionForProject = async (
 ): Promise<ResolvedGoogleConnection> => {
   if (requestedConnectionId !== undefined) {
     const row = await db.libraryItem.findFirst({
-      where: { id: requestedConnectionId, organizationId, removedAt: null },
+      where: { id: requestedConnectionId, organizationId, kind: "mcp_server", removedAt: null },
       select: {
         id: true,
         name: true,
@@ -258,9 +270,10 @@ export const resolveGoogleConnectionForProject = async (
         projectScope: true,
         externalIdentity: true,
         projects: { select: { projectId: true } },
+        currentVersion: { select: { serverEntry: true } },
       },
     });
-    if (row === null) {
+    if (row === null || !isGoogleLibraryItem(row)) {
       throw new TRPCError({ code: "NOT_FOUND", message: "No such Google Workspace connection in this organization." });
     }
     const projectIds = row.projects.map((entry) => projectIdSchema.parse(entry.projectId));
@@ -315,8 +328,6 @@ export const resolveGoogleConnectionForProject = async (
   }
   return active;
 };
-
-const secretInputsRecordSchema = z.record(z.string(), z.string());
 
 /**
  * Resolves a valid Bearer access token for a Google Workspace `LibraryItem` from core's secret store
@@ -397,6 +408,12 @@ export const resolveGoogleAccessToken = async (
                 lastRefreshedAt: new Date(nowMs),
               },
             });
+            if (accessRef.success && accessRef.data !== savedAccess.value) {
+              await secretStore.delete(organizationId, accessRef.data).catch(() => undefined);
+            }
+            if (nextRefreshRef !== grant.refreshTokenSecretRef) {
+              await secretStore.delete(organizationId, refreshRef.data).catch(() => undefined);
+            }
             return refreshed.accessToken;
           }
         }
@@ -416,17 +433,10 @@ export const resolveGoogleAccessToken = async (
     where: { id: connectionId, organizationId, removedAt: null },
     select: { currentVersion: { select: { serverInputs: true } } },
   });
-  const secretInputs = secretInputsRecordSchema.safeParse(item?.currentVersion?.serverInputs);
-  if (secretInputs.success) {
-    for (const refText of Object.values(secretInputs.data)) {
-      const ref = secretRefSchema.safeParse(refText);
-      if (!ref.success) {
-        continue;
-      }
-      const loaded = await secretStore.get(organizationId, ref.data);
-      if (!loaded.ok) {
-        continue;
-      }
+  const serviceAccountRef = extractGoogleServiceAccountSecretRef(item?.currentVersion?.serverInputs);
+  if (serviceAccountRef !== null) {
+    const loaded = await secretStore.get(organizationId, serviceAccountRef);
+    if (loaded.ok) {
       const parsedKey = parseGoogleServiceAccountKey(loaded.value);
       if (parsedKey.ok) {
         const minted = await mintGoogleServiceAccountToken(googleOutboundDepsOf(deps), parsedKey.key, {
@@ -450,6 +460,7 @@ export const resolveGoogleAccessToken = async (
 // ---------- Blob storage helpers for meeting snapshots & transcripts ----------
 
 const encoder = new TextEncoder();
+const POSTGRES_BLOB_CHUNK_BYTES = 1024 * 1024;
 
 /** Stores UTF-8 Markdown into a project-scoped `Blob` (`taskId: null`) inside the caller's transaction. */
 export const storeMeetingTextBlobInTx = async (
@@ -469,7 +480,7 @@ export const storeMeetingTextBlobInTx = async (
       projectId: input.projectId,
       taskId: null,
       store: "postgres",
-      key: `${input.purpose}-${randomUUID()}`,
+      key: `postgres:pending:${randomUUID()}`,
       purpose: input.purpose,
       contentType: "text/markdown",
       size: bytes.length,
@@ -477,15 +488,38 @@ export const storeMeetingTextBlobInTx = async (
     },
     select: { id: true },
   });
-  await tx.blobChunk.create({
-    data: {
+  await tx.blob.update({
+    where: { id: blob.id },
+    data: { key: `postgres:${blob.id}` },
+  });
+  const chunks: {
+    organizationId: string;
+    blobId: string;
+    ordinal: number;
+    offset: number;
+    bytes: Uint8Array<ArrayBuffer>;
+  }[] = [];
+  if (bytes.length === 0) {
+    chunks.push({
       organizationId: input.organizationId,
       blobId: blob.id,
       ordinal: 0,
       offset: 0,
-      bytes: Uint8Array.from(bytes),
-    },
-  });
+      bytes: Uint8Array.from([]),
+    });
+  } else {
+    for (let offset = 0, ordinal = 0; offset < bytes.length; offset += POSTGRES_BLOB_CHUNK_BYTES, ordinal += 1) {
+      const end = Math.min(offset + POSTGRES_BLOB_CHUNK_BYTES, bytes.length);
+      chunks.push({
+        organizationId: input.organizationId,
+        blobId: blob.id,
+        ordinal,
+        offset,
+        bytes: Uint8Array.from(bytes.subarray(offset, end)),
+      });
+    }
+  }
+  await tx.blobChunk.createMany({ data: chunks });
   return { blobId: blob.id, size: bytes.length, sha256 };
 };
 

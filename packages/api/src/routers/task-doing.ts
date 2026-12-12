@@ -1,6 +1,6 @@
 import type { Db } from "@ostra/db";
 import { taskIdSchema, toolKindSchema } from "@ostra/protocol";
-import type { TaskId, ToolKind } from "@ostra/protocol";
+import type { OrganizationId, TaskId, ToolKind } from "@ostra/protocol";
 import { z } from "zod";
 
 // What the agent is doing now, for a list of tasks (F-086, home.md): the newest event of a few kinds,
@@ -89,18 +89,18 @@ const latestDoingRow = z.object({ taskId: taskIdSchema, seq: z.number().int(), k
 const latestBoundaryRow = z.object({ taskId: taskIdSchema, seq: z.number().int() });
 
 /** The latest "doing" event of each task given, with an approval's tool call looked up. One round trip per kind of lookup. */
-export const loadDoingByTask = async (db: Db, taskIds: readonly string[]): Promise<ReadonlyMap<TaskId, Doing>> => {
+export const loadDoingByTask = async (db: Db, organizationId: OrganizationId, taskIds: readonly string[]): Promise<ReadonlyMap<TaskId, Doing>> => {
   if (taskIds.length === 0) {
     return new Map();
   }
   const [latest, boundaries]: readonly [unknown, unknown] = await Promise.all([
     db.$queryRaw`
       SELECT DISTINCT ON ("taskId") "taskId", "seq", "kind", "payload" FROM "event"
-      WHERE "taskId" = ANY(${[...taskIds]}::text[]) AND "kind" = ANY(${[...doingKinds]}::text[])
+      WHERE "organizationId" = ${organizationId} AND "taskId" = ANY(${[...taskIds]}::text[]) AND "kind" = ANY(${[...doingKinds]}::text[])
       ORDER BY "taskId", "seq" DESC`,
     db.$queryRaw`
       SELECT DISTINCT ON ("taskId") "taskId", "seq" FROM "event"
-      WHERE "taskId" = ANY(${[...taskIds]}::text[]) AND "kind" = ANY(${[...boundaryKinds]}::text[])
+      WHERE "organizationId" = ${organizationId} AND "taskId" = ANY(${[...taskIds]}::text[]) AND "kind" = ANY(${[...boundaryKinds]}::text[])
       ORDER BY "taskId", "seq" DESC`,
   ]);
   const boundaryOf = new Map(z.array(latestBoundaryRow).parse(boundaries).map((row) => [row.taskId, row.seq] as const));
@@ -120,7 +120,7 @@ export const loadDoingByTask = async (db: Db, taskIds: readonly string[]): Promi
       : z.array(z.object({ taskId: taskIdSchema, payload: z.unknown() })).parse(
           await db.$queryRaw`
             SELECT "taskId", "payload" FROM "event"
-            WHERE "taskId" = ANY(${asked.map((row) => row.taskId)}::text[]) AND "kind" = 'tool.called'
+            WHERE "organizationId" = ${organizationId} AND "taskId" = ANY(${asked.map((row) => row.taskId)}::text[]) AND "kind" = 'tool.called'
               AND "payload"->>'toolCallId' = ANY(${asked.map((row) => row.toolCallId)}::text[])`,
         );
   const toolCallOf = (taskId: TaskId, payload: unknown): unknown => {

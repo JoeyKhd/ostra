@@ -134,6 +134,11 @@ const ownViewOf = async (db: Db, scope: MemberScope, task: PaidByTask, session: 
     db.event.findMany({ where: { organizationId, taskId: task.id, kind: "subscription.moved" }, orderBy: { seq: "asc" }, select: { payload: true, occurredAt: true } }),
     allowedSubscriptionsInTx(db, organizationId, projectIdSchema.parse(task.projectId), now),
   ]);
+  const lines = moves.flatMap((row) => {
+    const parsed = readEventSchema.safeParse(row.payload);
+    return parsed.success && parsed.data.kind === "subscription.moved" ? [{ event: parsed.data, at: row.occurredAt.getTime() }] : [];
+  });
+  const inUseId = session?.claudeSubscriptionId ?? null;
   // A turn keeps the name it ran under; a subscription still connected has its name now.
   const names: Record<string, string> = {};
   for (const turn of turns) {
@@ -145,11 +150,6 @@ const ownViewOf = async (db: Db, scope: MemberScope, task: PaidByTask, session: 
     names[row.id] = row.name;
   }
   const named = (id: string | null): Named | null => (id === null ? null : { id: claudeSubscriptionIdSchema.parse(id), name: names[id] ?? "" });
-  const lines = moves.flatMap((row) => {
-    const parsed = readEventSchema.safeParse(row.payload);
-    return parsed.success && parsed.data.kind === "subscription.moved" ? [{ event: parsed.data, at: row.occurredAt.getTime() }] : [];
-  });
-  const inUseId = session?.claudeSubscriptionId ?? null;
   const since = lines.findLast((line) => line.event.toSubscriptionId === inUseId && line.event.change !== "waiting")?.at ?? session?.startedAt.getTime() ?? now;
   const waiting = task.limitResetAt === null ? null : (lines.findLast((line) => line.event.change === "waiting")?.event.toSubscriptionId ?? null);
   return {
