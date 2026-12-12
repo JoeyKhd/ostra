@@ -4,6 +4,7 @@ import { keepPreviousData, skipToken, useMutation, useQuery, useQueryClient } fr
 import {
   ArrowUpIcon,
   CircleAlertIcon,
+  CpuIcon,
   FileTextIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -14,7 +15,6 @@ import {
   LoaderCircleIcon,
   ServerIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   SquareTerminalIcon,
   TicketPlusIcon,
 } from "lucide-react";
@@ -35,6 +35,7 @@ import { profileDisplayName } from "@/components/agent-profiles/profile-words";
 import { ClaudeLineNote, PaidByPicker, SubscriptionPaidByRow } from "@/components/claude/claude-line";
 import { lineBlocks, nextPaidText, pinToSend } from "@/components/claude/claude-line-words";
 import type { ClaudeLine, LineSubscriptionId } from "@/components/claude/claude-line-words";
+import { ClaudeMark } from "@/components/claude/claude-mark";
 import { runnerStateText } from "@/components/runners/runner-words";
 import { PageFrame, PageHeading, PropGroup, PropRow, Section, SectionLink } from "@/components/shell/page-frame";
 import { projectColour } from "@/components/shell/project-colour";
@@ -241,7 +242,7 @@ export const WhatHappensNext = ({ project, kind, agentName, runner, slug, files,
         {kind === "refine" ? (
           <>
             {claudeLine === null ? null : (
-              <NextRow icon={<SparklesIcon aria-hidden />}>
+              <NextRow icon={<ClaudeMark mono size={15} />}>
                 <span data-testid="next-paid-by">{nextPaidText(claudeLine, agentName)}</span>
               </NextRow>
             )}
@@ -414,7 +415,7 @@ const Properties = ({ project, kind, profile, runner, boxSize, noKey, servingKey
             )}
             <PropRow label={t("newTask.keyModel")}>
               {profile?.modelName === null || profile?.modelName === undefined ? <span className="text-red" data-testid="no-model">{t("newTask.noModel")}</span> : (
-                <><SparklesIcon aria-hidden /><span className="truncate">{profile.modelName}</span></>
+                <><CpuIcon aria-hidden /><span className="truncate">{profile.modelName}</span></>
               )}
             </PropRow>
             {claudeLine !== null ? (

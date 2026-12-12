@@ -85,7 +85,7 @@ const YourMachine = ({ corePublicUrl, mine, now }: { readonly corePublicUrl: str
 export const RunnersView = ({ settings, admin }: { readonly settings: FleetSettings; readonly admin: boolean }) => {
   const trpc = useTRPC();
   const me = useQuery(trpc.me.get.queryOptions());
-  const mine = useQuery({ ...trpc.runners.mine.queryOptions(), refetchInterval: (query) => (query.state.data?.some((r) => r.state === "online") === true ? 15_000 : 2_000) });
+  const mine = useQuery({ ...trpc.runners.mine.queryOptions(), refetchInterval: 15_000 });
   const runners = useQuery({ ...trpc.runners.list.queryOptions(), enabled: admin, refetchInterval: 5_000 });
   const pools = useQuery({ ...trpc.pools.list.queryOptions(), enabled: admin, refetchInterval: 5_000 });
   const [picked, setPicked] = useState<string | null>(null);

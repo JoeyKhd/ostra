@@ -1,12 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { diffCommentIdSchema, gitShaSchema, taskRepoIdSchema } from "@ostra/protocol";
 import type { TaskId } from "@ostra/protocol";
 
-import { errorText } from "@/lib/errors";
+import { errorText, unknownErrorText } from "@/lib/errors";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
@@ -14,7 +14,7 @@ import type { RouterOutputs } from "@/lib/trpc";
 import type { SaveResult } from "./diff-view";
 import type { CommentTarget, DiffCommentView, DiffFileView, DiffHunk, DiffLine, DiffRepoView, SendDelivery } from "./diff-words";
 import { ChangesBody } from "./task-changes";
-import type { PressState } from "./task-changes";
+import type { ChangesLoad, PressState } from "./task-changes";
 
 // Ticket 46 wired (task-changes.md; F-027, F-072, F-070): `diff.get` and `diff.comments.*` drawn by
 // the Changes tab's parts, and "Update branch" through `tasks.updateBranch`. The API's shapes are
@@ -106,7 +106,7 @@ export const commentViewOf = (comment: ApiComment): DiffCommentView => ({
   body: comment.body,
   state: comment.state,
   author: comment.author.name,
-  at: comment.updatedAt ?? comment.createdAt ?? 0,
+  at: comment.updatedAt,
   outdated: comment.outdated ? { sign: comment.quoted === null ? " " : signOf(comment.quoted.kind), text: comment.quoted?.text ?? "" } : null,
 });
 
@@ -118,6 +118,7 @@ export const ChangesTab = ({
   running,
   steersMidTurn,
   sessionGoing,
+  terminal = false,
   onTakeOver,
   onSeeActivity,
 }: {
@@ -128,12 +129,21 @@ export const ChangesTab = ({
   readonly running: boolean;
   readonly steersMidTurn: boolean;
   readonly sessionGoing: boolean;
+  readonly terminal?: boolean;
   readonly onTakeOver: () => void;
   readonly onSeeActivity: () => void;
 }) => {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const diff = useQuery({ ...trpc.diff.get.queryOptions({ taskId }), refetchInterval: (query) => (query.state.data?.repos.some((repo) => repo.state === "loading") === true ? 3000 : 30_000) });
+  const diff = useQuery({
+    ...trpc.diff.get.queryOptions({ taskId }),
+    refetchInterval: (query) =>
+      query.state.data?.repos.some((repo) => repo.state === "loading") === true
+        ? 3000
+        : terminal
+          ? false
+          : 30_000,
+  });
   const comments = useQuery(trpc.diff.comments.list.queryOptions({ taskId }));
   const refreshComments = () => queryClient.invalidateQueries({ queryKey: trpc.diff.comments.list.queryKey({ taskId }) });
   const save = useMutation(trpc.diff.comments.save.mutationOptions({ onSettled: refreshComments }));
@@ -158,21 +168,29 @@ export const ChangesTab = ({
       return { kind: "saved" };
     } catch (cause) {
       if (errorCode(cause) === "CONFLICT") return { kind: "line-gone" };
-      return { kind: "refused", message: cause instanceof Error ? cause.message : t("errors.unknown") };
+      return { kind: "refused", message: unknownErrorText(cause) };
     }
   };
 
-  const load =
-    diff.data !== undefined
-      ? { kind: "ready" as const, repos: diff.data.repos.map(repoViewOf), lastPushAt: diff.data.asOf }
-      : diff.error !== null
-        ? { kind: "failed" as const, error: errorText(diff.error) ?? t("errors.unknown"), retry: () => void diff.refetch() }
-        : { kind: "loading" as const };
+  const { refetch: refetchDiff } = diff;
+  const load = useMemo<ChangesLoad>(
+    () =>
+      diff.data !== undefined
+        ? { kind: "ready", repos: diff.data.repos.map(repoViewOf), lastPushAt: diff.data.asOf }
+        : diff.error !== null
+          ? { kind: "failed", error: errorText(diff.error) ?? t("errors.unknown"), retry: () => void refetchDiff() }
+          : { kind: "loading" },
+    [diff.data, diff.error, refetchDiff],
+  );
+  const commentViews = useMemo(
+    () => (comments.data?.comments ?? []).map(commentViewOf),
+    [comments.data],
+  );
 
   return (
     <ChangesBody
       load={load}
-      comments={(comments.data?.comments ?? []).map(commentViewOf)}
+      comments={commentViews}
       canComment
       update={{
         state: press(update, 1),
@@ -198,7 +216,7 @@ export const ChangesTab = ({
           await remember.mutateAsync({ source: { diffCommentId: diffCommentIdSchema.parse(comment.id) } });
           return { kind: "proposed" };
         } catch (cause) {
-          return { kind: "refused", message: cause instanceof Error ? cause.message : t("errors.unknown") };
+          return { kind: "refused", message: unknownErrorText(cause) };
         }
       }}
       onDelete={(comment) => { remove.mutate({ taskId, commentId: diffCommentIdSchema.parse(comment.id) }); }}

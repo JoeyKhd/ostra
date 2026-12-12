@@ -11,7 +11,6 @@ import {
   RotateCcwIcon,
   ScanSearchIcon,
   SendIcon,
-  SparklesIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -47,6 +46,7 @@ type FindingFilter = "all" | "open" | "blocking" | "fix" | "dismissed";
 
 export type ReviewTabProps = {
   readonly taskId: TaskId;
+  readonly projectId?: string;
   readonly projectName: string;
   readonly taskKey: string;
   readonly prId: string | null;
@@ -214,6 +214,7 @@ const InterventionsBanner = ({
 
 export const ReviewTab = ({
   taskId,
+  projectId,
   projectName,
   taskKey,
   prId,
@@ -232,6 +233,7 @@ export const ReviewTab = ({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [mutatingFindingId, setMutatingFindingId] = useState<string | null>(null);
   const [rememberingId, setRememberingId] = useState<string | null>(null);
+  const [rememberedProposals, setRememberedProposals] = useState<Readonly<Record<string, string>>>({});
   const [findingErrorById, setFindingErrorById] = useState<Readonly<Record<string, string>>>({});
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -245,7 +247,9 @@ export const ReviewTab = ({
       if (data === undefined) return POLL_ACTIVE_MS;
       const running = data.pipelineState === "ai_reviewing" || data.pipelineState === "fixing";
       const diffLoading = data.prs.some((pr) => pr.diffState === "loading");
-      return running || diffLoading ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+      if (running || diffLoading) return POLL_ACTIVE_MS;
+      if (data.pipelineState === "completed" || data.pipelineState === "none") return false;
+      return POLL_IDLE_MS;
     },
   });
 
@@ -299,7 +303,8 @@ export const ReviewTab = ({
         setRememberingId(vars.findingId);
         setFindingErrorById((prev) => omitKey(prev, vars.findingId));
       },
-      onSuccess: () => {
+      onSuccess: (result, vars) => {
+        setRememberedProposals((prev) => ({ ...prev, [vars.findingId]: result.proposalId }));
         invalidatePipeline();
         setStatusNotice(t("review.finding.remembered"));
       },
@@ -396,6 +401,69 @@ export const ReviewTab = ({
     return map;
   }, [pipeline]);
 
+  const activePr: ReviewPipelinePr | undefined = useMemo(
+    () =>
+      pipeline === undefined
+        ? undefined
+        : ((prId === null ? undefined : pipeline.prs.find((pr) => pr.taskRepoId === prId)) ?? pipeline.prs[0]),
+    [pipeline, prId],
+  );
+
+  const comments = useMemo(
+    () => (commentsQuery.data?.comments ?? []).map(commentViewOf),
+    [commentsQuery.data],
+  );
+
+  const prLoad = useMemo<ChangesLoad | null>(
+    () =>
+      activePr === undefined
+        ? null
+        : {
+            kind: "ready",
+            lastPushAt: null,
+            repos: [
+              {
+                taskRepoId: activePr.taskRepoId,
+                name: activePr.repo,
+                branch: activePr.branch,
+                base: activePr.base,
+                ahead: 0,
+                behind: 0,
+                headSha: activePr.headSha,
+                state:
+                  activePr.diffState === "no-head"
+                    ? { kind: "not-pushed" }
+                    : activePr.diffState === "loading"
+                      ? { kind: "loading" }
+                      : {
+                          kind: "ready",
+                          files: activePr.files.map((file) => fileViewOf(file, activePr.hostUrl)),
+                          filesTruncated: null,
+                        },
+              },
+            ],
+          },
+    [activePr],
+  );
+
+  const diffFindings = useMemo<readonly DiffFindingView[]>(
+    () =>
+      activePr === undefined
+        ? []
+        : activePr.findings
+            .filter((finding) => matchesFilter(finding, filter))
+            .map((finding) => ({
+              id: finding.findingId,
+              taskRepoId: activePr.taskRepoId,
+              path: finding.path,
+              side: finding.side,
+              line: finding.line,
+              state: finding.state,
+              round: finding.round,
+            })),
+    [activePr, filter],
+  );
+
   if (pipelineQuery.isLoading || pipeline === undefined) {
     return (
       <div className="flex flex-1 items-center justify-center py-12 text-ui text-muted" data-testid="review-loading">
@@ -404,10 +472,6 @@ export const ReviewTab = ({
     );
   }
 
-  const activePr: ReviewPipelinePr | undefined =
-    (prId === null ? undefined : pipeline.prs.find((pr) => pr.taskRepoId === prId)) ?? pipeline.prs[0];
-
-  const comments = (commentsQuery.data?.comments ?? []).map(commentViewOf);
   const allFindings = pipeline.prs.flatMap((pr) => pr.findings);
   const activeRun =
     pipeline.selectedRound === null
@@ -441,7 +505,7 @@ export const ReviewTab = ({
             }}
             data-action="start-ai-review"
           >
-            <SparklesIcon aria-hidden />
+            <ScanSearchIcon aria-hidden />
             {startRun.isPending ? t("review.pipeline.starting") : t("review.pipeline.runAiReview")}
           </Button>
         );
@@ -527,7 +591,7 @@ export const ReviewTab = ({
                 const value = Number(event.target.value);
                 onSelectRound(Number.isFinite(value) && value > 0 ? value : null);
               }}
-              className="h-7 rounded-sm border border-line-2 bg-surface px-2 font-mono text-xs text-text focus:outline-none"
+              className="h-7 rounded-sm border border-control-line bg-surface px-2 font-mono text-xs text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal"
               data-testid="review-round-select"
             >
               {pipeline.runs.map((run) => (
@@ -770,108 +834,73 @@ export const ReviewTab = ({
             />
           ) : null}
 
-          {activePr === undefined ? (
+          {activePr === undefined || prLoad === null ? (
             <div className="border-t border-line py-8 text-center text-ui text-muted" data-testid="review-no-prs">
               {t("review.pipeline.noRepos")}
             </div>
           ) : (
-            (() => {
-              const filteredFindings = activePr.findings.filter((finding) => matchesFilter(finding, filter));
-              const prLoad: ChangesLoad = {
-                kind: "ready",
-                lastPushAt: null,
-                repos: [
-                  {
-                    taskRepoId: activePr.taskRepoId,
-                    name: activePr.repo,
-                    branch: activePr.branch,
-                    base: activePr.base,
-                    ahead: 0,
-                    behind: 0,
-                    headSha: activePr.headSha,
-                    state:
-                      activePr.diffState === "no-head"
-                        ? { kind: "not-pushed" }
-                        : activePr.diffState === "loading"
-                          ? { kind: "loading" }
-                          : {
-                              kind: "ready",
-                              files: activePr.files.map((file) => fileViewOf(file, activePr.hostUrl)),
-                              filesTruncated: null,
-                            },
-                  },
-                ],
-              };
-              const diffFindings: readonly DiffFindingView[] = filteredFindings.map((finding) => ({
-                id: finding.findingId,
-                taskRepoId: activePr.taskRepoId,
-                path: finding.path,
-                side: finding.side,
-                line: finding.line,
-                state: finding.state,
-                round: finding.round,
-              }));
-              return (
-                <>
-                  {activePr.findings.length === 0 && pipeline.pipelineState === "none" ? (
-                    <div className="mb-4 border-l-2 border-line-2 pl-3 py-1 text-ui text-muted" data-testid="review-empty-state">
-                      <p className="font-medium text-text">{t("review.pipeline.emptyTitle")}</p>
-                      <p className="mt-0.5 text-sm text-faint">{t("review.pipeline.emptyBody")}</p>
-                    </div>
-                  ) : activePr.findings.length === 0 && pipeline.pipelineState === "awaiting_human" ? (
-                    <div className="mb-4 border-l-2 border-green pl-3 py-1 text-ui text-text" data-testid="review-clean-state">
-                      {t("review.pipeline.noFindingsClean")}
-                    </div>
-                  ) : null}
+            <>
+              {activePr.findings.length === 0 && pipeline.pipelineState === "none" ? (
+                <div className="mb-4 border-l-2 border-line-2 pl-3 py-1 text-ui text-muted" data-testid="review-empty-state">
+                  <p className="font-medium text-text">{t("review.pipeline.emptyTitle")}</p>
+                  <p className="mt-0.5 text-sm text-faint">{t("review.pipeline.emptyBody")}</p>
+                </div>
+              ) : activePr.findings.length === 0 && pipeline.pipelineState === "awaiting_human" ? (
+                <div className="mb-4 border-l-2 border-green pl-3 py-1 text-ui text-text" data-testid="review-clean-state">
+                  {t("review.pipeline.noFindingsClean")}
+                </div>
+              ) : null}
 
-                  <DiffBrowser
-                    load={prLoad}
-                    comments={comments}
-                    canComment={false}
-                    onSave={() => Promise.resolve({ kind: "saved" } as const)}
-                    onDelete={() => undefined}
-                    onUndoDelete={() => undefined}
-                    tree
-                    findings={diffFindings}
-                    renderFinding={(diffFinding) => {
-                      const raw = findingsById.get(diffFinding.id);
-                      if (raw === undefined) return null;
-                      return (
-                        <FindingBlock
-                          finding={toReviewFinding(raw)}
-                          pictures={{ taskKey, agentName: reviewAgentName }}
-                          actions={{
-                            fixed: raw.disposition === "fix",
-                            proposalHref: null,
-                            projectName,
-                            canAct: pipeline.pipelineState !== "ai_reviewing" && pipeline.pipelineState !== "fixing",
-                            prOpen: activePr.state !== "merged" && activePr.state !== "closed_unmerged",
-                            fixing: mutatingFindingId === raw.findingId,
-                            remembering: rememberingId === raw.findingId,
-                            error: findingErrorById[raw.findingId] ?? null,
-                            onFix: () => {
-                              setDisposition.mutate({
-                                findingId: raw.findingId,
-                                disposition: raw.disposition === "fix" ? "open" : "fix",
-                              });
-                            },
-                            onSetDisposition: (disposition) => {
-                              setDisposition.mutate({ findingId: raw.findingId, disposition });
-                            },
-                            onDiscuss: () => {
-                              handleDiscuss(raw);
-                            },
-                            onRemember: () => {
-                              rememberFinding.mutate({ findingId: raw.findingId });
-                            },
-                          }}
-                        />
-                      );
-                    }}
-                  />
-                </>
-              );
-            })()
+              <DiffBrowser
+                load={prLoad}
+                comments={comments}
+                canComment={false}
+                onSave={() => Promise.resolve({ kind: "saved" } as const)}
+                onDelete={() => undefined}
+                onUndoDelete={() => undefined}
+                tree
+                findings={diffFindings}
+                renderFinding={(diffFinding) => {
+                  const raw = findingsById.get(diffFinding.id);
+                  if (raw === undefined) return null;
+                  const proposalId = rememberedProposals[raw.findingId];
+                  return (
+                    <FindingBlock
+                      finding={toReviewFinding(raw)}
+                      pictures={{ taskKey, agentName: reviewAgentName }}
+                      actions={{
+                        fixed: raw.disposition === "fix",
+                        proposalHref:
+                          proposalId !== undefined && projectId !== undefined
+                            ? `/projects/${projectId}/memory/proposals?proposal=${encodeURIComponent(proposalId)}`
+                            : null,
+                        projectName,
+                        canAct: pipeline.pipelineState !== "ai_reviewing" && pipeline.pipelineState !== "fixing",
+                        prOpen: activePr.state !== "merged" && activePr.state !== "closed_unmerged",
+                        fixing: mutatingFindingId === raw.findingId,
+                        remembering: rememberingId === raw.findingId,
+                        error: findingErrorById[raw.findingId] ?? null,
+                        onFix: () => {
+                          setDisposition.mutate({
+                            findingId: raw.findingId,
+                            disposition: raw.disposition === "fix" ? "open" : "fix",
+                          });
+                        },
+                        onSetDisposition: (disposition) => {
+                          setDisposition.mutate({ findingId: raw.findingId, disposition });
+                        },
+                        onDiscuss: () => {
+                          handleDiscuss(raw);
+                        },
+                        onRemember: () => {
+                          rememberFinding.mutate({ findingId: raw.findingId });
+                        },
+                      }}
+                    />
+                  );
+                }}
+              />
+            </>
           )}
         </section>
 

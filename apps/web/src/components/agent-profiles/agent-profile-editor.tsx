@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Chip } from "@/components/ui/status";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/cn";
-import { errorText } from "@/lib/errors";
+import { errorText, unknownErrorText } from "@/lib/errors";
 import { formatAge } from "@/lib/format";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
@@ -421,7 +421,7 @@ export const AgentProfileEditor = ({ profileId }: { readonly profileId: AgentPro
       for (const itemId of library.changes.attach) await attach.mutateAsync({ profileId: target, itemId: libraryItemIdSchema.parse(itemId) });
       return true;
     } catch (error) {
-      setLibraryError(error instanceof Error ? error.message : t("errors.unknown"));
+      setLibraryError(unknownErrorText(error));
       return false;
     } finally {
       // The draft starts again from what's saved, once the profile's own answer has it.

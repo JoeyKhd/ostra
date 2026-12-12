@@ -820,18 +820,31 @@ export const InboxView = ({ projectId, admin }: { readonly projectId: ProjectId;
     if (startedIds === "") return;
     setTicks((current) => untick(current, startedIds.split(",")));
   }, [startedIds]);
+  const latestKeys = useRef({ ticks, tickets, busy, clearTicks });
+  latestKeys.current = { ticks, tickets, busy, clearTicks };
   useEffect(() => {
+    const overlaySelector = "[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper]";
     const onKey = (event: KeyboardEvent) => {
-      const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
-      if (event.key === "Escape" && ticks.byId.size > 0 && !typing) clearTicks();
-      if ((event.metaKey || event.ctrlKey) && event.key === "a" && !typing && tickets.length > 0 && !busy) {
+      if (event.defaultPrevented || document.querySelector(overlaySelector) !== null) return;
+      const typing =
+        event.target instanceof HTMLInputElement ||
+        event.target instanceof HTMLTextAreaElement ||
+        (event.target instanceof HTMLElement && event.target.isContentEditable);
+      if (typing) return;
+      const { ticks: currentTicks, tickets: currentTickets, busy: isBusy, clearTicks: clear } = latestKeys.current;
+      if (event.key === "Escape" && currentTicks.byId.size > 0) {
+        clear();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === "a" && currentTickets.length > 0 && !isBusy) {
+        if ((window.getSelection()?.toString().length ?? 0) > 0) return;
         event.preventDefault();
-        setTicks(tickAll(tickets));
+        setTicks(tickAll(currentTickets));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); };
-  });
+  }, []);
 
   const navigate = (next: InboxFilters, keep: URLSearchParams = new URLSearchParams(params.toString())) => {
     keep.delete("ticket");

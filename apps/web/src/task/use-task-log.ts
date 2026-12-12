@@ -5,6 +5,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import type { TaskId } from "@ostra/protocol";
 
+import { errorText } from "@/lib/errors";
 import { useTRPC } from "@/lib/trpc";
 
 import { useStream } from "./stream-provider";
@@ -83,5 +84,5 @@ export const useTaskLog = (taskId: TaskId): TaskLog => {
     }
   }, [olderBefore, queryClient, taskId, trpc]);
 
-  return { state, error: first.error?.message ?? null, loadingEarlier, loadEarlier };
+  return { state, error: errorText(first.error), loadingEarlier, loadEarlier };
 };

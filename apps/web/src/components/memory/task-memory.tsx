@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { TaskId } from "@ostra/protocol";
 
@@ -14,9 +14,19 @@ import { useTRPC } from "@/lib/trpc";
 const VIA_WORDS = { index: "memory.task.viaIndex", always: "memory.task.viaAlways", search: "memory.task.viaSearch", read: "memory.task.viaRead" } as const;
 const STATE_WORDS = { proposed: "memory.proposalsList.open", approved: "memory.proposalsList.approved", merged: "memory.proposalsList.merged", rejected: "memory.proposalsList.rejected" } as const;
 
-export const TaskMemory = ({ taskId }: { readonly taskId: TaskId }) => {
+export const TaskMemory = ({ taskId, terminal }: { readonly taskId: TaskId; readonly terminal?: boolean }) => {
   const trpc = useTRPC();
-  const memory = useQuery({ ...trpc.tasks.memory.queryOptions({ taskId }), refetchInterval: 30_000 });
+  const queryClient = useQueryClient();
+  const memory = useQuery({
+    ...trpc.tasks.memory.queryOptions({ taskId }),
+    refetchInterval: () => {
+      if (terminal === true) return false;
+      if (terminal === false) return 30_000;
+      const task = queryClient.getQueryData(trpc.tasks.get.queryKey({ taskId }));
+      if (task !== undefined && (task.state === "done" || task.state === "merged" || task.state === "stopped")) return false;
+      return 30_000;
+    },
+  });
   const data = memory.data;
   if (data === undefined) return null;
   // One row per note: the strongest way a session saw it (a read beats a search beats always beats the index).

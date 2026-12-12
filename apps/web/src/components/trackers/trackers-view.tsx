@@ -173,14 +173,15 @@ export const TrackersView = ({ kinds }: { readonly kinds: PickerKinds }) => {
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "c" || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-      if (isTypingTarget(event.target) || document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']") !== null) return;
+      if (isTypingTarget(event.target) || document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='listbox'][data-radix-select-viewport]") !== null) return;
       if (!latest.current.canManage) return;
       event.preventDefault();
+      event.stopImmediatePropagation();
       if (latest.current.empty) emptyRef.current?.querySelector<HTMLElement>("[role='radio']")?.focus();
       else setPickerOpen(true);
     };
-    window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("keydown", onKey); };
+    window.addEventListener("keydown", onKey, true);
+    return () => { window.removeEventListener("keydown", onKey, true); };
   }, []);
 
   // The table is a list of rows: `↑`/`↓` move the selection (the panel follows), `Enter` opens.

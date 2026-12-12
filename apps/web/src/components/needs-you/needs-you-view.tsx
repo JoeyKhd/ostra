@@ -13,7 +13,7 @@ import { PageFrame, PageHeading } from "@/components/shell/page-frame";
 import { BudgetNoticeRows, useBudgetNotices } from "@/components/spend/budget-notices";
 import { trackerName } from "@/components/trackers/tracker-mark";
 import { Button } from "@/components/ui/button";
-import { errorText } from "@/lib/errors";
+import { errorText, unknownErrorText } from "@/lib/errors";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 import type { RouterOutputs } from "@/lib/trpc";
@@ -125,7 +125,7 @@ const lostRace = (cause: unknown): boolean => {
 };
 
 const refusal = (cause: unknown): AnswerResult =>
-  lostRace(cause) ? { kind: "lost-race", outcome: null } : { kind: "refused", message: cause instanceof Error ? cause.message : t("errors.unknown") };
+  lostRace(cause) ? { kind: "lost-race", outcome: null } : { kind: "refused", message: unknownErrorText(cause) };
 
 export const NeedsYouView = () => {
   const trpc = useTRPC();

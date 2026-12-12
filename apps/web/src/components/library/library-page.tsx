@@ -141,20 +141,36 @@ export const LibraryPage = () => {
   const path = usePathname();
   const params = useSearchParams();
   const { announce } = useShellActions();
+  const tab = tabOf(params.get("tab"));
+  const add = params.get("add");
+  const addKind: InstallKind | null = add === "skill" || add === "mcp" ? add : null;
+  const addSource = params.get("source");
+  const fromSuggestion = params.get("suggestion");
+  const connectParam = params.get("connect");
+  const oauthError = params.get("error");
+  // A sheet closes at once, and the address follows: the address it was closed at keeps it shut.
+  const [closedAt, setClosedAt] = useState<string | null>(null);
+  const shut = closedAt !== null && closedAt === params.toString();
+  const suggestOpen = params.get("suggest") === "1" && !shut;
+  const connectSlug = connectParam !== null && isGalleryConnectorSlug(connectParam) && !shut ? connectParam : null;
+  const nonConnectors = tab !== "connectors";
+
   const me = useQuery(trpc.me.get.queryOptions());
   const admin = me.data?.organization?.role === "admin";
   const organization = me.data?.organization?.name ?? "";
   const items = useQuery(trpc.library.list.queryOptions());
   const connectorCatalog = useQuery(trpc.library.connectors.catalog.queryOptions());
   const installedConnectors = useQuery(trpc.library.connectors.list.queryOptions());
-  const projects = useQuery(trpc.projects.list.queryOptions(undefined, { enabled: admin }));
-  const counts = useQuery(trpc.library.counts.queryOptions(undefined, { enabled: admin }));
-  const suggestions = useQuery(trpc.library.suggestions.list.queryOptions(undefined, { enabled: admin }));
-  const mine = useQuery(trpc.library.suggestions.mine.queryOptions(undefined, { enabled: me.data !== undefined && !admin }));
-  const searchState = useQuery(trpc.library.searchState.queryOptions(undefined, { enabled: admin }));
-  const sources = useQuery(trpc.library.sources.list.queryOptions(undefined, { enabled: admin }));
-  const sourceRule = useQuery(trpc.library.sourceRule.queryOptions(undefined, { enabled: admin }));
-  const profiles = useQuery(trpc.agentProfiles.list.queryOptions({ includeArchived: false }));
+  const catalogEntries = connectorCatalog.data?.connectors ?? CONNECTOR_GALLERY.map((entry) => ({ ...entry, connectedCount: 0 }));
+  const connectEntry = connectSlug === null ? null : (catalogEntries.find((entry) => entry.slug === connectSlug) ?? null);
+  const projects = useQuery(trpc.projects.list.queryOptions(undefined, { enabled: admin && (connectEntry !== null || nonConnectors) }));
+  const counts = useQuery(trpc.library.counts.queryOptions(undefined, { enabled: admin && nonConnectors }));
+  const suggestions = useQuery(trpc.library.suggestions.list.queryOptions(undefined, { enabled: admin && (nonConnectors || fromSuggestion !== null) }));
+  const mine = useQuery(trpc.library.suggestions.mine.queryOptions(undefined, { enabled: me.data !== undefined && !admin && nonConnectors }));
+  const searchState = useQuery(trpc.library.searchState.queryOptions(undefined, { enabled: admin && nonConnectors }));
+  const sources = useQuery(trpc.library.sources.list.queryOptions(undefined, { enabled: admin && nonConnectors }));
+  const sourceRule = useQuery(trpc.library.sourceRule.queryOptions(undefined, { enabled: admin && nonConnectors }));
+  const profiles = useQuery(trpc.agentProfiles.list.queryOptions({ includeArchived: false }, { enabled: nonConnectors }));
   const dismiss = useMutation(trpc.library.suggestions.decide.mutationOptions({ onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: trpc.library.pathKey() }); } }));
   const setSearch = useMutation(trpc.library.setMarketplaceSearch.mutationOptions({ onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: trpc.library.searchState.queryKey() }); } }));
   // Any source or only the list's: every row's mark and every look follow it, so the whole library refreshes.
@@ -168,18 +184,6 @@ export const LibraryPage = () => {
     }),
   );
 
-  const tab = tabOf(params.get("tab"));
-  const add = params.get("add");
-  const addKind: InstallKind | null = add === "skill" || add === "mcp" ? add : null;
-  const addSource = params.get("source");
-  const fromSuggestion = params.get("suggestion");
-  const connectParam = params.get("connect");
-  const oauthError = params.get("error");
-  // A sheet closes at once, and the address follows: the address it was closed at keeps it shut.
-  const [closedAt, setClosedAt] = useState<string | null>(null);
-  const shut = closedAt !== null && closedAt === params.toString();
-  const suggestOpen = params.get("suggest") === "1" && !shut;
-  const connectSlug = connectParam !== null && isGalleryConnectorSlug(connectParam) && !shut ? connectParam : null;
   const [filter, setFilter] = useState("");
   const [profileId, setProfileId] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<"skills" | "mcp">>(new Set());
@@ -197,10 +201,8 @@ export const LibraryPage = () => {
   };
 
   const all = items.data ?? [];
-  const catalogEntries = connectorCatalog.data?.connectors ?? CONNECTOR_GALLERY.map((entry) => ({ ...entry, connectedCount: 0 }));
   const connectorsList = installedConnectors.data ?? [];
   const gallerySlugByItemId = new Map<string, string | null>(connectorsList.map((entry) => [entry.itemId, entry.gallerySlug]));
-  const connectEntry = connectSlug === null ? null : (catalogEntries.find((entry) => entry.slug === connectSlug) ?? null);
   const shown = all.filter((item) => matchesFilter(item, filter) && onProfile(item, profileId));
   const bands = bandsOf(shown, tab, opened);
   const open = (suggestions.data ?? []).filter((suggestion) => suggestion.state === "open");

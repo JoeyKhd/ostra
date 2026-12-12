@@ -4,7 +4,7 @@ import type { ChangeEntity } from "@ostra/protocol";
 // over `ChangeEntity`, so a new kind of notice fails the build until the panel says what it refreshes.
 
 /** A top-level tRPC router whose cached queries a notice can invalidate. */
-export type QueryScope = "tasks" | "projects" | "runners" | "pools" | "providers" | "agentProfiles" | "environments" | "github" | "organization" | "me" | "boxSizes" | "fleetUse" | "registry" | "registryUse" | "automations" | "inbox" | "tickets" | "diff" | "home" | "notifications" | "previews";
+export type QueryScope = "tasks" | "projects" | "runners" | "pools" | "providers" | "agentProfiles" | "environments" | "github" | "organization" | "me" | "boxSizes" | "fleetUse" | "registry" | "registryUse" | "automations" | "inbox" | "tickets" | "diff" | "home" | "notifications" | "previews" | "review" | "drafts" | "refine" | "trackers" | "slack" | "library";
 
 export const queryScopesOf = (entity: ChangeEntity): readonly QueryScope[] => {
   switch (entity) {
@@ -14,7 +14,7 @@ export const queryScopesOf = (entity: ChangeEntity): readonly QueryScope[] => {
       // comments it outdated are marked, so an open Changes tab shows both.
       // Ticket m3-44: Home's sections and board, and the Needs you rows (an item answered elsewhere), follow a task live.
       // Milestone 8 (F-141): a task's previews, their sharing, its box and its views follow it too.
-      return ["tasks", "projects", "fleetUse", "inbox", "tickets", "diff", "home", "notifications", "previews"];
+      return ["tasks", "projects", "fleetUse", "inbox", "tickets", "diff", "home", "notifications", "previews", "review", "drafts", "refine"];
     case "runner":
     case "runner-pool":
       // Milestone 5: the Box sizes page counts runners, and a project's Runners tab its pools' boxes.
@@ -29,7 +29,7 @@ export const queryScopesOf = (entity: ChangeEntity): readonly QueryScope[] => {
       // Milestone 6: an automation's change and a bulk start's decided item send the project's notice.
       return ["projects", "environments", "fleetUse", "automations", "inbox"];
     case "connection":
-      return ["github"];
+      return ["github", "trackers", "slack", "library"];
     case "member":
       // A member's new notification (core's fan-out, F-036) is a member notice: Needs you, its count and Home refetch.
       return ["organization", "me", "boxSizes", "fleetUse", "registry", "registryUse", "notifications", "home"];

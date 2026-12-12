@@ -45,6 +45,17 @@ const TOAST_MS = 5_000;
 /** The project a page belongs to, from its address, for `g` then `t`. */
 const projectOfPath = (path: string): string | null => /^\/projects\/([^/]+)/.exec(path)?.[1] ?? null;
 
+const isUnknownArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
+
+const matchesKeyPrefix = (queryKey: readonly unknown[], prefix: readonly unknown[]): boolean =>
+  prefix.every((part, index) => {
+    const candidate = queryKey[index];
+    if (isUnknownArray(part)) {
+      return isUnknownArray(candidate) && part.every((segment, segmentIndex) => candidate[segmentIndex] === segment);
+    }
+    return candidate === part;
+  });
+
 export const ShellActions = ({ me, children }: { readonly me: RouterOutputs["me"]["get"]; readonly children: ReactNode }) => {
   const trpc = useTRPC();
   const router = useGuardedRouter();
@@ -72,7 +83,15 @@ export const ShellActions = ({ me, children }: { readonly me: RouterOutputs["me"
     return () => { clearTimeout(timer); };
   }, [toast]);
 
-  const settle = { onSettled: () => queryClient.invalidateQueries() };
+  // Exclude `tasks.history` so invalidating after a shortcut never disturbs an open task's live stream.
+  const settle = {
+    onSettled: () => {
+      const historyPrefix = trpc.tasks.history.pathKey();
+      return queryClient.invalidateQueries({
+        predicate: (query) => !matchesKeyPrefix(query.queryKey, historyPrefix),
+      });
+    },
+  };
   const approve = useMutation(trpc.approvals.answer.mutationOptions(settle));
   const takeOver = useMutation(trpc.tasks.takeOver.mutationOptions(settle));
   const stop = useMutation(trpc.tasks.stop.mutationOptions(settle));

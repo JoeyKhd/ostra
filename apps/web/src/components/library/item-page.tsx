@@ -62,6 +62,13 @@ const CHECK_WINDOW_MS = 30_000;
 export const ItemPage = ({ itemId }: { readonly itemId: LibraryItemId }) => {
   const trpc = useTRPC();
   const item = useQuery(trpc.library.get.queryOptions({ itemId }));
+  if (item.isPending) {
+    return (
+      <PageFrame crumbs={[{ label: t("shell.organization") }, { label: t("shell.skills"), href: "/organization/skills" }, { label: "" }]}>
+        <div aria-busy className="space-y-3"><Skeleton className="h-4 w-[180px]" /><Skeleton className="h-7 w-[240px]" /><Skeleton className="h-4 w-[420px]" /></div>
+      </PageFrame>
+    );
+  }
   if (item.data?.kind === "mcp_server") {
     return <ConnectorDetailPage itemId={itemId} />;
   }

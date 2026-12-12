@@ -18,6 +18,7 @@ import type { MemberId } from "@ostra/protocol";
 import { foldTaskEvents, liveStepOf, turnOrdinalsOf, turnSpendOf, visibleLiveText } from "@ostra/task-view";
 import type { LiveDoing, OptimisticMessage, TaskUIMessage } from "@ostra/task-view";
 
+import { isTypingTarget } from "@/components/shell/actions/use-shortcuts";
 import { AttachmentsProvider, useAttachments as useThreadAttachments } from "@/components/tasks/attachments/attachments-context";
 import { ThreadTicketContext } from "@/components/tasks/attachments/ticket-context-thread";
 import { SubagentsWindow } from "@/components/tasks/subagents-window";
@@ -26,7 +27,7 @@ import type { RememberResult } from "@/components/tasks/task-changes/diff-view";
 import { Button } from "@/components/ui/button";
 import { NeedsYouInThread } from "@/components/ui/needs-you";
 import { cn } from "@/lib/cn";
-import { errorText } from "@/lib/errors";
+import { unknownErrorText } from "@/lib/errors";
 import { plural, t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
@@ -260,10 +261,11 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
   // runs' lines and the blocks that wait on the member, in reading order. A field keeps its keys.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
       if (event.key !== "j" && event.key !== "k") return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
-      if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (isTypingTarget(event.target)) return;
+      if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper]") !== null) return;
       const root = document.querySelector("[data-part='thread']");
       if (root === null) return;
       const stops = [...root.querySelectorAll<HTMLElement>("[data-nav='run-line'], [data-waits]")];
@@ -353,7 +355,7 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
         else await send.mutateAsync({ taskId, clientMessageId, text, delivery: interrupt ? "interrupt" : "queue", ...fileIds });
       } catch (cause) {
         setOptimistic((list) => list.filter((m) => m.clientMessageId !== clientMessageId));
-        throw new Error(errorText({ message: cause instanceof Error ? cause.message : "", data: null }) ?? t("errors.unknown"));
+        throw new Error(unknownErrorText(cause));
       }
     },
     [memberId, running, send, reopen, canReopen, canSend, taskId],
@@ -391,7 +393,7 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
         await rememberAsync({ source: { taskId, prCommentEventSeq: seq }, title: draft.title, body: draft.body });
         return { kind: "proposed" };
       } catch (cause) {
-        return { kind: "refused", message: errorText({ message: cause instanceof Error ? cause.message : "", data: null }) ?? t("errors.unknown") };
+        return { kind: "refused", message: unknownErrorText(cause) };
       }
     },
     [rememberAsync, taskId],

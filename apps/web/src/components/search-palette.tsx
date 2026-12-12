@@ -115,6 +115,17 @@ const DestinationMark = ({ destination }: { readonly destination: Destination })
 /** The 150 ms the palette waits after a key before it asks (search-palette.md, "Typing"). */
 const DEBOUNCE_MS = 150;
 
+const isUnknownArray = (value: unknown): value is readonly unknown[] => Array.isArray(value);
+
+const matchesKeyPrefix = (queryKey: readonly unknown[], prefix: readonly unknown[]): boolean =>
+  prefix.every((part, index) => {
+    const candidate = queryKey[index];
+    if (isUnknownArray(part)) {
+      return isUnknownArray(candidate) && part.every((segment, segmentIndex) => candidate[segmentIndex] === segment);
+    }
+    return candidate === part;
+  });
+
 const useDebounced = (value: string, ms: number): string => {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -213,7 +224,13 @@ export const SearchPalette = ({
   const stopped = useQuery({ ...trpc.search.suggest.queryOptions({ query: "status:stopped" }), enabled: picking });
   const done = useQuery({ ...trpc.search.suggest.queryOptions({ query: "status:done" }), enabled: picking });
 
-  const settle = () => queryClient.invalidateQueries();
+  // Exclude `tasks.history` so palette actions never disturb an open task's live streaming log.
+  const settle = () => {
+    const historyPrefix = trpc.tasks.history.pathKey();
+    return queryClient.invalidateQueries({
+      predicate: (query) => !matchesKeyPrefix(query.queryKey, historyPrefix),
+    });
+  };
   const answerApproval = useMutation(trpc.approvals.answer.mutationOptions({ onSettled: settle }));
   const answerQuestion = useMutation(trpc.questions.answer.mutationOptions({ onSettled: settle }));
   const reopen = useMutation(trpc.tasks.reopen.mutationOptions({ onSettled: settle }));
@@ -568,7 +585,7 @@ export const SearchPalette = ({
       aria-haspopup={row.step ? "true" : undefined}
       data-testid="palette-action"
       data-action={row.id}
-      onMouseMove={() => { setActive(index); }}
+      onMouseMove={() => { setActive((now) => (now === index ? now : index)); }}
       onClick={() => { runRow(row); }}
       className={cn(rowClass, selected(index) && selectedClass)}
     >
@@ -706,7 +723,7 @@ export const SearchPalette = ({
               <>
                 {step.kind === "answer-choice" ? <p className="px-4 pb-1 pt-2 text-[13px] text-muted">{step.question.message}</p> : null}
                 {stepOptions.map((option, index) => (
-                  <StepRow key={option.id} option={option} id={`${listId}-${String(index)}`} selected={selected(index)} busy={busy} onSelect={() => { setActive(index); }} onRun={() => { setActive(index); runStep(step, index); }} />
+                  <StepRow key={option.id} option={option} id={`${listId}-${String(index)}`} selected={selected(index)} busy={busy} onSelect={() => { setActive((now) => (now === index ? now : index)); }} onRun={() => { setActive(index); runStep(step, index); }} />
                 ))}
               </>
             )}
@@ -721,7 +738,7 @@ export const SearchPalette = ({
                     id={`${listId}-${String(index)}`}
                     role="option"
                     aria-selected={selected(index)}
-                    onMouseMove={() => { setActive(index); }}
+                    onMouseMove={() => { setActive((now) => (now === index ? now : index)); }}
                     onClick={() => { complete(value); }}
                     className={cn("relative mx-1.5 flex h-8 cursor-default items-center rounded-lg px-2.5 font-mono text-[13px] text-text", selected(index) && selectedClass)}
                   >
@@ -786,7 +803,7 @@ export const SearchPalette = ({
                         aria-selected={selected(index)}
                         data-testid="search-palette-result"
                         data-task={result.taskId}
-                        onMouseMove={() => { setActive(index); }}
+                        onMouseMove={() => { setActive((now) => (now === index ? now : index)); }}
                         onClick={() => { choose({ kind: "result", result }); }}
                         className={cn(
                           "relative mx-1.5 grid cursor-default grid-cols-[minmax(0,1fr)_40px] gap-x-3 rounded-lg border-b border-line px-2.5 py-2.5 last:border-b-0",
@@ -819,7 +836,7 @@ export const SearchPalette = ({
                   role="option"
                   aria-selected={selected(resultsStart + results.length)}
                   data-testid="search-palette-all"
-                  onMouseMove={() => { setActive(resultsStart + results.length); }}
+                  onMouseMove={() => { const allIndex = resultsStart + results.length; setActive((now) => (now === allIndex ? now : allIndex)); }}
                   onClick={seeAll}
                   className={cn("relative mx-1.5 mt-1 flex h-11 cursor-default items-center gap-2.5 rounded-lg border-t border-line px-2.5", selected(resultsStart + results.length) && selectedClass)}
                 >
@@ -843,7 +860,7 @@ export const SearchPalette = ({
                       id={`${listId}-${String(index)}`}
                       role="option"
                       aria-selected={selected(index)}
-                      onMouseMove={() => { setActive(index); }}
+                      onMouseMove={() => { setActive((now) => (now === index ? now : index)); }}
                       onClick={() => { choose({ kind: "page", destination }); }}
                       className={cn(
                         "relative mx-1.5 flex h-8 cursor-default items-center gap-[9px] rounded-lg px-2.5 text-text [&_svg]:size-[15px] [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&_svg]:text-muted",

@@ -3,8 +3,8 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, Building2Icon, CircleAlertIcon, CompassIcon, LayersIcon, ShieldCheckIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 import { repoIdSchema } from "@ostra/protocol";
 import type { MemoryKind, MemoryScope, NoteId, ProjectId, RepoId } from "@ostra/protocol";
@@ -134,6 +134,7 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
 }) => {
   const trpc = useTRPC();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const note = useQuery(trpc.memory.note.queryOptions(noteId === null ? skipToken : { noteId }));
   const repoMaps = useQuery(trpc.memory.repoMaps.queryOptions(memoryRef.scope === "project" ? { projectId: memoryRef.projectId } : skipToken));
@@ -226,16 +227,18 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
       paths: [...parsePaths(current.pathsText)],
     });
   };
+  const latestSubmit = useRef(submit);
+  latestSubmit.current = submit;
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if ((event.ctrlKey || event.metaKey) && event.key === "s") {
         event.preventDefault();
-        submit();
+        latestSubmit.current();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); };
-  });
+  }, []);
 
   const scopeName = memoryRef.scope === "project" ? (projectName ?? "") : organizationName;
   const title = noteId === null ? (current.title.trim() === "" ? t("memory.note.newTitle") : current.title) : (note.data?.title ?? "");
@@ -245,7 +248,7 @@ export const MemoryNoteEditor = ({ memoryRef, noteId, projectName, organizationN
     { label: title },
   ];
   const now = Date.now();
-  const saved = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).has("saved") && !changed;
+  const saved = searchParams.has("saved") && !changed;
 
   const panel =
     noteId !== null && note.data === undefined ? (

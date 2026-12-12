@@ -213,12 +213,14 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   }, []);
   const [localOpened, setLocalOpened] = useState(false);
   const local = useQuery(trpc.tasks.local.queryOptions(localOpened ? { taskId } : skipToken));
-  const checksMarker = useQuery({ ...trpc.tasks.checks.queryOptions({ taskId }), refetchInterval: 15_000 });
+  const taskTerminal = task.data?.state === "done" || task.data?.state === "merged" || task.data?.state === "stopped";
+  const pollInterval = taskTerminal ? false : 15_000;
+  const checksMarker = useQuery({ ...trpc.tasks.checks.queryOptions({ taskId }), refetchInterval: pollInterval });
   // The Event log tab's marker: the log's row count (task-event-log.md), its `All`.
-  const eventRows = useQuery({ ...trpc.tasks.eventLogCount.queryOptions({ taskId }), refetchInterval: 15_000 });
+  const eventRows = useQuery({ ...trpc.tasks.eventLogCount.queryOptions({ taskId }), refetchInterval: pollInterval });
   // Milestone 6 (ticket 35): a code task's review rounds, and whether its project's AI review is on.
   const codeTask = task.data?.kind === "code";
-  const rounds = useQuery({ ...trpc.tasks.rounds.queryOptions(codeTask ? { taskId } : skipToken), refetchInterval: 15_000 });
+  const rounds = useQuery({ ...trpc.tasks.rounds.queryOptions(codeTask ? { taskId } : skipToken), refetchInterval: pollInterval });
   // Milestone 8 (F-141): the task's previews, for the side pane's default and its toggle.
   const previewList = useQuery(trpc.previews.list.queryOptions(codeTask ? { taskId } : skipToken));
   const paneParam = params.get("pane");
@@ -280,7 +282,13 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const closedStop = useMutation(trpc.tasks.stop.mutationOptions(settle));
   const closedKeep = useMutation(trpc.tasks.keepWorking.mutationOptions(settle));
   const createTicket = useMutation(trpc.tasks.createTicket.mutationOptions(settle));
-  const boards = useQuery(trpc.boards.get.queryOptions(task.data === undefined ? skipToken : { projectId: task.data.projectId }));
+  const boards = useQuery(
+    trpc.boards.get.queryOptions(
+      task.data !== undefined && ((task.data.source === "prompt" && task.data.kind === "code") || task.data.kind === "refine")
+        ? { projectId: task.data.projectId }
+        : skipToken,
+    ),
+  );
   // Milestone 10 (ticket 14): what the thread's results read: the repos' heads and PRs (a draft's
   // icon, a later push), the project's AI review switch (the CI line's tail), the review screen.
   const threadProjectId = task.data?.projectId;
@@ -410,6 +418,126 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   }, [scopeData, isDriver, taskId, codeTask]);
   useProvideTaskScope(actionScope);
 
+  const stopped = scopeData?.state === "stopped";
+  const finished = stopped || scopeData?.state === "merged" || scopeData?.state === "done";
+  const running = view.turnRunning || scopeData?.state === "running" || scopeData?.state === "preparing";
+  // F-137: the level from the newest `effort.changed` on the stream, else `tasks.get`'s.
+  const effort = useMemo<TaskEffort | null>(
+    () =>
+      scopeData === undefined
+        ? null
+        : {
+            level: view.effort ?? scopeData.effort.level,
+            levels: scopeData.effort.levels.map((one) => one.level),
+            runningTurn: view.runningEffort,
+          },
+    [scopeData, view.effort, view.runningEffort],
+  );
+  const mode = useMemo(() => (scopeData === undefined ? null : composerMode(composerInputOf(scopeData))), [scopeData]);
+  // What needs you (2026-11-21): cards in the chat, never a block above the tabs.
+  const needs = useMemo(
+    () =>
+      scopeData === undefined
+        ? []
+        : needsOf({
+            state: scopeData.state,
+            group: scopeData.group,
+            reason: scopeData.reason,
+            kind: scopeData.kind,
+            limit: scopeData.limit,
+            needsYou: scopeData.needsYou,
+            openApprovals: scopeData.approvals.filter((one) => one.state === "open" || one.answerableAnyway).length,
+            openQuestions: scopeData.questions.length,
+            planWaiting: scopeData.plan !== null && scopeData.plan.approved === null && scopeData.plan.itemId !== null,
+          }),
+    [scopeData],
+  );
+  const { mutate: mutateEffort } = setEffort;
+  const onEffortChange = useCallback(
+    (level: TaskEffort["level"]) => {
+      mutateEffort({ taskId, level });
+    },
+    [mutateEffort, taskId],
+  );
+  const { mutate: mutateStop } = stop;
+  const onStop = useCallback(() => {
+    mutateStop({ taskId });
+  }, [mutateStop, taskId]);
+  const onOpenLocal = useCallback(() => {
+    setLocalOpened(true);
+  }, []);
+  const localLoad = useMemo<LocalLoad>(
+    () =>
+      local.data !== undefined
+        ? {
+            kind: "ready",
+            local: {
+              checkoutLine: local.data.checkoutCommand,
+              loginLine: local.data.loginCommand,
+              hasCliSession: local.data.hasCliSession,
+              repos: local.data.repos.map((repo) => ({
+                fullName: repo.fullName,
+                branch: repo.branch,
+                mergedPr: repo.pr?.state === "merged" ? repo.pr.number : null,
+              })),
+            },
+          }
+        : local.error !== null
+          ? { kind: "error", message: errorText(local.error) ?? t("errors.unknown") }
+          : { kind: "loading" },
+    [local.data, local.error],
+  );
+  const composerWords = useMemo(() => {
+    if (scopeData === undefined || mode === null || (mode.kind !== "send" && mode.kind !== "reopen")) return null;
+    return composerWordsOf(mode, {
+      agent: agentName,
+      running,
+      interrupt: showsInterrupt({ canSend: scopeData.capabilities.send, running, canInterrupt: scopeData.capabilities.interrupt }),
+      steers: scopeData.capabilities.steersMidTurn,
+      waits: needs.some((need) => need.kind === "question") ? "question" : needs.some((need) => need.kind === "plan") ? "plan" : replyHint(needs, agentName) === null ? null : "reply",
+      refine: scopeData.kind === "refine",
+      review: scopeData.kind === "review",
+      prPlaceholder: placeholderOf(scopeData.prBar),
+    });
+  }, [scopeData, mode, agentName, running, needs]);
+  const composerNextTurn = useMemo(
+    () =>
+      scopeData === undefined || effort === null ? null : (
+        <NextTurnMenu
+          model={scopeData.messageFiles.model?.name ?? scopeData.agent?.model?.name ?? null}
+          effort={effort}
+          canChange={scopeData.capabilities.setEffort && !finished}
+          pending={setEffort.isPending}
+          onChange={onEffortChange}
+        />
+      ),
+    [scopeData, effort, finished, setEffort.isPending, onEffortChange],
+  );
+  // s6.md (ticket 17): the phone's `…` menu holds `Stop` and `Take it local`; the composer adds `Interrupt and send`.
+  const composerPhoneMenu = useMemo(
+    () =>
+      scopeData === undefined
+        ? null
+        : {
+            stop: scopeData.capabilities.stop && !stopped ? { run: onStop, stopping, pending: stop.isPending } : null,
+            local: scopeData.kind === "code" ? { load: localLoad, onOpen: onOpenLocal } : null,
+          },
+    [scopeData, stopped, onStop, stopping, stop.isPending, localLoad, onOpenLocal],
+  );
+  const composerFiles = useMemo(
+    () =>
+      scopeData === undefined || mode === null
+        ? null
+        : {
+            projectId: scopeData.projectId,
+            taskId,
+            agent: agentName,
+            messageFiles: scopeData.messageFiles,
+            replying: mode.kind === "send" && replyHint(needs, agentName) !== null,
+          },
+    [scopeData, taskId, agentName, mode, needs],
+  );
+
   const data = task.data;
   if (task.error !== null) {
     return (
@@ -418,13 +546,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
       </PageFrame>
     );
   }
-  if (data === undefined) return <PageFrame crumbs={[{ label: t("shell.tasks") }]}>{null}</PageFrame>;
+  if (data === undefined || mode === null) return <PageFrame crumbs={[{ label: t("shell.tasks") }]}>{null}</PageFrame>;
 
-  const stopped = data.state === "stopped";
-  const finished = stopped || data.state === "merged" || data.state === "done";
-  const running = view.turnRunning || data.state === "running" || data.state === "preparing";
-  // F-137: the level from the newest `effort.changed` on the stream, else `tasks.get`'s.
-  const effort: TaskEffort = { level: view.effort ?? data.effort.level, levels: data.effort.levels.map((one) => one.level), runningTurn: view.runningEffort };
   // F-155/c8: with a pull request the status follows the bar and names GitHub; otherwise milestone 6's
   // sub-state with the state (`In review · CI running`).
   const barStatus = data.prBar === null ? null : statusOf(data.prBar, data.state);
@@ -453,30 +576,12 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   // F-067: a queued task an admin or its member cancelled names who did.
   const cancelled = data.state === "stopped" ? log.state.events.findLast(({ event }) => event.kind === "task.cancelled")?.event : undefined;
   const cancelledBy = cancelled?.kind === "task.cancelled" ? ((members.data ?? []).find((member) => member.memberId === cancelled.memberId)?.name ?? null) : undefined;
-  const mode = composerMode(composerInputOf(data));
   // Milestone 9 (ticket 16): "What the agent got" is the thread's first message once the ticket's files came as message files.
   const contextInThread = (ticketContext.data?.rounds.length ?? 0) > 0;
-  // What needs you (2026-11-21): cards in the chat, never a block above the tabs.
-  const needs = needsOf({
-    state: data.state,
-    group: data.group,
-    reason: data.reason,
-    kind: data.kind,
-    limit: data.limit,
-    needsYou: data.needsYou,
-    openApprovals: data.approvals.filter((one) => one.state === "open" || one.answerableAnyway).length,
-    openQuestions: data.questions.length,
-    planWaiting: data.plan !== null && data.plan.approved === null && data.plan.itemId !== null,
-  });
   const how: ReplyHow = mode.kind === "send" ? "send" : mode.kind === "reopen" ? "reopen" : data.capabilities.takeOver ? "watch" : "none";
   const conflict = data.needsYou.find((item) => item.reason === "restore_conflict");
   const sessionGoing = data.session !== null && ["starting", "running", "waiting", "idle"].includes(data.session.state);
-  const changedFiles = data.repos.length;
-  const localLoad: LocalLoad = local.data !== undefined
-    ? { kind: "ready", local: { checkoutLine: local.data.checkoutCommand, loginLine: local.data.loginCommand, hasCliSession: local.data.hasCliSession, repos: local.data.repos.map((repo) => ({ fullName: repo.fullName, branch: repo.branch, mergedPr: repo.pr?.state === "merged" ? repo.pr.number : null })) } }
-    : local.error !== null
-      ? { kind: "error", message: errorText(local.error) ?? t("errors.unknown") }
-      : { kind: "loading" };
+  const changedFiles = prDiff.data?.repos.reduce((sum, repo) => sum + (repo.state === "ready" ? repo.files.length : 0), 0) ?? 0;
   const firstBoard = boards.data?.boards[0];
   const isRefine = data.kind === "refine";
   // Ticket 15 (F-151/c7, s3.md): a review task's key line, title and crumb name what it reviews, and
@@ -736,7 +841,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           viewer={{ driver: data.capabilities.setEffort, canTakeOver: data.capabilities.takeOver, finished }}
           pending={setEffort.isPending}
           error={setEffort.error === null ? null : errorText(setEffort.error)}
-          onChange={(level) => { setEffort.mutate({ taskId, level }); }}
+          onChange={onEffortChange}
           onTakeOver={takeOverNow}
         />
       }
@@ -763,8 +868,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           side={codeTask ? side : null}
           onSide={(value) => { setQuery({ pane: value, view: null }); }}
           onCollapse={() => { setExpanded(false); }}
-          stop={{ stopping, pending: stop.isPending, run: () => { stop.mutate({ taskId }); } }}
-          local={{ load: localLoad, onOpen: () => { setLocalOpened(true); } }}
+          stop={{ stopping, pending: stop.isPending, run: onStop }}
+          local={{ load: localLoad, onOpen: onOpenLocal }}
           reviewed={reviewed}
           properties={data.kind === "review" ? { on: propertiesShown, onToggle: () => { setQuery({ pane: propertiesShown ? "none" : null }); } } : null}
         />
@@ -929,12 +1034,13 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           )
         ) : tab === "changes" ? (
           <div className="min-h-0 flex-1" id="task-tab-changes">
-            <ChangesTab taskId={taskId} agent={agentName} driver={driverName} isDriver={isDriver} running={running} steersMidTurn={data.capabilities.steersMidTurn} sessionGoing={sessionGoing} onTakeOver={takeOverNow} onSeeActivity={() => { selectTab("activity"); }} />
+            <ChangesTab taskId={taskId} agent={agentName} driver={driverName} isDriver={isDriver} running={running} steersMidTurn={data.capabilities.steersMidTurn} sessionGoing={sessionGoing} terminal={finished} onTakeOver={takeOverNow} onSeeActivity={() => { selectTab("activity"); }} />
           </div>
         ) : tab === "review" && codeTask ? (
           <div className="flex min-h-0 flex-1 flex-col" id="task-tab-review">
             <ReviewTab
               taskId={taskId}
+              projectId={data.projectId}
               projectName={projectName}
               taskKey={data.key}
               prId={params.get("pr")}
@@ -963,39 +1069,14 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           memberName={memberName}
           canSend={data.capabilities.send}
           canReopen={mode.kind === "reopen"}
-          composerWords={
-            mode.kind === "send" || mode.kind === "reopen"
-              ? composerWordsOf(mode, {
-                  agent: agentName,
-                  running,
-                  interrupt: showsInterrupt({ canSend: data.capabilities.send, running, canInterrupt: data.capabilities.interrupt }),
-                  steers: data.capabilities.steersMidTurn,
-                  waits: needs.some((need) => need.kind === "question") ? "question" : needs.some((need) => need.kind === "plan") ? "plan" : replyHint(needs, agentName) === null ? null : "reply",
-                  refine: isRefine,
-                  review: data.kind === "review",
-                  prPlaceholder: placeholderOf(data.prBar),
-                })
-              : null
-          }
-          composerNextTurn={
-            <NextTurnMenu
-              model={data.messageFiles.model?.name ?? data.agent?.model?.name ?? null}
-              effort={effort}
-              canChange={data.capabilities.setEffort && !finished}
-              pending={setEffort.isPending}
-              onChange={(level) => { setEffort.mutate({ taskId, level }); }}
-            />
-          }
+          composerWords={composerWords}
+          composerNextTurn={composerNextTurn}
           {...(mode.kind === "merged"
             ? { instead: <MergedHint inboxHref={data.ticket === null ? null : `/projects/${data.projectId}/inbox?ticket=${encodeURIComponent(data.ticket.key)}`} /> }
             : mode.kind === "none" && data.capabilities.reopenBlocked === "spend_cap"
               ? { instead: <SpendCapComposer /> }
               : {})}
-          // s6.md (ticket 17): the phone's `…` menu holds `Stop` and `Take it local`; the composer adds `Interrupt and send`.
-          composerPhoneMenu={{
-            stop: data.capabilities.stop && !stopped ? { run: () => { stop.mutate({ taskId }); }, stopping, pending: stop.isPending } : null,
-            local: data.kind === "code" ? { load: localLoad, onOpen: () => { setLocalOpened(true); } } : null,
-          }}
+          composerPhoneMenu={composerPhoneMenu}
           canInterrupt={data.capabilities.interrupt}
           running={running}
           agent={threadAgent}
@@ -1041,13 +1122,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           hasEarlier={log.state.olderBefore !== null}
           loadEarlier={log.loadEarlier}
           onFold={recordFold}
-          composerFiles={{
-            projectId: data.projectId,
-            taskId,
-            agent: agentName,
-            messageFiles: data.messageFiles,
-            replying: mode.kind === "send" && replyHint(needs, agentName) !== null,
-          }}
+          composerFiles={composerFiles}
           usageTurns={usageTurns}
           checkoutDirs={checkoutDirs}
           mcpServers={data.agent?.mcpServers ?? noServers}

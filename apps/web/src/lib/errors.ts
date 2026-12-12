@@ -36,3 +36,14 @@ export const errorText = (error: ErrorLike): string | null => {
   if (error.message.length > 0 && error.message.length < 300) return error.message;
   return t("errors.unknown");
 };
+
+/** One line for an unknown caught failure (such as a rejected tRPC mutation), preserving tRPC error codes. */
+export const unknownErrorText = (cause: unknown): string => {
+  if (typeof cause !== "object" || cause === null) return t("errors.unknown");
+  const rawMessage: unknown = Reflect.get(cause, "message");
+  const message = typeof rawMessage === "string" ? rawMessage : "";
+  const rawData: unknown = Reflect.get(cause, "data");
+  const rawCode: unknown = typeof rawData === "object" && rawData !== null ? Reflect.get(rawData, "code") : undefined;
+  const data = typeof rawCode === "string" ? { code: rawCode } : null;
+  return errorText({ message, data }) ?? t("errors.unknown");
+};

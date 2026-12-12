@@ -100,7 +100,9 @@ export const StreamProvider = ({ children }: { readonly children: ReactNode }) =
     notices.current.clear();
     const scopes = new Set<QueryScope>(entities.flatMap(queryScopesOf));
     const historyPrefix = trpc.tasks.history.pathKey();
-    void queryClient.invalidateQueries({ queryKey: trpc.setup.status.queryKey() });
+    if (entities.some((entity) => entity === "organization" || entity === "connection" || entity === "runner")) {
+      void queryClient.invalidateQueries({ queryKey: trpc.setup.status.queryKey() });
+    }
     for (const scope of scopes) {
       if (scope === "tasks") {
         // The open task's live tail arrives on this SSE stream; invalidating `tasks.history` mid-turn
@@ -146,9 +148,10 @@ export const StreamProvider = ({ children }: { readonly children: ReactNode }) =
   );
 
   const status = subscription.status;
+  const hasData = subscription.data !== undefined;
   useEffect(() => {
-    listener.current?.connection(status === "pending" ? "live" : status === "connecting" ? (subscription.data === undefined ? "connecting" : "reconnecting") : "reconnecting");
-  }, [status, subscription.data]);
+    listener.current?.connection(status === "pending" ? "live" : status === "connecting" ? (hasData ? "reconnecting" : "connecting") : "reconnecting");
+  }, [status, hasData]);
 
   useEffect(
     () => () => {

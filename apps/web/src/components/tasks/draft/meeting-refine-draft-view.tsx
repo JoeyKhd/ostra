@@ -71,7 +71,7 @@ export type MeetingDraftBoardView = {
 export type MeetingDraftMemberView = {
   readonly memberId: MemberId;
   readonly displayName: string | null;
-  readonly email: string;
+  readonly email: string | null;
   readonly githubLogin: string | null;
 };
 
@@ -522,12 +522,14 @@ export const ProposedTicketCard = ({
                 {chosenMember !== null ? (
                   <span className="inline-flex min-w-0 items-center gap-1.5">
                     <span className="grid size-4 shrink-0 place-items-center rounded-full bg-sel font-mono text-[9.5px] font-semibold text-text">
-                      {initialsOf(chosenMember.displayName ?? chosenMember.email)}
+                      {initialsOf(chosenMember.displayName ?? chosenMember.email ?? chosenMember.githubLogin ?? chosenMember.memberId)}
                     </span>
-                    <span className="truncate text-text">{chosenMember.displayName ?? chosenMember.email}</span>
-                    <span className="hidden truncate font-mono text-[11px] text-faint sm:inline">
-                      {chosenMember.email}
-                    </span>
+                    <span className="truncate text-text">{chosenMember.displayName ?? chosenMember.email ?? chosenMember.githubLogin ?? chosenMember.memberId}</span>
+                    {chosenMember.email === null ? null : (
+                      <span className="hidden truncate font-mono text-[11px] text-faint sm:inline">
+                        {chosenMember.email}
+                      </span>
+                    )}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-muted">
@@ -540,8 +542,8 @@ export const ProposedTicketCard = ({
                 <SelectItem value="__unassigned__">{t("meetings.refine.unassigned")}</SelectItem>
                 {members.map((member) => (
                   <SelectItem key={member.memberId} value={member.memberId}>
-                    <span>{member.displayName ?? member.email}</span>
-                    <span className="font-mono text-xs text-faint">{member.email}</span>
+                    <span>{member.displayName ?? member.email ?? member.githubLogin ?? member.memberId}</span>
+                    {member.email === null ? null : <span className="font-mono text-xs text-faint">{member.email}</span>}
                   </SelectItem>
                 ))}
               </SelectContent>

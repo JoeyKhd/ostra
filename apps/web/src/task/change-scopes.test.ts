@@ -37,4 +37,9 @@ describe("queryScopesOf", () => {
       expect(queryScopesOf(entity)).toEqual(expect.arrayContaining(["notifications", "home"]));
     }
   });
+
+  it("refreshes review, drafts, and refine on task notices, and trackers, slack, and library on connection notices", () => {
+    expect(queryScopesOf("task")).toEqual(expect.arrayContaining(["review", "drafts", "refine"]));
+    expect(queryScopesOf("connection")).toEqual(expect.arrayContaining(["github", "trackers", "slack", "library"]));
+  });
 });

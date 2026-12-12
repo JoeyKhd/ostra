@@ -105,12 +105,17 @@ export const ShellStateProvider = ({ me, initial, children }: { readonly me: Me;
   const scope = useActionScope();
   const organizationId = me.organization?.id ?? null;
 
-  const found = placeOf(pathname, search.toString());
-  const routed: Place = found ?? { space: "home", row: null };
+  const query = search.toString();
+  const found = useMemo(() => placeOf(pathname, query), [pathname, query]);
+  const routed: Place = useMemo(() => found ?? { space: "home", row: null }, [found]);
   // A task's page learns its project from the task: the page's own `tasks.get`, the same query.
   const routedTask = routed.space === "projects" && routed.taskId !== null ? taskIdSchema.safeParse(routed.taskId) : null;
   const task = useQuery(trpc.tasks.get.queryOptions(routedTask?.success === true ? { taskId: routedTask.data } : skipToken));
-  const place: Place = routed.space === "projects" && routed.taskId !== null && task.data !== undefined ? { ...routed, projectId: task.data.projectId } : routed;
+  const taskProjectId = task.data?.projectId;
+  const place: Place = useMemo(
+    () => (routed.space === "projects" && routed.taskId !== null && taskProjectId !== undefined ? { ...routed, projectId: taskProjectId } : routed),
+    [routed, taskProjectId],
+  );
 
   const projects = useQuery({ ...trpc.projects.list.queryOptions(), enabled: organizationId !== null });
   const [recentProjects, setRecentProjects] = useState<readonly string[]>([]);
@@ -147,7 +152,6 @@ export const ShellStateProvider = ({ me, initial, children }: { readonly me: Me;
   useEffect(() => {
     last.current = {};
   }, [organizationId]);
-  const query = search.toString();
   const here = query === "" ? pathname : `${pathname}?${query}`;
   useEffect(() => {
     last.current = { ...last.current, [routed.space]: here };
@@ -222,29 +226,54 @@ export const ShellStateProvider = ({ me, initial, children }: { readonly me: Me;
   const needsYou = waiting.data?.count ?? null;
   const needsYouByProject = useMemo(() => new Map((waiting.data?.byProject ?? []).map((project) => [project.projectId, project.count] as const)), [waiting.data]);
 
-  const value: ShellState = {
-    me,
-    organizationId,
-    place,
-    placed: found !== null,
-    space: place.space,
-    projectId,
-    band,
-    choice,
-    opened,
-    shown,
-    held,
-    hold: setHeld,
-    toggle,
-    dock,
-    hide,
-    setWidth,
-    peek,
-    peekControl,
-    spaceHref,
-    needsYou,
-    needsYouByProject,
-    recentTasks,
-  };
+  const placed = found !== null;
+  const value = useMemo<ShellState>(
+    () => ({
+      me,
+      organizationId,
+      place,
+      placed,
+      space: place.space,
+      projectId,
+      band,
+      choice,
+      opened,
+      shown,
+      held,
+      hold: setHeld,
+      toggle,
+      dock,
+      hide,
+      setWidth,
+      peek,
+      peekControl,
+      spaceHref,
+      needsYou,
+      needsYouByProject,
+      recentTasks,
+    }),
+    [
+      me,
+      organizationId,
+      place,
+      placed,
+      projectId,
+      band,
+      choice,
+      opened,
+      shown,
+      held,
+      toggle,
+      dock,
+      hide,
+      setWidth,
+      peek,
+      peekControl,
+      spaceHref,
+      needsYou,
+      needsYouByProject,
+      recentTasks,
+    ],
+  );
   return <ShellStateContext.Provider value={value}>{children}</ShellStateContext.Provider>;
 };
