@@ -92,7 +92,7 @@ const ProjectDot = ({ projectId }: { readonly projectId: string }) => (
 /** A ghost trigger in the composer's footer: 28px, no border, `--raise` on hover, a faint chevron. */
 
 /** `⌘ ↵` on macOS and `Ctrl ↵` elsewhere; ⌘ until the browser says which (no hydration mismatch). */
-const useSubmitHint = (): string => {
+export const useSubmitHint = (): string => {
   const [mac, setMac] = useState(true);
   useEffect(() => {
     setMac(/Mac|iPhone|iPad/.test(navigator.userAgent));
@@ -101,7 +101,7 @@ const useSubmitHint = (): string => {
 };
 
 /** A refusal's "… under Models" ends in a teal link to Models (task-new.md, "Refused / error"). Never amber. */
-const ErrorLine = ({ text }: { readonly text: string }) => {
+export const ErrorLine = ({ text }: { readonly text: string }) => {
   const word = "Models";
   const linked = text.endsWith(` ${word}`);
   return (
