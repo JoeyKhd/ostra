@@ -12,6 +12,7 @@ import type { MemberScope } from "../access.ts";
 import { SUBSCRIPTION_TOKEN_LIFETIME_MS } from "../lifecycles/m12-claude.ts";
 import type { AuditLog, ChangeNotices, Clock, CommandOutbox, JobQueue } from "../ports.ts";
 import type { UseCaseResult } from "../use-cases/common.ts";
+import { ensureBuiltInKindProfilesInTx } from "../use-cases/refine-drafts.ts";
 import { CLAUDE_OAUTH_TOKEN_PREFIX } from "./account-kit.ts";
 import type { ClaudeAccountKit } from "./account-kit.ts";
 import { subscriptionConnectedInTx, subscriptionGoneInTx, subscriptionsUsingInTx } from "./moves.ts";
@@ -186,8 +187,10 @@ const connectSubscriptionInTx = async (
   });
   const subscriptionId = claudeSubscriptionIdSchema.parse(created.id);
   await auditInTx(deps, tx, "claude.connected", subscriptionId, { method: token.method });
-  // F-018/c18: the built-in "Claude Code" profile paid by members' subscriptions, once.
+  // F-018/c18: the built-in "Claude Code" profile paid by members' subscriptions, once, plus backfill
+  // unconfigured built-in Refine/Review profiles so review & draft tasks work without an API key.
   await ensureClaudeCodeSubscriptionProfile(tx, scope.organizationId);
+  await ensureBuiltInKindProfilesInTx(tx, scope.organizationId);
   await noticeInTx(deps, tx);
   await subscriptionConnectedInTx(deps, tx, scope.organizationId);
   return { ok: true, subscriptionId, renewed: false };

@@ -8,6 +8,7 @@ import {
   ciLogFileName,
   completeReview,
   diffCommentsForMember,
+  ensureBuiltInKindProfilesInTx,
   isHeadsStale,
   profilesForMember,
   publishReviewToGithub,
@@ -456,7 +457,7 @@ export const reviewRouter = router({
       attachmentIdsOf(finding).flatMap((id) => findingAttachments.filter((attachment) => attachment.taskId === finding.reviewRun.reviewTaskId && attachment.attachmentId === id));
 
     const resolvedReviewProfileId = await reviewProfileInTx(db, { organizationId, defaultReviewProfileId: task.project.defaultReviewProfileId }, task.agentProfileId);
-    const [reviewProfile, ticket, criteria, reviewTaskAnswerable, heldTurns] = await Promise.all([
+    const [initialReviewProfile, ticket, criteria, reviewTaskAnswerable, heldTurns] = await Promise.all([
       loadAgentProfileView(db, organizationId, resolvedReviewProfileId),
       task.ticketId === null ? Promise.resolve(null) : db.ticket.findFirst({ where: { id: task.ticketId, organizationId }, select: { key: true, title: true, url: true, description: true } }),
       acceptedCriteriaOfTicketInTx(db, task.ticketId),
@@ -465,6 +466,12 @@ export const reviewRouter = router({
         ? Promise.resolve([])
         : db.heldTurn.findMany({ where: { taskId: reviewTask.id, organizationId, releasedAt: null }, orderBy: { heldAt: "asc" }, select: { id: true, origin: true, heldAt: true } }),
     ]);
+    let reviewProfile = initialReviewProfile;
+    if ((reviewProfile?.model ?? null) === null) {
+      await db.$transaction((tx) => ensureBuiltInKindProfilesInTx(tx, organizationId));
+      const refreshedProfileId = await reviewProfileInTx(db, { organizationId, defaultReviewProfileId: task.project.defaultReviewProfileId }, task.agentProfileId);
+      reviewProfile = await loadAgentProfileView(db, organizationId, refreshedProfileId);
+    }
 
     const latestRun = runs.at(-1) ?? null;
     const requestedRound = input.round !== undefined && runs.some((run) => run.round === input.round) ? input.round : null;
@@ -476,7 +483,8 @@ export const reviewRouter = router({
             latestRun.heads,
             allRepos.map((repo) => ({ ...repo, ahead: repo.ahead === true })),
           );
-    const askRefusal = aiReviewAskRefusal(askFacts);
+    const askRefusal = aiReviewAskRefusal(askFacts, { allowWhileCiRunning: true });
+    const effectiveRefusal = askRefusal ?? ((reviewProfile?.model ?? null) === null ? ("no-model" as const) : null);
     const caps = ports.adapters.codeHost.capabilities;
     const hasOpenPrs = allRepos.some((repo) => repo.state === "pr_open" && repo.prNumber !== null);
     const draftsByMember = (draftDiffComments ?? []).filter((comment) => comment.state === "draft" && comment.memberId === ctx.scope.memberId);
@@ -505,7 +513,7 @@ export const reviewRouter = router({
             },
       reviewProfile,
       aiReviewOn: task.project.aiReview,
-      canRunAiReview: { allowed: askRefusal === null, refusal: askRefusal },
+      canRunAiReview: { allowed: effectiveRefusal === null, refusal: effectiveRefusal },
       canPublishToGithub: caps.reviewComments && hasOpenPrs,
       headsStale,
       runs: runs.map((run) => ({
@@ -634,7 +642,11 @@ export const reviewRouter = router({
   /** Starts (or re-runs) an AI review run for a code task in review. */
   startRun: taskProcedure("read", taskInput).mutation(async ({ ctx, input }) => {
     const { db, ports } = ctx.deps;
-    const result = await requestAiReview({ db, jobs: ports.jobs, notices: ports.notices, clock: ports.clock, adapters: ports.adapters }, ctx.scope, { taskId: input.taskId });
+    const result = await requestAiReview(
+      { db, jobs: ports.jobs, notices: ports.notices, clock: ports.clock, adapters: ports.adapters },
+      ctx.scope,
+      { taskId: input.taskId, allowWhileCiRunning: true },
+    );
     const asked = unwrap(result, {
       "not-found": "NOT_FOUND",
       unsupported: "PRECONDITION_FAILED",

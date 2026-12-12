@@ -214,7 +214,17 @@
       "repoTabs": "Repositories",
       "noRepos": "No changed repositories or branches on this task yet.",
       "emptyTitle": "No AI review has run yet.",
-      "emptyBody": "Run AI review to inspect the diff, or ask the Review AI directly in the thread.",
+      "emptyBody": "Run AI review to inspect the diff against the task's prompt or ticket.",
+      "refusal": {
+        "unsupported": "This code host doesn't support AI review.",
+        "noOpenPr": "Push a branch or open a pull request before running AI review.",
+        "notInReview": "Move the task into review before running AI review.",
+        "needsYou": "The task is waiting on an answer in Activity first.",
+        "ciRunning": "Checks are still running on the pull request's head.",
+        "agentWorking": "Wait for the coding agent to finish its current turn first.",
+        "alreadyReviewing": "An AI review is already running on this task.",
+        "noModel": "The Code review profile has no model yet. Pick one under Agent profiles."
+      },
       "noFindingsClean": "No open findings in this round.",
       "completedBy": "Completed by {name} · {time}",
       "completedAt": "Review completed · {time}",

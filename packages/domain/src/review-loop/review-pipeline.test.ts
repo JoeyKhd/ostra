@@ -25,6 +25,7 @@ import type { MemberId, OrganizationId, ProjectId } from "@ostra/protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { MemberScope } from "../access.ts";
+import { ensureClaudeCodeSubscriptionProfile } from "../claude/setup.ts";
 import type { JobName, JobPayload } from "../jobs.ts";
 import type { CommandOutbox, JobQueue, Ports } from "../ports.ts";
 import { postgresAuditLog, postgresChangeNotices } from "../postgres-ports.ts";
@@ -1009,6 +1010,52 @@ describe("F-184: agent profile roles and separated review pipeline", () => {
       select: { name: true, builtIn: true, builtInKind: true },
     });
     expect(untouchedCustom).toEqual({ name: "Review", builtIn: false, builtInKind: null });
+  });
+
+  it("F-184/c1: ensureBuiltInKindProfilesInTx backfills unconfigured Refine and Review profiles from built-in Claude subscription profile", async () => {
+    const subOrgRow = await test.db.organization.create({
+      data: {
+        id: randomUUID(),
+        name: `Claude Only Org ${randomUUID().slice(0, 6)}`,
+        slug: `claude-only-${randomUUID().slice(0, 6)}`,
+        createdAt: new Date(NOW),
+      },
+      select: { id: true },
+    });
+    const subOrgId = organizationIdSchema.parse(subOrgRow.id);
+
+    // Seed Refine/Review before any provider or subscription exists (leaving them with no model).
+    const initial = await test.db.$transaction((tx) => ensureBuiltInKindProfilesInTx(tx, subOrgId));
+    const beforeReview = await test.db.agentProfile.findUniqueOrThrow({
+      where: { id: initial.review },
+      select: { adapter: true, paidBy: true, modelCatalogId: true },
+    });
+    expect(beforeReview).toEqual({ adapter: "opencode", paidBy: "key", modelCatalogId: null });
+
+    // Member connects a Claude subscription (no API key provider exists).
+    await test.db.$transaction(async (tx) => {
+      await ensureClaudeCodeSubscriptionProfile(tx, subOrgId);
+      await ensureBuiltInKindProfilesInTx(tx, subOrgId);
+    });
+
+    const [afterReview, afterRefine] = await Promise.all([
+      test.db.agentProfile.findUniqueOrThrow({
+        where: { id: initial.review },
+        select: { adapter: true, paidBy: true, modelCatalogId: true, role: true },
+      }),
+      test.db.agentProfile.findUniqueOrThrow({
+        where: { id: initial.refine },
+        select: { adapter: true, paidBy: true, modelCatalogId: true, role: true },
+      }),
+    ]);
+    expect(afterReview.adapter).toBe("claude-code");
+    expect(afterReview.paidBy).toBe("member_subscription");
+    expect(afterReview.modelCatalogId).not.toBeNull();
+    expect(afterReview.role).toBe("review");
+    expect(afterRefine.adapter).toBe("claude-code");
+    expect(afterRefine.paidBy).toBe("member_subscription");
+    expect(afterRefine.modelCatalogId).not.toBeNull();
+    expect(afterRefine.role).toBe("refine");
   });
 
   it("F-184/c4: replyToReview refuses during fixing/fixing_findings/fixing_ci and while reviewTask is queued or preparing", async () => {

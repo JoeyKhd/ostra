@@ -22,6 +22,7 @@ import type {
 
 import { requireProjectAccess } from "../access.ts";
 import type { MemberScope } from "../access.ts";
+import { CLAUDE_CODE_PROFILE_ADAPTER } from "../claude/setup.ts";
 import { parseBoardMapping } from "../tickets/board-mapping.ts";
 import { ticketWriteKey } from "../tickets/contracts.ts";
 import { BUILT_IN_PROFILE_ADAPTER, ensureBuiltInAgentProfile } from "./agent-profiles.ts";
@@ -99,6 +100,31 @@ export const ensureBuiltInKindProfilesInTx = async (
       effort: true,
     },
   });
+  const baseHasModel = base.modelId !== null || base.modelCatalogId !== null || base.modelCustomName !== null;
+  const claudeSubBase = baseHasModel
+    ? null
+    : await tx.agentProfile.findFirst({
+        where: {
+          organizationId,
+          builtIn: true,
+          adapter: CLAUDE_CODE_PROFILE_ADAPTER,
+          paidBy: "member_subscription",
+          archivedAt: null,
+        },
+        select: {
+          adapter: true,
+          paidBy: true,
+          modelId: true,
+          modelCatalogId: true,
+          modelCustomName: true,
+          providerId: true,
+          effort: true,
+        },
+      });
+  const seedSource =
+    claudeSubBase !== null && (claudeSubBase.modelCatalogId !== null || claudeSubBase.modelCustomName !== null)
+      ? claudeSubBase
+      : { adapter: BUILT_IN_PROFILE_ADAPTER, paidBy: "key" as const, ...base };
   let created = 0;
   const ensure = async (kind: "refine" | "review"): Promise<AgentProfileId> => {
     const dbRole = agentProfileRoleToDb[kind];
@@ -107,10 +133,12 @@ export const ensureBuiltInKindProfilesInTx = async (
       await tx.agentProfile.updateMany({
         where: { id, modelId: null, modelCatalogId: null, modelCustomName: null },
         data: {
-          modelId: base.modelId,
-          modelCatalogId: base.modelCatalogId,
-          modelCustomName: base.modelCustomName,
-          providerId: base.providerId,
+          adapter: seedSource.adapter,
+          paidBy: seedSource.paidBy,
+          modelId: seedSource.modelId,
+          modelCatalogId: seedSource.modelCatalogId,
+          modelCustomName: seedSource.modelCustomName,
+          providerId: seedSource.providerId,
         },
       });
     };
@@ -165,15 +193,16 @@ export const ensureBuiltInKindProfilesInTx = async (
       data: {
         organizationId,
         name: uniqueName,
-        adapter: BUILT_IN_PROFILE_ADAPTER,
+        adapter: seedSource.adapter,
+        paidBy: seedSource.paidBy,
         builtInKind: kind,
         role: dbRole,
         instructions: BUILT_IN_INSTRUCTIONS[kind],
-        modelId: base.modelId,
-        modelCatalogId: base.modelCatalogId,
-        modelCustomName: base.modelCustomName,
-        providerId: base.providerId,
-        effort: base.effort,
+        modelId: seedSource.modelId,
+        modelCatalogId: seedSource.modelCatalogId,
+        modelCustomName: seedSource.modelCustomName,
+        providerId: seedSource.providerId,
+        effort: seedSource.effort,
       },
       select: { id: true },
     });

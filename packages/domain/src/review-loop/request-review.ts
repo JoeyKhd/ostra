@@ -57,13 +57,19 @@ export type AiReviewAskFacts = {
   readonly reviewActive: boolean;
 };
 
+export type AiReviewAskOptions = {
+  /** Separated Review tab allows running AI review immediately while GitHub CI checks are still pending/running. */
+  readonly allowWhileCiRunning?: boolean;
+};
+
 /**
  * Whether a member may ask for an AI review now: the task has at least one reviewable repo
- * (open PR or pushed/ahead branch), CI on open PR heads has finished, the coding agent isn't
- * taking a turn, and no review run is queued/running. Works regardless of `reviewComments`.
- * `null`: it may.
+ * (open PR or pushed/ahead branch), CI on open PR heads has finished (unless `allowWhileCiRunning`
+ * is set), the coding agent isn't taking a turn, and no review run is queued/running. Works
+ * regardless of `reviewComments`. `null`: it may.
  */
-export const aiReviewAskRefusal = (facts: AiReviewAskFacts): AiReviewAskRefusal | null => {
+export const aiReviewAskRefusal = (facts: AiReviewAskFacts, options?: AiReviewAskOptions): AiReviewAskRefusal | null => {
+  const allowWhileCiRunning = options?.allowWhileCiRunning === true;
   switch (facts.state) {
     case "in_review":
       switch (facts.subState) {
@@ -73,6 +79,7 @@ export const aiReviewAskRefusal = (facts: AiReviewAskFacts): AiReviewAskRefusal 
         case "ai_review":
           return "already-reviewing";
         case "ci_running":
+          if (allowWhileCiRunning) break;
           return "ci-running";
         case "fixing_ci":
         case "fixing_findings":
@@ -100,7 +107,7 @@ export const aiReviewAskRefusal = (facts: AiReviewAskFacts): AiReviewAskRefusal 
       return facts.state satisfies never;
   }
   if (facts.openPrs === 0) return "no-open-pr";
-  if (!facts.ciDone) return "ci-running";
+  if (!facts.ciDone && !allowWhileCiRunning) return "ci-running";
   if (facts.reviewActive) return "already-reviewing";
   return null;
 };
@@ -168,7 +175,11 @@ export type RequestAiReviewResult = UseCaseResult<{ readonly round: number }, "n
  * its AI review, and `review.start` gets the round and who asked. Taking over isn't needed: the
  * driver stays the driver.
  */
-export const requestAiReview = (deps: RequestAiReviewDeps, scope: MemberScope, input: { readonly taskId: TaskId }): Promise<RequestAiReviewResult> =>
+export const requestAiReview = (
+  deps: RequestAiReviewDeps,
+  scope: MemberScope,
+  input: { readonly taskId: TaskId; readonly allowWhileCiRunning?: boolean },
+): Promise<RequestAiReviewResult> =>
   deps.db.$transaction(
     async (tx): Promise<RequestAiReviewResult> => {
       const found = await tx.task.findFirst({ where: { id: input.taskId, organizationId: scope.organizationId }, select: { id: true, kind: true, projectId: true, project: { select: { access: true } } } });
@@ -178,7 +189,10 @@ export const requestAiReview = (deps: RequestAiReviewDeps, scope: MemberScope, i
       await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${found.id} FOR UPDATE`;
       const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: found.id } }));
       const refuse = (refusal: AiReviewAskRefusal | "budget-reached"): RequestAiReviewResult => ({ ok: false, error: refusal, message: refusalMessage(refusal) });
-      const refusal = aiReviewAskRefusal(await aiReviewAskFactsInTx(tx, deps.adapters.codeHost.capabilities, code));
+      const refusal = aiReviewAskRefusal(
+        await aiReviewAskFactsInTx(tx, deps.adapters.codeHost.capabilities, code),
+        input.allowWhileCiRunning === true ? { allowWhileCiRunning: true } : undefined,
+      );
       if (refusal !== null) {
         return refuse(refusal);
       }

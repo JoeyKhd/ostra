@@ -255,6 +255,30 @@ export const findingsSummary = (aiReview: boolean, findings: readonly Pick<Revie
   return parts.length === 0 ? t("review.panel.nothingOpen") : parts.join(" · ");
 };
 
+/** Human-readable refusal copy when `Run AI review` is unavailable. */
+export const reviewRefusalWords = (refusal: NonNullable<ReviewPipeline["canRunAiReview"]["refusal"]>): string => {
+  switch (refusal) {
+    case "unsupported":
+      return t("review.pipeline.refusal.unsupported");
+    case "no-open-pr":
+      return t("review.pipeline.refusal.noOpenPr");
+    case "not-in-review":
+      return t("review.pipeline.refusal.notInReview");
+    case "needs-you":
+      return t("review.pipeline.refusal.needsYou");
+    case "ci-running":
+      return t("review.pipeline.refusal.ciRunning");
+    case "agent-working":
+      return t("review.pipeline.refusal.agentWorking");
+    case "already-reviewing":
+      return t("review.pipeline.refusal.alreadyReviewing");
+    case "no-model":
+      return t("review.pipeline.refusal.noModel");
+    default:
+      return refusal satisfies never;
+  }
+};
+
 /** Human-readable label for the separated Review Pipeline stage. */
 export const pipelineStageWords = (state: ReviewPipelineState, reviewTaskState: ReviewPipeline["reviewTaskState"]): string => {
   switch (state) {

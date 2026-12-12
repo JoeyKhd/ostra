@@ -231,4 +231,10 @@ describe("asking for an AI review (2026-12-09, app-targets/ai-review-optional ru
   ] satisfies readonly (readonly [string, AiReviewAskFacts, ReturnType<typeof aiReviewAskRefusal>])[])("F-100/c7: %s", (_name, facts, refusal) => {
     expect(aiReviewAskRefusal(facts)).toBe(refusal);
   });
+
+  it("F-184/c3: allowWhileCiRunning permits manual AI review in the Review tab while GitHub checks are pending", () => {
+    expect(aiReviewAskRefusal({ ...ready, subState: "ci_running", ciDone: false }, { allowWhileCiRunning: true })).toBeNull();
+    expect(aiReviewAskRefusal({ ...ready, subState: "fixing_ci", ciDone: false }, { allowWhileCiRunning: true })).toBe("agent-working");
+    expect(aiReviewAskRefusal({ ...ready, openPrs: 0, subState: "ci_running", ciDone: false }, { allowWhileCiRunning: true })).toBe("no-open-pr");
+  });
 });

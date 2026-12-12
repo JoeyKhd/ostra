@@ -450,4 +450,31 @@ describe("dedicated Review tab and ReviewThread (F-184/c6)", () => {
     );
     expect(singularHtml).toContain("Send 1 fix + instructions");
   });
+
+  it("F-184/c6: review-refusal renders plain English copy instead of raw refusal enum slugs", () => {
+    const html = renderPipeline(
+      makePipeline({
+        pipelineState: "none",
+        runs: [],
+        selectedRound: null,
+        canRunAiReview: { allowed: false, refusal: "no-model" },
+      }),
+      null,
+    );
+    expect(html).toContain('data-testid="review-refusal"');
+    expect(html).toContain("The Code review profile has no model yet. Pick one under Agent profiles.");
+    expect(html).not.toContain(">no-model<");
+
+    const ciHtml = renderPipeline(
+      makePipeline({
+        pipelineState: "none",
+        runs: [],
+        selectedRound: null,
+        canRunAiReview: { allowed: false, refusal: "ci-running" },
+      }),
+      null,
+    );
+    expect(ciHtml).toContain("Checks are still running on the pull request&#x27;s head.");
+    expect(ciHtml).not.toContain(">ci-running<");
+  });
 });

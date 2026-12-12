@@ -360,7 +360,8 @@ const transitionCode = (status: CodeTaskState, input: TaskInput): Transition<Cod
       }
       return refuse(input, from);
     case "review_requested":
-      return (status.state === "in_review" && (status.subState === "waiting_for_reviewer" || status.subState === "awaiting_human")) ||
+      return (status.state === "in_review" &&
+        (status.subState === "waiting_for_reviewer" || status.subState === "awaiting_human" || status.subState === "ci_running")) ||
         (status.state === "needs_you" && status.reason === "round_cap")
         ? moveTo({ state: "in_review", subState: "ai_review" })
         : refuse(input, from);
