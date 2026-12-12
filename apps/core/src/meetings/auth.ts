@@ -3,16 +3,22 @@ import type { Logger, SecretStoreAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import {
   connectorAllowedInProject,
+  extractGoogleServiceAccountSecretRef,
   googleDocsScopes,
+  googleMeetScopes,
   mintGoogleServiceAccountToken,
   parseGoogleServiceAccountKey,
   refreshOAuthToken,
   resolveGoogleEndpoints,
+  storedServerEntrySchema,
 } from "@ostra/domain";
 import type { Clock, OutboundDeps } from "@ostra/domain";
 import { libraryItemIdSchema, projectIdSchema } from "@ostra/protocol";
 import type { LibraryItemId, OrganizationId, ProjectId } from "@ostra/protocol";
 import { z } from "zod";
+
+import { builtinKindOfRemoteUrl } from "../connectors/builtin-tools.ts";
+import type { ConnectorOAuthBroker } from "../connectors/oauth-broker.ts";
 
 // Milestone 17 (F-180, ADR 0079, ADR 0080, ticket 06): resolves a short-lived Google access token
 // for a project-scoped `MeetingSource` or manual meeting import from Milestone 16's team/per-client
@@ -20,6 +26,7 @@ import { z } from "zod";
 // Never exposes credentials to boxes and never logs tokens, refresh tokens, client secrets or emails.
 
 const REFRESH_BUFFER_MS = 60_000;
+const GOOGLE_GALLERY_SLUGS = new Set(["google-docs", "google-drive", "google-meet"]);
 
 const externalIdentitySchema = z.looseObject({
   workspaceDomain: z.string().optional(),
@@ -30,13 +37,7 @@ const externalIdentitySchema = z.looseObject({
   accountLabel: z.string().optional(),
 });
 
-const serverInputsSchema = z.record(
-  z.string(),
-  z.looseObject({
-    secretRef: z.string().optional(),
-    value: z.string().optional(),
-  }),
-);
+export type MeetingOAuthBroker = Pick<ConnectorOAuthBroker, "getValidAccessToken">;
 
 export type MeetingGoogleAuthDeps = {
   readonly db: Db;
@@ -44,6 +45,7 @@ export type MeetingGoogleAuthDeps = {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly outbound: OutboundDeps;
+  readonly oauthBroker?: MeetingOAuthBroker;
   readonly apiBaseUrlOverride?: string | null;
 };
 
@@ -122,24 +124,38 @@ const readSecret = async (
   return got.ok ? got.value : null;
 };
 
-const findServiceAccountSecretRef = (serverInputs: unknown): string | null => {
-  const parsed = serverInputsSchema.safeParse(serverInputs);
+const deleteSecretBestEffort = async (
+  secretStore: SecretStoreAdapter,
+  organizationId: OrganizationId,
+  rawRef: string | null | undefined,
+): Promise<void> => {
+  if (rawRef === null || rawRef === undefined || rawRef.trim() === "") {
+    return;
+  }
+  const parsed = secretRefSchema.safeParse(rawRef);
   if (!parsed.success) {
-    return null;
+    return;
   }
-  const preferredKeys = ["serviceAccountJson", "service_account_json", "GOOGLE_SERVICE_ACCOUNT_JSON", "credentialsJson"];
-  for (const key of preferredKeys) {
-    const ref = parsed.data[key]?.secretRef;
-    if (ref !== undefined && ref.trim() !== "") {
-      return ref;
-    }
+  try {
+    await secretStore.delete(organizationId, parsed.data);
+  } catch {
+    // Best-effort cleanup of superseded OAuth secret.
   }
-  for (const entry of Object.values(parsed.data)) {
-    if (entry.secretRef !== undefined && entry.secretRef.trim() !== "") {
-      return entry.secretRef;
-    }
+};
+
+const isGoogleConnectorItem = (item: {
+  readonly kind: string;
+  readonly gallerySlug: string | null;
+  readonly currentVersion: { readonly serverEntry: unknown } | null;
+}): boolean => {
+  if (item.kind !== "mcp_server") {
+    return false;
   }
-  return null;
+  if (item.gallerySlug !== null && GOOGLE_GALLERY_SLUGS.has(item.gallerySlug)) {
+    return true;
+  }
+  const entry = item.currentVersion === null ? null : storedServerEntrySchema.safeParse(item.currentVersion.serverEntry);
+  return entry?.success === true && builtinKindOfRemoteUrl(entry.data.remoteUrl) === "google-docs";
 };
 
 /**
@@ -163,6 +179,8 @@ export const resolveGoogleConnectionToken = async (
     },
     select: {
       id: true,
+      kind: true,
+      gallerySlug: true,
       projectScope: true,
       healthState: true,
       externalIdentity: true,
@@ -185,13 +203,14 @@ export const resolveGoogleConnectionToken = async (
       },
       currentVersion: {
         select: {
+          serverEntry: true,
           serverInputs: true,
         },
       },
     },
   });
 
-  if (item === null) {
+  if (item === null || !isGoogleConnectorItem(item)) {
     return { ok: false, reason: "not-found", errorCode: "connection_not_found" };
   }
 
@@ -209,6 +228,33 @@ export const resolveGoogleConnectionToken = async (
   }
 
   const workspaceDomains = extractWorkspaceDomains(item.externalIdentity);
+
+  if (deps.oauthBroker !== undefined) {
+    const tokenRes = await deps.oauthBroker.getValidAccessToken(input.organizationId, input.googleConnectionId, {
+      scopes: googleMeetScopes(),
+    });
+    if (tokenRes.ok) {
+      return {
+        ok: true,
+        accessToken: tokenRes.accessToken,
+        workspaceDomains,
+        connectionId,
+        authKind: item.oauthGrant !== null ? "oauth" : "service_account",
+      };
+    }
+    switch (tokenRes.error) {
+      case "not-found":
+        return { ok: false, reason: "not-found", errorCode: "connection_not_found" };
+      case "needs-reauth":
+        return { ok: false, reason: "needs-reauth", errorCode: "needs_reauth" };
+      case "secret-unreadable":
+        return { ok: false, reason: "missing-credentials", errorCode: "secret_unreadable" };
+      case "unavailable":
+        return { ok: false, reason: "refresh-failed", errorCode: "refresh_failed" };
+      default:
+        return tokenRes.error satisfies never;
+    }
+  }
 
   if (item.oauthGrant !== null) {
     const grant = item.oauthGrant;
@@ -280,6 +326,9 @@ export const resolveGoogleConnectionToken = async (
       return { ok: false, reason: "refresh-failed", errorCode: "secret_store_write_failed" };
     }
 
+    const previousAccessRef = grant.accessTokenSecretRef;
+    const previousRefreshRef = grant.refreshTokenSecretRef;
+
     let nextRefreshRef = grant.refreshTokenSecretRef;
     if (refreshed.refreshToken !== null) {
       const putRefresh = await deps.secretStore.put(
@@ -301,6 +350,13 @@ export const resolveGoogleConnectionToken = async (
       },
     });
 
+    if (previousAccessRef !== putAccess.value) {
+      await deleteSecretBestEffort(deps.secretStore, input.organizationId, previousAccessRef);
+    }
+    if (previousRefreshRef !== null && nextRefreshRef !== null && previousRefreshRef !== nextRefreshRef) {
+      await deleteSecretBestEffort(deps.secretStore, input.organizationId, previousRefreshRef);
+    }
+
     deps.logger.info("meetings.google_token_refreshed", {
       organizationId: input.organizationId,
       connectionId,
@@ -310,7 +366,7 @@ export const resolveGoogleConnectionToken = async (
   }
 
   // Service Account fallback (Drive/Docs-only folder sync, ADR 0079 / ADR 0080).
-  const saSecretRef = findServiceAccountSecretRef(item.currentVersion?.serverInputs);
+  const saSecretRef = extractGoogleServiceAccountSecretRef(item.currentVersion?.serverInputs);
   const rawSaJson = await readSecret(deps.secretStore, input.organizationId, saSecretRef);
   if (rawSaJson === null) {
     return { ok: false, reason: "missing-credentials", errorCode: "missing_credentials" };

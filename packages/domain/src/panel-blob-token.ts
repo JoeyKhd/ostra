@@ -21,7 +21,13 @@ export const PANEL_BLOB_PATH = "/panel/v1/blobs";
  * ticket 27), or a file of a library skill an organization admin installs (milestone 8's ticket
  * 30, spec section 5.3). A word, never content.
  */
-export const PANEL_BLOB_PURPOSES = ["skill-file", "draft-image", "library-file"] as const;
+export const PANEL_BLOB_PURPOSES = [
+  "skill-file",
+  "draft-image",
+  "library-file",
+  "meeting-note-snapshot",
+  "meeting-transcript",
+] as const;
 export type PanelBlobPurpose = (typeof PANEL_BLOB_PURPOSES)[number];
 
 /** How long a token lives: a working value. The panel asks core the moment it has made one. */

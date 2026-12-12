@@ -37,10 +37,14 @@ export type PanelBlobEndpointDeps = {
  * MiB, and a library skill's file the library's (milestone 8's ticket 30: the panel's install
  * writes each one through here, as the organization's blob with no task).
  */
+const MEETING_BLOB_MAX_BYTES = 16 * 1024 * 1024;
+
 const capOf = {
   "skill-file": profileLimits.skillFileMaxBytes,
   "draft-image": DRAFT_IMAGE_MAX_BYTES,
   "library-file": skillLimits.fileMaxBytes,
+  "meeting-note-snapshot": MEETING_BLOB_MAX_BYTES,
+  "meeting-transcript": MEETING_BLOB_MAX_BYTES,
 } as const satisfies Record<PanelBlobPurpose, number>;
 
 export const handlePanelBlobEndpoint = (deps: PanelBlobEndpointDeps) => {

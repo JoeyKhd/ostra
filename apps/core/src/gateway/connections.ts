@@ -32,6 +32,7 @@ import { WebSocketServer } from "ws";
 import type { RawData, WebSocket } from "ws";
 import { z } from "zod";
 
+import { safeRequestUrl } from "../http.ts";
 import { salvageEventsFrame } from "../ingest/ingest.ts";
 import { killPoint } from "../kill-points.ts";
 import { bearerToken, runnerIsLive } from "./access-token.ts";
@@ -776,7 +777,11 @@ export const createConnections = (context: GatewayContext, options: ConnectionsO
   };
 
   const handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
-    const url = new URL(request.url ?? "/", "http://ostra.invalid");
+    const url = safeRequestUrl(request.url);
+    if (url === null) {
+      socket.destroy();
+      return;
+    }
     if (url.pathname !== runnerPaths.connect) {
       rejectUpgrade(socket, 404, "not-found", "no such route");
       return;
@@ -962,13 +967,14 @@ export const createConnections = (context: GatewayContext, options: ConnectionsO
     await http.writePresence();
     await closeOrphanedPresences();
     const held = [...peers.values()].filter((peer) => !peer.closed);
-    for (const peer of held) {
-      await db.$executeRaw`
-        UPDATE "runner_presence" SET "lastSeenAt" = now()
-        WHERE "runnerId" = ${peer.runner.runnerId} AND "connectionEpoch" = ${peer.connectionEpoch} AND "disconnectedAt" IS NULL`;
-    }
     if (held.length > 0) {
-      await db.runner.updateMany({ where: { id: { in: held.map((peer) => peer.runner.runnerId) } }, data: { lastSeenAt: new Date(now()) } });
+      const runnerIds = held.map((peer) => peer.runner.runnerId);
+      const epochs = held.map((peer) => peer.connectionEpoch);
+      await db.$executeRaw`
+        UPDATE "runner_presence" AS rp SET "lastSeenAt" = now()
+        FROM unnest(${runnerIds}::text[], ${epochs}::int[]) AS t("runnerId", "connectionEpoch")
+        WHERE rp."runnerId" = t."runnerId" AND rp."connectionEpoch" = t."connectionEpoch" AND rp."disconnectedAt" IS NULL`;
+      await db.runner.updateMany({ where: { id: { in: runnerIds } }, data: { lastSeenAt: new Date(now()) } });
     }
   };
 

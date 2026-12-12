@@ -42,7 +42,7 @@ import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
 import { checkTaskLease, isTaskToken } from "../gateway/task-token.ts";
 import type { TaskTokens } from "../gateway/task-token.ts";
-import { readJsonBody, sendError, sendJson } from "../http.ts";
+import { readJsonBody, safeDecodeURIComponent, sendError, sendJson } from "../http.ts";
 
 // The memory tools' endpoints (F-110, F-111, ADR 0044; milestone 4's ticket 15): what the sidecar's
 // `memory_search`, `memory_read` and `memory_propose` call, on behalf of one task. Each checks the
@@ -162,8 +162,9 @@ export const handleMemoryEndpoint =
       return false;
     }
     const [, rawTaskId, which, rawNoteId] = match;
-    const taskId = taskIdSchema.safeParse(decodeURIComponent(rawTaskId ?? ""));
-    if (!taskId.success) {
+    const decodedTaskId = safeDecodeURIComponent(rawTaskId ?? "");
+    const taskId = decodedTaskId === null ? null : taskIdSchema.safeParse(decodedTaskId);
+    if (taskId?.success !== true) {
       sendError(response, 404, "not-found", "no such task");
       return true;
     }
@@ -283,10 +284,12 @@ export const handleMemoryEndpoint =
     }
 
     if (which?.startsWith("notes/") === true && request.method === "GET") {
-      const noteId = noteIdSchema.safeParse(decodeURIComponent(rawNoteId ?? ""));
-      const note = noteId.success
-        ? await readNote(deps.db, { organizationId: context.organizationId, projectId: context.projectId, noteId: noteId.data, now: deps.clock.now() })
-        : null;
+      const decodedNoteId = safeDecodeURIComponent(rawNoteId ?? "");
+      const noteId = decodedNoteId === null ? null : noteIdSchema.safeParse(decodedNoteId);
+      const note =
+        noteId?.success === true
+          ? await readNote(deps.db, { organizationId: context.organizationId, projectId: context.projectId, noteId: noteId.data, now: deps.clock.now() })
+          : null;
       if (note === null) {
         sendError(response, 404, "not-found", "no such note");
         return true;

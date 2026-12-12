@@ -9,7 +9,7 @@ import type { EnvironmentProposalResponse } from "@ostra/protocol";
 
 import type { AccessTokens } from "../gateway/access-token.ts";
 import type { TaskTokens } from "../gateway/task-token.ts";
-import { readJsonBody, sendError, sendJson } from "../http.ts";
+import { readJsonBody, safeDecodeURIComponent, sendError, sendJson } from "../http.ts";
 import { authorizeTaskCall } from "../memory/endpoints.ts";
 
 // `POST /runner/v1/tasks/:taskId/environment-proposal` (F-113, ADR 0038 amended; milestone 6's
@@ -47,8 +47,9 @@ export const handleEnvironmentProposalEndpoint =
       sendError(response, 404, "not-found", "no such route");
       return true;
     }
-    const taskId = taskIdSchema.safeParse(decodeURIComponent(match[1] ?? ""));
-    if (!taskId.success) {
+    const decodedTaskId = safeDecodeURIComponent(match[1] ?? "");
+    const taskId = decodedTaskId === null ? null : taskIdSchema.safeParse(decodedTaskId);
+    if (taskId?.success !== true) {
       sendError(response, 404, "not-found", "no such task");
       return true;
     }

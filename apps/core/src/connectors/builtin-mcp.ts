@@ -45,7 +45,7 @@ import { z } from "zod";
 
 import { verifyMcpToken } from "../dispatch/endpoints.ts";
 import { bearerToken } from "../gateway/access-token.ts";
-import { readJsonBody, sendError, sendJson } from "../http.ts";
+import { readJsonBody, safeDecodeURIComponent, sendError, sendJson } from "../http.ts";
 import {
   builtinGoogleDocsToolDescriptors,
   builtinKindOfRemoteUrl,
@@ -514,9 +514,11 @@ export const handleBuiltinMcpEndpoint =
     }
 
     const [, rawTaskId, rawConnectorName] = match;
-    const taskId = taskIdSchema.safeParse(decodeURIComponent(rawTaskId ?? ""));
-    const connectorName = agentItemNameSchema.safeParse(decodeURIComponent(rawConnectorName ?? ""));
-    if (!taskId.success || !connectorName.success) {
+    const decodedTaskId = safeDecodeURIComponent(rawTaskId ?? "");
+    const decodedConnectorName = safeDecodeURIComponent(rawConnectorName ?? "");
+    const taskId = decodedTaskId === null ? null : taskIdSchema.safeParse(decodedTaskId);
+    const connectorName = decodedConnectorName === null ? null : agentItemNameSchema.safeParse(decodedConnectorName);
+    if (taskId?.success !== true || connectorName?.success !== true) {
       sendError(response, 404, "not-found", "no such task or built-in connector");
       return true;
     }
@@ -562,19 +564,28 @@ export const handleBuiltinMcpEndpoint =
     const minor = minorFromHeader(typeof minorHeader === "string" ? minorHeader : undefined);
     const logger = deps.logger.child({ component: "builtin-mcp", taskId: taskId.data, projectId });
 
-    const item = await deps.db.libraryItem.findFirst({
-      where: { organizationId, kind: "mcp_server", name: connectorName.data, removedAt: null },
-      select: {
-        id: true,
-        gallerySlug: true,
-        projectScope: true,
-        healthState: true,
-        readOnly: true,
-        writeEnabled: true,
-        projects: { select: { projectId: true } },
-        currentVersion: { select: { serverEntry: true, serverInputs: true } },
-      },
-    });
+    const [latestSession, item] = await Promise.all([
+      deps.db.session.findFirst({
+        where: { taskId: task.id, organizationId: task.organizationId },
+        orderBy: { startedAt: "desc" },
+        select: { agentProfileId: true },
+      }),
+      deps.db.libraryItem.findFirst({
+        where: { organizationId, kind: "mcp_server", name: connectorName.data, removedAt: null },
+        select: {
+          id: true,
+          gallerySlug: true,
+          projectScope: true,
+          healthState: true,
+          readOnly: true,
+          writeEnabled: true,
+          everyProfile: true,
+          projects: { select: { projectId: true } },
+          profiles: { select: { profileId: true } },
+          currentVersion: { select: { serverEntry: true, serverInputs: true } },
+        },
+      }),
+    ]);
     const currentVersion = item?.currentVersion ?? null;
     if (item === null || currentVersion === null) {
       sendError(response, 404, "not-found", "no such built-in connector");
@@ -609,6 +620,32 @@ export const handleBuiltinMcpEndpoint =
         response,
         403,
         encodeRunnerHttpErrorForMinor({ error: { code: "connector-not-allowed", message: "this connector is not allowed on the task's project" } }, minor),
+      );
+      return true;
+    }
+
+    const profileId = latestSession?.agentProfileId ?? null;
+    const profileAttached = profileId === null || item.everyProfile || item.profiles.some((p) => p.profileId === profileId);
+    if (!profileAttached) {
+      await deps.db.$transaction((tx) =>
+        deps.audit.recordInTx(tx, {
+          organizationId,
+          projectId,
+          actor: { kind: "runner", id: runnerId },
+          action: connectorAuditActions.credentialsRefused,
+          entity: "library-item",
+          entityId: itemId,
+          data: { taskId: taskId.data, projectId, leaseEpoch: verified.leaseEpoch, reason: "connector-not-attached", surface: "builtin-mcp" },
+        }),
+      );
+      logger.warn("builtin-mcp.refused", { itemId, reason: "connector-not-attached" });
+      sendJson(
+        response,
+        403,
+        encodeRunnerHttpErrorForMinor(
+          { error: { code: "connector-not-allowed", message: "this connector is not attached to the task's agent profile" } },
+          minor,
+        ),
       );
       return true;
     }

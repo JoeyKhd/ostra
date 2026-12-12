@@ -23,6 +23,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { RawData } from "ws";
 import { z } from "zod";
 
+import { safeRequestUrl } from "../http.ts";
 import { cliTunnelCloseCode, cliTunnelCloseText } from "./tunnels.ts";
 import type { CliTunnelEnd, TunnelHub } from "./tunnels.ts";
 
@@ -452,7 +453,11 @@ export const createCliTunnels = (deps: CliTunnelsDeps): CliTunnels => {
   };
 
   const handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): boolean => {
-    const url = new URL(request.url ?? "/", "http://ostra.invalid");
+    const url = safeRequestUrl(request.url);
+    if (url === null) {
+      socket.destroy();
+      return true;
+    }
     if (url.pathname !== CORE_CLI_TUNNEL_PATH) {
       return false;
     }

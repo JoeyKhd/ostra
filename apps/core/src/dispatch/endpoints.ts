@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Logger } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
-import { connectorAllowedInProject, connectorAuditActions, issueTaskCredentials, storedServerEntrySchema } from "@ostra/domain";
-import type { AuditLog, Clock, ServerAdapters } from "@ostra/domain";
+import { connectorAllowedInProject, connectorAuditActions, isConnectorRunnable, issueTaskCredentials, sourceRuleOf, storedServerEntrySchema } from "@ostra/domain";
+import type { AuditInput, AuditLog, Clock, ServerAdapters } from "@ostra/domain";
 import {
   agentItemNameSchema,
   boxIdSchema,
@@ -28,13 +28,14 @@ import {
 import type { LeaseEpoch, RunnerId, TaskId, TaskTokenResponse } from "@ostra/protocol";
 import { z } from "zod";
 
+import { builtinKindOfRemoteUrl } from "../connectors/builtin-tools.ts";
 import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import type { ConnectorOAuthBroker } from "../connectors/oauth-broker.ts";
 import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
 import { checkTaskLease, isTaskToken } from "../gateway/task-token.ts";
 import type { TaskTokenClaims, TaskTokens } from "../gateway/task-token.ts";
-import { readJsonBody, sendError, sendJson } from "../http.ts";
+import { readJsonBody, safeDecodeURIComponent, sendError, sendJson } from "../http.ts";
 import type { BlobService } from "../blobs/blob-service.ts";
 import { buildTaskSpec } from "./task-spec.ts";
 import type { SpecDeps, TaskSpecSettings } from "./task-spec.ts";
@@ -139,8 +140,9 @@ export const handleTaskEndpoint =
     const rawTaskId = taskMatch !== null ? taskMatch[1] : refreshMatch?.[1];
     const which = taskMatch !== null ? taskMatch[2] : "mcp-refresh";
     const rawConnectorName = refreshMatch !== null ? refreshMatch[2] : undefined;
-    const taskId = taskIdSchema.safeParse(decodeURIComponent(rawTaskId ?? ""));
-    if (!taskId.success) {
+    const decodedTaskId = safeDecodeURIComponent(rawTaskId ?? "");
+    const taskId = decodedTaskId === null ? null : taskIdSchema.safeParse(decodedTaskId);
+    if (taskId?.success !== true) {
       sendError(response, 404, "not-found", "no such task");
       return true;
     }
@@ -301,37 +303,93 @@ export const handleTaskEndpoint =
           return true;
         }
       }
-      const result = await deps.db.$transaction(
-        (tx) =>
-          issueTaskCredentials(
-            {
-              tx,
-              audit: deps.audit,
-              clock: deps.clock,
-              adapters: deps.adapters,
-              mcpToken: mcpTokenFor(deps.signingKey),
-              ...(deps.oauthBroker === undefined
-                ? {}
-                : {
-                    connectors: {
-                      builtinBaseUrl: deps.builtinMcpBaseUrl ?? "http://127.0.0.1:8787",
-                      getValidAccessToken: (organizationId, itemId) =>
-                        deps.oauthBroker?.getValidAccessToken(organizationId, itemId) ??
-                        Promise.resolve({ ok: false as const, error: "not-found" as const }),
-                    },
-                  }),
-            },
-            { taskId: parsed.data.taskId, leaseEpoch: parsed.data.leaseEpoch, runnerId: caller.runnerId },
-          ),
-        { timeout: 30_000 },
+      // Read state and acquire external tokens (`codeHost`, `oauthBroker`, `secretStore`) outside
+      // any outer DB transaction so `oauthBroker`'s inner `SELECT ... FOR UPDATE` transactions
+      // never deadlock the Prisma connection pool; then commit audit rows in a short transaction
+      // after re-verifying the lease still holds.
+      const pendingAudits: AuditInput[] = [];
+      const bufferedAudit: AuditLog = {
+        recordInTx: (_tx, entry) => {
+          pendingAudits.push(entry);
+          return Promise.resolve();
+        },
+      };
+      const result = await issueTaskCredentials(
+        {
+          tx: deps.db,
+          audit: bufferedAudit,
+          clock: deps.clock,
+          adapters: deps.adapters,
+          mcpToken: mcpTokenFor(deps.signingKey),
+          ...(deps.oauthBroker === undefined
+            ? {}
+            : {
+                connectors: {
+                  builtinBaseUrl: deps.builtinMcpBaseUrl ?? "http://127.0.0.1:8787",
+                  getValidAccessToken: (organizationId, itemId) =>
+                    deps.oauthBroker?.getValidAccessToken(organizationId, itemId) ??
+                    Promise.resolve({ ok: false as const, error: "not-found" as const }),
+                },
+              }),
+        },
+        { taskId: parsed.data.taskId, leaseEpoch: parsed.data.leaseEpoch, runnerId: caller.runnerId },
       );
       if (result.ok) {
+        const committed = await deps.db.$transaction(async (tx) => {
+          if (caller.kind === "sidecar") {
+            const check = await checkTaskLease(tx, caller.claims);
+            if (!check.ok) {
+              return check;
+            }
+          } else {
+            const currentTask = await tx.task.findFirst({
+              where: { id: parsed.data.taskId },
+              select: { organizationId: true, leaseEpoch: true },
+            });
+            if (currentTask === null) {
+              return { ok: false as const, error: "not-found" as const };
+            }
+            const currentLease = await tx.lease.findFirst({
+              where: {
+                taskId: parsed.data.taskId,
+                organizationId: currentTask.organizationId,
+                epoch: parsed.data.leaseEpoch,
+                runnerId: caller.runnerId,
+                state: "active",
+              },
+              select: { id: true, box: { select: { executor: true } } },
+            });
+            if (currentLease === null || currentTask.leaseEpoch !== parsed.data.leaseEpoch || currentLease.box.executor !== "host") {
+              return { ok: false as const, error: "stale-lease" as const, currentEpoch: currentTask.leaseEpoch };
+            }
+          }
+          for (const entry of pendingAudits) {
+            await deps.audit.recordInTx(tx, entry);
+          }
+          return { ok: true as const };
+        });
+        if (!committed.ok) {
+          logger.info("task.credentials-refused", { leaseEpoch: parsed.data.leaseEpoch, error: committed.error });
+          if (committed.error === "not-found") {
+            sendError(response, 404, "not-found", "no such task");
+          } else {
+            sendError(response, 409, "stale-lease", "the lease has moved on", { currentEpoch: committed.currentEpoch });
+          }
+          return true;
+        }
         logger.info("task.credentials-issued", { leaseEpoch: parsed.data.leaseEpoch, repos: result.credentials.repos.length });
         // Minor 2 adds the MCP servers' headers; a runner below it sends no such header and gets minor 1's shape.
         const header = request.headers[runnerHeaders.minor];
         const minor = minorFromHeader(typeof header === "string" ? header : undefined);
         sendJson(response, 200, encodeTaskCredentialsForMinor(result.credentials, minor));
         return true;
+      }
+      if (pendingAudits.length > 0) {
+        await deps.db.$transaction(async (tx) => {
+          for (const entry of pendingAudits) {
+            await deps.audit.recordInTx(tx, entry);
+          }
+        });
       }
       logger.info("task.credentials-refused", { leaseEpoch: parsed.data.leaseEpoch, error: result.error });
       switch (result.error) {
@@ -365,8 +423,9 @@ export const handleTaskEndpoint =
         sendError(response, 404, "not-found", "MCP OAuth refresh is not configured on this server");
         return true;
       }
-      const connectorName = agentItemNameSchema.safeParse(decodeURIComponent(rawConnectorName ?? ""));
-      if (!connectorName.success) {
+      const decodedConnectorName = safeDecodeURIComponent(rawConnectorName ?? "");
+      const connectorName = decodedConnectorName === null ? null : agentItemNameSchema.safeParse(decodedConnectorName);
+      if (connectorName?.success !== true) {
         sendError(response, 404, "not-found", "no such connector");
         return true;
       }
@@ -412,20 +471,40 @@ export const handleTaskEndpoint =
 
       const organizationId = organizationIdSchema.parse(task.organizationId);
       const projectId = projectIdSchema.parse(task.projectId);
-      const item = await deps.db.libraryItem.findFirst({
-        where: { organizationId, kind: "mcp_server", name: connectorName.data, removedAt: null },
-        select: {
-          id: true,
-          projectScope: true,
-          projects: { select: { projectId: true } },
-          currentVersion: { select: { serverEntry: true } },
-        },
-      });
+      const [latestSession, item] = await Promise.all([
+        deps.db.session.findFirst({
+          where: { taskId: task.id, organizationId: task.organizationId },
+          orderBy: { startedAt: "desc" },
+          select: { agentProfileId: true },
+        }),
+        deps.db.libraryItem.findFirst({
+          where: { organizationId, kind: "mcp_server", name: connectorName.data, removedAt: null },
+          select: {
+            id: true,
+            projectScope: true,
+            healthState: true,
+            everyProfile: true,
+            projects: { select: { projectId: true } },
+            profiles: { select: { profileId: true } },
+            currentVersion: { select: { serverEntry: true } },
+          },
+        }),
+      ]);
       if (item === null) {
         sendError(response, 404, "not-found", "no such connector");
         return true;
       }
       const itemId = libraryItemIdSchema.parse(item.id);
+      const entry = storedServerEntrySchema.safeParse(item.currentVersion?.serverEntry);
+      if (entry.success && builtinKindOfRemoteUrl(entry.data.remoteUrl) !== null) {
+        logger.warn("task.mcp-refresh-refused", { itemId, projectId, leaseEpoch, reason: "builtin-connector" });
+        sendJson(
+          response,
+          403,
+          encodeRunnerHttpErrorForMinor({ error: { code: "connector-not-allowed", message: "secrets for built-in connectors never leave core" } }, minor),
+        );
+        return true;
+      }
       const allowedProjectIds = item.projects.map((row) => projectIdSchema.parse(row.projectId));
 
       // ADR 0065 / F-175/c3: enforce project scoping on every refresh request before touching tokens.
@@ -446,6 +525,43 @@ export const handleTaskEndpoint =
           response,
           403,
           encodeRunnerHttpErrorForMinor({ error: { code: "connector-not-allowed", message: "this connector is not allowed on the task's project" } }, minor),
+        );
+        return true;
+      }
+
+      const profileId = latestSession?.agentProfileId ?? null;
+      const profileAttached = profileId === null || item.everyProfile || item.profiles.some((row) => row.profileId === profileId);
+      if (!profileAttached) {
+        await deps.db.$transaction((tx) =>
+          deps.audit.recordInTx(tx, {
+            organizationId,
+            projectId,
+            actor: { kind: "runner", id: caller.runnerId },
+            action: connectorAuditActions.credentialsRefused,
+            entity: "library-item",
+            entityId: itemId,
+            data: { taskId: taskId.data, projectId, leaseEpoch, reason: "connector-not-attached" },
+          }),
+        );
+        logger.warn("task.mcp-refresh-refused", { itemId, projectId, leaseEpoch, reason: "connector-not-attached" });
+        sendJson(
+          response,
+          403,
+          encodeRunnerHttpErrorForMinor(
+            { error: { code: "connector-not-allowed", message: "this connector is not attached to the task's agent profile" } },
+            minor,
+          ),
+        );
+        return true;
+      }
+
+      const sourceRule = await sourceRuleOf(deps.db, organizationId);
+      if (!isConnectorRunnable({ healthState: item.healthState }, sourceRule)) {
+        logger.warn("task.mcp-refresh-unhealthy", { itemId, leaseEpoch, healthState: item.healthState });
+        sendJson(
+          response,
+          503,
+          encodeRunnerHttpErrorForMinor({ error: { code: "needs-reauth", message: "this connector is unavailable or requires admin review" } }, minor),
         );
         return true;
       }
@@ -489,7 +605,6 @@ export const handleTaskEndpoint =
         }
       }
 
-      const entry = storedServerEntrySchema.safeParse(item.currentVersion?.serverEntry);
       const fixedHeaders: Record<string, string> = entry.success ? { ...entry.data.fixedHeaders } : {};
       const plainHeaders = Object.keys(fixedHeaders).filter((name) => name.toLowerCase() !== "authorization");
       const headers: Record<string, string> = { ...fixedHeaders, Authorization: `Bearer ${refreshed.accessToken}` };

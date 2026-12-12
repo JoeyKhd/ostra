@@ -37,6 +37,7 @@ import type {
   OutboundDeps,
 } from "@ostra/domain";
 import {
+  blobIdSchema,
   boardIdSchema,
   meetingNoteIdSchema,
   ticketIdSchema,
@@ -57,6 +58,7 @@ import type {
 
 import type { BlobService } from "../blobs/blob-service.ts";
 import { resolveGoogleConnectionToken } from "./auth.ts";
+import type { MeetingOAuthBroker } from "./auth.ts";
 
 // Milestone 17 (F-180, F-181, F-182/c1, F-183/c2, ADR 0080, ticket 06): unified idempotent
 // ingestion pipeline shared by Drive folder polling, Meet space polling, manual pasted Doc URL or
@@ -83,22 +85,26 @@ export type AutoRefineTriggerInput = {
 export type MeetingIngestDeps = {
   readonly db: Db;
   readonly secretStore: SecretStoreAdapter;
-  readonly blobs: Pick<BlobService, "put" | "read">;
+  readonly blobs: Pick<BlobService, "put" | "read"> & Partial<Pick<BlobService, "delete">>;
   readonly audit: AuditLog;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly outbound: OutboundDeps;
+  readonly oauthBroker?: MeetingOAuthBroker;
   readonly apiBaseUrlOverride?: string | null;
   readonly rateBudget?: GoogleMeetRateBudget;
   /** Optional fallback Workspace domains when `externalIdentity` does not list one. */
   readonly workspaceDomains?: readonly string[];
   /** Invoked at most once per note when `canAutoRefineMeeting` allows and `autoRefineTriggeredAt` is claimed. */
-  readonly onAutoRefine?: (input: AutoRefineTriggerInput) => Promise<void>;
+  readonly onAutoRefine?: (input: AutoRefineTriggerInput) => Promise<boolean> | Promise<void>;
 };
 
 export type AutoRefineOutcome =
   | { readonly status: "triggered" }
-  | { readonly status: "skipped"; readonly reason: "disabled" | "outside-attendees" | "already-triggered" | "no-content" };
+  | {
+      readonly status: "skipped";
+      readonly reason: "disabled" | "outside-attendees" | "already-triggered" | "no-content" | "trigger-failed";
+    };
 
 export type IngestNoteOutcome =
   | {
@@ -460,6 +466,7 @@ const evaluateAndTriggerAutoRefine = async (
   }
 
   // Atomically claim auto-refine so concurrent polls can trigger it at most once per note.
+  const claimedAt = new Date(deps.clock.now());
   const claimed = await deps.db.meetingNote.updateMany({
     where: {
       id: input.meetingNoteId,
@@ -468,12 +475,56 @@ const evaluateAndTriggerAutoRefine = async (
       autoRefineTriggeredAt: null,
     },
     data: {
-      autoRefineTriggeredAt: new Date(deps.clock.now()),
+      autoRefineTriggeredAt: claimedAt,
     },
   });
 
   if (claimed.count === 0) {
     return { status: "skipped", reason: "already-triggered" };
+  }
+
+  const releaseClaim = async (): Promise<void> => {
+    await deps.db.meetingNote.updateMany({
+      where: {
+        id: input.meetingNoteId,
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        autoRefineTriggeredAt: claimedAt,
+      },
+      data: {
+        autoRefineTriggeredAt: null,
+      },
+    });
+  };
+
+  if (deps.onAutoRefine !== undefined) {
+    let triggered: boolean;
+    try {
+      const outcome = await deps.onAutoRefine({
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        meetingNoteId: input.meetingNoteId,
+      });
+      triggered = outcome !== false;
+    } catch (error: unknown) {
+      await releaseClaim();
+      deps.logger.warn("meetings.auto_refine_failed", {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        meetingNoteId: input.meetingNoteId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return { status: "skipped", reason: "trigger-failed" };
+    }
+    if (!triggered) {
+      await releaseClaim();
+      deps.logger.warn("meetings.auto_refine_refused", {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        meetingNoteId: input.meetingNoteId,
+      });
+      return { status: "skipped", reason: "trigger-failed" };
+    }
   }
 
   deps.logger.info("meetings.auto_refine_triggered", {
@@ -482,15 +533,31 @@ const evaluateAndTriggerAutoRefine = async (
     meetingNoteId: input.meetingNoteId,
   });
 
-  if (deps.onAutoRefine !== undefined) {
-    await deps.onAutoRefine({
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      meetingNoteId: input.meetingNoteId,
+  return { status: "triggered" };
+};
+
+const deleteSupersededBlobBestEffort = async (
+  deps: Pick<MeetingIngestDeps, "blobs" | "logger">,
+  organizationId: OrganizationId,
+  oldBlobId: string | null,
+  newBlobId: string | null,
+): Promise<void> => {
+  if (deps.blobs.delete === undefined || oldBlobId === null || newBlobId === null || oldBlobId === newBlobId) {
+    return;
+  }
+  const parsed = blobIdSchema.safeParse(oldBlobId);
+  if (!parsed.success) {
+    return;
+  }
+  try {
+    await deps.blobs.delete(organizationId, parsed.data);
+  } catch (error: unknown) {
+    deps.logger.warn("meetings.blob_cleanup_failed", {
+      organizationId,
+      blobId: parsed.data,
+      error: error instanceof Error ? error.name : "unknown",
     });
   }
-
-  return { status: "triggered" };
 };
 
 const parseIsoDateOrNull = (iso: string | null | undefined): Date | null => {
@@ -795,6 +862,8 @@ export const ingestGoogleDoc = async (
       },
       select: { id: true, autoRefineTriggeredAt: true },
     });
+    await deleteSupersededBlobBestEffort(deps, input.organizationId, existing.snapshotBlobId, snapshotBlobId);
+    await deleteSupersededBlobBestEffort(deps, input.organizationId, existing.transcriptBlobId, transcriptBlobId);
     meetingNoteId = meetingNoteIdSchema.parse(updated.id);
     currentAutoRefineTriggeredAt = updated.autoRefineTriggeredAt;
     action = "updated";
@@ -953,7 +1022,12 @@ const ingestEntriesOnlyTranscript = async (
       conferenceRecordName: input.conferenceRecord.name,
       googleDocId: null,
     },
-    select: { id: true, autoRefineTriggeredAt: true },
+    select: {
+      id: true,
+      autoRefineTriggeredAt: true,
+      snapshotBlobId: true,
+      transcriptBlobId: true,
+    },
   });
 
   const participantsJson = participantsToJson(attendance.participants);
@@ -994,6 +1068,8 @@ const ingestEntriesOnlyTranscript = async (
     autoRefineTriggeredAt = created.autoRefineTriggeredAt;
     action = "created";
   } else {
+    const nextSnapshotBlobId = snapshotBlobId ?? existing.snapshotBlobId;
+    const nextTranscriptBlobId = transcriptBlobId ?? existing.transcriptBlobId;
     const updated = await deps.db.meetingNote.update({
       where: { id: existing.id },
       data: {
@@ -1005,13 +1081,15 @@ const ingestEntriesOnlyTranscript = async (
         attendanceTrust: attendance.trust,
         participants: participantsJson,
         fullNotesMarkdown: transcriptMarkdown,
-        snapshotBlobId,
-        transcriptBlobId,
+        snapshotBlobId: nextSnapshotBlobId,
+        transcriptBlobId: nextTranscriptBlobId,
         lastSyncedAt: new Date(nowMs),
         syncErrorCode: null,
       },
       select: { id: true, autoRefineTriggeredAt: true },
     });
+    await deleteSupersededBlobBestEffort(deps, input.organizationId, existing.snapshotBlobId, nextSnapshotBlobId);
+    await deleteSupersededBlobBestEffort(deps, input.organizationId, existing.transcriptBlobId, nextTranscriptBlobId);
     meetingNoteId = meetingNoteIdSchema.parse(updated.id);
     autoRefineTriggeredAt = updated.autoRefineTriggeredAt;
     action = "updated";

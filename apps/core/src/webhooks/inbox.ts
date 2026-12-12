@@ -9,7 +9,7 @@ import type { Jobs } from "@ostra/jobs";
 import { connectionIdSchema, organizationIdSchema, parseJson, webhookDeliveryIdSchema } from "@ostra/protocol";
 import type { ConnectionId, OrganizationId, WebhookDeliveryId } from "@ostra/protocol";
 
-import { readBody, sendJson } from "../http.ts";
+import { readBody, safeDecodeURIComponent, sendJson } from "../http.ts";
 
 // The webhook inbox (ADR 0013, ADR 0047, ADR 0071, ticket 13): `POST /webhooks/linear/:connectionId`,
 // `POST /webhooks/jira/:connectionId` (milestone 11, ticket 07) and `POST /webhooks/github/:connectionId`
@@ -226,6 +226,9 @@ export const createWebhookInbox = (deps: WebhookInboxDeps) => {
     if (!read.ok) {
       return null;
     }
+    if (secrets.size >= 10_000) {
+      secrets.clear();
+    }
     secrets.set(cacheKey, { value: read.value, until: now + SECRET_CACHE_MS });
     return read.value;
   };
@@ -234,8 +237,9 @@ export const createWebhookInbox = (deps: WebhookInboxDeps) => {
     const select = { id: true, organizationId: true, state: true, webhookSecretSecretRef: true } as const;
     let row: { readonly id: string; readonly organizationId: string; readonly state: DbEnum.ConnectionState; readonly webhookSecretSecretRef: string | null } | null = null;
     if (rawId !== undefined) {
-      const id = connectionIdSchema.safeParse(decodeURIComponent(rawId));
-      if (!id.success) {
+      const decodedId = safeDecodeURIComponent(rawId);
+      const id = decodedId === null ? null : connectionIdSchema.safeParse(decodedId);
+      if (id?.success !== true) {
         return { kind: "unknown" };
       }
       row = await deps.db.connection.findFirst({ where: { id: id.data, kind }, select });

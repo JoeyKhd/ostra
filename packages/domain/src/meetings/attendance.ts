@@ -181,13 +181,17 @@ export const classifyAttendanceDetailed = (
           reasons.add("marked_external");
         }
         const domain = emailDomainOf(parsed.email);
-        if (domain === null || internalDomains.size === 0) {
-          if (!external) {
-            unverifiedSignedInCount += 1;
+        if (domain !== null) {
+          if (internalDomains.size === 0) {
+            if (!external) {
+              unverifiedSignedInCount += 1;
+            }
+          } else if (!internalDomains.has(domain)) {
+            external = true;
+            reasons.add("external_domain");
+          } else if (!external) {
+            internalCount += 1;
           }
-        } else if (!internalDomains.has(domain)) {
-          external = true;
-          reasons.add("external_domain");
         } else if (!external) {
           internalCount += 1;
         }
@@ -215,10 +219,7 @@ export const classifyAttendanceDetailed = (
   const trust: MeetingAttendanceTrust =
     outsideCount > 0
       ? "outside_attendees"
-      : anonymousCount === 0 &&
-          phoneCount === 0 &&
-          unverifiedSignedInCount === 0 &&
-          (internalCount === 0 || internalDomains.size > 0)
+      : anonymousCount === 0 && phoneCount === 0 && unverifiedSignedInCount === 0 && internalCount > 0
         ? "internal_only"
         : "unknown";
 

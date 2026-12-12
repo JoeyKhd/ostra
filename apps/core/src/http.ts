@@ -79,3 +79,21 @@ export const sendError = (
   const body: RunnerHttpError = { error: { code, message, ...extra } };
   sendJson(response, status, body);
 };
+
+/** Parses a request's URL against `base`; returns `null` if malformed instead of throwing. */
+export const safeRequestUrl = (raw: string | undefined, base = "http://ostra.invalid"): URL | null => {
+  try {
+    return new URL(raw ?? "/", base);
+  } catch {
+    return null;
+  }
+};
+
+/** Decodes a URI component; returns `null` on malformed percent-encoding instead of throwing. */
+export const safeDecodeURIComponent = (raw: string): string | null => {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+};

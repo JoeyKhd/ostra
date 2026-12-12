@@ -43,6 +43,7 @@ import type { ChangeNotices, Clock, CommandOutbox, HeaderMap, NativeView, Native
 import { previewTunnel, previewViewIdSchema } from "@ostra/protocol";
 import type { PreviewId, PreviewViewId } from "@ostra/protocol";
 
+import { safeDecodeURIComponent } from "../http.ts";
 import type { TunnelHub } from "./tunnels.ts";
 
 // The native preview's proxy (milestone 8, ticket 25, F-144, ADR 0068 "The native preview"). When
@@ -566,6 +567,8 @@ export const createNativePreviews = (deps: NativePreviewsDeps): NativePreviews =
     return { url, signed: `${url.pathname}${url.search}`, send: url.protocol === "https:" ? httpsRequest : httpRequest };
   };
 
+  const FORWARD_HEADER_TIMEOUT_MS = 10_000;
+
   /** Forwards the request to the replica that holds the view's box connection. `false` when that replica didn't hold it. */
   const proxyThere = async (target: string, request: IncomingMessage, response: ServerResponse, headers: HeaderMap, view: NativeView, host: string): Promise<boolean> => {
     const method = request.method ?? "GET";
@@ -573,7 +576,15 @@ export const createNativePreviews = (deps: NativePreviewsDeps): NativePreviews =
     const { url, signed, send } = sendTo(target, forwardPath(view, authority, pathOf(request)));
     const signature = signReplicaRequest(await deps.secret(), { method, path: signed, viewId: view.viewId, at: Date.now() });
     return new Promise((resolve) => {
+      let headerTimer: ReturnType<typeof setTimeout> | undefined;
+      const clearHeaderTimer = (): void => {
+        if (headerTimer !== undefined) {
+          clearTimeout(headerTimer);
+          headerTimer = undefined;
+        }
+      };
       const upstream = send(url, { method, headers: { ...outgoingOf(headers), [REPLICA_SIGNATURE_HEADER]: signature } }, (reply) => {
+        clearHeaderTimer();
         if (reply.headers[REPLICA_REFUSED_HEADER] !== undefined) {
           reply.resume();
           resolve(false);
@@ -589,11 +600,18 @@ export const createNativePreviews = (deps: NativePreviewsDeps): NativePreviews =
           resolve(true);
         });
       });
+      headerTimer = setTimeout(() => {
+        upstream.destroy(new Error("replica-timeout"));
+      }, FORWARD_HEADER_TIMEOUT_MS);
+      headerTimer.unref();
+      upstream.on("close", clearHeaderTimer);
       upstream.on("error", () => {
+        clearHeaderTimer();
         logger.warn("preview.native-forward-failed", { viewId: view.viewId });
         resolve(false);
       });
       response.on("close", () => {
+        clearHeaderTimer();
         upstream.destroy();
         resolve(true);
       });
@@ -708,7 +726,29 @@ export const createNativePreviews = (deps: NativePreviewsDeps): NativePreviews =
       method: "GET",
       headers: { ...outgoingOf(headers), connection: "Upgrade", upgrade: "websocket", "sec-websocket-key": key, [REPLICA_SIGNATURE_HEADER]: signature },
     });
+    let headerTimer: ReturnType<typeof setTimeout> | undefined;
+    const onSocketClose = (): void => {
+      if (headerTimer !== undefined) {
+        clearTimeout(headerTimer);
+        headerTimer = undefined;
+      }
+      upstream.destroy();
+    };
+    const clearHeaderTimer = (): void => {
+      if (headerTimer !== undefined) {
+        clearTimeout(headerTimer);
+        headerTimer = undefined;
+      }
+      socket.off("close", onSocketClose);
+    };
+    headerTimer = setTimeout(() => {
+      upstream.destroy(new Error("replica-timeout"));
+    }, FORWARD_HEADER_TIMEOUT_MS);
+    headerTimer.unref();
+    socket.on("close", onSocketClose);
+    upstream.on("close", clearHeaderTimer);
     upstream.on("upgrade", (reply, tunnel, tunnelHead) => {
+      clearHeaderTimer();
       tunnel.on("error", () => undefined);
       const accept = first(reply.headers["sec-websocket-accept"]);
       if (accept === undefined || socket.destroyed) {
@@ -727,10 +767,12 @@ export const createNativePreviews = (deps: NativePreviewsDeps): NativePreviews =
       onOpen();
     });
     upstream.on("response", (reply) => {
+      clearHeaderTimer();
       reply.resume();
       refuseUpgrade(socket, reply.headers[REPLICA_REFUSED_HEADER] !== undefined ? 503 : (reply.statusCode ?? 502));
     });
     upstream.on("error", () => {
+      clearHeaderTimer();
       logger.warn("preview.native-forward-failed", { viewId: view.viewId, upgrade: true });
       refuseUpgrade(socket, 502);
     });
@@ -801,7 +843,8 @@ export const createNativePreviews = (deps: NativePreviewsDeps): NativePreviews =
       return "not-ours";
     }
     const found = forwardPattern.exec(raw);
-    const viewId = found === null ? null : previewViewIdSchema.safeParse(decodeURIComponent(found[1] ?? ""));
+    const decodedViewId = found === null ? null : safeDecodeURIComponent(found[1] ?? "");
+    const viewId = decodedViewId === null ? null : previewViewIdSchema.safeParse(decodedViewId);
     const signature = request.headers[REPLICA_SIGNATURE_HEADER];
     if (found === null || viewId?.success !== true || typeof signature !== "string" || !verifyReplicaRequest(await deps.secret(), { method, path: raw, viewId: viewId.data }, signature, Date.now())) {
       logger.warn("preview.forward-refused", { route: "native" });

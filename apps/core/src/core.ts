@@ -588,7 +588,7 @@ export const startCore = async (
     publicUrl: settings.publicUrl,
     apiUrl: settings.slackApiUrl,
   });
-  const slackPrompts = createSlackPromptMemory();
+  const slackPrompts = createSlackPromptMemory({ clock: systemClock });
   const slackConversationsDeps = {
     db,
     jobs,
@@ -604,6 +604,7 @@ export const startCore = async (
     prompts: slackPrompts,
     spendCap: { capMicroUsd: settings.taskSpendCapMicroUsd, capTokens: settings.taskTokenCap },
     timers,
+    linkedDocs: linkedDocsDeps,
   };
   const onSlackAccepted = (payload: Parameters<typeof processSlackInbound>[1]): void => {
     // Sub-3s interactive fast path (`views.open` / button clicks); `processSlackInbound` claims
@@ -665,6 +666,7 @@ export const startCore = async (
     db,
     jobs,
     secretStore: adapters.secretStore,
+    oauthBroker,
     blobs,
     audit: postgresAuditLog,
     clock: systemClock,
@@ -678,10 +680,11 @@ export const startCore = async (
     },
     apiBaseUrlOverride: settings.connectors.googleApiUrl,
     onAutoRefine: async (input) => {
-      await startMeetingRefineTask(
+      const result = await startMeetingRefineTask(
         { db, jobs, notices, audit: postgresAuditLog, clock: systemClock, blobs, logger },
         { organizationId: input.organizationId, projectId: input.projectId, meetingNoteId: input.meetingNoteId, memberId: null },
       );
+      return result.ok;
     },
   };
   await jobs.work("meetings.poll-sources", pollSourcesHandler(meetingsPollerDeps), { localConcurrency: 1 });

@@ -40,7 +40,7 @@ import { bearerToken } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
 import { checkTaskLease, isTaskToken } from "../gateway/task-token.ts";
 import type { TaskTokenClaims, TaskTokens } from "../gateway/task-token.ts";
-import { readBody, sendJson } from "../http.ts";
+import { readBody, safeRequestUrl, sendJson } from "../http.ts";
 import type { RouteHandler } from "../server.ts";
 import { createCliTunnels } from "./cli-tunnel.ts";
 import type { CliTunnels } from "./cli-tunnel.ts";
@@ -358,7 +358,11 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
     if (native?.handleForwardedUpgrade(request, socket, head) === true) {
       return true;
     }
-    const url = new URL(request.url ?? "/", "http://ostra.invalid");
+    const url = safeRequestUrl(request.url);
+    if (url === null) {
+      socket.destroy();
+      return true;
+    }
     if (url.pathname !== previewPaths.connection) {
       return false;
     }
@@ -370,6 +374,8 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
   };
 
   // ---------- forwarding to the replica that holds a view ----------
+
+  const FORWARD_HEADER_TIMEOUT_MS = 10_000;
 
   /**
    * Sends the request on to `target`, the replica in the view's presence, signed (Q305), and
@@ -387,6 +393,13 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
     const url = new URL(pathAndQuery, target);
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
     await new Promise<void>((resolve) => {
+      let headerTimer: ReturnType<typeof setTimeout> | undefined;
+      const clearHeaderTimer = (): void => {
+        if (headerTimer !== undefined) {
+          clearTimeout(headerTimer);
+          headerTimer = undefined;
+        }
+      };
       const upstream = send(
         url,
         {
@@ -397,6 +410,7 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
           },
         },
         (answer) => {
+          clearHeaderTimer();
           const headers: Record<string, string> = { "cache-control": "no-store" };
           const type = answer.headers["content-type"];
           if (type !== undefined) {
@@ -415,7 +429,13 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
           });
         },
       );
+      headerTimer = setTimeout(() => {
+        upstream.destroy(new Error("replica-timeout"));
+      }, FORWARD_HEADER_TIMEOUT_MS);
+      headerTimer.unref();
+      upstream.on("close", clearHeaderTimer);
       upstream.on("error", () => {
+        clearHeaderTimer();
         logger.warn("preview.forward-failed", { viewId });
         if (response.headersSent) {
           response.destroy();
@@ -425,6 +445,7 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
         resolve();
       });
       response.on("close", () => {
+        clearHeaderTimer();
         upstream.destroy();
         resolve();
       });
@@ -611,10 +632,19 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
     const at = now();
     const recent = (httpFrameTimes.get(viewId) ?? []).filter((time) => at - time < 1_000);
     if (recent.length + count > runnerLimits.httpCarrierFramesPerSecond) {
-      httpFrameTimes.set(viewId, recent);
+      if (recent.length === 0) {
+        httpFrameTimes.delete(viewId);
+      } else {
+        httpFrameTimes.set(viewId, recent);
+      }
       return true;
     }
-    httpFrameTimes.set(viewId, [...recent, ...Array.from({ length: count }, () => at)]);
+    const next = [...recent, ...Array.from({ length: count }, () => at)];
+    if (next.length === 0) {
+      httpFrameTimes.delete(viewId);
+    } else {
+      httpFrameTimes.set(viewId, next);
+    }
     return false;
   };
 
@@ -685,6 +715,7 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
       hub.holdHttp(viewId);
       // A close that committed since the read above: the view stays closed, and this replica holds nothing of it.
       if ((await markViewConnected(deps.db, viewId, me, now())) === null) {
+        httpFrameTimes.delete(viewId);
         hub.close(viewId, "closed");
         framesAnswer(response, 410, { code: "view-closed" });
         return;
@@ -709,6 +740,7 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
     }
     const end = (viewId: PreviewViewId, reason: "closed" | "stale-lease"): void => {
       logger.info("preview.view-ended", { viewId, reason });
+      httpFrameTimes.delete(viewId);
       if (streamed.has(viewId)) {
         hub.close(viewId, reason);
       } else {
@@ -772,6 +804,7 @@ export const createPreviews = (deps: PreviewsDeps): Previews => {
     },
     stop: async () => {
       clearInterval(checkTimer);
+      httpFrameTimes.clear();
       native?.stop();
       hub.stop();
       cliTunnels.stop();

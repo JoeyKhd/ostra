@@ -1,3 +1,4 @@
+import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { Logger, SecretRef, SecretStoreAdapter } from "@ostra/adapter-sdk";
 import type { Db } from "@ostra/db";
 import { libraryVersionFilesSchema, storedServerInputsSchema, storedSkillFilesSchema } from "@ostra/domain";
@@ -57,7 +58,12 @@ const secretRefsOf = (inputs: StoredServerInputs): readonly SecretRef[] =>
 
 type OrganizationPass = { readonly blobsDeleted: number; readonly secretsDeleted: number; readonly failed: number; readonly skipped: boolean };
 
-const cleanUpOrganization = async (deps: LibraryCleanupDeps, organizationId: OrganizationId, settledBefore: number): Promise<OrganizationPass> => {
+const cleanUpOrganization = async (
+  deps: LibraryCleanupDeps,
+  organizationId: OrganizationId,
+  settledBefore: number,
+  now: number,
+): Promise<OrganizationPass> => {
   const items = await deps.db.libraryItem.findMany({
     where: { organizationId },
     select: { id: true, removedAt: true, updatedAt: true, versions: { select: { state: true, files: true, serverInputs: true, fetchedAt: true, decidedAt: true } } },
@@ -142,19 +148,60 @@ const cleanUpOrganization = async (deps: LibraryCleanupDeps, organizationId: Org
       failed += 1;
     }
   }
+  const expiredAttempts = await deps.db.oAuthAttempt.findMany({
+    where: { organizationId, expiresAt: { lt: new Date(now) } },
+    select: { id: true, codeVerifierSecretRef: true },
+    orderBy: { expiresAt: "asc" },
+  });
+  const expiredAttemptIds: string[] = [];
+  for (const attempt of expiredAttempts) {
+    let secretCleared = true;
+    if (attempt.codeVerifierSecretRef !== "") {
+      const ref = secretRefSchema.safeParse(attempt.codeVerifierSecretRef);
+      if (ref.success) {
+        const deleted = await deps.secretStore.delete(organizationId, ref.data);
+        if (deleted.ok) {
+          secretsDeleted += 1;
+        } else if (deleted.error.code !== "not-found") {
+          deps.logger.warn("library.cleanup.oauth-attempt-secret-delete-failed", {
+            organizationId,
+            attemptId: attempt.id,
+            code: deleted.error.code,
+          });
+          failed += 1;
+          secretCleared = false;
+        }
+      }
+    }
+    if (secretCleared) {
+      expiredAttemptIds.push(attempt.id);
+    }
+  }
+  if (expiredAttemptIds.length > 0) {
+    await deps.db.oAuthAttempt.deleteMany({
+      where: { organizationId, id: { in: expiredAttemptIds } },
+    });
+  }
   return { blobsDeleted, secretsDeleted, failed, skipped: false };
 };
 
 /** One pass over every organization that has, or had, a library item. Idempotent: a second pass deletes nothing more. */
 export const cleanUpLibrary = async (deps: LibraryCleanupDeps): Promise<LibraryCleanup> => {
-  const settledBefore = deps.clock.now() - LIBRARY_CLEANUP_GRACE_MS;
-  const organizations = await deps.db.organization.findMany({ where: { libraryItems: { some: {} } }, select: { id: true }, orderBy: { createdAt: "asc" } });
+  const now = deps.clock.now();
+  const settledBefore = now - LIBRARY_CLEANUP_GRACE_MS;
+  const organizations = await deps.db.organization.findMany({
+    where: {
+      OR: [{ libraryItems: { some: {} } }, { oauthAttempts: { some: { expiresAt: { lt: new Date(now) } } } }],
+    },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+  });
   let blobsDeleted = 0;
   let secretsDeleted = 0;
   let failed = 0;
   let skipped = 0;
   for (const organization of organizations) {
-    const pass = await cleanUpOrganization(deps, organizationIdSchema.parse(organization.id), settledBefore);
+    const pass = await cleanUpOrganization(deps, organizationIdSchema.parse(organization.id), settledBefore, now);
     blobsDeleted += pass.blobsDeleted;
     secretsDeleted += pass.secretsDeleted;
     failed += pass.failed;

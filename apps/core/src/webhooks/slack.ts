@@ -82,6 +82,9 @@ export const createSlackWebhookHandler = (deps: SlackWebhookDeps) => {
     if (secret === null) {
       return null;
     }
+    if (secretCache.size >= 10_000) {
+      secretCache.clear();
+    }
     secretCache.set(cacheKey, { value: secret, until: now + SECRET_CACHE_MS });
     return secret;
   };

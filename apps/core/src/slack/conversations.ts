@@ -34,6 +34,8 @@ import {
 } from "@ostra/protocol";
 import type { OrganizationId, ProjectId, SlackInstallationId, TaskId } from "@ostra/protocol";
 
+import { prefetchLinkedDocsForPromptMessage } from "../connectors/linked-docs.ts";
+import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import {
   handleSlackBlockAction,
   handleSlackViewSubmission,
@@ -90,20 +92,71 @@ const auditIgnoredExternal = async (
   );
 };
 
+const prefetchSlackLinkedDocs = async (
+  linkedDocs: LinkedDocsPrefetchDeps,
+  logger: SlackConversationsDeps["logger"],
+  input: {
+    readonly organizationId: OrganizationId;
+    readonly projectId: ProjectId;
+    readonly taskId: TaskId;
+    readonly text: string;
+  },
+): Promise<void> => {
+  try {
+    await prefetchLinkedDocsForPromptMessage(linkedDocs, {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      taskId: input.taskId,
+      origin: "slack_prompt",
+      text: input.text,
+    });
+  } catch (error: unknown) {
+    logger.warn("slack.linked-docs.prefetch-failed", {
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      taskId: input.taskId,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+};
+
 /**
  * Claims an inbound event row by setting `processedAt` atomically (compare-and-set on
- * `processedAt: null`). Returns `true` for the single winner, `false` if already processed.
+ * `processedAt: null`). Returns the claim timestamp for the single winner, `null` if already processed.
  */
 const claimInboundProcessing = async (
   deps: Pick<SlackConversationsDeps, "db" | "clock">,
   installationId: SlackInstallationId,
   deliveryKey: string,
-): Promise<boolean> => {
+): Promise<Date | null> => {
+  const claimedAt = new Date(deps.clock.now());
   const claimed = await deps.db.slackInboundEvent.updateMany({
     where: { installationId, deliveryKey, processedAt: null },
-    data: { processedAt: new Date(deps.clock.now()) },
+    data: { processedAt: claimedAt },
   });
-  return claimed.count === 1;
+  return claimed.count === 1 ? claimedAt : null;
+};
+
+/** Releases an inbound claim if execution threw so retries or fallback workers can reprocess it. */
+const releaseInboundClaim = async (
+  deps: Pick<SlackConversationsDeps, "db" | "logger">,
+  organizationId: OrganizationId,
+  installationId: SlackInstallationId,
+  deliveryKey: string,
+  claimedAt: Date,
+): Promise<void> => {
+  try {
+    await deps.db.slackInboundEvent.updateMany({
+      where: { installationId, deliveryKey, processedAt: claimedAt },
+      data: { processedAt: null },
+    });
+  } catch (releaseError: unknown) {
+    deps.logger.warn("slack.inbound.release-claim-failed", {
+      organizationId,
+      installationId,
+      error: releaseError instanceof Error ? releaseError.name : "unknown",
+    });
+  }
 };
 
 /**
@@ -115,13 +168,28 @@ export const processSlackInbound = async (
   payload: JobPayload<"slack.inbound">,
   options: { readonly skipClaim?: boolean } = {},
 ): Promise<SlackInboundOutcome> => {
+  let claimedAt: Date | null = null;
   if (options.skipClaim !== true) {
-    const claimed = await claimInboundProcessing(deps, payload.installationId, payload.deliveryKey);
-    if (!claimed) {
+    claimedAt = await claimInboundProcessing(deps, payload.installationId, payload.deliveryKey);
+    if (claimedAt === null) {
       return { outcome: "duplicate" };
     }
   }
 
+  try {
+    return await executeSlackInbound(deps, payload);
+  } catch (error: unknown) {
+    if (claimedAt !== null) {
+      await releaseInboundClaim(deps, payload.organizationId, payload.installationId, payload.deliveryKey, claimedAt);
+    }
+    throw error;
+  }
+};
+
+const executeSlackInbound = async (
+  deps: SlackConversationsDeps,
+  payload: JobPayload<"slack.inbound">,
+): Promise<SlackInboundOutcome> => {
   const { organizationId, installationId, event } = payload;
 
   switch (event.kind) {
@@ -190,19 +258,32 @@ export const processSlackInbound = async (
         slackUserId: event.slackUserId,
         fallbackTeamId: event.userTeamId,
       });
+      if (!profile.verified) {
+        if (profile.retryable) {
+          throw new Error(`slack users.info transient failure (${profile.errorCode})`);
+        }
+        deps.logger.warn("slack.user-info.unverified", {
+          organizationId,
+          installationId,
+          surface: "user_connection",
+          errorCode: profile.errorCode,
+        });
+        return { outcome: "refused", reason: "user-unverified" };
+      }
       if (
         profile.isBot ||
         profile.deleted ||
         profile.isStranger ||
-        (profile.userTeamId !== null && profile.userTeamId !== installation.teamId)
+        profile.userTeamId !== installation.teamId
       ) {
+        const reason = profile.isBot ? "bot" : profile.deleted ? "deleted" : "outsider";
         await auditIgnoredExternal(deps, {
           organizationId,
           installationId,
-          reason: profile.isBot ? "bot" : profile.deleted ? "deleted" : "outsider",
+          reason,
           surface: "user_connection",
         });
-        return { outcome: "ignored", reason: profile.isBot ? "bot" : "outsider" };
+        return { outcome: "ignored", reason };
       }
       const created = await createSlackLinkState(
         { db: deps.db, clock: deps.clock },
@@ -249,6 +330,18 @@ export const processSlackInbound = async (
         slackUserId: event.slackUserId,
         fallbackTeamId: event.userTeamId,
       });
+      if (!profile.verified) {
+        if (profile.retryable) {
+          throw new Error(`slack users.info transient failure (${profile.errorCode})`);
+        }
+        deps.logger.warn("slack.user-info.unverified", {
+          organizationId,
+          installationId,
+          surface: "agent_session_stopped",
+          errorCode: profile.errorCode,
+        });
+        return { outcome: "refused", reason: "user-unverified" };
+      }
       const actor = await resolveSlackActor(deps.db, {
         organizationId,
         installationId,
@@ -324,6 +417,18 @@ export const processSlackInbound = async (
         fallbackTeamId: event.userTeamId,
         fallbackIsBot: event.isBot,
       });
+      if (!profile.verified) {
+        if (profile.retryable) {
+          throw new Error(`slack users.info transient failure (${profile.errorCode})`);
+        }
+        deps.logger.warn("slack.user-info.unverified", {
+          organizationId,
+          installationId,
+          surface: event.source,
+          errorCode: profile.errorCode,
+        });
+        return { outcome: "refused", reason: "user-unverified" };
+      }
 
       const actor = await resolveSlackActor(deps.db, {
         organizationId,
@@ -562,6 +667,14 @@ export const processSlackInbound = async (
             });
             return { outcome: "refused", reason: started.error };
           }
+          if (deps.linkedDocs !== undefined && decision.prompt.trim() !== "") {
+            await prefetchSlackLinkedDocs(deps.linkedDocs, deps.logger, {
+              organizationId,
+              projectId: decision.projectId,
+              taskId: started.taskId,
+              text: decision.prompt,
+            });
+          }
           await deps.statusUpdater.postInitialStatusCard({ organizationId, taskId: started.taskId });
           return { outcome: "started", taskId: started.taskId, taskKind };
         }
@@ -681,6 +794,14 @@ export const processSlackInbound = async (
           if (!steered.ok) {
             return { outcome: "refused", reason: steered.error };
           }
+          if (deps.linkedDocs !== undefined && project !== null && decision.prompt.trim() !== "") {
+            await prefetchSlackLinkedDocs(deps.linkedDocs, deps.logger, {
+              organizationId,
+              projectId: project.id,
+              taskId: decision.taskId,
+              text: decision.prompt,
+            });
+          }
           deps.statusUpdater.scheduleUpdate(organizationId, decision.taskId);
           return { outcome: "steered", taskId: decision.taskId, mode: decision.mode };
         }
@@ -726,6 +847,14 @@ export const processSlackInbound = async (
           });
           if (!reopened.ok) {
             return { outcome: "refused", reason: reopened.error };
+          }
+          if (deps.linkedDocs !== undefined && project !== null && decision.prompt.trim() !== "") {
+            await prefetchSlackLinkedDocs(deps.linkedDocs, deps.logger, {
+              organizationId,
+              projectId: project.id,
+              taskId: decision.taskId,
+              text: decision.prompt,
+            });
           }
           deps.statusUpdater.scheduleUpdate(organizationId, decision.taskId);
           return { outcome: "reopened", taskId: decision.taskId };

@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 
 import type { Logger } from "@ostra/adapter-sdk";
 
-import { sendJson } from "./http.ts";
+import { safeRequestUrl, sendError, sendJson } from "./http.ts";
 
 // Core's HTTP server (ADR 0016): the runner gateway, and later the webhook inbox and the task spec
 // and credentials endpoints. Each piece is a route handler that says whether it took the request.
@@ -40,7 +40,11 @@ export const createCoreServer = (options: {
 }): CoreServer => {
   const hosts = options.hosts;
   const server = createServer({ keepAliveTimeout: 65_000 }, (request, response) => {
-    const url = new URL(request.url ?? "/", "http://ostra.invalid");
+    const url = safeRequestUrl(request.url);
+    if (url === null) {
+      sendError(response, 400, "bad-request", "malformed request url");
+      return;
+    }
     const handle = async (): Promise<void> => {
       if (hosts?.takes(request.headers.host) === true) {
         await hosts.handle(request, response);
@@ -72,11 +76,16 @@ export const createCoreServer = (options: {
   server.headersTimeout = 30_000;
   server.requestTimeout = 30_000;
   server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-    if (hosts?.takes(request.headers.host) === true) {
-      hosts.upgrade(request, socket, head);
-      return;
+    try {
+      if (hosts?.takes(request.headers.host) === true) {
+        hosts.upgrade(request, socket, head);
+        return;
+      }
+      options.upgrade(request, socket, head);
+    } catch (error: unknown) {
+      options.logger.error("http.upgrade-failed", { error: error instanceof Error ? error.name : "unknown" });
+      socket.destroy();
     }
-    options.upgrade(request, socket, head);
   });
   server.on("clientError", (_error, socket) => {
     socket.destroy();

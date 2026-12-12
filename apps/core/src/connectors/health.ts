@@ -274,6 +274,17 @@ export const checkConnectorHealth = async (
     }
 
     if (diff.hasChanges) {
+      // If an admin already dismissed this exact candidate hash (`healthState === "active"` with
+      // matching `pendingToolListHash`), treat it as acknowledged until tools change to a different hash.
+      if (item.healthState === "active" && item.pendingToolListHash === diff.currentHash) {
+        await deps.db.libraryItem.update({
+          where: { id: item.id },
+          data: { lastHealthCheckAt: new Date(now), lastErrorCode: null },
+        });
+        active += 1;
+        continue;
+      }
+
       // Tool-list rug-pull detected (F-179/c3, Q407)!
       const changed = diff.metadataChangedOnly ? [...probe.tools.map((t) => t.name)].sort() : [];
       const pendingPayload = toolListDiffSchema.parse({
@@ -282,7 +293,7 @@ export const checkConnectorHealth = async (
         changed,
       });
 
-      const alreadyRecordedSamePending = item.healthState === "tools_changed" && item.pendingToolListHash === diff.currentHash;
+      const alreadyRecordedSamePending = item.pendingToolListHash === diff.currentHash;
       await deps.db.$transaction(async (tx) => {
         await tx.libraryItem.update({
           where: { id: item.id },
@@ -434,19 +445,21 @@ export const dismissConnectorToolChanges = async (
   const result = await deps.db.$transaction(async (tx) => {
     const item = await tx.libraryItem.findFirst({
       where: { id: input.itemId, organizationId: input.organizationId, kind: "mcp_server", removedAt: null },
-      select: { id: true, pendingToolListHash: true },
+      select: { id: true, healthState: true, pendingToolListHash: true },
     });
     if (item === null) {
       return { ok: false as const, error: "not-found" as const };
     }
-    if (item.pendingToolListHash === null) {
+    if (item.pendingToolListHash === null || item.healthState !== "tools_changed") {
       return { ok: false as const, error: "no-pending-changes" as const };
     }
 
+    // Preserve `pendingToolListHash` as the acknowledged hash so the next health check does not
+    // immediately re-alert unless the remote tool list changes to a different hash.
     await tx.libraryItem.update({
       where: { id: item.id },
       data: {
-        pendingToolListHash: null,
+        pendingToolListHash: item.pendingToolListHash,
         pendingToolNames: Prisma.DbNull,
         healthState: "active",
         lastErrorCode: null,

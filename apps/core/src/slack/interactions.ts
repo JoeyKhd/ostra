@@ -1,4 +1,4 @@
-import type { Logger, SecretStoreAdapter } from "@ostra/adapter-sdk";
+import type { AdapterError, Logger, SecretStoreAdapter } from "@ostra/adapter-sdk";
 import {
   parseAnswerModalMetadata,
   parseNeedsYouButtonValue,
@@ -50,6 +50,8 @@ import {
 import type { NeedsYouItemId, OrganizationId, QuestionId, SlackInstallationId, TaskId } from "@ostra/protocol";
 import { z } from "zod";
 
+import { prefetchLinkedDocsForPromptMessage } from "../connectors/linked-docs.ts";
+import type { LinkedDocsPrefetchDeps } from "../connectors/linked-docs.ts";
 import { taskUrlOf } from "../tracker/writer.ts";
 import type { SlackStatusUpdater } from "./status-updater.ts";
 import { readSlackSecret } from "./token-refresh.ts";
@@ -80,36 +82,69 @@ export type SlackPromptMemory = {
   readonly markBindPrompted: (key: string) => boolean;
 };
 
-export const createSlackPromptMemory = (): SlackPromptMemory => {
-  const pendingDms = new Map<string, PendingDmPrompt>();
+const PENDING_DM_TTL_MS = 30 * 60_000;
+const PENDING_DM_MAX_ENTRIES = 2_000;
+const PROMPTED_SET_MAX_ENTRIES = 10_000;
+
+type StoredPendingDm = {
+  readonly prompt: PendingDmPrompt;
+  readonly storedAt: number;
+};
+
+const markBoundedPrompted = (set: Set<string>, key: string): boolean => {
+  if (set.has(key)) {
+    return false;
+  }
+  while (set.size >= PROMPTED_SET_MAX_ENTRIES) {
+    const oldest = set.values().next();
+    if (oldest.done) {
+      break;
+    }
+    set.delete(oldest.value);
+  }
+  set.add(key);
+  return true;
+};
+
+export const createSlackPromptMemory = (
+  options: { readonly clock?: Pick<Clock, "now"> } = {},
+): SlackPromptMemory => {
+  const nowFn = (): number => (options.clock === undefined ? Date.now() : options.clock.now());
+  const pendingDms = new Map<string, StoredPendingDm>();
   const connectPrompted = new Set<string>();
   const bindPrompted = new Set<string>();
 
   return {
     putPendingDm: (id, prompt) => {
-      pendingDms.set(id, prompt);
+      const now = nowFn();
+      for (const [existingId, entry] of pendingDms) {
+        if (now - entry.storedAt > PENDING_DM_TTL_MS) {
+          pendingDms.delete(existingId);
+        }
+      }
+      pendingDms.delete(id);
+      while (pendingDms.size >= PENDING_DM_MAX_ENTRIES) {
+        const oldest = pendingDms.keys().next();
+        if (oldest.done) {
+          break;
+        }
+        pendingDms.delete(oldest.value);
+      }
+      pendingDms.set(id, { prompt, storedAt: now });
     },
     takePendingDm: (id) => {
-      const found = pendingDms.get(id) ?? null;
-      if (found !== null) {
-        pendingDms.delete(id);
+      const entry = pendingDms.get(id);
+      if (entry === undefined) {
+        return null;
       }
-      return found;
-    },
-    markConnectPrompted: (key) => {
-      if (connectPrompted.has(key)) {
-        return false;
+      pendingDms.delete(id);
+      if (nowFn() - entry.storedAt > PENDING_DM_TTL_MS) {
+        return null;
       }
-      connectPrompted.add(key);
-      return true;
+      return entry.prompt;
     },
-    markBindPrompted: (key) => {
-      if (bindPrompted.has(key)) {
-        return false;
-      }
-      bindPrompted.add(key);
-      return true;
-    },
+    markConnectPrompted: (key) => markBoundedPrompted(connectPrompted, key),
+    markBindPrompted: (key) => markBoundedPrompted(bindPrompted, key),
   };
 };
 
@@ -128,6 +163,8 @@ export type SlackInteractionsDeps = {
   readonly prompts: SlackPromptMemory;
   readonly spendCap?: SpendCapSettings;
   readonly timers?: SessionTimers;
+  /** Milestone 16 (F-178/c1): bounded linked-doc pre-fetch for Slack prompt starts, steers, and reopens. */
+  readonly linkedDocs?: LinkedDocsPrefetchDeps;
 };
 
 export type ThreadCardSyncResult =
@@ -556,6 +593,39 @@ const auditIgnoredExternal = async (
   );
 };
 
+export type SlackUserProfile =
+  | {
+      readonly verified: true;
+      readonly userTeamId: string | null;
+      readonly isBot: boolean;
+      readonly isStranger: boolean;
+      readonly deleted: boolean;
+    }
+  | {
+      readonly verified: false;
+      readonly retryable: boolean;
+      readonly errorCode: string;
+    };
+
+const isRetryableSlackLookupError = (code: AdapterError["code"]): boolean => {
+  switch (code) {
+    case "rate-limited":
+    case "unavailable":
+    case "aborted":
+      return true;
+    case "unauthorized":
+    case "forbidden":
+    case "not-found":
+    case "invalid-response":
+    case "invalid-input":
+    case "conflict":
+    case "unsupported":
+      return false;
+    default:
+      return code satisfies never;
+  }
+};
+
 /** Checks Slack `users.info` to detect bots, deleted accounts, and Slack Connect outsiders (`is_stranger` / foreign `team_id`). */
 export const inspectSlackUser = async (options: {
   readonly apiUrl?: string;
@@ -563,14 +633,9 @@ export const inspectSlackUser = async (options: {
   readonly slackUserId: string;
   readonly fallbackTeamId: string | null;
   readonly fallbackIsBot?: boolean;
-}): Promise<{
-  readonly userTeamId: string | null;
-  readonly isBot: boolean;
-  readonly isStranger: boolean;
-  readonly deleted: boolean;
-}> => {
+}): Promise<SlackUserProfile> => {
   if (options.fallbackIsBot === true) {
-    return { userTeamId: options.fallbackTeamId, isBot: true, isStranger: false, deleted: false };
+    return { verified: true, userTeamId: options.fallbackTeamId, isBot: true, isStranger: false, deleted: false };
   }
   const info = await slackUserInfo({
     ...(options.apiUrl === undefined ? {} : { apiUrl: options.apiUrl }),
@@ -579,13 +644,13 @@ export const inspectSlackUser = async (options: {
   });
   if (!info.ok) {
     return {
-      userTeamId: options.fallbackTeamId,
-      isBot: false,
-      isStranger: false,
-      deleted: false,
+      verified: false,
+      retryable: isRetryableSlackLookupError(info.error.code),
+      errorCode: info.slackError ?? info.error.code,
     };
   }
   return {
+    verified: true,
     userTeamId: info.value.teamId === "" ? options.fallbackTeamId : info.value.teamId,
     isBot: info.value.isBot,
     isStranger: info.value.isStranger,
@@ -690,17 +755,35 @@ export const handleSlackBlockAction = async (
     slackUserId: input.event.slackUserId,
     fallbackTeamId: input.event.userTeamId,
   });
+  if (!userProfile.verified) {
+    if (userProfile.retryable) {
+      throw new Error(`slack users.info transient failure (${userProfile.errorCode})`);
+    }
+    deps.logger.warn("slack.user-info.unverified", {
+      organizationId: input.organizationId,
+      installationId: input.installationId,
+      surface: "block_actions",
+      errorCode: userProfile.errorCode,
+    });
+    return { outcome: "refused", reason: "user-unverified" };
+  }
 
   // Connect button triggers standardized app authentication even before a link exists (`F-168/c2`).
   if (input.event.actionId === SLACK_ACTION_IDS.connectStart) {
-    if (userProfile.isBot || userProfile.isStranger || (userProfile.userTeamId !== null && userProfile.userTeamId !== installation.teamId)) {
+    if (
+      userProfile.isBot ||
+      userProfile.deleted ||
+      userProfile.isStranger ||
+      userProfile.userTeamId !== installation.teamId
+    ) {
+      const reason = userProfile.isBot ? "bot" : userProfile.deleted ? "deleted" : "outsider";
       await auditIgnoredExternal(deps, {
         organizationId: input.organizationId,
         installationId: input.installationId,
-        reason: userProfile.isBot ? "bot" : "outsider",
+        reason,
         surface: "block_actions",
       });
-      return { outcome: "ignored", reason: userProfile.isBot ? "bot" : "outsider" };
+      return { outcome: "ignored", reason };
     }
     const created = await createSlackLinkState(
       { db: deps.db, clock: deps.clock },
@@ -765,11 +848,15 @@ export const handleSlackBlockAction = async (
     if (parsed?.promptId === undefined) {
       return { outcome: "refused", reason: "invalid-picker-payload" };
     }
+    const parsedProjectId = projectIdSchema.safeParse(parsed.projectId);
+    if (!parsedProjectId.success) {
+      return { outcome: "refused", reason: "invalid-payload" };
+    }
+    const projectId = parsedProjectId.data;
     const draft = deps.prompts.takePendingDm(parsed.promptId);
     if (draft?.memberId !== actor.memberId || draft.organizationId !== input.organizationId) {
       return { outcome: "refused", reason: "picker-expired" };
     }
-    const projectId = projectIdSchema.parse(parsed.projectId);
     const started = await deps.db.$transaction(async (tx) => {
       const res = await createPromptTask(
         { tx, scope: actor.scope, jobs: deps.jobs, notices: deps.notices, audit: deps.audit, clock: deps.clock },
@@ -805,6 +892,24 @@ export const handleSlackBlockAction = async (
     if (!started.ok) {
       return { outcome: "refused", reason: started.error };
     }
+    if (deps.linkedDocs !== undefined && draft.prompt.trim() !== "") {
+      try {
+        await prefetchLinkedDocsForPromptMessage(deps.linkedDocs, {
+          organizationId: input.organizationId,
+          projectId,
+          taskId: started.taskId,
+          origin: "slack_prompt",
+          text: draft.prompt,
+        });
+      } catch (error: unknown) {
+        deps.logger.warn("slack.linked-docs.prefetch-failed", {
+          organizationId: input.organizationId,
+          projectId,
+          taskId: started.taskId,
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
+    }
     await deps.statusUpdater.flushTask(input.organizationId, started.taskId);
     return { outcome: "started", taskId: started.taskId, taskKind: draft.taskKind };
   }
@@ -815,7 +920,11 @@ export const handleSlackBlockAction = async (
     if (parsed === null || input.event.triggerId === null) {
       return { outcome: "refused", reason: "missing-trigger-or-item" };
     }
-    const itemId = needsYouItemIdSchema.parse(parsed.item);
+    const parsedItemId = needsYouItemIdSchema.safeParse(parsed.item);
+    if (!parsedItemId.success) {
+      return { outcome: "refused", reason: "invalid-payload" };
+    }
+    const itemId = parsedItemId.data;
     const item = await deps.db.needsYouItem.findFirst({
       where: { id: itemId, organizationId: input.organizationId },
       include: {
@@ -865,7 +974,11 @@ export const handleSlackBlockAction = async (
     if (parsed === null) {
       return { outcome: "refused", reason: "invalid-button-value" };
     }
-    const itemId = needsYouItemIdSchema.parse(parsed.item);
+    const parsedItemId = needsYouItemIdSchema.safeParse(parsed.item);
+    if (!parsedItemId.success) {
+      return { outcome: "refused", reason: "invalid-payload" };
+    }
+    const itemId = parsedItemId.data;
     const item = await deps.db.needsYouItem.findFirst({
       where: { id: itemId, organizationId: input.organizationId },
       include: {
@@ -1029,6 +1142,18 @@ export const handleSlackViewSubmission = async (
     slackUserId: input.event.slackUserId,
     fallbackTeamId: input.event.userTeamId,
   });
+  if (!userProfile.verified) {
+    if (userProfile.retryable) {
+      throw new Error(`slack users.info transient failure (${userProfile.errorCode})`);
+    }
+    deps.logger.warn("slack.user-info.unverified", {
+      organizationId: input.organizationId,
+      installationId: input.installationId,
+      surface: "view_submission",
+      errorCode: userProfile.errorCode,
+    });
+    return { outcome: "refused", reason: "user-unverified" };
+  }
 
   const actor = await resolveSlackActor(deps.db, {
     organizationId: input.organizationId,
@@ -1063,7 +1188,11 @@ export const handleSlackViewSubmission = async (
     return { outcome: "refused", reason: "empty-answer" };
   }
 
-  const itemId = needsYouItemIdSchema.parse(metadata.item);
+  const parsedItemId = needsYouItemIdSchema.safeParse(metadata.item);
+  if (!parsedItemId.success) {
+    return { outcome: "refused", reason: "invalid-payload" };
+  }
+  const itemId = parsedItemId.data;
   const item = await deps.db.needsYouItem.findFirst({
     where: { id: itemId, organizationId: input.organizationId },
     include: {

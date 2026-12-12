@@ -24,7 +24,7 @@ import { bearerToken, runnerIsLive } from "../gateway/access-token.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
 import { checkTaskLease, isTaskToken } from "../gateway/task-token.ts";
 import type { TaskTokens } from "../gateway/task-token.ts";
-import { readBody, readJsonBody, sendError, sendJson } from "../http.ts";
+import { readBody, readJsonBody, safeDecodeURIComponent, sendError, sendJson } from "../http.ts";
 import type { BlobScopeOwner, BlobService, BlobServiceError } from "./blob-service.ts";
 
 // The runner's bulk path (ADR 0043, spec section 5.1, ticket 12): four endpoints beside the
@@ -137,8 +137,9 @@ export const handleBlobEndpoint =
       return false;
     }
     const [, rawTaskId, rawId, finish] = match;
-    const taskId = taskIdSchema.safeParse(decodeURIComponent(rawTaskId ?? ""));
-    if (!taskId.success) {
+    const decodedTaskId = safeDecodeURIComponent(rawTaskId ?? "");
+    const taskId = decodedTaskId === null ? null : taskIdSchema.safeParse(decodedTaskId);
+    if (taskId?.success !== true) {
       sendError(response, 404, "not-found", "no such task");
       return true;
     }
@@ -235,7 +236,15 @@ export const handleBlobEndpoint =
       return true;
     }
 
-    const id = rawId === undefined ? undefined : decodeURIComponent(rawId);
+    let id: string | undefined;
+    if (rawId !== undefined) {
+      const decodedId = safeDecodeURIComponent(rawId);
+      if (decodedId === null) {
+        sendError(response, 400, "bad-request", "malformed path parameter");
+        return true;
+      }
+      id = decodedId;
+    }
 
     // ---------- PUT .../blobs/:uploadId?offset=&leaseEpoch=: one chunk ----------
     if (id !== undefined && finish === undefined && request.method === "PUT") {

@@ -73,7 +73,7 @@ let oauthServer: FakeOAuthMcpServer;
 let notionServer: FakeNotionServer;
 let googleServer: FakeGoogleDocsServer;
 
-let nowMs = Date.UTC(2026, 11, 11, 12, 0, 0);
+let nowMs = Date.now();
 const clock: Clock = { now: () => nowMs };
 const capturedLogs: LogRecord[] = [];
 const knownSecrets = new Set<string>();
@@ -457,6 +457,7 @@ describe("Ticket 06: Core OAuth 2.1 broker, distributed refresh lock and revocat
       gallerySlug: "notion",
       projectScope: "selected",
       projectIds: [fixture.a.openProject.id],
+      everyProfile: true,
     });
     expect(started.ok).toBe(true);
     if (!started.ok) return;
@@ -532,6 +533,7 @@ describe("Ticket 06: Core OAuth 2.1 broker, distributed refresh lock and revocat
       remoteUrl: oauthServer.mcpUrl,
       projectScope: "selected",
       projectIds: [fixture.a.openProject.id],
+      everyProfile: true,
     });
     expect(started.ok).toBe(true);
     if (!started.ok) return;
@@ -717,6 +719,7 @@ describe("Ticket 06: Core OAuth 2.1 broker, distributed refresh lock and revocat
       serviceAccountJson: sa.jsonKey,
       projectScope: "selected",
       projectIds: [fixture.a.openProject.id],
+      everyProfile: true,
     });
     expect(saConn.ok).toBe(true);
     if (!saConn.ok) return;

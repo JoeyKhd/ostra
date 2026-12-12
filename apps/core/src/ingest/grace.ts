@@ -148,10 +148,20 @@ export const endGraceInTx = async (
   if (lease === null) {
     return "lease-ended";
   }
-  const box = await tx.box.findUnique({ where: { id: lease.boxId }, select: { executor: true, sidecarConnectionEpoch: true, sidecarDisconnectedAt: true } });
+  const now = deps.clock.now();
+  const deadMs = runnerLimits.deadMs;
+  const box = await tx.box.findUnique({
+    where: { id: lease.boxId },
+    select: { executor: true, sidecarConnectionEpoch: true, sidecarDisconnectedAt: true, sidecarLastSeenAt: true },
+  });
   if (box !== null && box.executor !== "host") {
     // A box's task is its sidecar's: it came back and the cancel was missed.
-    if (box.sidecarConnectionEpoch > 0 && box.sidecarDisconnectedAt === null) {
+    if (
+      box.sidecarConnectionEpoch > 0 &&
+      box.sidecarDisconnectedAt === null &&
+      box.sidecarLastSeenAt !== null &&
+      box.sidecarLastSeenAt.getTime() >= now - deadMs
+    ) {
       return "runner-back";
     }
   } else {
@@ -161,7 +171,7 @@ export const endGraceInTx = async (
       return "runner-back";
     }
   }
-  const at = new Date(deps.clock.now());
+  const at = new Date(now);
   await tx.lease.update({ where: { id: lease.id }, data: { state: "ended", endedAt: at, endReason: "grace-expired" } });
   // The fence: from here on, a write carrying the old epoch is refused (F-045).
   await tx.task.update({ where: { id: task.id }, data: { leaseEpoch: { increment: 1 } } });

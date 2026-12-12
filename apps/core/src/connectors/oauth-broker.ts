@@ -14,6 +14,7 @@ import {
   exchangeAuthorizationCode,
   exchangeClientCredentials,
   exchangeGoogleOAuthCode,
+  extractGoogleServiceAccountSecretRef,
   galleryConnectorBySlug,
   generateOAuthState,
   generatePkceS256,
@@ -321,6 +322,11 @@ export type ConnectStaticResult =
       readonly kind: "invalid-input" | "verification-failed" | "secret-store-failed";
       readonly message: string;
     };
+
+export type GetValidAccessTokenOptions = {
+  readonly forceRefresh?: boolean;
+  readonly scopes?: readonly string[];
+};
 
 export type ValidAccessTokenResult =
   | {
@@ -1816,13 +1822,24 @@ export const connectNotionRestConnector = async (
   return { ok: true, itemId, toolNames, toolListHash, externalIdentity };
 };
 
-/**
- * On-demand RS256 JWT access token minting for a Google Service Account connector (`F-177/c1`).
- */
-export const mintConnectorGoogleServiceAccountToken = async (
+type ServiceAccountTokenCacheEntry = {
+  readonly accessToken: string;
+  readonly expiresAtMs: number;
+};
+
+type ServiceAccountTokenCache = Map<string, ServiceAccountTokenCacheEntry>;
+
+const MAX_SA_TOKEN_CACHE_ENTRIES = 1_000;
+
+const normalizeScopesKey = (scopes: readonly string[] | undefined): string =>
+  scopes === undefined || scopes.length === 0 ? "default" : [...new Set(scopes)].sort().join(" ");
+
+const mintConnectorGoogleServiceAccountTokenWithCache = async (
   deps: OAuthBrokerDeps,
   organizationId: OrganizationId,
   itemId: LibraryItemId,
+  options: GetValidAccessTokenOptions,
+  cache: ServiceAccountTokenCache | undefined,
 ): Promise<ValidAccessTokenResult> => {
   const item = await deps.db.libraryItem.findFirst({
     where: { id: itemId, organizationId, removedAt: null },
@@ -1837,12 +1854,24 @@ export const mintConnectorGoogleServiceAccountToken = async (
   if (item === null || currentVersion === null) {
     return { ok: false, error: "not-found", message: "Google Service Account connector not found" };
   }
-  const inputs = storedServerInputsSchema.safeParse(currentVersion.serverInputs);
-  const keyInput = inputs.success ? inputs.data.variables[GOOGLE_SA_SECRET_VAR] : undefined;
-  if (keyInput?.kind !== "secret") {
+  const keyRef = extractGoogleServiceAccountSecretRef(currentVersion.serverInputs);
+  if (keyRef === null) {
     return { ok: false, error: "not-found", message: "Connector does not hold a Google Service Account key" };
   }
-  const rawJson = await getSecret(deps.secretStore, organizationId, keyInput.ref);
+  const resolvedScopes = options.scopes !== undefined && options.scopes.length > 0 ? options.scopes : googleDocsScopes(item.writeEnabled);
+  const scopesKey = normalizeScopesKey(resolvedScopes);
+  const cacheKey = `${organizationId}:${itemId}:${keyRef}:${scopesKey}`;
+  const now = deps.clock.now();
+  if (options.forceRefresh !== true && cache !== undefined) {
+    const cached = cache.get(cacheKey);
+    if (cached !== undefined && cached.expiresAtMs - now > PROACTIVE_REFRESH_THRESHOLD_MS) {
+      return { ok: true, accessToken: cached.accessToken, expiresAtMs: cached.expiresAtMs, refreshed: false };
+    }
+    if (cached !== undefined) {
+      cache.delete(cacheKey);
+    }
+  }
+  const rawJson = await getSecret(deps.secretStore, organizationId, keyRef);
   if (rawJson === null) {
     return { ok: false, error: "secret-unreadable", message: "Could not read Google Service Account key" };
   }
@@ -1851,30 +1880,49 @@ export const mintConnectorGoogleServiceAccountToken = async (
     return { ok: false, error: "needs-reauth", message: "Stored Google Service Account key is invalid" };
   }
   const minted = await mintGoogleServiceAccountToken(outboundOf(deps), parsedKey.key, {
-    scopes: googleDocsScopes(item.writeEnabled),
+    scopes: resolvedScopes,
     apiBaseUrlOverride: deps.googleApiUrl ?? null,
-    nowMs: deps.clock.now(),
+    nowMs: now,
   });
   if (!minted.ok) {
     return { ok: false, error: minted.kind === "oauth-error" ? "needs-reauth" : "unavailable", message: `Service Account token mint failed (${minted.kind})` };
+  }
+  if (cache !== undefined) {
+    if (!cache.has(cacheKey) && cache.size >= MAX_SA_TOKEN_CACHE_ENTRIES) {
+      for (const [k, entry] of cache) {
+        if (entry.expiresAtMs - now <= PROACTIVE_REFRESH_THRESHOLD_MS) {
+          cache.delete(k);
+        }
+      }
+      while (cache.size >= MAX_SA_TOKEN_CACHE_ENTRIES) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey === undefined) {
+          break;
+        }
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(cacheKey, { accessToken: minted.accessToken, expiresAtMs: minted.expiresAtMs });
   }
   return { ok: true, accessToken: minted.accessToken, expiresAtMs: minted.expiresAtMs, refreshed: true };
 };
 
 /**
- * Returns a valid access token for an OAuth-backed or Google Service Account connector (`F-174/c5`, `F-177/c1`, `F-179/c1`):
- * - Proactive refresh when `expiresAt - now < 5 min` or forced (`forceRefresh: true` on upstream 401);
- * - Acquires a Postgres row lock (`SELECT ... FOR UPDATE` on `oauth_grant`), re-checks whether
- *   another replica/caller already refreshed while waiting, calls `token_endpoint` at most once,
- *   and atomically persists rotated `refresh_token` + new `access_token` before releasing the lock;
- * - Treats `invalid_grant` as terminal: deletes stored token refs (never retry-looping), sets
- *   `healthState: "needs_reauth"`, notifies `organization_admins`, and audits `library.connector_refresh_failed`.
+ * On-demand RS256 JWT access token minting for a Google Service Account connector (`F-177/c1`).
  */
-export const getValidAccessToken = async (
+export const mintConnectorGoogleServiceAccountToken = (
   deps: OAuthBrokerDeps,
   organizationId: OrganizationId,
   itemId: LibraryItemId,
-  options: { readonly forceRefresh?: boolean } = {},
+  options: GetValidAccessTokenOptions = {},
+): Promise<ValidAccessTokenResult> => mintConnectorGoogleServiceAccountTokenWithCache(deps, organizationId, itemId, options, undefined);
+
+const getValidAccessTokenWithCache = async (
+  deps: OAuthBrokerDeps,
+  organizationId: OrganizationId,
+  itemId: LibraryItemId,
+  options: GetValidAccessTokenOptions,
+  saTokenCache: ServiceAccountTokenCache | undefined,
 ): Promise<ValidAccessTokenResult> => {
   const logger = loggerOf(deps);
   const now = deps.clock.now();
@@ -1887,8 +1935,7 @@ export const getValidAccessToken = async (
 
   if (grant === null) {
     // Check if this item is a Google Service Account connector (no OAuthGrant row; RS256 JWT on demand).
-    const sa = await mintConnectorGoogleServiceAccountToken(deps, organizationId, itemId);
-    return sa;
+    return mintConnectorGoogleServiceAccountTokenWithCache(deps, organizationId, itemId, options, saTokenCache);
   }
 
   if (grant.item.removedAt !== null || grant.item.healthState === "disconnected") {
@@ -2088,6 +2135,22 @@ export const getValidAccessToken = async (
 
   return result;
 };
+
+/**
+ * Returns a valid access token for an OAuth-backed or Google Service Account connector (`F-174/c5`, `F-177/c1`, `F-179/c1`):
+ * - Proactive refresh when `expiresAt - now < 5 min` or forced (`forceRefresh: true` on upstream 401);
+ * - Acquires a Postgres row lock (`SELECT ... FOR UPDATE` on `oauth_grant`), re-checks whether
+ *   another replica/caller already refreshed while waiting, calls `token_endpoint` at most once,
+ *   and atomically persists rotated `refresh_token` + new `access_token` before releasing the lock;
+ * - Treats `invalid_grant` as terminal: deletes stored token refs (never retry-looping), sets
+ *   `healthState: "needs_reauth"`, notifies `organization_admins`, and audits `library.connector_refresh_failed`.
+ */
+export const getValidAccessToken = (
+  deps: OAuthBrokerDeps,
+  organizationId: OrganizationId,
+  itemId: LibraryItemId,
+  options: GetValidAccessTokenOptions = {},
+): Promise<ValidAccessTokenResult> => getValidAccessTokenWithCache(deps, organizationId, itemId, options, undefined);
 
 /** Transitions a grant to terminal `needs_reauth`, clears token refs, audits and notifies org admins. */
 const markGrantNeedsReauthInTx = async (
@@ -2336,28 +2399,39 @@ export type ConnectorOAuthBroker = {
   readonly connectGoogleServiceAccount: (input: ConnectGoogleServiceAccountInput) => Promise<ConnectGoogleServiceAccountResult>;
   readonly connectStaticBearer: (input: ConnectStaticBearerInput) => Promise<ConnectStaticResult>;
   readonly connectNotionRest: (input: ConnectNotionRestInput) => Promise<ConnectStaticResult>;
-  readonly getValidAccessToken: (organizationId: OrganizationId, itemId: LibraryItemId, options?: { readonly forceRefresh?: boolean }) => Promise<ValidAccessTokenResult>;
+  readonly getValidAccessToken: (organizationId: OrganizationId, itemId: LibraryItemId, options?: GetValidAccessTokenOptions) => Promise<ValidAccessTokenResult>;
   readonly recordInsufficientScope: (input: { readonly organizationId: OrganizationId; readonly itemId: LibraryItemId; readonly requiredScopes: readonly string[] }) => Promise<{ readonly ok: true; readonly scopesNeeded: readonly string[] } | { readonly ok: false; readonly error: "not-found" }>;
   readonly disconnect: (input: { readonly organizationId: OrganizationId; readonly itemId: LibraryItemId; readonly byMemberId: MemberId }) => Promise<DisconnectConnectorResult>;
   readonly listAdminAttention: (organizationId: OrganizationId) => Promise<readonly AdminConnectorAttentionItem[]>;
 };
 
 export const createConnectorOAuthBroker = (deps: OAuthBrokerDeps): ConnectorOAuthBroker => {
-  // Single-flight coalescing per (org, item) on this replica, layered on top of the Postgres
-  // `SELECT ... FOR UPDATE` row lock that serializes refreshes across multiple core replicas.
+  // Single-flight coalescing per (org, item, force/normal, scopes) on this replica, layered on top
+  // of the Postgres `SELECT ... FOR UPDATE` row lock that serializes refreshes across replicas.
   const inFlightRefresh = new Map<string, Promise<ValidAccessTokenResult>>();
+  const saTokenCache: ServiceAccountTokenCache = new Map();
+
+  const clearSaCacheForItem = (organizationId: OrganizationId, itemId: LibraryItemId): void => {
+    const prefix = `${organizationId}:${itemId}:`;
+    for (const key of saTokenCache.keys()) {
+      if (key.startsWith(prefix)) {
+        saTokenCache.delete(key);
+      }
+    }
+  };
 
   const coalescedGetValidAccessToken = (
     organizationId: OrganizationId,
     itemId: LibraryItemId,
-    options?: { readonly forceRefresh?: boolean },
+    options?: GetValidAccessTokenOptions,
   ): Promise<ValidAccessTokenResult> => {
-    const key = `${organizationId}:${itemId}`;
+    const scopesKey = normalizeScopesKey(options?.scopes);
+    const key = `${organizationId}:${itemId}:${options?.forceRefresh === true ? "force" : "normal"}:${scopesKey}`;
     const existing = inFlightRefresh.get(key);
     if (existing !== undefined) {
       return existing;
     }
-    const promise = getValidAccessToken(deps, organizationId, itemId, options).finally(() => {
+    const promise = getValidAccessTokenWithCache(deps, organizationId, itemId, options ?? {}, saTokenCache).finally(() => {
       if (inFlightRefresh.get(key) === promise) {
         inFlightRefresh.delete(key);
       }
@@ -2375,7 +2449,14 @@ export const createConnectorOAuthBroker = (deps: OAuthBrokerDeps): ConnectorOAut
     connectNotionRest: (input) => connectNotionRestConnector(deps, input),
     getValidAccessToken: coalescedGetValidAccessToken,
     recordInsufficientScope: (input) => recordConnectorInsufficientScope(deps, input),
-    disconnect: (input) => disconnectConnector(deps, input),
+    disconnect: async (input) => {
+      clearSaCacheForItem(input.organizationId, input.itemId);
+      try {
+        return await disconnectConnector(deps, input);
+      } finally {
+        clearSaCacheForItem(input.organizationId, input.itemId);
+      }
+    },
     listAdminAttention: (organizationId) => listConnectorNeedsYouForAdmins(deps.db, organizationId),
   };
 };

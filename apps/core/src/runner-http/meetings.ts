@@ -32,7 +32,7 @@ import type {
 import type { BlobService } from "../blobs/blob-service.ts";
 import type { AccessTokens } from "../gateway/access-token.ts";
 import type { TaskTokens } from "../gateway/task-token.ts";
-import { readJsonBody, sendError, sendJson } from "../http.ts";
+import { readJsonBody, safeDecodeURIComponent, sendError, sendJson } from "../http.ts";
 import { loadMeetingNoteMarkdown } from "../meetings/task-context.ts";
 import { authorizeTaskCall } from "../memory/endpoints.ts";
 
@@ -279,8 +279,9 @@ export const handleMeetingsEndpoint =
       return false;
     }
     const [, rawTaskId, which] = match;
-    const taskId = taskIdSchema.safeParse(decodeURIComponent(rawTaskId ?? ""));
-    if (!taskId.success) {
+    const decodedTaskId = safeDecodeURIComponent(rawTaskId ?? "");
+    const taskId = decodedTaskId === null ? null : taskIdSchema.safeParse(decodedTaskId);
+    if (taskId?.success !== true) {
       sendError(response, 404, "not-found", "no such task");
       return true;
     }

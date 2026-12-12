@@ -272,32 +272,52 @@ export const buildTaskSpec = async (
       ? []
       : await db.environmentEntry.findMany({ where: { environmentId: environment.id, kind: { in: ["variable", "file"] } }, orderBy: { createdAt: "asc" } });
 
-  let gitIdentity: GitPerson | null = null;
   // Milestone 4 (F-136, ADR 0065): each repo's commits are its own App's bot's, read once per App.
+  const appsByConnection = new Map<string, CodeHostAppCredentials>();
+  const listedByInstallation = new Map<string, Awaited<ReturnType<CodeHostAdapter["listRepos"]>>>();
   const bots = new Map<string, GitPerson>();
   const readsRepoBots = (input.minor ?? PROTOCOL_MINOR) >= 3;
-  // Plain data until `taskSpecSchema` parses the whole spec below, which checks every field.
-  const repos: Record<string, unknown>[] = [];
   // Milestone 8 (F-140): each repo's access, for an onboarding task's detected app processes.
   const appRepos: AppSpecRepo[] = [];
+  type ResolvedRepo = {
+    readonly repo: (typeof taskRepos)[number]["repo"];
+    readonly repoBranch: string;
+    readonly access: {
+      readonly app: CodeHostAppCredentials;
+      readonly installationId: string;
+      readonly repo: ReturnType<typeof repoFullNameSchema.parse>;
+    };
+    readonly cloneUrl: string;
+    readonly repoBot: GitPerson;
+  };
+  const resolvedRepos: ResolvedRepo[] = [];
   for (const { repo, branchName: repoBranch } of taskRepos) {
     // Milestone 4 (F-136): nothing is minted through an installation that isn't linked.
     if (!installationUsable(repo.installation)) {
       return { ok: false, error: "code-host-failed", message: INSTALLATION_NOT_LINKED };
     }
-    const app = await appCredentials(deps.secretStore, organizationId, repo.connection);
-    if (app === null) {
-      return { ok: false, error: "code-host-failed", message: "the repo's App credentials couldn't be read" };
+    let app = appsByConnection.get(repo.connectionId);
+    if (app === undefined) {
+      const loaded = await appCredentials(deps.secretStore, organizationId, repo.connection);
+      if (loaded === null) {
+        return { ok: false, error: "code-host-failed", message: "the repo's App credentials couldn't be read" };
+      }
+      app = loaded;
+      appsByConnection.set(repo.connectionId, app);
     }
     const access = { app, installationId: repo.installationId, repo: repoFullNameSchema.parse(repo.fullName) };
     appRepos.push({ repoId: repoIdSchema.parse(repo.id), access, defaultBranch: repo.defaultBranch });
     // The clone URL is the code host's own, from its listing: core never builds a host's URL.
-    const listed = await deps.codeHost.listRepos(app, repo.installationId);
+    const installationKey = `${repo.connectionId}:${repo.installationId}`;
+    let listed = listedByInstallation.get(installationKey);
+    if (listed === undefined) {
+      listed = await deps.codeHost.listRepos(app, repo.installationId);
+      listedByInstallation.set(installationKey, listed);
+    }
     const hostRepo = listed.ok ? listed.value.find((candidate) => candidate.hostRepoId === repo.hostRepoId) : undefined;
     if (hostRepo === undefined) {
       return { ok: false, error: "code-host-failed", message: "the code host doesn't list the repo for this installation" };
     }
-    const template = deps.codeHost.capabilities.prTemplates ? await deps.codeHost.getPullRequestTemplate(access, repo.defaultBranch) : null;
     let repoBot = bots.get(repo.connectionId);
     if (repoBot === undefined) {
       const stored = gitPersonSchema.safeParse({ name: repo.connection.botName, email: repo.connection.botEmail });
@@ -312,69 +332,65 @@ export const buildTaskSpec = async (
       }
       bots.set(repo.connectionId, repoBot);
     }
-    // The top-level identity stays the first repo's, which a minor-2 runner reads for every repo.
-    gitIdentity ??= repoBot;
-    repos.push({
+    resolvedRepos.push({ repo, repoBranch, access, cloneUrl: hostRepo.cloneUrl, repoBot });
+  }
+  const gitIdentity = resolvedRepos[0]?.repoBot ?? null;
+  if (gitIdentity === null) {
+    return { ok: false, error: "not-found", message: "the task has no repo" };
+  }
+  const templates = deps.codeHost.capabilities.prTemplates
+    ? await Promise.all(resolvedRepos.map(({ access, repo }) => deps.codeHost.getPullRequestTemplate(access, repo.defaultBranch)))
+    : resolvedRepos.map(() => null);
+  // Plain data until `taskSpecSchema` parses the whole spec below, which checks every field.
+  const repos: Record<string, unknown>[] = resolvedRepos.map(({ repo, repoBranch, cloneUrl, repoBot }, index) => {
+    const template = templates[index] ?? null;
+    return {
       // A minor-3 runner reads each repo's own; the dispatch sends a task with two bots only to one.
       ...(readsRepoBots ? { gitIdentity: repoBot } : {}),
       repoId: repo.id,
       fullName: repo.fullName,
-      cloneUrl: hostRepo.cloneUrl,
+      cloneUrl,
       defaultBranch: repo.defaultBranch,
       checkoutDir: repo.checkoutDir,
       lfsActionHosts: [...deps.codeHost.capabilities.lfsActionHosts],
       prTemplate: template?.ok === true ? template.value : null,
       // F-066: a repo whose branch isn't the task's (a reopen after a partial merge) carries its own.
       ...(repoBranch === task.branchName ? {} : { branchName: repoBranch }),
-    });
-  }
-  if (gitIdentity === null) {
-    return { ok: false, error: "not-found", message: "the task has no repo" };
-  }
+    };
+  });
 
-  // F-078, F-119: one trailer per member, by the link's no-reply address once linked, read now (the
-  // domain's `taskCoAuthorsInTx`, which a steer into a going session carries too).
-  const coAuthors = await taskCoAuthorsInTx(db, { organizationId, taskId: taskIdSchema.parse(task.id) });
+  const projectId = projectIdSchema.parse(task.projectId);
+  const parsedTaskId = taskIdSchema.parse(task.id);
+  const parsedSessionId = sessionIdSchema.parse(session.id);
 
-  // Milestone 3 (ticket 16): the profile's skills, MCP servers and rules, the task's rules, plan first.
-  const profileParts = await profileSpecParts({ db, ...(deps.blobs === undefined ? {} : { blobs: deps.blobs }), ...(deps.logger === undefined ? {} : { logger: deps.logger }) }, task, session, profile);
+  // Stage 1: parallel reads for co-authors, profile/library parts, project flags, milestone-2 extras, and member messages.
+  const [coAuthors, profileParts, project, extras, memberMessages] = await Promise.all([
+    // F-078, F-119: one trailer per member, by the link's no-reply address once linked, read now.
+    taskCoAuthorsInTx(db, { organizationId, taskId: parsedTaskId }),
+    // Milestone 3 (ticket 16): the profile's skills, MCP servers and rules, the task's rules, plan first.
+    profileSpecParts(
+      { db, ...(deps.blobs === undefined ? {} : { blobs: deps.blobs }), ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
+      task,
+      session,
+      profile,
+    ),
+    // 2026-11-21 (F-021, ADR 0049 amended): whether the repos' own skills reach the agent.
+    db.project.findFirst({ where: { id: task.projectId, organizationId }, select: { repoSkills: true } }),
+    // Milestone 2 (ticket 18): the ticket, its images, and a reopen's restore section and template.
+    specMilestone2Parts(db, task, session),
+    db.event.findMany({
+      where: { taskId: task.id, kind: "user.message" },
+      orderBy: { seq: "asc" },
+      take: 20,
+      select: { payload: true },
+    }),
+  ]);
   if (!profileParts.ok) {
     return { ok: false, error: "profile-unusable", message: profileParts.message };
   }
   const parts = profileParts.parts;
-  // 2026-11-21 (F-021, ADR 0049 amended): whether the repos' own skills reach the agent, the
-  // project's switch as it is now, so a change reaches the task's next session. Sent only when off:
-  // a spec without it means on, and the dispatch offers a task with it off only to a minor-6 runner.
-  const project = await db.project.findFirst({ where: { id: task.projectId, organizationId }, select: { repoSkills: true } });
   const repoSkillsOff = project?.repoSkills === false;
 
-  // Milestone 17 (F-182/c2, F-182/c3, ADR 0080): ensure linked and manually attached meeting notes
-  // are copied onto the task and materialized as task-owned `.ostra/meetings/<slug>.md` blobs
-  // before building `spec.files` (covers manual attach, ticket-linked notes, and fresh-box reopens).
-  const projectId = projectIdSchema.parse(task.projectId);
-  const parsedTaskId = taskIdSchema.parse(task.id);
-  if (task.ticketId !== null) {
-    await copyTicketMeetingLinksToTask(db, {
-      organizationId,
-      projectId,
-      ticketId: ticketIdSchema.parse(task.ticketId),
-      taskId: parsedTaskId,
-    });
-  }
-  if (deps.blobs !== undefined) {
-    await materializeTaskMeetingFiles(
-      { db, blobs: deps.blobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
-      { organizationId, projectId, taskId: parsedTaskId, sessionId: sessionIdSchema.parse(session.id) },
-    );
-  }
-  // Milestone 2 (ticket 18): the ticket, its images, and a reopen's restore section and template.
-  const extras = await specMilestone2Parts(db, task, session);
-  const memberMessages = await db.event.findMany({
-    where: { taskId: task.id, kind: "user.message" },
-    orderBy: { seq: "asc" },
-    take: 20,
-    select: { payload: true },
-  });
   const memberMessageTexts: string[] = [];
   for (const row of memberMessages) {
     const parsedEvent = taskEventSchema.safeParse(row.payload);
@@ -383,15 +399,6 @@ export const buildTaskSpec = async (
     }
   }
   const trustedTexts = [extras.prompt ?? task.prompt ?? "", ...memberMessageTexts].filter((text) => text.trim() !== "");
-  if (deps.linkedDocs !== undefined && trustedTexts.length > 0) {
-    await prefetchLinkedDocsForTask(deps.linkedDocs, {
-      organizationId,
-      projectId,
-      taskId: parsedTaskId,
-      sessionId: sessionIdSchema.parse(session.id),
-      sources: trustedTexts.map((text) => ({ kind: "panel_message" as const, text })),
-    });
-  }
   const referencedConnectors = detectReferencedGalleryConnectors(trustedTexts, {
     ...(extras.ticket?.url === undefined ? {} : { ignoreUrls: [extras.ticket.url] }),
   });
@@ -399,21 +406,7 @@ export const buildTaskSpec = async (
   const unconnectedConnectors = referencedConnectors
     .filter((connector) => !connectedGallerySlugs.has(connector.slug))
     .map((connector) => ({ slug: connector.slug, title: connector.title, summary: connector.summary }));
-  // Milestone 9 (ticket 11, F-148, ADR 0070): every file of the task, the first prompt's, and each
-  // pending message's, kept to the files the spec carries.
-  const fileParts = await specFileParts(db, task, session, extras.restore, deps.taskFilesCaps);
-  // Milestone 3 (ticket 27): the environment's services, for a runner that can start them.
-  // Milestone 8 (F-140): a minor-7 runner also gets each one's preview label.
-  const services = await specServices(db, task, input.minor ?? PROTOCOL_MINOR);
-  // Milestone 3 (ticket 23): the environment's checks, run after every turn with changes.
-  const checks = await specChecks(db, task, taskRepos.map(({ repo }) => repo.id));
-  // Milestone 3 (ticket 26): the snapshot this runner holds, or the host's dependency cache.
-  // Milestone 6 (F-113, ticket 21): an onboarding task tests the environment from the base image, so it gets no snapshot.
-  // Milestone 12 (ticket 10): of the task's agent only, at the runner's version of it.
-  const snapshot = task.onboarding ? undefined : await specSnapshot(db, task, lease, profile);
-  const onboarding = task.onboarding ? await specOnboardingParts(db, task, lease) : null;
-  // Milestone 6 (tickets 17, 18): a review task's checkout and tools; an automatic round's flag and CI logs.
-  const team = await specReviewLoopParts(db, task, session);
+
   // Milestone 4 (ticket 15, F-110): the project's and the organization's approved notes. A minor-3
   // runner gets the section, with the tools for an MCP agent; a minor-2 one gets the block, rendered
   // without the tools, at the end of its instructions.
@@ -430,27 +423,72 @@ export const buildTaskSpec = async (
     .replaceAll(/\s+/g, " ")
     .trim()
     .slice(0, runnerLimits.memoryQueryMaxChars);
-  const memory = await buildMemoryBlock(
-    db,
-    {
-      organizationId,
-      projectId,
-      tools,
-      now: Date.now(),
-      taskRepos: taskReposForMemory,
-      ...(taskQuery === "" ? {} : { taskQuery }),
-    },
-    deps.memoryLimits,
-  );
+
+  // Stage 2: materialize meeting notes & linked docs strictly before `specFileParts` (which reads
+  // the materialized task files), in parallel with all remaining independent read-only spec sections.
+  const materializeAndReadFiles = async () => {
+    // Milestone 17 (F-182/c2, F-182/c3, ADR 0080): ensure linked and manually attached meeting notes
+    // are copied onto the task and materialized as task-owned `.ostra/meetings/<slug>.md` blobs
+    // before building `spec.files` (covers manual attach, ticket-linked notes, and fresh-box reopens).
+    if (task.ticketId !== null) {
+      await copyTicketMeetingLinksToTask(db, {
+        organizationId,
+        projectId,
+        ticketId: ticketIdSchema.parse(task.ticketId),
+        taskId: parsedTaskId,
+      });
+    }
+    if (deps.blobs !== undefined) {
+      await materializeTaskMeetingFiles(
+        { db, blobs: deps.blobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
+        { organizationId, projectId, taskId: parsedTaskId, sessionId: parsedSessionId },
+      );
+    }
+    if (deps.linkedDocs !== undefined && trustedTexts.length > 0) {
+      await prefetchLinkedDocsForTask(deps.linkedDocs, {
+        organizationId,
+        projectId,
+        taskId: parsedTaskId,
+        sessionId: parsedSessionId,
+        sources: trustedTexts.map((text) => ({ kind: "panel_message" as const, text })),
+      });
+    }
+    // Milestone 9 (ticket 11, F-148, ADR 0070): every file of the task, the first prompt's, and each
+    // pending message's, kept to the files the spec carries.
+    return specFileParts(db, task, session, extras.restore, deps.taskFilesCaps);
+  };
+
+  const [fileParts, services, checks, snapshot, onboarding, team, memory, app, hasMeetingsContext, limits] = await Promise.all([
+    materializeAndReadFiles(),
+    // Milestone 3 (ticket 27) & Milestone 8 (F-140): the environment's services.
+    specServices(db, task, minor),
+    // Milestone 3 (ticket 23): the environment's checks, run after every turn with changes.
+    specChecks(db, task, taskRepos.map(({ repo }) => repo.id)),
+    // Milestone 3 (ticket 26), Milestone 6 (F-113), Milestone 12 (ticket 10): snapshot or dep cache.
+    task.onboarding ? Promise.resolve(undefined) : specSnapshot(db, task, lease, profile),
+    task.onboarding ? specOnboardingParts(db, task, lease) : Promise.resolve(null),
+    // Milestone 6 (tickets 17, 18): a review task's checkout and tools; an automatic round's flag and CI logs.
+    specReviewLoopParts(db, task, session),
+    buildMemoryBlock(
+      db,
+      {
+        organizationId,
+        projectId,
+        tools,
+        now: Date.now(),
+        taskRepos: taskReposForMemory,
+        ...(taskQuery === "" ? {} : { taskQuery }),
+      },
+      deps.memoryLimits,
+    ),
+    // Milestone 8 (F-121, F-140, ticket 15): app processes, after-turn screenshots, and `app` tools.
+    specAppParts({ db, codeHost: deps.codeHost }, task, { minor, agentHasMcp: tools, repos: appRepos }),
+    // Milestone 17 (F-182/c4, F-182/c5, ADR 0080): project-scoped `meetings` MCP tools for minor-13+.
+    minor >= 13 && tools ? projectHasMeetingsContext(db, { organizationId, projectId }) : Promise.resolve(false),
+    specLimits(deps, task, model.prices),
+  ]);
   const folded = minor < 3 ? (memory?.block ?? null) : null;
-  // Milestone 8 (F-121, F-140, ticket 15): the app's processes, the after-turn screenshots and the
-  // `app` tools, for a minor-7 runner; the tools for an agent that reaches ostra's MCP server, as
-  // the memory tools are.
-  const app = await specAppParts({ db, codeHost: deps.codeHost }, task, { minor, agentHasMcp: tools, repos: appRepos });
-  // Milestone 17 (F-182/c4, F-182/c5, ADR 0080): expose project-scoped `meetings` MCP tools for
-  // minor-13+ MCP-capable agents when the project has meeting notes or enabled meeting sources.
-  // Minor-12 runners safely omit `"meetings"` and run without it.
-  const meetingTools = minor >= 13 && tools && (await projectHasMeetingsContext(db, { organizationId, projectId }));
+  const meetingTools = minor >= 13 && tools && hasMeetingsContext;
   const specTools = specToolSets(
     onboarding?.tools ?? team.tools ?? (task.kind === "refine" ? ["draft", "memory"] : undefined),
     app.appTools,
@@ -547,7 +585,7 @@ export const buildTaskSpec = async (
     },
     gitIdentity,
     coAuthors,
-    limits: await specLimits(deps, task, model.prices),
+    limits,
     ...(checks.length === 0 ? {} : { checks }),
     ...(services.length === 0 ? {} : { services }),
     ...(snapshot === undefined ? {} : { snapshot }),

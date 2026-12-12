@@ -4,13 +4,17 @@ import type { Duplex } from "node:stream";
 import { commandKindFromDb, commandResultToDb } from "@ostra/db";
 import { notifyRunnerInTx } from "@ostra/domain";
 import {
+  boxIdSchema,
   closeCodes,
   commandIdSchema,
   commandSchema,
   commandSeqSchema,
   encodeDownFrame,
+  leaseEpochSchema,
   negotiate,
+  organizationIdSchema,
   parseUpFrame,
+  runnerIdSchema,
   runnerLimits,
   sessionIdSchema,
   taskIdSchema,
@@ -46,6 +50,7 @@ type SidecarPeer = {
   delivering: boolean;
   deliverAgain: boolean;
   closed: boolean;
+  retryTimer: ReturnType<typeof setTimeout> | null;
 };
 
 export type Sidecars = {
@@ -63,6 +68,7 @@ export type Sidecars = {
 };
 
 const epochRowSchema = z.looseObject({ sidecarConnectionEpoch: z.coerce.number().int() });
+const sidecarMaxSeqRowSchema = z.looseObject({ boxId: boxIdSchema, max: z.coerce.number().int().nullable() });
 
 const rawText = (data: RawData): string => {
   if (Array.isArray(data)) {
@@ -101,11 +107,19 @@ export const createSidecars = (context: GatewayContext): Sidecars => {
     }
   };
 
+  const clearRetry = (peer: SidecarPeer): void => {
+    if (peer.retryTimer !== null) {
+      clearTimeout(peer.retryTimer);
+      peer.retryTimer = null;
+    }
+  };
+
   const closePeer = (peer: SidecarPeer, code: number, reason: string): void => {
     if (peer.closed) {
       return;
     }
     peer.closed = true;
+    clearRetry(peer);
     if (peers.get(peer.lease.boxId) === peer) {
       peers.delete(peer.lease.boxId);
     }
@@ -242,6 +256,17 @@ export const createSidecars = (context: GatewayContext): Sidecars => {
       do {
         peer.deliverAgain = false;
         if (peer.closed) {
+          return;
+        }
+        clearRetry(peer);
+        if (peer.ws.bufferedAmount > runnerLimits.creditBytes) {
+          // Commands that wait stay in the table: nothing is lost.
+          const timer = setTimeout(() => {
+            peer.retryTimer = null;
+            void deliver(peer);
+          }, 100);
+          timer.unref();
+          peer.retryTimer = timer;
           return;
         }
         const rows = await db.sidecarCommand.findMany({
@@ -388,6 +413,7 @@ export const createSidecars = (context: GatewayContext): Sidecars => {
           delivering: false,
           deliverAgain: false,
           closed: false,
+          retryTimer: null,
         };
         const old = peers.get(lease.boxId);
         if (old !== undefined) {
@@ -499,6 +525,7 @@ export const createSidecars = (context: GatewayContext): Sidecars => {
         return;
       }
       closing.closed = true;
+      clearRetry(closing);
       if (peers.get(lease.boxId) === closing) {
         peers.delete(lease.boxId);
       }
@@ -509,6 +536,64 @@ export const createSidecars = (context: GatewayContext): Sidecars => {
           logger.warn("gateway.sidecar-disconnect-failed", { ...ids, error: error instanceof Error ? error.name : "unknown" });
         });
     });
+  };
+
+  /**
+   * A replica killed with `kill -9` never runs its sidecars' close handlers, so their boxes'
+   * `sidecarDisconnectedAt` stays null and no task grace starts. Any replica's presence pass closes
+   * rows no replica refreshed within the dead time, as a disconnect would.
+   */
+  const closeOrphanedSidecars = async (): Promise<void> => {
+    const staleBefore = new Date(now() - timers.deadMs);
+    const stale = await db.box.findMany({
+      where: {
+        sidecarConnectionEpoch: { gt: 0 },
+        sidecarDisconnectedAt: null,
+        sidecarLastSeenAt: { lt: staleBefore },
+      },
+      select: {
+        id: true,
+        organizationId: true,
+        taskId: true,
+        sidecarConnectionEpoch: true,
+        sidecarLastSeenAt: true,
+      },
+      take: 200,
+    });
+    for (const row of stale) {
+      const boxId = boxIdSchema.parse(row.id);
+      if (peers.has(boxId) || row.sidecarLastSeenAt === null) {
+        continue;
+      }
+      logger.info("gateway.sidecar-presence-orphaned", { boxId, connectionEpoch: row.sidecarConnectionEpoch });
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "box" WHERE "id" = ${boxId} FOR UPDATE`;
+        const closed = await tx.$executeRaw`
+          UPDATE "box" SET "sidecarDisconnectedAt" = "sidecarLastSeenAt"
+          WHERE "id" = ${boxId}
+            AND "sidecarConnectionEpoch" = ${row.sidecarConnectionEpoch}
+            AND "sidecarDisconnectedAt" IS NULL
+            AND "sidecarLastSeenAt" < ${staleBefore}`;
+        if (closed === 0) {
+          return;
+        }
+        const activeLease = await tx.lease.findFirst({
+          where: { boxId, taskId: row.taskId, organizationId: row.organizationId, state: "active" },
+          select: { epoch: true, runnerId: true },
+        });
+        if (activeLease === null) {
+          return;
+        }
+        const lease: SidecarLease = {
+          organizationId: organizationIdSchema.parse(row.organizationId),
+          taskId: taskIdSchema.parse(row.taskId),
+          leaseEpoch: leaseEpochSchema.parse(activeLease.epoch),
+          boxId,
+          runnerId: runnerIdSchema.parse(activeLease.runnerId),
+        };
+        await hooks.onSidecarDisconnectedInTx(tx, lease);
+      });
+    }
   };
 
   return {
@@ -556,27 +641,77 @@ export const createSidecars = (context: GatewayContext): Sidecars => {
       }
     },
     sweep: async () => {
-      for (const peer of [...peers.values()]) {
+      const held = [...peers.values()].filter((peer) => !peer.closed);
+      if (held.length === 0) {
+        return;
+      }
+      const taskIds = [...new Set(held.map((peer) => peer.lease.taskId))];
+      const tasks = await db.task.findMany({
+        where: { id: { in: taskIds } },
+        select: {
+          id: true,
+          organizationId: true,
+          leaseEpoch: true,
+          leases: {
+            where: { state: "active" },
+            select: { epoch: true, runnerId: true, boxId: true, box: { select: { executor: true } } },
+          },
+        },
+      });
+      const taskById = new Map(tasks.map((task) => [task.id, task] as const));
+      const live: SidecarPeer[] = [];
+      for (const peer of held) {
         if (peer.closed) {
           continue;
         }
-        const check = await checkTaskLease(db, peer.lease);
-        if (!check.ok) {
-          endStale(peer, check.error === "stale-lease" ? check.currentEpoch : undefined);
+        const task = taskById.get(peer.lease.taskId);
+        if (task?.organizationId !== peer.lease.organizationId) {
+          endStale(peer, undefined);
           continue;
         }
-        const pending = await db.sidecarCommand.count({ where: { boxId: peer.lease.boxId, seq: { gt: peer.lastSent } } });
-        if (pending > 0) {
+        const activeLease = task.leases.find((lease) => lease.epoch === peer.lease.leaseEpoch);
+        if (
+          task.leaseEpoch !== peer.lease.leaseEpoch ||
+          activeLease?.runnerId !== peer.lease.runnerId ||
+          activeLease.boxId !== peer.lease.boxId ||
+          activeLease.box.executor === "host"
+        ) {
+          endStale(peer, task.leaseEpoch);
+          continue;
+        }
+        live.push(peer);
+      }
+      if (live.length === 0) {
+        return;
+      }
+      const boxIds = live.map((peer) => peer.lease.boxId);
+      const unacked = await db.$queryRaw<readonly unknown[]>`
+        SELECT "boxId", max("seq") AS "max" FROM "sidecar_command"
+        WHERE "boxId" = ANY(${boxIds}::text[]) AND "ackedAt" IS NULL
+        GROUP BY "boxId"`;
+      const maxByBox = new Map<BoxId, number>();
+      for (const raw of unacked) {
+        const row = sidecarMaxSeqRowSchema.safeParse(raw);
+        if (row.success && row.data.max !== null) {
+          maxByBox.set(row.data.boxId, row.data.max);
+        }
+      }
+      for (const peer of live) {
+        if (!peer.closed && (maxByBox.get(peer.lease.boxId) ?? 0) > peer.lastSent) {
           void deliver(peer);
         }
       }
     },
     writePresence: async () => {
+      await closeOrphanedSidecars();
       const held = [...peers.values()].filter((peer) => !peer.closed);
-      for (const peer of held) {
+      if (held.length > 0) {
+        const boxIds = held.map((peer) => peer.lease.boxId);
+        const epochs = held.map((peer) => peer.connectionEpoch);
         await db.$executeRaw`
-          UPDATE "box" SET "sidecarLastSeenAt" = now()
-          WHERE "id" = ${peer.lease.boxId} AND "sidecarConnectionEpoch" = ${peer.connectionEpoch} AND "sidecarDisconnectedAt" IS NULL`;
+          UPDATE "box" AS b SET "sidecarLastSeenAt" = now()
+          FROM unnest(${boxIds}::text[], ${epochs}::int[]) AS t("id", "sidecarConnectionEpoch")
+          WHERE b."id" = t."id" AND b."sidecarConnectionEpoch" = t."sidecarConnectionEpoch" AND b."sidecarDisconnectedAt" IS NULL`;
       }
     },
     ping: () => {

@@ -354,14 +354,26 @@ export const createHttpCarrier = (context: GatewayContext, session: CarrierSessi
 
   const writePresence = async (): Promise<void> => {
     const at = now();
-    for (const [runnerId, held] of [...sessions]) {
+    const live: (readonly [RunnerId, Session])[] = [];
+    const stale: (readonly [RunnerId, Session])[] = [];
+    for (const entry of [...sessions]) {
+      const [, held] = entry;
       if (held.openPolls > 0 || at - held.lastSeenAt <= timers.deadMs) {
-        await db.$executeRaw`
-          UPDATE "runner_presence" SET "lastSeenAt" = now(), "replicaId" = ${context.replicaId}
-          WHERE "runnerId" = ${runnerId} AND "connectionEpoch" = ${held.connectionEpoch} AND "disconnectedAt" IS NULL`;
-        await db.runner.updateMany({ where: { id: runnerId, organizationId: held.runner.organizationId }, data: { lastSeenAt: new Date(at) } });
-        continue;
+        live.push(entry);
+      } else {
+        stale.push(entry);
       }
+    }
+    if (live.length > 0) {
+      const runnerIds = live.map(([runnerId]) => runnerId);
+      const epochs = live.map(([, held]) => held.connectionEpoch);
+      await db.$executeRaw`
+        UPDATE "runner_presence" AS rp SET "lastSeenAt" = now(), "replicaId" = ${context.replicaId}
+        FROM unnest(${runnerIds}::text[], ${epochs}::int[]) AS t("runnerId", "connectionEpoch")
+        WHERE rp."runnerId" = t."runnerId" AND rp."connectionEpoch" = t."connectionEpoch" AND rp."disconnectedAt" IS NULL`;
+      await db.runner.updateMany({ where: { id: { in: runnerIds } }, data: { lastSeenAt: new Date(at) } });
+    }
+    for (const [runnerId, held] of stale) {
       // Quiet for longer than the dead time: gone, as a WebSocket that stopped answering is, unless
       // another replica serves its polls now and refreshed its row since.
       sessions.delete(runnerId);
