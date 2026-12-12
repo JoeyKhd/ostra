@@ -58,6 +58,8 @@ const sidecarKinds: ReadonlySet<CommandKind> = new Set<CommandKind>([
   "approval-answer",
   "question-answer",
   "plan-answer",
+  "set-effort",
+  "credentials.changed",
   "app.start",
   "app.stop",
   "screenshot.take",

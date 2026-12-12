@@ -146,6 +146,27 @@ export default defineConfig(
     },
   },
 
+  // Client-facing UI modules must not pull the server-heavy `@ostra/domain` barrel into browser bundles.
+  {
+    files: ["apps/web/src/{components,task,lib}/**/*.{ts,tsx}", "packages/task-view/src/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            { name: "pg-boss", message: "Only packages/jobs imports pg-boss (ADR 0037)." },
+            {
+              name: "@ostra/domain",
+              allowTypeImports: true,
+              message: "Import runtime values from a pure @ostra/domain/<subpath> instead of the @ostra/domain barrel.",
+            },
+          ],
+          patterns: [srcPathPattern],
+        },
+      ],
+    },
+  },
+
   // Server and runner code: async APIs only, and classes only for adapters (ADR 0025).
   {
     files: ["apps/**/*.{ts,tsx,mts,cts}", "packages/**/*.{ts,tsx,mts,cts}"],

@@ -1858,7 +1858,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
   /** The agent's own session ID, kept past its close: a resume loads it (ticket 24). */
   let lastAgentSessionId: string | undefined;
 
-  const endAgent = async (): Promise<void> => {
+  const endAgent = async (endOptions?: { readonly closeBrowser?: boolean }): Promise<void> => {
     if (session !== undefined) {
       lastAgentSessionId = session.agentSessionId;
     }
@@ -1873,7 +1873,9 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       views.closeAll("box-stopping");
       await pages.closeAll();
       await app?.stopAll();
-      await browser?.close();
+      if (endOptions?.closeBrowser !== false) {
+        await browser?.close();
+      }
       await deps.executor.stop({ box, graceMs: deps.stopGraceMs });
     }
     // The repo's own agent config is back before anything is committed or the box is kept.
@@ -2326,7 +2328,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
     }
     fallBack(`the agent couldn't load its session: ${first.error}`);
     // Its process goes, and the box is made ready again for a new one.
-    await endAgent();
+    await endAgent({ closeBrowser: false });
     agent = undefined;
     const proxies = keyProxy === undefined || gitProxy === undefined || mcp === undefined ? undefined : { gitBaseUrl: gitProxy.baseUrl, modelBaseUrl: keyProxy.baseUrl, mcpUrl: mcp.url };
     if (proxies === undefined) {

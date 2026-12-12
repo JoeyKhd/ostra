@@ -26,26 +26,46 @@ export type SubscriptionUse = {
 
 /** Per member, most tokens first: the turns their subscriptions paid in `period`, in one project's tasks when `projectId` names one. */
 export const subscriptionUseByMember = async (db: DbOrTx, organizationId: OrganizationId, period: InsightPeriod, projectId: ProjectId | null = null): Promise<readonly SubscriptionUse[]> => {
-  const turns = await db.turn.findMany({
+  const grouped = await db.turn.groupBy({
+    by: ["sessionId", "taskId"],
     where: {
       organizationId,
       startedAt: { gte: new Date(period.start), lt: new Date(period.end) },
       session: { paidByMemberId: { not: null } },
       ...(projectId === null ? {} : { task: { projectId } }),
     },
-    select: { taskId: true, inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true, session: { select: { paidByMemberId: true } } },
+    _count: { _all: true },
+    _sum: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true },
   });
+  if (grouped.length === 0) {
+    return [];
+  }
+  const sessions = await db.session.findMany({
+    where: { id: { in: grouped.map((row) => row.sessionId) }, organizationId, paidByMemberId: { not: null } },
+    select: { id: true, paidByMemberId: true },
+  });
+  const payerBySession = new Map<string, string>();
+  for (const session of sessions) {
+    if (session.paidByMemberId !== null) {
+      payerBySession.set(session.id, session.paidByMemberId);
+    }
+  }
   const byMember = new Map<string, { tasks: Set<string>; turns: number; tokens: number }>();
   let all = 0;
-  for (const turn of turns) {
-    const payer = turn.session.paidByMemberId;
-    if (payer === null) {
+  for (const row of grouped) {
+    const payer = payerBySession.get(row.sessionId);
+    if (payer === undefined) {
       continue;
     }
     const sum = byMember.get(payer) ?? { tasks: new Set<string>(), turns: 0, tokens: 0 };
-    const tokens = totalTokens(turn);
-    sum.tasks.add(turn.taskId);
-    sum.turns += 1;
+    const tokens = totalTokens({
+      inputTokens: row._sum.inputTokens ?? 0,
+      outputTokens: row._sum.outputTokens ?? 0,
+      cacheReadTokens: row._sum.cacheReadTokens ?? 0,
+      cacheWriteTokens: row._sum.cacheWriteTokens ?? 0,
+    });
+    sum.tasks.add(row.taskId);
+    sum.turns += row._count._all;
     sum.tokens += tokens;
     all += tokens;
     byMember.set(payer, sum);
@@ -86,23 +106,32 @@ export const ostraShareOfWindow = async (
   const reset = subscription.sevenDayResetAt?.getTime() ?? null;
   // A reset in the past means a window began since: count from it, at most a week back.
   const since = reset === null ? input.now - WEEK_MS : reset > input.now ? reset - WEEK_MS : Math.max(reset, input.now - WEEK_MS);
-  const turns = await db.turn.findMany({
+  const grouped = await db.turn.groupBy({
+    by: ["taskId", "projectId"],
     where: { organizationId: input.organizationId, claudeSubscriptionId: input.subscriptionId, startedAt: { gte: new Date(since) } },
-    select: { taskId: true, projectId: true, inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true },
+    _count: { _all: true },
+    _sum: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true },
   });
-  const byTask = new Map<string, { projectId: string; turns: number; tokens: number }>();
+  let turns = 0;
   let tokens = 0;
-  for (const turn of turns) {
-    const sum = byTask.get(turn.taskId) ?? { projectId: turn.projectId, turns: 0, tokens: 0 };
-    const used = totalTokens(turn);
-    sum.turns += 1;
-    sum.tokens += used;
+  const tasks = grouped.map((row) => {
+    const used = totalTokens({
+      inputTokens: row._sum.inputTokens ?? 0,
+      outputTokens: row._sum.outputTokens ?? 0,
+      cacheReadTokens: row._sum.cacheReadTokens ?? 0,
+      cacheWriteTokens: row._sum.cacheWriteTokens ?? 0,
+    });
+    turns += row._count._all;
     tokens += used;
-    byTask.set(turn.taskId, sum);
-  }
-  const top = [...byTask.entries()]
-    .map(([taskId, sum]) => ({ taskId: taskIdSchema.parse(taskId), projectId: projectIdSchema.parse(sum.projectId), turns: sum.turns, tokens: sum.tokens }))
+    return {
+      taskId: taskIdSchema.parse(row.taskId),
+      projectId: projectIdSchema.parse(row.projectId),
+      turns: row._count._all,
+      tokens: used,
+    };
+  });
+  const top = tasks
     .sort((a, b) => b.tokens - a.tokens || a.taskId.localeCompare(b.taskId))
     .slice(0, 3);
-  return { since, turns: turns.length, tokens, tasks: byTask.size, top };
+  return { since, turns, tokens, tasks: grouped.length, top };
 };

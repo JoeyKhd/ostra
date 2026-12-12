@@ -347,6 +347,7 @@ export * from "./connectors/mcp-oauth.ts";
 export * from "./connectors/google-docs-client.ts";
 export * from "./connectors/google-meet-client.ts";
 export * from "./connectors/google-meet-notes-parser.ts";
+export * from "./connectors/google-service-account-ref.ts";
 export * from "./connectors/notion-client.ts";
 // Milestone 17 (F-180..F-183, ADR 0080): Google Meet meeting notes parser, attendance trust, deterministic ticket-key matcher, `.ostra/meetings/` formatter, refine rules and audit helpers.
 export * from "./meetings/parse.ts";

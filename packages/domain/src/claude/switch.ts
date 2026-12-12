@@ -59,9 +59,10 @@ export const subscriptionsSwitchView = async (db: Db, organizationId: Organizati
     db.member.count({ where: { organizationId, state: "active" } }),
     db.agentProfile.count({ where: { organizationId, paidBy: "member_subscription", archivedAt: null } }),
     liveSubscriptionSessionsInTx(db, organizationId),
-    db.turn.findMany({
+    db.turn.aggregate({
       where: { organizationId, startedAt: { gte: new Date(start), lt: new Date(end) }, session: { paidByMemberId: { not: null } } },
-      select: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true },
+      _count: { _all: true },
+      _sum: { inputTokens: true, outputTokens: true, cacheReadTokens: true, cacheWriteTokens: true },
     }),
   ]);
   return {
@@ -70,7 +71,17 @@ export const subscriptionsSwitchView = async (db: Db, organizationId: Organizati
     members,
     profilesPaid,
     runningTasks: new Set(running.map((session) => session.task.id)).size,
-    week: { start, end, turns: turns.length, tokens: turns.reduce((sum, turn) => sum + totalTokens(turn), 0) },
+    week: {
+      start,
+      end,
+      turns: turns._count._all,
+      tokens: totalTokens({
+        inputTokens: turns._sum.inputTokens ?? 0,
+        outputTokens: turns._sum.outputTokens ?? 0,
+        cacheReadTokens: turns._sum.cacheReadTokens ?? 0,
+        cacheWriteTokens: turns._sum.cacheWriteTokens ?? 0,
+      }),
+    },
   };
 };
 

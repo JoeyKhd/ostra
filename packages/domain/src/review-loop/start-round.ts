@@ -20,6 +20,7 @@ import {
 import type { BlobId, ClientMessageId, MemberId, MessageIntent, OrganizationId, ProjectId, SessionId, TaskId, TaskSeq } from "@ostra/protocol";
 import { z } from "zod";
 
+import { reopenSubscriptionColumnsInTx } from "../claude/start.ts";
 import type { RoundVerdict } from "../lifecycles/m6.ts";
 import type { TaskInput } from "../lifecycles/task.ts";
 import type { Ports } from "../ports.ts";
@@ -319,8 +320,10 @@ export const startRoundTurnInTx = async (
     await endSessionTimersInTx(deps, tx, { organizationId, taskId: task.id, sessionId: sessionIdSchema.parse(old.id) });
   }
   await tx.lease.updateMany({ where: { taskId: task.id, state: "active" }, data: { state: "ended", endedAt: new Date(now), endReason: "superseded" } });
+  const profileId = sessions[0]?.agentProfileId ?? task.agentProfileId;
+  const subscription = await reopenSubscriptionColumnsInTx(tx, { organizationId, taskId: task.id, profileId, now });
   const created = await tx.session.create({
-    data: { organizationId, projectId, taskId: task.id, agentProfileId: sessions[0]?.agentProfileId ?? task.agentProfileId, origin: "new", state: "starting" },
+    data: { organizationId, projectId, taskId: task.id, agentProfileId: profileId, origin: "new", state: "starting", ...(subscription ?? {}) },
     select: { id: true },
   });
   const sessionId = sessionIdSchema.parse(created.id);

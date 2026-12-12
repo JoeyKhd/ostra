@@ -10,7 +10,7 @@ import {
   lateQuestionAnswerPrompt,
 } from "./index.ts";
 import { refinePrompt, reviewPrompt } from "./m6.ts";
-import type { ReviewRound } from "./m6.ts";
+import type { PullRequestForReview, ReviewRound } from "./m6.ts";
 
 // The panel's reading of a member message ostra wrote for the agent (F-072's fix, generalised): the
 // text is the agent's prompt, ostra's instructions with each piece of member, PR, check, finding or
@@ -56,6 +56,9 @@ export type ReviewedPullRequest = {
   readonly deletions: number;
 };
 
+/** A human diff comment quoted into a findings fix round (`fixFindingsPrompt`). */
+export type FixFindingDiffComment = { readonly location: string; readonly body: string };
+
 /** A message ostra wrote for the agent, as the thread draws it. */
 export type AgentMessage =
   /** An `@ostra` comment on the PR (F-053): the comment's text, and the file and line of a line comment. */
@@ -70,8 +73,13 @@ export type AgentMessage =
   | { readonly kind: "plan-revision"; readonly request: string }
   /** A CI round (F-035): each failing check and its conclusion. */
   | { readonly kind: "fix-ci"; readonly checks: readonly { readonly name: string; readonly conclusion: string | null }[] }
-  /** A findings round (F-101): the blocking findings, then the nits. */
-  | { readonly kind: "fix-findings"; readonly findings: readonly { readonly severity: "blocking" | "nit"; readonly location: string; readonly title: string; readonly body: string }[] }
+  /** A findings round (F-101, F-184): the blocking findings, nits, and optional human instructions or diff comments. */
+  | {
+      readonly kind: "fix-findings";
+      readonly findings: readonly { readonly severity: "blocking" | "nit"; readonly location: string; readonly title: string; readonly body: string }[];
+      readonly instructions?: string;
+      readonly diffComments?: readonly FixFindingDiffComment[];
+    }
   /** "Changes requested" on the PR (F-105): the review's comment and its line comments. */
   | { readonly kind: "changes-requested"; readonly review: string | null; readonly comments: readonly { readonly location: string; readonly body: string }[] }
   /** A plan approved while the box was gone, sent as the reopen (F-063): the plan as approved. */
@@ -229,9 +237,23 @@ const findingOf = (severity: "blocking" | "nit", text: string) => {
   return { severity, location, title: gap === -1 ? rest : rest.slice(0, gap), body: gap === -1 ? "" : rest.slice(gap + 2) };
 };
 
+/** A diff comment's quote in `fixFindingsPrompt`: `{repo} {path}:{line} ({side})`, a blank line and its body. */
+const diffCommentOf = (text: string): FixFindingDiffComment => {
+  const gap = text.indexOf("\n\n");
+  return { location: gap === -1 ? "" : text.slice(0, gap), body: gap === -1 ? text : text.slice(gap + 2) };
+};
+
 const fixFindings = (blocks: readonly QuotedBlock[]): AgentMessage | null => {
   const findings = blocks.flatMap((block) => (block.label === "finding" ? [findingOf("blocking", block.text)] : block.label === "nit" ? [findingOf("nit", block.text)] : []));
-  return findings.length === 0 ? null : { kind: "fix-findings", findings };
+  const instructions = blockText(blocks, "human-instructions");
+  const diffComments = blocks.flatMap((block) => (block.label === "diff-comment" ? [diffCommentOf(block.text)] : []));
+  if (findings.length === 0 && instructions === null && diffComments.length === 0) return null;
+  return {
+    kind: "fix-findings",
+    findings,
+    ...(instructions === null ? {} : { instructions }),
+    ...(diffComments.length === 0 ? {} : { diffComments }),
+  };
 };
 
 const changesRequested = (blocks: readonly QuotedBlock[]): AgentMessage | null => {
@@ -281,21 +303,53 @@ const leadingLines = (segments: readonly Segment[]): readonly string[] => {
 };
 
 /** The review prompt's opening (`reviewPrompt`): which review this is, of how many (none for an asked-for review). */
-const REVIEW_OPENING = /^Your task is to review a coding agent's pull requests?, round (\d+)(?: of (\d+))?: /;
+const REVIEW_OPENING = /^Your task is to review a coding agent's (?:pull requests?|changes), round (\d+)(?: of (\d+))?: /;
 
 /** A PR's line in the review prompt (`reviewPullRequestLine`). */
 const REVIEW_PR_LINE = /^- (\S+)#(\d+) \((\S*)\) on (\S+): base ([0-9a-f]+), head ([0-9a-f]+); (\d+) files? changed, \+(\d+) -(\d+)$/;
 
+/** A PR-less branch line in the review prompt (`reviewPullRequestLine` when `number` or `url` is null). */
+const REVIEW_BRANCH_LINE = /^- (\S+) on (\S+): base ([0-9a-f]+), head ([0-9a-f]+); (\d+) files? changed, \+(\d+) -(\d+)$/;
+
 const aiReview = (text: string, segments: readonly Segment[], blocks: readonly QuotedBlock[]): AgentMessage | null => {
   const opening = REVIEW_OPENING.exec(text);
   if (opening === null) return null;
-  const pullRequests = leadingLines(segments).flatMap((line): ReviewedPullRequest[] => {
-    const found = REVIEW_PR_LINE.exec(line);
-    if (found === null) return [];
-    const [, repo = "", number = "", url = "", branch = "", base = "", head = "", files = "", additions = "", deletions = ""] = found;
-    return [{ repo, number: Number(number), url: url === "" ? null : url, branch, base, head, files: Number(files), additions: Number(additions), deletions: Number(deletions) }];
+  const parsed = leadingLines(segments).flatMap((line): { readonly pr: ReviewedPullRequest; readonly forPrompt: PullRequestForReview }[] => {
+    const prMatch = REVIEW_PR_LINE.exec(line);
+    if (prMatch !== null) {
+      const [, repo = "", number = "", url = "", branch = "", base = "", head = "", files = "", additions = "", deletions = ""] = prMatch;
+      const pr: ReviewedPullRequest = {
+        repo,
+        number: Number(number),
+        url: url === "" ? null : url,
+        branch,
+        base,
+        head,
+        files: Number(files),
+        additions: Number(additions),
+        deletions: Number(deletions),
+      };
+      return [{ pr, forPrompt: { ...pr, url, baseSha: base, headSha: head } }];
+    }
+    const branchMatch = REVIEW_BRANCH_LINE.exec(line);
+    if (branchMatch !== null) {
+      const [, repo = "", branch = "", base = "", head = "", files = "", additions = "", deletions = ""] = branchMatch;
+      const pr: ReviewedPullRequest = {
+        repo,
+        number: 0,
+        url: null,
+        branch,
+        base,
+        head,
+        files: Number(files),
+        additions: Number(additions),
+        deletions: Number(deletions),
+      };
+      return [{ pr, forPrompt: { repo, number: null, url: null, branch, baseSha: base, headSha: head, files: pr.files, additions: pr.additions, deletions: pr.deletions } }];
+    }
+    return [];
   });
-  if (pullRequests.length === 0) return null;
+  if (parsed.length === 0) return null;
   const round = { number: Number(opening[1]), of: opening[2] === undefined ? null : Number(opening[2]) };
   const ticket = quotedTicketOf(segments, blocks);
   const acceptanceCriteria = blockText(blocks, "acceptance-criteria");
@@ -303,9 +357,9 @@ const aiReview = (text: string, segments: readonly Segment[], blocks: readonly Q
     ticket,
     acceptanceCriteria,
     round,
-    pullRequests: pullRequests.map((pr) => ({ ...pr, url: pr.url ?? "", baseSha: pr.base, headSha: pr.head })),
+    pullRequests: parsed.map((entry) => entry.forPrompt),
   });
-  return rebuilt === text ? { kind: "ai-review", pullRequests, round, ticket, acceptanceCriteria } : null;
+  return rebuilt === text ? { kind: "ai-review", pullRequests: parsed.map((entry) => entry.pr), round, ticket, acceptanceCriteria } : null;
 };
 
 /** A repo's line in the refine prompt (`repoLines`). */

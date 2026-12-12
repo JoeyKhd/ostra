@@ -268,7 +268,8 @@ export const startMcpProxy = async (options: McpProxyOptions): Promise<McpProxy>
   );
 
   const refuse = (response: ServerResponse, status: number): void => {
-    response.writeHead(status, { "content-type": "text/plain" }).end(status === 404 ? "not found" : "method not allowed");
+    const body = status === 400 ? "bad request" : status === 404 ? "not found" : "method not allowed";
+    response.writeHead(status, { "content-type": "text/plain" }).end(body);
   };
 
   const refuseRefresh = (response: ServerResponse, code: TaskMcpRefreshRefusalCode | "unavailable"): number => {
@@ -533,7 +534,14 @@ export const startMcpProxy = async (options: McpProxyOptions): Promise<McpProxy>
   };
 
   const server = createServer((incoming, response) => {
-    const pathname = new URL(incoming.url ?? "/", "http://mcp-proxy.local").pathname;
+    let pathname: string;
+    try {
+      pathname = new URL(incoming.url ?? "/", "http://mcp-proxy.local").pathname;
+    } catch {
+      incoming.resume();
+      refuse(response, 400);
+      return;
+    }
     const state = routes.get(pathname);
     if (state === undefined) {
       // Any other path: nothing about which exist, and nothing logged of what was asked.
@@ -551,6 +559,12 @@ export const startMcpProxy = async (options: McpProxyOptions): Promise<McpProxy>
     }
     forwardStreaming(incoming, response, state, null);
   });
+  server.on("clientError", (_error, socket) => {
+    socket.destroy();
+  });
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
+  server.timeout = 0;
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

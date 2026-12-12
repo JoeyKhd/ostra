@@ -18,7 +18,7 @@
     "./github-board-filter": "./src/tickets/github-board-filter.ts",
     "./palette": "./src/palette/actions.ts",
     "./preview-host": "./src/previews/host.ts",
-    "./theme": "./src/use-cases/theme.ts",
+    "./theme": "./src/theme.ts",
     "./ticket-template": "./src/tickets/ticket-template.ts",
     "./webhook-template": "./src/automations/webhook-template.ts",
     "./testing": "./src/testing/index.ts"

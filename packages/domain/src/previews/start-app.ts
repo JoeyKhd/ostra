@@ -5,6 +5,7 @@ import { commandKindSupportedAt, leaseEpochSchema, previewRefusalWords, projectI
 
 import { requireProjectAccess } from "../access.ts";
 import type { MemberScope } from "../access.ts";
+import { reopenSubscriptionColumnsInTx } from "../claude/start.ts";
 import type { Ports } from "../ports.ts";
 import { dispatchTask } from "../use-cases/dispatch-task.ts";
 import type { DispatchTaskDeps } from "../use-cases/dispatch-task.ts";
@@ -106,8 +107,9 @@ export const startApp = async (deps: StartAppDeps, scope: MemberScope, input: Pa
         if (!profile.ok) {
           return refused("forbidden", profile.message);
         }
+        const subscription = await reopenSubscriptionColumnsInTx(tx, { organizationId, taskId: task.id, profileId: profile.profileId, now });
         const created = await tx.session.create({
-          data: { organizationId, projectId, taskId: task.id, agentProfileId: profile.profileId, origin: "new", state: "starting" },
+          data: { organizationId, projectId, taskId: task.id, agentProfileId: profile.profileId, origin: "new", state: "starting", ...(subscription ?? {}) },
           select: { id: true },
         });
         const sessionId = sessionIdSchema.parse(created.id);

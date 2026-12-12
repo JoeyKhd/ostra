@@ -521,12 +521,20 @@ export const startGitProxy = async (options: GitProxyOptions): Promise<GitProxy>
       }
       log.info("git proxy forwarded a push", { repoId: repo.repoId, refCount: head.commands.length });
       // The command list as read, then the held rest: the same bytes the client sent.
+      const headers = await withToken(repo, pickClientHeaders(request, plain, false));
       const body = new PassThrough();
       body.write(buffered.subarray(0, head.headLength));
-      createReadStream(bodyFile).pipe(body);
-      const headers = await withToken(repo, pickClientHeaders(request, plain, false));
-      const upstream = await sendUpstream("receive-pack", upstreamUrl(repo, "git-receive-pack", ""), "POST", headers, body);
-      await relay(upstream, response, "receive-pack", "code-host");
+      const fileStream = createReadStream(bodyFile);
+      fileStream.on("error", (err) => {
+        body.destroy(err);
+      });
+      fileStream.pipe(body);
+      try {
+        const upstream = await sendUpstream("receive-pack", upstreamUrl(repo, "git-receive-pack", ""), "POST", headers, body);
+        await relay(upstream, response, "receive-pack", "code-host");
+      } finally {
+        fileStream.destroy();
+      }
     } finally {
       await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }

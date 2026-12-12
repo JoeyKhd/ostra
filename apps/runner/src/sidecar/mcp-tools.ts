@@ -995,7 +995,14 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
   };
 
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    const url = new URL(request.url ?? "/", "http://mcp.invalid");
+    let url: URL;
+    try {
+      url = new URL(request.url ?? "/", "http://mcp.invalid");
+    } catch {
+      request.resume();
+      response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "bad request" }));
+      return;
+    }
     if (url.pathname !== MCP_PATH) {
       request.resume();
       response.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "not found" }));
@@ -1046,6 +1053,12 @@ export const startMcpTools = async (options: McpToolsOptions): Promise<McpTools>
       }
     });
   });
+  http.on("clientError", (_error, socket) => {
+    socket.destroy();
+  });
+  http.requestTimeout = 0;
+  http.headersTimeout = 60_000;
+  http.timeout = 0;
   await new Promise<void>((resolve, reject) => {
     http.once("error", reject);
     http.listen(options.port ?? 0, options.listenHost, () => {

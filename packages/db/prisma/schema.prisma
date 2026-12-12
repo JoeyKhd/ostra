@@ -1962,6 +1962,7 @@ model ReviewRun {
 
   @@unique([codeTaskId, round])
   @@unique([id, projectId])
+  @@index([reviewTaskId], where: raw("\"reviewTaskId\" IS NOT NULL"), map: "review_run_review_task_id_idx")
   @@map("review_run")
 }
 
@@ -2004,6 +2005,7 @@ model Finding {
 
   @@unique([id, projectId])
   @@index([reviewRunId])
+  @@index([taskRepoId, createdAt])
   @@map("finding")
 }
 
@@ -2277,6 +2279,8 @@ model Task {
   /// Two tasks of a project never share a branch (F-016, Q136 item 10). A create writes the
   /// placeholder `pending` before the real name, so the index leaves it out (ticket 46).
   @@unique([projectId, branchName], where: raw("\"branchName\" <> 'pending'"), map: "task_project_branch_unique")
+  @@index([reviewOfTaskId], where: raw("\"reviewOfTaskId\" IS NOT NULL"), map: "task_review_of_task_id_idx")
+  @@index([meetingNoteId], where: raw("\"meetingNoteId\" IS NOT NULL"), map: "task_meeting_note_id_idx")
   @@map("task")
 }
 
@@ -2580,6 +2584,8 @@ model Turn {
 
   @@unique([sessionId, ordinal])
   @@index([taskId, startSeq])
+  @@index([organizationId, startedAt])
+  @@index([claudeSubscriptionId, startedAt], where: raw("\"claudeSubscriptionId\" IS NOT NULL"), map: "turn_claude_subscription_started_at_idx")
   @@map("turn")
 }
 
@@ -2606,6 +2612,7 @@ model Event {
   @@id([taskId, seq])
   @@unique([sessionId, sessionSeq])
   @@index([taskId, seq], where: raw("kind IN ('turn.started', 'turn.ended', 'turn.failed')"), map: "event_turn_boundary")
+  @@index([taskId, kind, seq])
   @@map("event")
 }
 
@@ -2635,6 +2642,7 @@ model Command {
 
   @@unique([runnerId, seq])
   @@index([runnerId, seq], where: raw("\"ackedAt\" IS NULL"), map: "command_unacked")
+  @@index([taskId], where: raw("\"taskId\" IS NOT NULL"), map: "command_task_id_idx")
   @@map("command")
 }
 
@@ -3297,7 +3305,8 @@ model SlackTaskThread {
   @@unique([id, projectId])
   @@unique([taskId, projectId])
   @@unique([installationId, slackChannelId, threadTs])
-  @@index([organizationId, installationId])
+  @@index([organizationId, installationId, updatedAt])
+  @@index([agentSessionHeartbeatAt], where: raw("\"agentSessionStatus\" = 'processing'"), map: "slack_task_thread_processing_heartbeat_idx")
   @@map("slack_task_thread")
 }
 
@@ -5989,6 +5998,8 @@ model MeetingSource {
   @@unique([id, projectId])
   @@unique([projectId, kind, externalId])
   @@index([organizationId, projectId])
+  @@index([googleConnectionId])
+  @@index([enabled, createdAt])
   @@map("meeting_source")
 }
 
@@ -6052,6 +6063,8 @@ model MeetingNote {
   @@unique([projectId, googleDocId], where: raw("\"googleDocId\" IS NOT NULL"), map: "meeting_note_project_doc_unique")
   @@unique([projectId, conferenceRecordName], where: raw("\"conferenceRecordName\" IS NOT NULL AND \"googleDocId\" IS NULL"), map: "meeting_note_project_conference_unique")
   @@index([organizationId, projectId, meetingStartedAt])
+  @@index([organizationId, projectId, createdAt, id])
+  @@index([projectId, conferenceRecordName], where: raw("\"conferenceRecordName\" IS NOT NULL"), map: "meeting_note_project_conference_idx")
   @@index([vector], type: Gin, map: "meeting_note_vector_idx")
   @@index([searchVector], type: Gin, map: "meeting_note_search_vector_idx")
   @@map("meeting_note")

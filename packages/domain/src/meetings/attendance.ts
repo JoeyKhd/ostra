@@ -152,6 +152,10 @@ export const classifyAttendanceDetailed = (
   const snapshots: MeetingParticipantSnapshot[] = [];
   const reasons = new Set<OutsideAttendeeReason>();
   let outsideCount = 0;
+  let anonymousCount = 0;
+  let phoneCount = 0;
+  let internalCount = 0;
+  let unverifiedSignedInCount = 0;
 
   for (const entry of participants) {
     const parsed = parseParticipantInput(entry);
@@ -163,10 +167,12 @@ export const classifyAttendanceDetailed = (
     switch (parsed.kind) {
       case "anonymousUser":
         external = true;
+        anonymousCount += 1;
         reasons.add("anonymous_user");
         break;
       case "phoneUser":
         external = true;
+        phoneCount += 1;
         reasons.add("phone_user");
         break;
       case "signedinUser": {
@@ -175,9 +181,15 @@ export const classifyAttendanceDetailed = (
           reasons.add("marked_external");
         }
         const domain = emailDomainOf(parsed.email);
-        if (domain !== null && internalDomains.size > 0 && !internalDomains.has(domain)) {
+        if (domain === null || internalDomains.size === 0) {
+          if (!external) {
+            unverifiedSignedInCount += 1;
+          }
+        } else if (!internalDomains.has(domain)) {
           external = true;
           reasons.add("external_domain");
+        } else if (!external) {
+          internalCount += 1;
         }
         break;
       }
@@ -200,8 +212,18 @@ export const classifyAttendanceDetailed = (
     return { trust: "unknown", participants: [], outsideCount: 0, reasons: [] };
   }
 
+  const trust: MeetingAttendanceTrust =
+    outsideCount > 0
+      ? "outside_attendees"
+      : anonymousCount === 0 &&
+          phoneCount === 0 &&
+          unverifiedSignedInCount === 0 &&
+          (internalCount === 0 || internalDomains.size > 0)
+        ? "internal_only"
+        : "unknown";
+
   return {
-    trust: outsideCount > 0 ? "outside_attendees" : "internal_only",
+    trust,
     participants: snapshots,
     outsideCount,
     reasons: [...reasons],

@@ -811,7 +811,6 @@ export const startConnection = async (options: ConnectionOptions): Promise<Runne
         return;
       case "command":
         commandChain = commandChain.then(() => applyCommand(frame)).catch(() => undefined);
-        await commandChain;
         return;
       case "goaway":
         log.info("server asked to reconnect", { reason: frame.reason, afterMs: frame.reconnectAfterMs });
@@ -913,6 +912,7 @@ export const startConnection = async (options: ConnectionOptions): Promise<Runne
         }
         finished = true;
         ready = false;
+        stopController.signal.removeEventListener("abort", onStop);
         clearTimeout(welcomeTimer);
         clearInterval(deadCheck);
         if (link === wsLink) {
@@ -1026,7 +1026,6 @@ export const startConnection = async (options: ConnectionOptions): Promise<Runne
         log.debug("socket error", { error: error.name });
       });
       ws.on("close", (code) => {
-        stopController.signal.removeEventListener("abort", onStop);
         switch (code) {
           case closeCodes.revoked:
             finish({ kind: "revoked", message: REVOKED_BY_SERVER });

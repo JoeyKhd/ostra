@@ -237,13 +237,85 @@ const forwardHeaders = (headers: IncomingHttpHeaders, drop: ReadonlySet<string>,
   return out;
 };
 
-const readAll = async (request: IncomingMessage): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+/** Hard cap on a buffered model request body so an oversized payload can't OOM the proxy. */
+export const MAX_MODEL_REQUEST_BYTES = 64 * 1024 * 1024;
+
+type ReadBodyResult = { readonly ok: true; readonly body: Buffer } | { readonly ok: false; readonly reason: "too-large" };
+
+const readAll = (request: IncomingMessage, maxBytes: number): Promise<ReadBodyResult> => {
+  if (request.readableEnded) {
+    return Promise.resolve({ ok: true, body: Buffer.alloc(0) });
   }
-  return Buffer.concat(chunks);
+  return new Promise<ReadBodyResult>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const cleanup = (): void => {
+      request.off("data", onData);
+      request.off("end", onEnd);
+      request.off("close", onClose);
+    };
+    const onData = (chunk: Buffer | string): void => {
+      if (settled) {
+        return;
+      }
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        cleanup();
+        request.resume();
+        resolve({ ok: false, reason: "too-large" });
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      request.off("error", onError);
+      resolve({ ok: true, body: Buffer.concat(chunks) });
+    };
+    const onError = (error: Error): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      request.off("error", onError);
+      reject(error);
+    };
+    const onClose = (): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      request.off("error", onError);
+      if (!request.complete) {
+        reject(new Error("request aborted"));
+        return;
+      }
+      resolve({ ok: true, body: Buffer.concat(chunks) });
+    };
+    request.on("data", onData);
+    request.on("end", onEnd);
+    request.on("error", onError);
+    request.on("close", onClose);
+  });
 };
+
+/** A 413 in the provider's own shape: the request body exceeded the proxy's hard cap. */
+const tooLargeBody = (format: WireFormat | ApiFormat): string =>
+  JSON.stringify(
+    format === "anthropic-messages"
+      ? { type: "error", error: { type: "invalid_request_error", message: "ostra key proxy: request body too large" } }
+      : { error: { message: "ostra key proxy: request body too large", type: "invalid_request_error", code: "request_too_large" } },
+  );
 
 /** A 401 in the provider's own shape, so the agent's SDK reads it as an auth error. */
 const rejectBody = (format: WireFormat | undefined): string =>
@@ -482,14 +554,15 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
     const format = formatForPath(path);
     const presented = presentedKey(request.headers);
     const keyOk = presented !== undefined && !revoked && now() < expiresAt && sameSecret(presented, fakeKey);
-    const body = await readAll(request);
     // Milestone 12 (F-018): Claude Code's warm-up: answered here, never forwarded, never counted.
     if (isWarmUp(request.method ?? "GET", path, upstreamPath)) {
+      request.resume();
       response.writeHead(200, { "content-length": "0" }).end();
       return;
     }
 
     if (!keyOk) {
+      request.resume();
       refused += 1;
       const payload = rejectBody(format);
       response.writeHead(401, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
@@ -500,6 +573,7 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
       return;
     }
     if (!isAllowedRoute(request.method ?? "GET", path, upstreamPath)) {
+      request.resume();
       refused += 1;
       const payload = forbiddenBody(options.model.apiFormat);
       response.writeHead(403, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
@@ -509,6 +583,7 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
     }
     if (meter?.reached() === true && request.method === "POST") {
       // The cap is reached: this call never reaches the provider, and costs nothing.
+      request.resume();
       refused += 1;
       const payload = spendCapBody(format ?? options.model.apiFormat);
       response.writeHead(400, { "content-type": "application/json", "content-length": Buffer.byteLength(payload) });
@@ -517,6 +592,16 @@ export const startKeyProxy = async (options: KeyProxyOptions): Promise<KeyProxy>
       capReached();
       return;
     }
+    const read = await readAll(request, MAX_MODEL_REQUEST_BYTES);
+    if (!read.ok) {
+      refused += 1;
+      const payload = tooLargeBody(format ?? options.model.apiFormat);
+      response.writeHead(413, { "content-type": "application/json", "content-length": Buffer.byteLength(payload), connection: "close" });
+      response.end(payload);
+      log.warn("key proxy refused a call", { reason: "body-too-large" });
+      return;
+    }
+    const body = read.body;
     calls += 1;
 
     let streamedRequest = false;

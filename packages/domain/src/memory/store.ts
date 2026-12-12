@@ -19,6 +19,7 @@ import {
 } from "@ostra/protocol";
 import type { MemoryKind, MemoryNote, MemoryScope, MemorySearchResult, NoteId, OrganizationId, ProjectId, ProposalId, RepoId, TaskSpecMemory } from "@ostra/protocol";
 
+import { storedServerInputsSchema } from "../library/stored.ts";
 import type { AuditLog, Clock } from "../ports.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
 import type { BuildMemoryBlock, ProposeNote, RecordMemoryUse, SearchNotes } from "../use-cases/m4-signatures.ts";
@@ -563,19 +564,91 @@ export const recordMemoryUse = (async (tx: Tx, input): Promise<void> => {
 // ---------- proposals (F-111; extended ADR 0082) ----------
 
 /**
- * The organization's stored secret values, for the scan: its environments' secrets and its model
- * providers' tokens. Read through the secret store; never logged, never returned.
+ * The organization's stored secret values, for the scan: its environments' secrets, model
+ * providers' tokens, OAuth grants and client secrets, Claude subscriptions, Slack installations,
+ * tracker/code-host connections, and library server secret inputs. Read through the secret store;
+ * never logged, never returned.
  */
 export const organizationSecretValues = async (
   db: DbOrTx,
   secretStore: Pick<SecretStoreAdapter, "get">,
   organizationId: OrganizationId,
 ): Promise<readonly string[]> => {
-  const [entries, providers] = await Promise.all([
+  const [
+    entries,
+    providers,
+    oauthGrants,
+    oauthClients,
+    claudeSubscriptions,
+    slackInstallations,
+    connections,
+    libraryVersions,
+  ] = await Promise.all([
     db.environmentEntry.findMany({ where: { organizationId, kind: "secret", secretRef: { not: null } }, select: { secretRef: true } }),
     db.modelProvider.findMany({ where: { organizationId }, select: { tokenSecretRef: true } }),
+    db.oAuthGrant.findMany({ where: { organizationId }, select: { accessTokenSecretRef: true, refreshTokenSecretRef: true } }),
+    db.oAuthClientRegistration.findMany({ where: { organizationId, clientSecretRef: { not: null } }, select: { clientSecretRef: true } }),
+    db.claudeSubscription.findMany({ where: { organizationId }, select: { tokenSecretRef: true } }),
+    db.slackInstallation.findMany({
+      where: { organizationId },
+      select: {
+        clientSecretSecretRef: true,
+        botTokenSecretRef: true,
+        refreshTokenSecretRef: true,
+        appTokenSecretRef: true,
+        appTokenRefreshSecretRef: true,
+        signingSecretSecretRef: true,
+      },
+    }),
+    db.connection.findMany({
+      where: { organizationId },
+      select: {
+        privateKeySecretRef: true,
+        webhookSecretSecretRef: true,
+        clientSecretSecretRef: true,
+        accessTokenSecretRef: true,
+        refreshTokenSecretRef: true,
+      },
+    }),
+    db.libraryItemVersion.findMany({ where: { organizationId }, select: { serverInputs: true } }),
   ]);
-  const refs = [...new Set([...entries.map((entry) => entry.secretRef), ...providers.map((provider) => provider.tokenSecretRef)])];
+  const serverInputRefs: string[] = [];
+  for (const version of libraryVersions) {
+    const parsed = storedServerInputsSchema.safeParse(version.serverInputs);
+    if (!parsed.success) {
+      continue;
+    }
+    for (const input of [...Object.values(parsed.data.variables), ...Object.values(parsed.data.headers)]) {
+      if (input.kind === "secret") {
+        serverInputRefs.push(input.ref);
+      }
+    }
+  }
+  const refs = [
+    ...new Set([
+      ...entries.map((entry) => entry.secretRef),
+      ...providers.map((provider) => provider.tokenSecretRef),
+      ...oauthGrants.flatMap((grant) => [grant.accessTokenSecretRef, grant.refreshTokenSecretRef]),
+      ...oauthClients.map((client) => client.clientSecretRef),
+      ...claudeSubscriptions.map((sub) => sub.tokenSecretRef),
+      ...slackInstallations.flatMap((install) => [
+        install.clientSecretSecretRef,
+        install.botTokenSecretRef,
+        install.refreshTokenSecretRef,
+        install.appTokenSecretRef,
+        install.appTokenRefreshSecretRef,
+        install.signingSecretSecretRef,
+      ]),
+      ...connections.flatMap((conn) => [
+        conn.privateKeySecretRef,
+        conn.webhookSecretSecretRef,
+        conn.clientSecretSecretRef,
+        conn.accessTokenSecretRef,
+        conn.refreshTokenSecretRef,
+      ]),
+      ...serverInputRefs,
+    ]),
+  ];
   const values: string[] = [];
   for (const raw of refs) {
     const ref = secretRefSchema.safeParse(raw);
