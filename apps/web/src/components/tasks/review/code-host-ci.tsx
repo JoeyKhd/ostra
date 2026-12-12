@@ -1,10 +1,13 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { CheckIcon, CircleDashedIcon, LoaderCircleIcon, XIcon } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckIcon, CircleDashedIcon, LoaderCircleIcon, WrenchIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 
 import type { TaskId } from "@ostra/protocol";
 
+import { Button } from "@/components/ui/button";
+import { errorText } from "@/lib/errors";
 import { t } from "@/lib/messages";
 import { useTRPC } from "@/lib/trpc";
 
@@ -32,14 +35,50 @@ const CheckMarkIcon = ({ mark }: { readonly mark: CiCheckMark }) => {
 
 export const CodeHostCi = ({ taskId }: { readonly taskId: TaskId }) => {
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const [fixError, setFixError] = useState<string | null>(null);
   const screen = useQuery({ ...trpc.review.screen.queryOptions({ taskId }), retry: false, refetchInterval: 15_000 });
   const rounds = useQuery(trpc.tasks.rounds.queryOptions({ taskId }));
+  const fixCi = useMutation(
+    trpc.review.fixCi.mutationOptions({
+      onMutate: () => {
+        setFixError(null);
+      },
+      onSuccess: () => {
+        void queryClient.invalidateQueries({ queryKey: trpc.review.screen.queryKey({ taskId }) });
+        void queryClient.invalidateQueries({ queryKey: trpc.review.pipeline.queryKey({ taskId }) });
+        void queryClient.invalidateQueries({ queryKey: trpc.tasks.rounds.queryKey({ taskId }) });
+        void queryClient.invalidateQueries({ queryKey: trpc.tasks.get.queryKey({ taskId }) });
+      },
+      onError: (error) => {
+        setFixError(errorText(error));
+      },
+    }),
+  );
   const prs = (screen.data?.prs ?? []).filter((pr) => pr.ci !== null);
   if (prs.length === 0) return null;
+  const hasFailedCi = prs.some((pr) => pr.ci?.state === "failed");
   const ciRounds = (rounds.data?.rounds ?? []).filter((round) => round.cause.kind === "ci");
   return (
     <section className="mt-4" data-testid="code-host-ci" aria-label={t("review.checks.title")}>
-      <h2 className="text-ui font-semibold text-text">{t("review.checks.title")}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-ui font-semibold text-text">{t("review.checks.title")}</h2>
+        {hasFailedCi ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={fixCi.isPending}
+            onClick={() => {
+              fixCi.mutate({ taskId });
+            }}
+            data-action="checks-fix-failing-ci"
+          >
+            <WrenchIcon aria-hidden />
+            {fixCi.isPending ? t("review.pipeline.fixingCi") : t("review.pipeline.fixFailingCi")}
+          </Button>
+        ) : null}
+      </div>
+      {fixError === null ? null : <p className="mt-1.5 text-xs text-red">{fixError}</p>}
       {prs.map((pr) => (
         <div key={pr.taskRepoId} className="mt-2" data-pr={pr.prNumber ?? ""}>
           <p className="flex items-center gap-2 text-sm text-muted">

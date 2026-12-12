@@ -6,11 +6,14 @@ import {
   CheckIcon,
   ExternalLinkIcon,
   GitBranchIcon,
+  LoaderCircleIcon,
   MoreHorizontalIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   ScanSearchIcon,
   SendIcon,
+  WrenchIcon,
+  XIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -245,7 +248,12 @@ export const ReviewTab = ({
     refetchInterval: (query) => {
       const data = query.state.data;
       if (data === undefined) return POLL_ACTIVE_MS;
-      const running = data.pipelineState === "ai_reviewing" || data.pipelineState === "fixing";
+      const running =
+        data.pipelineState === "ai_reviewing" ||
+        data.pipelineState === "fixing" ||
+        data.subState === "ci_running" ||
+        data.runnerChecks.running > 0 ||
+        data.prs.some((pr) => pr.ci?.state === "pending");
       const diffLoading = data.prs.some((pr) => pr.diffState === "loading");
       if (running || diffLoading) return POLL_ACTIVE_MS;
       if (data.pipelineState === "completed" || data.pipelineState === "none") return false;
@@ -381,6 +389,22 @@ export const ReviewTab = ({
       onSuccess: (result) => {
         invalidatePipeline();
         setStatusNotice(t("review.pipeline.publishedGithub", { count: result.enqueued }));
+      },
+      onError: (error) => {
+        setActionError(errorText(error));
+      },
+    }),
+  );
+
+  const fixCi = useMutation(
+    trpc.review.fixCi.mutationOptions({
+      onMutate: () => {
+        setActionError(null);
+        setStatusNotice(null);
+      },
+      onSuccess: () => {
+        invalidatePipeline();
+        setStatusNotice(t("review.pipeline.sentCiFix"));
       },
       onError: (error) => {
         setActionError(errorText(error));
@@ -611,10 +635,85 @@ export const ReviewTab = ({
                 : `${profileDisplayName(pipeline.reviewProfile)} · ${pipeline.reviewProfile.model.name}`}
             </span>
           )}
+          {pipeline.runnerChecks.total > 0 ? (
+            <Link
+              href={`/tasks/${taskId}?tab=checks`}
+              className="inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-text"
+              data-testid="review-runner-checks-status"
+            >
+              {pipeline.runnerChecks.running > 0 ? (
+                <LoaderCircleIcon aria-hidden className="size-3 shrink-0 text-teal motion-safe:animate-spin" />
+              ) : pipeline.runnerChecks.failed > 0 ? (
+                <XIcon aria-hidden className="size-3 shrink-0 text-red" />
+              ) : (
+                <CheckIcon aria-hidden className="size-3 shrink-0 text-green" />
+              )}
+              <span>
+                {pipeline.runnerChecks.running > 0
+                  ? t("review.pipeline.runnerChecksRunning")
+                  : pipeline.runnerChecks.failed === 1
+                    ? t("review.pipeline.runnerChecksFailedOne")
+                    : pipeline.runnerChecks.failed > 1
+                      ? t("review.pipeline.runnerChecksFailed", { failed: pipeline.runnerChecks.failed })
+                      : t("review.pipeline.runnerChecksPassed", { passed: pipeline.runnerChecks.passed, total: pipeline.runnerChecks.total })}
+              </span>
+            </Link>
+          ) : null}
+          {(() => {
+            const ciStates = pipeline.prs.flatMap((pr) => (pr.ci === null ? [] : [pr.ci.state]));
+            const githubCiSummary = ciStates.includes("failed")
+              ? ("failed" as const)
+              : ciStates.includes("pending")
+                ? ("pending" as const)
+                : ciStates.includes("passed")
+                  ? ("passed" as const)
+                  : null;
+            if (githubCiSummary === null) return null;
+            return (
+              <Link
+                href={`/tasks/${taskId}?tab=checks`}
+                className="inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-text"
+                data-testid="review-github-ci-status"
+              >
+                {githubCiSummary === "pending" ? (
+                  <LoaderCircleIcon aria-hidden className="size-3 shrink-0 text-muted motion-safe:animate-spin" />
+                ) : githubCiSummary === "failed" ? (
+                  <XIcon aria-hidden className="size-3 shrink-0 text-red" />
+                ) : (
+                  <CheckIcon aria-hidden className="size-3 shrink-0 text-green" />
+                )}
+                <span>
+                  {githubCiSummary === "pending"
+                    ? t("review.pipeline.githubCiRunning")
+                    : githubCiSummary === "failed"
+                      ? t("review.pipeline.githubCiFailed")
+                      : t("review.pipeline.githubCiPassed")}
+                </span>
+              </Link>
+            );
+          })()}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {headerPrimaryAction}
+          {pipeline.prs.some((pr) => pr.ci?.state === "failed") &&
+          pipeline.pipelineState !== "fixing" &&
+          pipeline.pipelineState !== "ai_reviewing" &&
+          pipeline.subState !== "fixing_ci" &&
+          pipeline.subState !== "fixing_findings" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={fixCi.isPending}
+              onClick={() => {
+                fixCi.mutate({ taskId });
+              }}
+              data-action="fix-failing-ci"
+            >
+              <WrenchIcon aria-hidden />
+              {fixCi.isPending ? t("review.pipeline.fixingCi") : t("review.pipeline.fixFailingCi")}
+            </Button>
+          ) : null}
           {pipeline.pipelineState === "awaiting_human" && (selectedToFixCount > 0 || draftCommentsCount > 0) ? (
             <Button
               size="sm"

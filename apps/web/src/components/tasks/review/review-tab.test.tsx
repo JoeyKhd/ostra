@@ -192,6 +192,12 @@ const makePipeline = (over: Partial<ReviewPipeline> = {}): ReviewPipeline => ({
     dismissed: 0,
     resolved: 0,
   },
+  runnerChecks: {
+    total: 0,
+    passed: 0,
+    failed: 0,
+    running: 0,
+  },
   ...over,
 });
 
@@ -476,5 +482,28 @@ describe("dedicated Review tab and ReviewThread (F-184/c6)", () => {
     );
     expect(ciHtml).toContain("Checks are still running on the pull request&#x27;s head.");
     expect(ciHtml).not.toContain(">ci-running<");
+  });
+
+  it("F-035, F-054: shows inline runner checks, GitHub CI status, and Fix failing CI action in the review header", () => {
+    const base = makePipeline();
+    const [firstPr] = base.prs;
+    if (firstPr === undefined) throw new Error("expected fixture PR");
+    const html = renderPipeline(
+      makePipeline({
+        runnerChecks: { total: 3, passed: 3, failed: 0, running: 0 },
+        prs: [
+          {
+            ...firstPr,
+            ci: { state: "failed", checks: [{ name: "test", conclusion: "failure" }], completedAt: now },
+          },
+        ],
+      }),
+    );
+    expect(html).toContain('data-testid="review-runner-checks-status"');
+    expect(html).toContain("Runner checks 3/3");
+    expect(html).toContain('data-testid="review-github-ci-status"');
+    expect(html).toContain("GitHub CI failed");
+    expect(html).toContain('data-action="fix-failing-ci"');
+    expect(html).toContain("Fix failing CI");
   });
 });
