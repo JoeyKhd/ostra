@@ -4,6 +4,7 @@ import {
   AssistantRuntimeProvider,
   MessagePrimitive,
   ThreadPrimitive,
+  useAuiState,
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -33,7 +34,7 @@ import { agentMessageOf, agentMessageSummary, isAutomatic } from "./agent-messag
 import { toThreadMessageLike } from "./convert";
 import { SentDiffCommentsContext, sentBySeq } from "./diff-comments-message";
 import type { TaskStreamState } from "./stream-state";
-import { createTaskIndexStore, indexMessages, TaskContext, useTaskContext, useTaskMessage } from "./task-context";
+import { createTaskIndexStore, indexMessages, TaskContext, useTaskContext, useTaskDayBreak, useTaskMessage } from "./task-context";
 import type { TaskContextValue } from "./task-context";
 import { answersOf } from "./thread/answers";
 import { Bubble } from "./thread/bubble";
@@ -61,8 +62,10 @@ import type { HeadCi } from "./thread/words";
  * part (`thread/turn-items.tsx`). No avatar, no header, no token line: the run's line carries the
  * turn's time, and its numbers are in the opened run's footer, the time's tooltip and the panel.
  */
-export const MessageView = memo(({ id, fallbackRole, dayAt = null }: { readonly id: string; readonly fallbackRole: string; readonly dayAt?: number | null }) => {
+export const MessageView = memo(({ id, fallbackRole, dayAt }: { readonly id: string; readonly fallbackRole: string; readonly dayAt?: number | null }) => {
   const own = useTaskMessage(id);
+  const storeDayAt = useTaskDayBreak(id);
+  const effectiveDayAt = dayAt === undefined ? storeDayAt : dayAt;
   const { memberName } = useTaskContext();
   const taskTitle = useContext(ThreadParts)?.taskTitle ?? null;
   const role = own?.role ?? fallbackRole;
@@ -73,7 +76,7 @@ export const MessageView = memo(({ id, fallbackRole, dayAt = null }: { readonly 
   // F-149: a ticket task's first message is "What the agent got", drawn from the ticket's context.
   const ticketStart = attachments?.ticketContext?.rounds[0]?.messageSeq;
   // Milestone 10 (ticket 12): a day divider before the first message of a new day (`Yesterday`, `Mon 17 Nov`).
-  const day = dayAt === null ? null : <Divider divider={{ kind: "day", at: dayAt }} now={Date.now()} />;
+  const day = effectiveDayAt === null ? null : <Divider divider={{ kind: "day", at: effectiveDayAt }} now={Date.now()} />;
   if (role === "user" && ticketStart !== undefined && ticketStart !== null && meta?.firstSeq === ticketStart && attachments !== null) {
     return (
       <>
@@ -102,6 +105,19 @@ export const MessageView = memo(({ id, fallbackRole, dayAt = null }: { readonly 
   );
 });
 MessageView.displayName = "MessageView";
+
+/**
+ * Module-level propless slot for `ThreadPrimitive.Messages` so assistant-ui's `React.memo` and
+ * `RenderChildrenWithAccessor` keep sibling messages unrendered when the active turn streams.
+ */
+const ThreadMessageSlot = memo(() => {
+  const id = useAuiState((s) => s.message.id);
+  const role = useAuiState((s) => s.message.role);
+  return <MessageView id={id} fallbackRole={role} />;
+});
+ThreadMessageSlot.displayName = "ThreadMessageSlot";
+
+const renderThreadMessage = () => <ThreadMessageSlot />;
 
 /**
  * "What the agent got" at the thread's start while the ticket is still being read, or for a ticket
@@ -411,7 +427,6 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
   const answers = useMemo(() => answersOf(log.events), [log.events]);
   const lastSession = useMemo(() => messages.findLast((message) => message.metadata?.sessionId !== undefined)?.metadata?.sessionId, [messages]);
   const runnerOf = useCallback((sessionId: SessionId | undefined) => (sessionId !== undefined && sessionId === lastSession ? runnerName : null), [lastSession, runnerName]);
-  const dayBreaks = useMemo(() => dayBreaksOf(messages), [messages]);
   const threadParts = useMemo<ThreadPartsValue>(
     () => ({ taskKind, workspace: { taskId, checkoutDirs, mcpServers }, project: projectName ?? "", capMicroUsd, ciOf, answers, runnerOf, ...(title === undefined ? {} : { taskTitle: title }), ...(threadResults === undefined ? {} : { results: threadResults }) }),
     [taskKind, taskId, checkoutDirs, mcpServers, projectName, capMicroUsd, ciOf, answers, runnerOf, title, threadResults],
@@ -494,7 +509,7 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
                 thread, under the composer, and gave the page a second scroll and empty space.
                 With `?event=` the thread opens at that event, so it neither follows new messages nor
                 goes to its end once its messages first draw (assistant-ui does both by default). */}
-            <ThreadPrimitive.Viewport ref={viewport} autoScroll={focusSeq === null} scrollToBottomOnInitialize={focusSeq === null} className="relative min-h-0 flex-1 overflow-y-auto">
+            <ThreadPrimitive.Viewport ref={viewport} autoScroll={focusSeq === null} scrollToBottomOnInitialize={focusSeq === null} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
               {/* Milestone 10 (F-151, parts.md part 1): one column in the page's padding, as wide as the header
                   and the tabs since 2026-12-10 (the maintainer: no 720px cap and no empty band beside it); the
                   agent's prose keeps its reading measure inside it (`.thread-prose`). A member's message 24px
@@ -509,7 +524,7 @@ export const TaskThread = ({ taskId, taskKind, projectName, ticketKey = null, lo
                   </div>
                 ) : null}
                 {hasEarlier ? null : <TicketContextAtStart taskId={taskId} />}
-                <ThreadPrimitive.Messages>{({ message }) => <MessageView id={message.id} fallbackRole={message.role} dayAt={dayBreaks.get(message.id) ?? null} />}</ThreadPrimitive.Messages>
+                <ThreadPrimitive.Messages>{renderThreadMessage}</ThreadPrimitive.Messages>
                 {tail}
               </div>
             </ThreadPrimitive.Viewport>

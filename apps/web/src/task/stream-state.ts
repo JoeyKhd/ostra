@@ -30,12 +30,19 @@ export const initialStreamState: TaskStreamState = {
   connection: "connecting",
 };
 
+export type StreamTaskFrame =
+  | { readonly kind: "event"; readonly event: StoredEvent }
+  | { readonly kind: "live"; readonly frame: LiveTextFrame }
+  | { readonly kind: "live-end"; readonly segmentId: SegmentId };
+
 export type StreamAction =
   | { readonly type: "first-page"; readonly events: readonly StoredEvent[]; readonly olderBefore: number | null }
   | { readonly type: "older-page"; readonly events: readonly StoredEvent[]; readonly olderBefore: number | null }
   | { readonly type: "events"; readonly events: readonly StoredEvent[] }
   | { readonly type: "live"; readonly frame: LiveTextFrame }
   | { readonly type: "live-end"; readonly segmentId: SegmentId }
+  | { readonly type: "batch"; readonly frames: readonly StreamTaskFrame[] }
+  | { readonly type: "reset" }
   | { readonly type: "connection"; readonly connection: Connection };
 
 /** Merges two ascending runs of events by seq, keeping the first copy of each seq. */
@@ -78,6 +85,23 @@ const withEvents = (state: TaskStreamState, events: readonly StoredEvent[]): Tas
   };
 };
 
+const withLive = (state: TaskStreamState, frame: LiveTextFrame): TaskStreamState => {
+  // A frame for a segment already committed is late: its message is in the log.
+  const committed = state.events.some(
+    ({ event }) => (event.kind === "agent.message" || event.kind === "agent.thought") && event.segmentId === frame.segmentId,
+  );
+  if (committed) return state;
+  const live = applyLiveTextFrame(state.live, frame);
+  return live === state.live ? state : { ...state, live };
+};
+
+const withoutLive = (state: TaskStreamState, segmentId: SegmentId): TaskStreamState => {
+  if (!state.live.has(segmentId)) return state;
+  const live = new Map(state.live);
+  live.delete(segmentId);
+  return { ...state, live };
+};
+
 export const streamReducer = (state: TaskStreamState, action: StreamAction): TaskStreamState => {
   switch (action.type) {
     case "first-page":
@@ -86,21 +110,40 @@ export const streamReducer = (state: TaskStreamState, action: StreamAction): Tas
       return { ...withEvents(state, action.events), olderBefore: action.olderBefore };
     case "events":
       return withEvents(state, action.events);
-    case "live": {
-      // A frame for a segment already committed is late: its message is in the log.
-      const committed = state.events.some(
-        ({ event }) => (event.kind === "agent.message" || event.kind === "agent.thought") && event.segmentId === action.frame.segmentId,
-      );
-      if (committed) return state;
-      const live = applyLiveTextFrame(state.live, action.frame);
-      return live === state.live ? state : { ...state, live };
+    case "live":
+      return withLive(state, action.frame);
+    case "live-end":
+      return withoutLive(state, action.segmentId);
+    case "batch": {
+      let next = state;
+      let bufferedEvents: StoredEvent[] = [];
+      const flushEvents = () => {
+        if (bufferedEvents.length === 0) return;
+        next = withEvents(next, bufferedEvents);
+        bufferedEvents = [];
+      };
+      for (const item of action.frames) {
+        switch (item.kind) {
+          case "event":
+            bufferedEvents.push(item.event);
+            break;
+          case "live":
+            flushEvents();
+            next = withLive(next, item.frame);
+            break;
+          case "live-end":
+            flushEvents();
+            next = withoutLive(next, item.segmentId);
+            break;
+          default:
+            item satisfies never;
+        }
+      }
+      flushEvents();
+      return next;
     }
-    case "live-end": {
-      if (!state.live.has(action.segmentId)) return state;
-      const live = new Map(state.live);
-      live.delete(action.segmentId);
-      return { ...state, live };
-    }
+    case "reset":
+      return initialStreamState;
     case "connection":
       return state.connection === action.connection ? state : { ...state, connection: action.connection };
     default:

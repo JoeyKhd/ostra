@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clientMessageIdSchema, sessionIdSchema, storedEventSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
+import { clientMessageIdSchema, segmentIdSchema, sessionIdSchema, storedEventSchema, taskIdSchema, turnIdSchema } from "@ostra/protocol";
 import type { StoredEvent, TurnId } from "@ostra/protocol";
 
 import { foldTaskEvents } from "../fold.ts";
@@ -373,5 +373,46 @@ describe("the run the turn is in", () => {
     expect(shapeOf(asking)).toEqual(["run read 3, edit 1", "needs approval"]);
     expect(runAt(asking, 0).open).toBe(false);
     expect(asking[1]).toMatchObject({ open: true, need: { kind: "approval", step: { kind: "command", line: "pnpm db:migrate", approval: { state: "pending" } } } });
+  });
+
+  it("keeps a RunItem's id stable from initial streaming thought through committed tool call to turn end", () => {
+    const turnId = turnIdSchema.parse(sceneId("abcd", 0x101));
+    const stage1Scene = oneTurn("live-run", "abcd", () => undefined);
+    const liveThought = [
+      {
+        sessionId: sessionIdSchema.parse(sceneId("abcd", 0x001)),
+        turnId,
+        segmentId: segmentIdSchema.parse(sceneId("abcd", 0x201)),
+        kind: "thought" as const,
+        text: "Inspecting workspace files...",
+        awaitingSnapshot: false,
+      },
+    ];
+    // Stage 1: turn started with only a streaming thought (no committed steps yet).
+    const stage1Turn = foldTaskEvents(stage1Scene.events, liveThought).find((m) => m.role === "assistant") ?? fail();
+    const stage1Runs = runsOf(turnItemsOf(stage1Turn, contextOf(stage1Scene)));
+    expect(stage1Runs).toHaveLength(1);
+    const runId = stage1Runs[0]?.id;
+    expect(runId).toBeDefined();
+
+    // Stage 2: a committed tool call arrives while the thought is still streaming (tool call precedes liveText).
+    const stage2Scene = oneTurn("live-run", "abcd", (steps) => {
+      steps.run("ls && git status", 0, 400, "README.md\n");
+    });
+    const stage2Turn = foldTaskEvents(stage2Scene.events, liveThought).find((m) => m.role === "assistant") ?? fail();
+    const stage2Runs = runsOf(turnItemsOf(stage2Turn, contextOf(stage2Scene)));
+    expect(stage2Runs).toHaveLength(1);
+    expect(stage2Runs[0]?.id).toBe(runId);
+
+    // Stage 3: turn ends cleanly.
+    const stage3Scene = oneTurn("live-run", "abcd", (steps, log, id) => {
+      steps.run("ls && git status", 0, 400, "README.md\n");
+      steps.thought("Inspecting workspace files...", 400);
+      ended(log, id);
+    });
+    const stage3Turn = foldTaskEvents(stage3Scene.events, []).find((m) => m.role === "assistant") ?? fail();
+    const stage3Runs = runsOf(turnItemsOf(stage3Turn, contextOf(stage3Scene)));
+    expect(stage3Runs).toHaveLength(1);
+    expect(stage3Runs[0]?.id).toBe(runId);
   });
 });

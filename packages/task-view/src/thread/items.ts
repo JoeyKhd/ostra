@@ -220,7 +220,7 @@ export const turnItemsOf = (message: TaskUIMessage, context: ThreadContext): Tur
     const unrecovered = atomsOfRun.filter((atom) => isFailure(atom) && !recovered.has(atom.id));
     items.push({
       kind: "run",
-      id: `run:${first.id}`,
+      id: `run:${message.id}:${String(runs)}`,
       steps: withReadsShared(atomsOfRun, recovered),
       counts: countsOf(atomsOfRun),
       thought: first.kind === "thought" ? { ms: first.ms } : null,

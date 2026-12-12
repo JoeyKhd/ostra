@@ -20,6 +20,8 @@ export type TaskPartIndex = {
   readonly tools: ReadonlyMap<string, ToolLikePart>;
   readonly data: ReadonlyMap<string, TaskDataPart>;
   readonly messages: ReadonlyMap<string, TaskUIMessage>;
+  /** Milestone 10 (ticket 12): the first message of each day after the first, with its time. */
+  readonly dayBreaks: ReadonlyMap<string, number>;
   /** F-138: the subagent each call started, by the call's ID. */
   readonly startedBy: ReadonlyMap<string, SubagentAt>;
   /** F-138: the subagent each of its calls belongs to, by the call's ID. */
@@ -35,7 +37,7 @@ export type TaskIndexStore = {
   readonly subscribe: (listener: () => void) => () => void;
 };
 
-const emptyIndex: TaskPartIndex = { tools: new Map(), data: new Map(), messages: new Map(), startedBy: new Map(), ownedBy: new Map() };
+const emptyIndex: TaskPartIndex = { tools: new Map(), data: new Map(), messages: new Map(), dayBreaks: new Map(), startedBy: new Map(), ownedBy: new Map() };
 
 export const createTaskIndexStore = (): TaskIndexStore => {
   let index = emptyIndex;
@@ -67,10 +69,18 @@ export const indexMessages = (messages: readonly TaskUIMessage[]): TaskPartIndex
   const tools = new Map<string, ToolLikePart>();
   const data = new Map<string, TaskDataPart>();
   const byId = new Map<string, TaskUIMessage>();
+  const dayBreaks = new Map<string, number>();
   const startedBy = new Map<string, SubagentAt>();
   const ownedBy = new Map<string, SubagentAt>();
+  let previousDay: string | null = null;
   for (const message of messages) {
     byId.set(message.id, message);
+    const at = message.metadata?.at;
+    if (at !== undefined) {
+      const day = new Date(at).toDateString();
+      if (previousDay !== null && day !== previousDay) dayBreaks.set(message.id, at);
+      previousDay = day;
+    }
     for (const part of message.parts) {
       if (isToolLike(part)) tools.set(part.toolCallId, part);
       else if (isDataLike(part) && part.id !== undefined) data.set(part.id, part);
@@ -82,7 +92,7 @@ export const indexMessages = (messages: readonly TaskUIMessage[]): TaskPartIndex
       }
     }
   }
-  return { tools, data, messages: byId, startedBy, ownedBy };
+  return { tools, data, messages: byId, dayBreaks, startedBy, ownedBy };
 };
 
 export type TaskContextValue = {
@@ -125,6 +135,11 @@ export const useTaskContext = (): TaskContextValue => {
 export const useTaskMessage = (id: string): TaskUIMessage | undefined => {
   const { store } = useTaskContext();
   return useSyncExternalStore(store.subscribe, () => store.get().messages.get(id), () => store.get().messages.get(id));
+};
+
+export const useTaskDayBreak = (id: string): number | null => {
+  const { store } = useTaskContext();
+  return useSyncExternalStore(store.subscribe, () => store.get().dayBreaks.get(id) ?? null, () => store.get().dayBreaks.get(id) ?? null);
 };
 
 export const useToolPart = (id: string): ToolLikePart | undefined => {

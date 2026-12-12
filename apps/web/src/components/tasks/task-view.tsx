@@ -321,6 +321,8 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
   const approvals = task.data?.approvals;
   const questions = task.data?.questions;
   const agentName = task.data?.agent?.agentName ?? t("task.agent");
+  const agentModel = task.data?.agent?.model?.name ?? null;
+  const threadAgent = useMemo(() => ({ name: agentName, model: agentModel }), [agentName, agentModel]);
   const projectName = project.data?.name ?? "";
   const driverName = task.data?.driver?.name ?? null;
   const isDriver = task.data !== undefined && task.data.driver !== null && task.data.driver.memberId === me.data?.memberId;
@@ -996,7 +998,7 @@ export const TaskView = ({ taskId }: { readonly taskId: TaskId }) => {
           }}
           canInterrupt={data.capabilities.interrupt}
           running={running}
-          agent={{ name: data.agent?.agentName ?? t("task.agent"), model: data.agent?.model?.name ?? null }}
+          agent={threadAgent}
           approvalSummary={approvalSummary}
           approvalCard={approvalCard}
           approvalReceipt={receiptOf}

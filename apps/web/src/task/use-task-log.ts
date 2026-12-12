@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useReducer, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import type { TaskId } from "@ostra/protocol";
 
@@ -35,20 +35,40 @@ export const useTaskLog = (taskId: TaskId): TaskLog => {
     refetchOnReconnect: false,
   });
 
+  const watchedTaskRef = useRef<TaskId | null>(null);
+  const unwatchRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      watchedTaskRef.current = null;
+      unwatchRef.current?.();
+      unwatchRef.current = null;
+      dispatch({ type: "reset" });
+    },
+    [taskId],
+  );
+
   const page = first.data;
   useEffect(() => {
-    if (page === undefined) return undefined;
-    dispatch({ type: "first-page", events: page.events, olderBefore: page.nextBeforeSeq });
-    return watchTask({
-      taskId,
-      afterSeq: page.headSeq ?? 0,
-      listener: {
-        events: (events) => { dispatch({ type: "events", events }); },
-        live: (frame) => { dispatch({ type: "live", frame }); },
-        liveEnd: (segmentId) => { dispatch({ type: "live-end", segmentId }); },
-        connection: (connection) => { dispatch({ type: "connection", connection }); },
-      },
-    });
+    if (page === undefined) return;
+    if (watchedTaskRef.current !== taskId) {
+      watchedTaskRef.current = taskId;
+      unwatchRef.current?.();
+      dispatch({ type: "first-page", events: page.events, olderBefore: page.nextBeforeSeq });
+      unwatchRef.current = watchTask({
+        taskId,
+        afterSeq: page.headSeq ?? 0,
+        listener: {
+          batch: (frames) => { dispatch({ type: "batch", frames }); },
+          events: (events) => { dispatch({ type: "events", events }); },
+          live: (frame) => { dispatch({ type: "live", frame }); },
+          liveEnd: (segmentId) => { dispatch({ type: "live-end", segmentId }); },
+          connection: (connection) => { dispatch({ type: "connection", connection }); },
+        },
+      });
+      return;
+    }
+    dispatch({ type: "events", events: page.events });
   }, [page, taskId, watchTask]);
 
   const olderBefore = state.olderBefore;

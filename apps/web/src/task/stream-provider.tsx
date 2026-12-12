@@ -12,7 +12,7 @@ import { useTRPC } from "@/lib/trpc";
 
 import { queryScopesOf } from "./change-scopes";
 import type { QueryScope } from "./change-scopes";
-import type { Connection } from "./stream-state";
+import type { Connection, StreamTaskFrame } from "./stream-state";
 
 // One subscription over SSE per tab (ADR 0035, ticket 33): the organization's change notices and,
 // while a task page is open, that task's committed events and live text. tRPC's link resumes from
@@ -24,6 +24,7 @@ export type TaskListener = {
   readonly events: (events: readonly StoredEvent[]) => void;
   readonly live: (frame: LiveTextFrame) => void;
   readonly liveEnd: (segmentId: SegmentId) => void;
+  readonly batch?: (frames: readonly StreamTaskFrame[]) => void;
   readonly connection: (connection: Connection) => void;
 };
 
@@ -49,17 +50,48 @@ export const StreamProvider = ({ children }: { readonly children: ReactNode }) =
   const queryClient = useQueryClient();
   const [watch, setWatch] = useState<Watch | null>(null);
   const listener = useRef<TaskListener | null>(null);
-  const pendingEvents = useRef<StoredEvent[]>([]);
+  const pendingFrames = useRef<StreamTaskFrame[]>([]);
   const frame = useRef<number | null>(null);
   const notices = useRef(new Set<ChangeEntity>());
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Committed events are handed over once per animation frame, so a burst folds once.
-  const flushEvents = useCallback(() => {
+  // Committed events and live text frames are handed over in arrival order once per animation frame
+  // so a burst folds once and a live-end never runs a frame ahead of its committed event.
+  const flushFrames = useCallback(() => {
     frame.current = null;
-    const batch = pendingEvents.current;
-    pendingEvents.current = [];
-    if (batch.length > 0) listener.current?.events(batch);
+    const batch = pendingFrames.current;
+    pendingFrames.current = [];
+    if (batch.length === 0) return;
+    const current = listener.current;
+    if (current === null) return;
+    if (current.batch !== undefined) {
+      current.batch(batch);
+      return;
+    }
+    let bufferedEvents: StoredEvent[] = [];
+    const flushBufferedEvents = () => {
+      if (bufferedEvents.length === 0) return;
+      current.events(bufferedEvents);
+      bufferedEvents = [];
+    };
+    for (const item of batch) {
+      switch (item.kind) {
+        case "event":
+          bufferedEvents.push(item.event);
+          break;
+        case "live":
+          flushBufferedEvents();
+          current.live(item.frame);
+          break;
+        case "live-end":
+          flushBufferedEvents();
+          current.liveEnd(item.segmentId);
+          break;
+        default:
+          item satisfies never;
+      }
+    }
+    flushBufferedEvents();
   }, []);
 
   const flushNotices = useCallback(() => {
@@ -67,8 +99,20 @@ export const StreamProvider = ({ children }: { readonly children: ReactNode }) =
     const entities = [...notices.current];
     notices.current.clear();
     const scopes = new Set<QueryScope>(entities.flatMap(queryScopesOf));
+    const historyPrefix = trpc.tasks.history.pathKey();
     void queryClient.invalidateQueries({ queryKey: trpc.setup.status.queryKey() });
-    for (const scope of scopes) void queryClient.invalidateQueries({ queryKey: trpc[scope].pathKey() });
+    for (const scope of scopes) {
+      if (scope === "tasks") {
+        // The open task's live tail arrives on this SSE stream; invalidating `tasks.history` mid-turn
+        // would refetch the first page and disturb the live log.
+        void queryClient.invalidateQueries({
+          queryKey: trpc.tasks.pathKey(),
+          predicate: (query) => !historyPrefix.every((part, index) => query.queryKey[index] === part),
+        });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: trpc[scope].pathKey() });
+      }
+    }
   }, [queryClient, trpc]);
 
   const input = watch === null ? {} : { taskId: watch.taskId, afterSeq: watch.afterSeq };
@@ -79,14 +123,16 @@ export const StreamProvider = ({ children }: { readonly children: ReactNode }) =
         const message = "data" in item ? item.data : item;
         switch (message.type) {
           case "event":
-            pendingEvents.current.push(message.event);
-            frame.current ??= requestAnimationFrame(flushEvents);
+            pendingFrames.current.push({ kind: "event", event: message.event });
+            frame.current ??= requestAnimationFrame(flushFrames);
             break;
           case "live":
-            listener.current?.live(message.frame);
+            pendingFrames.current.push({ kind: "live", frame: message.frame });
+            frame.current ??= requestAnimationFrame(flushFrames);
             break;
           case "live-end":
-            listener.current?.liveEnd(message.segmentId);
+            pendingFrames.current.push({ kind: "live-end", segmentId: message.segmentId });
+            frame.current ??= requestAnimationFrame(flushFrames);
             break;
           case "change":
             notices.current.add(message.entity);
@@ -115,10 +161,22 @@ export const StreamProvider = ({ children }: { readonly children: ReactNode }) =
   const value = useMemo<StreamContextValue>(
     () => ({
       watchTask: (next) => {
+        pendingFrames.current = [];
+        if (frame.current !== null) {
+          cancelAnimationFrame(frame.current);
+          frame.current = null;
+        }
         listener.current = next.listener;
         setWatch(next);
         return () => {
-          if (listener.current === next.listener) listener.current = null;
+          if (listener.current === next.listener) {
+            listener.current = null;
+            pendingFrames.current = [];
+            if (frame.current !== null) {
+              cancelAnimationFrame(frame.current);
+              frame.current = null;
+            }
+          }
           setWatch((current) => (current?.listener === next.listener ? null : current));
         };
       },

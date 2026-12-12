@@ -3,7 +3,7 @@
 import { ComposerPrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpIcon, EllipsisIcon, PauseIcon, SquareIcon, SquareTerminalIcon } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -130,7 +130,7 @@ const HintLine = ({ hint, own, state, error }: { readonly hint: TrayHint; readon
  * (ticket 15): files by the paperclip, paste and a drop on the chat column, in the tray at the top
  * of the box; Send waits for uploads in flight, and files with no words are a message.
  */
-export const Composer = ({ interrupt, onSend, reopen = false, words = null, nextTurn = null, phoneMenu = null, files }: {
+export const Composer = memo(({ interrupt, onSend, reopen = false, words = null, nextTurn = null, phoneMenu = null, files }: {
   readonly interrupt: boolean;
   readonly onSend: (text: string, interrupt: boolean, sent: SentFiles) => Promise<void>;
   /** The message reopens the task (`tasks.reopen`) instead of reaching a going session. */
@@ -341,4 +341,5 @@ export const Composer = ({ interrupt, onSend, reopen = false, words = null, next
       )}
     </ComposerPrimitive.Root>
   );
-};
+});
+Composer.displayName = "Composer";
