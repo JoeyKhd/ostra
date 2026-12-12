@@ -149,7 +149,7 @@ type Prompt = { readonly text: string; readonly logFiles: readonly CiLogEntry[] 
  * A CI round's prompt: the failing checks of the task's open PRs at their current heads (the head
  * that caused it among them), each with its log file. `null` when nothing failing is stored.
  */
-const ciPromptInTx = async (tx: Pick<Tx, "taskRepo" | "ciRun">, taskId: TaskId, causeRef: string): Promise<Prompt | null> => {
+export const ciPromptInTx = async (tx: Pick<Tx, "taskRepo" | "ciRun">, taskId: TaskId, causeRef: string): Promise<Prompt | null> => {
   const head = causeRef.split(".")[0] ?? "";
   const open = await tx.taskRepo.findMany({ where: { taskId, state: "pr_open", headSha: { not: null } }, select: { id: true, headSha: true } });
   const heads = [...open.flatMap((row) => (row.headSha === null ? [] : [{ taskRepoId: row.id, headSha: row.headSha }]))];
@@ -589,6 +589,29 @@ const heldMessageSchema = z.looseObject({
 export const roundCountersInTx = async (tx: Pick<Tx, "task">, taskId: TaskId): Promise<RoundCounters & { readonly lastPersonActionAt: Date | null }> => {
   const row = await tx.task.findUniqueOrThrow({ where: { id: taskId }, select: { ciRounds: true, reviewRounds: true, automaticTurns: true, lastPersonActionAt: true } });
   return row;
+};
+
+/**
+ * Any started round a session runs (automatic or manual): the round's kind, whether it is
+ * automatic, and for a CI round the log tails its fresh box gets as `ci` files.
+ */
+export const roundOfSessionInTx = async (
+  tx: Pick<Tx, "taskRound" | "taskRepo" | "ciRun">,
+  input: { readonly taskId: string; readonly sessionId: string },
+): Promise<{ readonly kind: TaskRoundKind; readonly automatic: boolean; readonly logFiles: readonly CiLogEntry[] } | null> => {
+  const round = await tx.taskRound.findFirst({
+    where: { taskId: input.taskId, turnId: input.sessionId, state: "started" },
+    orderBy: { createdAt: "desc" },
+    select: { kind: true, automatic: true, causeRef: true },
+  });
+  if (round === null) {
+    return null;
+  }
+  if (round.kind !== "ci") {
+    return { kind: round.kind, automatic: round.automatic, logFiles: [] };
+  }
+  const prompt = await ciPromptInTx(tx, taskIdSchema.parse(input.taskId), round.causeRef);
+  return { kind: round.kind, automatic: round.automatic, logFiles: prompt?.logFiles ?? [] };
 };
 
 /**

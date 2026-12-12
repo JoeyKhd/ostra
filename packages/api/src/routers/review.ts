@@ -9,7 +9,9 @@ import {
   completeReview,
   diffCommentsForMember,
   ensureBuiltInKindProfilesInTx,
+  isFailingCheck,
   isHeadsStale,
+  latestCheckRunsInTx,
   profilesForMember,
   publishReviewToGithub,
   recordPersonActionInTx,
@@ -20,6 +22,7 @@ import {
   reviewHeadsSchema,
   reviewProfileInTx,
   roundKindFromDb,
+  sendCiFixes,
   sendReviewFixes,
   setAiReview,
   setFindingDisposition,
@@ -413,7 +416,7 @@ export const reviewRouter = router({
     ]);
     const diffs = unwrap(diffsResult, { "not-found": "NOT_FOUND" });
     const allRepoIds = allRepos.map((repo) => repo.id);
-    const [ciRuns, findings, reviewers, initialReviewProfile, reviewTaskAnswerable, heldTurns] = await Promise.all([
+    const [ciRuns, findings, reviewers, initialReviewProfile, reviewTaskAnswerable, heldTurns, latestChecks, runningChecksCount] = await Promise.all([
       allRepoIds.length === 0
         ? Promise.resolve([])
         : db.ciRun.findMany({ where: { organizationId, taskRepoId: { in: allRepoIds } }, select: { taskRepoId: true, headSha: true, state: true, checks: true, firstSeenAt: true, completedAt: true } }),
@@ -453,6 +456,8 @@ export const reviewRouter = router({
       reviewTask === null
         ? Promise.resolve([])
         : db.heldTurn.findMany({ where: { taskId: reviewTask.id, organizationId, releasedAt: null }, orderBy: { heldAt: "asc" }, select: { id: true, origin: true, heldAt: true } }),
+      latestCheckRunsInTx(db, ctx.task.taskId),
+      db.checkRun.count({ where: { organizationId, taskId: task.id, status: "running" } }),
     ]);
 
     const visibleRepos = allRepos.filter(
@@ -649,6 +654,12 @@ export const reviewRouter = router({
         dismissed: openFindings.filter((finding) => finding.disposition === "dismissed").length,
         resolved: findings.filter((finding) => finding.state === "resolved").length,
       },
+      runnerChecks: {
+        total: latestChecks.length + runningChecksCount,
+        passed: latestChecks.filter((run) => run.status === "passed").length,
+        failed: latestChecks.filter((run) => isFailingCheck(run.status)).length,
+        running: runningChecksCount,
+      },
     };
   }),
 
@@ -736,6 +747,34 @@ export const reviewRouter = router({
         ...(input.findingIds === undefined ? {} : { findingIds: input.findingIds }),
         ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
         ...(input.includeDraftDiffComments === undefined ? {} : { includeDraftDiffComments: input.includeDraftDiffComments }),
+      },
+    );
+    const sent = unwrap(result, {
+      "not-found": "NOT_FOUND",
+      "nothing-to-fix": "BAD_REQUEST",
+      "agent-working": "CONFLICT",
+      "not-in-review": "CONFLICT",
+      "profile-not-allowed": "FORBIDDEN",
+      "budget-reached": "PRECONDITION_FAILED",
+    });
+    return { round: sent.round, sessionId: sent.sessionId, held: sent.held === true, already: sent.already === true };
+  }),
+
+  /** Sends failing GitHub CI checks (and stored log tails) back to the coding agent. */
+  fixCi: taskProcedure(
+    "read",
+    z.strictObject({
+      taskId: taskIdSchema,
+      clientMessageId: clientMessageIdSchema.optional(),
+    }),
+  ).mutation(async ({ ctx, input }) => {
+    const { db, ports } = ctx.deps;
+    const result = await sendCiFixes(
+      { db, jobs: ports.jobs, outbox: ports.outbox, notices: ports.notices, clock: ports.clock, logger: ctx.deps.logger },
+      ctx.scope,
+      {
+        taskId: input.taskId,
+        ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
       },
     );
     const sent = unwrap(result, {

@@ -41,6 +41,7 @@ import { reviewHeadSchema, reviewHeadsSchema, reviewProfileInTx } from "./review
 import type { ReviewHead } from "./review.ts";
 import { restReviewTaskInTx, stopReviewSessionsInTx } from "./review-over.ts";
 import { recordPersonActionInTx } from "./rounds.ts";
+import { ciPromptInTx } from "./start-round.ts";
 
 // Separated AI Review Pipeline (F-184, ADR 0081):
 // AI review and human-AI discussion run before optional external PR publishing or GitHub reviewers.
@@ -436,7 +437,8 @@ export const sendReviewFixes = async (
         return { ok: false, error: "not-found", message: "No such task" };
       }
       await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${found.id} FOR UPDATE`;
-      const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: found.id } }));
+      const codeRow = await tx.task.findUniqueOrThrow({ where: { id: found.id } });
+      const code = mapTask(codeRow);
       if (input.clientMessageId !== undefined) {
         const existing = await tx.reviewMessage.findFirst({
           where: { codeTaskId: code.id, clientMessageId: input.clientMessageId },
@@ -472,6 +474,7 @@ export const sendReviewFixes = async (
         code.state === "queued" ||
         code.state === "preparing" ||
         code.state === "running" ||
+        codeRow.reviewPipelineState === "ai_reviewing" ||
         (code.state === "in_review" && (code.subState === "ai_review" || code.subState === "fixing_ci" || code.subState === "fixing_findings"))
       ) {
         return { ok: false, error: "agent-working", message: "Wait for the agent or active AI review to finish first." };
@@ -770,6 +773,319 @@ export const sendReviewFixes = async (
     { timeout: 20_000 },
   );
 
+export type SendCiFixesResult = UseCaseResult<
+  { readonly round: number; readonly sessionId: SessionId; readonly held?: true; readonly already?: true },
+  "not-found" | "nothing-to-fix" | "agent-working" | "not-in-review" | "profile-not-allowed" | "budget-reached"
+>;
+
+/**
+ * One-click manual CI fix from the Review or Checks tab: gathers failing GitHub CI checks (and
+ * their stored log tails) on the task's open PRs and starts a non-automatic (`automatic: false`)
+ * CI round for the coding agent. Steers a warm box only when no log files need staging; otherwise
+ * dispatches a fresh box so `ci/<blobId>.log` files are staged into the workspace.
+ */
+export const sendCiFixes = async (
+  deps: ReviewPipelineDeps,
+  scope: MemberScope,
+  input: {
+    readonly taskId: TaskId;
+    readonly clientMessageId?: ClientMessageId | string | undefined;
+  },
+): Promise<SendCiFixesResult> =>
+  deps.db.$transaction(
+    async (tx): Promise<SendCiFixesResult> => {
+      const found = await tx.task.findFirst({
+        where: { id: input.taskId, organizationId: scope.organizationId },
+        select: { id: true, kind: true, projectId: true, project: { select: { access: true } } },
+      });
+      if (found?.kind !== "code" || !requireProjectAccess(scope, { id: projectIdSchema.parse(found.projectId), organizationId: scope.organizationId, access: found.project.access }, "read").ok) {
+        return { ok: false, error: "not-found", message: "No such task" };
+      }
+      await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${found.id} FOR UPDATE`;
+      const codeRow = await tx.task.findUniqueOrThrow({ where: { id: found.id } });
+      const code = mapTask(codeRow);
+      if (input.clientMessageId !== undefined) {
+        const existing = await tx.reviewMessage.findFirst({
+          where: { codeTaskId: code.id, clientMessageId: input.clientMessageId },
+          select: { id: true },
+        });
+        if (existing !== null) {
+          const [latestRound, latestSession] = await Promise.all([
+            tx.taskRound.findFirst({
+              where: { taskId: code.id, kind: "ci" },
+              orderBy: { number: "desc" },
+              select: { number: true, turnId: true, state: true },
+            }),
+            tx.session.findFirst({
+              where: { taskId: code.id },
+              orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+              select: { id: true },
+            }),
+          ]);
+          const sid = latestRound?.turnId ?? latestSession?.id;
+          if (sid !== undefined) {
+            return {
+              ok: true,
+              round: latestRound?.number ?? 1,
+              sessionId: sessionIdSchema.parse(sid),
+              ...(latestRound?.state === "held" ? { held: true as const } : {}),
+              already: true,
+            };
+          }
+        }
+      }
+      if (
+        code.state === "awaiting_approval" ||
+        code.state === "queued" ||
+        code.state === "preparing" ||
+        code.state === "running" ||
+        codeRow.reviewPipelineState === "ai_reviewing" ||
+        (code.state === "in_review" && (code.subState === "ai_review" || code.subState === "fixing_ci" || code.subState === "fixing_findings"))
+      ) {
+        return { ok: false, error: "agent-working", message: "Wait for the agent or active AI review to finish first." };
+      }
+      if (code.state === "done") {
+        return { ok: false, error: "not-in-review", message: "This task can't receive CI fixes." };
+      }
+
+      const openPrs = await tx.taskRepo.findMany({
+        where: { taskId: code.id, state: "pr_open", headSha: { not: null } },
+        select: { id: true, headSha: true },
+      });
+      const prHeads = openPrs.flatMap((row) => (row.headSha === null ? [] : [{ taskRepoId: row.id, headSha: row.headSha }]));
+      const failingRun =
+        prHeads.length === 0
+          ? null
+          : await tx.ciRun.findFirst({
+              where: {
+                state: "failed",
+                OR: prHeads.map((one) => ({ taskRepoId: one.taskRepoId, headSha: one.headSha })),
+              },
+              orderBy: { firstSeenAt: "asc" },
+              select: { headSha: true },
+            });
+      if (failingRun === null) {
+        return { ok: false, error: "nothing-to-fix", message: "No failing GitHub CI checks found on the open pull requests." };
+      }
+      const prompt = await ciPromptInTx(tx, code.id, failingRun.headSha);
+      if (prompt === null) {
+        return { ok: false, error: "nothing-to-fix", message: "No failing GitHub CI checks found on the open pull requests." };
+      }
+
+      const now = deps.clock.now();
+      const organizationId = organizationIdSchema.parse(code.organizationId);
+      const projectId = projectIdSchema.parse(code.projectId);
+      const [sessions, latestRun, reviewRow] = await Promise.all([
+        tx.session.findMany({ where: { taskId: code.id }, orderBy: [{ startedAt: "desc" }, { id: "desc" }] }),
+        tx.reviewRun.findFirst({ where: { codeTaskId: code.id }, orderBy: { round: "desc" }, select: { id: true } }),
+        tx.task.findFirst({ where: { reviewOfTaskId: code.id, kind: "review" }, orderBy: { createdAt: "asc" }, select: { id: true } }),
+      ]);
+      const reopenProfile = await resolveReopenProfileInTx(tx, scope, {
+        task: code,
+        previousSessionProfileId: sessions[0]?.agentProfileId ?? null,
+      });
+      if (!reopenProfile.ok) {
+        return { ok: false, error: "profile-not-allowed", message: reopenProfile.message };
+      }
+
+      const [lease, activeSession] = await Promise.all([
+        tx.lease.findFirst({ where: { taskId: code.id, state: "active" }, select: { id: true, runnerId: true } }),
+        tx.session.findFirst({ where: { taskId: code.id, state: { in: [...GOING_SESSION_STATES] } }, orderBy: [{ startedAt: "desc" }, { id: "desc" }] }),
+      ]);
+      const providerGate =
+        code.state === "in_review" && lease !== null && activeSession?.state === "idle" && prompt.logFiles.length === 0
+          ? await sessionProviderGateInTx(tx, {
+              organizationId,
+              projectId,
+              providerId: activeSession.providerId,
+              modelId: activeSession.modelId,
+              agentProfileId: activeSession.agentProfileId,
+            })
+          : null;
+      const warmSession =
+        code.state === "in_review" &&
+        lease !== null &&
+        activeSession?.state === "idle" &&
+        prompt.logFiles.length === 0 &&
+        (providerGate === null || providerGate.kind === "open")
+          ? { lease, session: activeSession }
+          : null;
+      const modelId =
+        warmSession !== null
+          ? await sessionModelIdInTx(tx, organizationId, { agentProfileId: warmSession.session.agentProfileId, modelId: warmSession.session.modelId })
+          : providerGate?.kind === "moved"
+            ? providerGate.modelId
+            : await sessionModelIdInTx(tx, organizationId, { agentProfileId: reopenProfile.profileId });
+      const gate = await checkBudget(tx, {
+        organizationId,
+        projectId,
+        modelId,
+        origin: "reopen",
+        now,
+        payment: { taskId: code.id, profileId: reopenProfile.profileId },
+      });
+
+      const promptText = fitText(prompt.text);
+      if (reviewRow !== null) {
+        await restReviewTaskInTx(
+          { tx, notices: deps.notices, jobs: deps.jobs, outbox: deps.outbox, ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
+          reviewRow.id,
+          now,
+        );
+      }
+
+      await recordPersonActionInTx(tx, code.id, new Date(now));
+      const roundNumber = (await tx.taskRound.count({ where: { taskId: code.id, kind: "ci" } })) + 1;
+      const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
+      await resolveNeedsYouItemsInTx(
+        deps,
+        tx,
+        { taskId: code.id, reasonNotIn: ["restore_conflict", "files_outside_repos"] },
+        { state: "answered", at: new Date(now), byMemberId: scope.memberId },
+      );
+      await creditSenderInTx(deps.jobs, tx, undefined, { organizationId, projectId, taskId: code.id, memberId: scope.memberId });
+
+      const parsedClientMsgId = input.clientMessageId === undefined ? null : clientMessageIdSchema.safeParse(input.clientMessageId);
+      const clientMsgId = parsedClientMsgId?.success === true ? parsedClientMsgId.data : clientMessageIdSchema.parse(randomUUID());
+      const causeRef = `${failingRun.headSha}.manual.${String(roundNumber)}`;
+      let sessionId: SessionId;
+      let held = false;
+
+      if (warmSession !== null) {
+        await moveTaskInTx(moveDeps, code, { type: "ci_fixes_sent", boxWarm: true });
+        sessionId = sessionIdSchema.parse(warmSession.session.id);
+        const seq = await appendServerEvent(tx, {
+          organizationId,
+          projectId,
+          taskId: code.id,
+          sessionId,
+          at: now,
+          event: { kind: "user.message", memberId: scope.memberId, clientMessageId: clientMsgId, text: promptText, delivery: "queued", intent: "fix-ci" },
+        });
+        await tx.taskRound.create({
+          data: {
+            organizationId,
+            projectId,
+            taskId: code.id,
+            kind: "ci",
+            number: roundNumber,
+            automatic: false,
+            causeRef,
+            state: gate.kind === "held" ? "held" : "started",
+            turnId: sessionId,
+          },
+        });
+        if (gate.kind === "held") {
+          held = true;
+          await holdTurnInTx(deps, tx, { organizationId, projectId, taskId: code.id, sessionId, held: gate, pendingMessageSeq: seq, now, queued: false });
+        } else {
+          await deps.outbox.enqueueInTx(tx, organizationId, runnerIdSchema.parse(warmSession.lease.runnerId), {
+            kind: "steer",
+            body: {
+              sessionId,
+              clientMessageId: clientMsgId,
+              text: promptText,
+              delivery: "queue",
+              intent: "fix-ci",
+              coAuthors: await taskCoAuthorsInTx(tx, { organizationId, taskId: code.id }),
+            },
+            notAfter: now + runnerLimits.offerTimeoutMs,
+            task: { taskId: code.id, projectId },
+          });
+          if (warmSession.session.boxId !== null) {
+            await cancelBoxIdleTimerInTx(deps, tx, { organizationId, taskId: code.id, boxId: boxIdSchema.parse(warmSession.session.boxId) });
+          }
+        }
+      } else {
+        await stopReviewSessionsInTx(deps, tx, code.id, now, { leasedOnly: true });
+        for (const old of sessions.filter((row) => GOING_STATES.has(row.state))) {
+          await moveSessionInTx(moveDeps, old, { type: "stop" });
+          await endSessionTimersInTx(deps, tx, { organizationId, taskId: code.id, sessionId: sessionIdSchema.parse(old.id) });
+        }
+        await tx.lease.updateMany({ where: { taskId: code.id, state: "active" }, data: { state: "ended", endedAt: new Date(now), endReason: "superseded" } });
+        await moveTaskInTx(moveDeps, code, { type: "ci_fixes_sent", boxWarm: false });
+        const subscription = await reopenSubscriptionColumnsInTx(tx, {
+          organizationId,
+          taskId: code.id,
+          profileId: reopenProfile.profileId,
+          now,
+        });
+        const created = await tx.session.create({
+          data: {
+            organizationId,
+            projectId,
+            taskId: code.id,
+            agentProfileId: reopenProfile.profileId,
+            origin: "new",
+            state: "starting",
+            ...(providerGate?.kind === "moved" ? { providerId: providerGate.providerId, modelId: providerGate.modelId } : {}),
+            ...(subscription ?? {}),
+          },
+          select: { id: true },
+        });
+        sessionId = sessionIdSchema.parse(created.id);
+        const seq = await appendServerEvent(tx, {
+          organizationId,
+          projectId,
+          taskId: code.id,
+          sessionId,
+          at: now,
+          event: { kind: "user.message", memberId: scope.memberId, clientMessageId: clientMsgId, text: promptText, delivery: "queued", intent: "fix-ci" },
+        });
+        await tx.taskRound.create({
+          data: {
+            organizationId,
+            projectId,
+            taskId: code.id,
+            kind: "ci",
+            number: roundNumber,
+            automatic: false,
+            causeRef,
+            state: gate.kind === "held" ? "held" : "started",
+            turnId: sessionId,
+          },
+        });
+        if (gate.kind === "held") {
+          held = true;
+          await holdTurnInTx(deps, tx, { organizationId, projectId, taskId: code.id, sessionId, held: gate, pendingMessageSeq: seq, now, queued: true });
+        } else {
+          await deps.jobs.enqueueInTx(tx, "task.dispatch", {
+            organizationId,
+            taskId: code.id,
+            sessionId,
+            leaseEpoch: leaseEpochSchema.parse(code.leaseEpoch + 1),
+          });
+        }
+      }
+
+      await tx.task.update({
+        where: { id: code.id },
+        data: {
+          queuedAt: null,
+          reviewPipelineState: "fixing",
+          reviewCompletedAt: null,
+          reviewCompletedByMemberId: null,
+        },
+      });
+      await tx.reviewMessage.create({
+        data: {
+          organizationId,
+          projectId,
+          codeTaskId: code.id,
+          reviewRunId: latestRun?.id ?? null,
+          authorKind: "system",
+          memberId: scope.memberId,
+          body: "Sent failing GitHub CI checks to the coding agent.",
+          ...(input.clientMessageId === undefined ? {} : { clientMessageId: input.clientMessageId }),
+        },
+      });
+      await deps.notices.emitInTx(tx, { organizationId, projectId, entity: "task", entityId: code.id });
+      deps.logger?.info("review.ci-fixes-sent", { codeTaskId: code.id, round: roundNumber, logFiles: prompt.logFiles.length, warm: warmSession !== null, held });
+      return { ok: true, round: roundNumber, sessionId, ...(held ? { held: true as const } : {}) };
+    },
+    { timeout: 20_000 },
+  );
+
 export type CompleteReviewResult = UseCaseResult<
   { readonly completedAt: Date },
   "not-found" | "not-in-review" | "ai-review-running" | "agent-working"
@@ -800,9 +1116,6 @@ export const completeReview = async (
     }
     if (code.subState === "ai_review" || row.reviewPipelineState === "ai_reviewing") {
       return { ok: false, error: "ai-review-running", message: "Wait for the AI review round to finish first." };
-    }
-    if (code.subState === "ci_running") {
-      return { ok: false, error: "agent-working", message: "Wait for CI checks to finish first." };
     }
     if (row.reviewPipelineState === "fixing" || code.subState === "fixing_findings" || code.subState === "fixing_ci") {
       return { ok: false, error: "agent-working", message: "The coding agent is still applying fixes." };

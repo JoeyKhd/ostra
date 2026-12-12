@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 
 import { silentLogger } from "@ostra/adapter-sdk";
-import { ciLogEntriesSchema, jobPayloadSchemas } from "@ostra/domain";
-import { blobIdSchema, connectionIdSchema, webhookDeliveryIdSchema } from "@ostra/protocol";
+import { ciLogEntriesSchema, enterReviewLoopInTx, jobPayloadSchemas, postgresChangeNotices, submitReview } from "@ostra/domain";
+import { blobIdSchema, connectionIdSchema, taskIdSchema, webhookDeliveryIdSchema } from "@ostra/protocol";
 import type { GitSha } from "@ostra/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -243,5 +243,63 @@ describe("F-035: two PRs", () => {
     ]);
     await h.drain(["round.start"]);
     expect(await stateOf(h, red.taskId)).toBe("in_review/fixing_ci");
+  });
+});
+
+describe("F-035, F-100: parallel AI review during ci_running", () => {
+  it("F-100/c1: starts AI review in parallel with pending CI, lets submitReview finish early, and avoids duplicating review when CI passes", async () => {
+    const task = await seedTaskInCi(h);
+    const pr = firstPr(task);
+    h.jobs.jobs.length = 0;
+    h.codeHost.ci.setStatus(pr.repo, pr.head, { context: "ci/build", state: "pending", description: "running", targetUrl: null });
+
+    const entered = await h.db.$transaction((tx) => enterReviewLoopInTx({ jobs: h.jobs }, tx, h.world.organizationId, task.taskId));
+    expect(entered).toBe("ci");
+    expect((await h.db.task.findUniqueOrThrow({ where: { id: task.taskId } })).reviewPipelineState).toBe("ai_reviewing");
+    const reviewStarts = recorded(h, "review.start").map((payload) => jobPayloadSchemas["review.start"].parse(payload));
+    expect(reviewStarts).toEqual([
+      {
+        organizationId: h.world.organizationId,
+        codeTaskId: task.taskId,
+        round: 1,
+        parallelWithCi: true,
+        expectedHeadShas: [pr.head],
+      },
+    ]);
+
+    await h.drain(["ci.evaluate", "review.start"]);
+    expect((await ciRun(pr))?.state).toBe("pending");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ci_running");
+    const run = await h.db.reviewRun.findFirstOrThrow({ where: { codeTaskId: task.taskId, round: 1 } });
+    expect(run.state).toBe("running");
+    if (run.reviewTaskId === null) throw new Error("expected a reviewTaskId");
+    const reviewTaskId = taskIdSchema.parse(run.reviewTaskId);
+    await h.db.task.update({ where: { id: reviewTaskId }, data: { state: "running" } });
+
+    const submitted = await h.db.$transaction((tx) =>
+      submitReview(
+        { tx, jobs: h.jobs, notices: postgresChangeNotices, clock: h.clock },
+        {
+          organizationId: h.world.organizationId,
+          reviewTaskId,
+          review: { summary: "Looks solid while CI finishes.", findings: [] },
+        },
+      ),
+    );
+    expect(submitted).toMatchObject({ ok: true });
+    // Review pipeline is ready for the human while CI is still pending.
+    expect(await stateOf(h, task.taskId)).toBe("in_review/ci_running");
+    expect((await h.db.task.findUniqueOrThrow({ where: { id: task.taskId } })).reviewPipelineState).toBe("awaiting_human");
+    expect((await h.db.reviewRun.findUniqueOrThrow({ where: { id: run.id } })).state).toBe("ready");
+
+    // Once GitHub CI finishes green, followCiInTx moves subState to awaiting_human without starting a second review.
+    h.codeHost.ci.setStatus(pr.repo, pr.head, { context: "ci/build", state: "success", description: "passed", targetUrl: null });
+    h.jobs.record("ci.evaluate", { organizationId: h.world.organizationId, taskRepoId: pr.taskRepoId, headSha: pr.head });
+    await h.drain(["ci.evaluate"]);
+    expect((await ciRun(pr))?.state).toBe("passed");
+    expect(await stateOf(h, task.taskId)).toBe("in_review/awaiting_human");
+    expect((await h.db.task.findUniqueOrThrow({ where: { id: task.taskId } })).reviewPipelineState).toBe("awaiting_human");
+    expect(await h.db.reviewRun.count({ where: { codeTaskId: task.taskId } })).toBe(1);
+    expect(recorded(h, "review.start")).toEqual([]);
   });
 });

@@ -38,9 +38,22 @@ export type ReviewOverDeps = {
 
 const GOING_SESSION_STATES = ["starting", "running", "waiting", "idle"] as const;
 
-/** Whether a move takes a code task out of its AI review. */
-export const leavesAiReview = (from: { readonly kind: DbEnum.TaskKind; readonly state: DbEnum.TaskState; readonly subState: DbEnum.TaskSubState | null }, to: { readonly state: DbEnum.TaskState; readonly subState: DbEnum.TaskSubState | null }): boolean =>
-  from.kind === "code" && from.state === "in_review" && from.subState === "ai_review" && !(to.state === "in_review" && to.subState === "ai_review");
+/** Whether a move takes a code task out of its AI review (including a parallel review running during `ci_running`). */
+export const leavesAiReview = (
+  from: { readonly kind: DbEnum.TaskKind; readonly state: DbEnum.TaskState; readonly subState: DbEnum.TaskSubState | null },
+  to: { readonly state: DbEnum.TaskState; readonly subState: DbEnum.TaskSubState | null },
+): boolean => {
+  if (from.kind !== "code" || from.state !== "in_review") {
+    return false;
+  }
+  if (from.subState === "ai_review") {
+    return !(to.state === "in_review" && to.subState === "ai_review");
+  }
+  if (from.subState === "ci_running") {
+    return !(to.state === "in_review" && (to.subState === "ci_running" || to.subState === "ai_review"));
+  }
+  return false;
+};
 
 /** The round's end a code task's move is: a moved head, or anything else. */
 export const roundEndOf = (input: TaskInput): RoundEnd => (input.type === "head_moved" ? "head_moved" : "left_review");
@@ -105,6 +118,13 @@ export const stopReviewSessionsInTx = async (
 export const endReviewRoundInTx = async (deps: ReviewOverDeps, codeTaskId: TaskId, end: RoundEnd, now: number): Promise<void> => {
   const { tx } = deps;
   const voided = await tx.reviewRun.updateMany({ where: { codeTaskId, state: "running" }, data: { state: "failed", endReason: end } });
+  if (voided.count > 0) {
+    const codeRow = await tx.task.findUnique({ where: { id: codeTaskId }, select: { reviewPipelineState: true } });
+    if (codeRow?.reviewPipelineState === "ai_reviewing") {
+      const hasPriorReady = (await tx.reviewRun.count({ where: { codeTaskId, state: { in: ["ready", "posted"] } } })) > 0;
+      await tx.task.update({ where: { id: codeTaskId }, data: { reviewPipelineState: hasPriorReady ? "awaiting_human" : "none" } });
+    }
+  }
   const review = await tx.task.findFirst({ where: { reviewOfTaskId: codeTaskId, kind: "review" }, orderBy: { createdAt: "asc" } });
   if (review === null) {
     return;

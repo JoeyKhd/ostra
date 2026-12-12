@@ -143,6 +143,8 @@ export type TaskInput =
   | { readonly type: "review_reopened" }
   /** F-184: Human sent selected findings/comments/instructions back to the coding agent. */
   | { readonly type: "review_fixes_sent"; readonly boxWarm: boolean }
+  /** Human sent failing GitHub CI checks back to the coding agent. */
+  | { readonly type: "ci_fixes_sent"; readonly boxWarm: boolean }
   /**
    * 2026-12-09 (F-100, the maintainer: "make it optional"): a member who can drive the task asked
    * for an AI review of its open PRs, with Review with AI or Review again. From "waiting for a
@@ -254,6 +256,7 @@ const commonTransition = (status: Common, input: TaskInput): Transition<Common> 
     case "review_completed":
     case "review_reopened":
     case "review_fixes_sent":
+    case "ci_fixes_sent":
     case "review_requested":
     case "changes_requested":
     case "last_pr_merged":
@@ -346,17 +349,26 @@ const transitionCode = (status: CodeTaskState, input: TaskInput): Transition<Cod
         : refuse(input, from);
     case "review_completed":
       return status.state === "in_review" &&
-        (status.subState === "awaiting_human" || status.subState === "ai_review" || status.subState === "waiting_for_reviewer" || status.subState === "fixing_findings")
+        (status.subState === "awaiting_human" ||
+          status.subState === "ai_review" ||
+          status.subState === "ci_running" ||
+          status.subState === "waiting_for_reviewer" ||
+          status.subState === "fixing_findings")
         ? moveTo({ state: "in_review", subState: "waiting_for_reviewer" })
         : refuse(input, from);
     case "review_reopened":
       return status.state === "in_review" &&
-        (status.subState === "waiting_for_reviewer" || status.subState === "ai_review" || status.subState === "awaiting_human")
+        (status.subState === "waiting_for_reviewer" || status.subState === "ai_review" || status.subState === "awaiting_human" || status.subState === "ci_running")
         ? moveTo({ state: "in_review", subState: "awaiting_human" })
         : refuse(input, from);
     case "review_fixes_sent":
       if (status.state === "in_review" || status.state === "needs_you" || status.state === "stopped" || status.state === "merged") {
         return moveTo(input.boxWarm && status.state === "in_review" ? { state: "in_review", subState: "fixing_findings" } : { state: "queued" });
+      }
+      return refuse(input, from);
+    case "ci_fixes_sent":
+      if (status.state === "in_review" || status.state === "needs_you" || status.state === "stopped" || status.state === "merged") {
+        return moveTo(input.boxWarm && status.state === "in_review" ? { state: "in_review", subState: "fixing_ci" } : { state: "queued" });
       }
       return refuse(input, from);
     case "review_requested":
@@ -463,6 +475,7 @@ const transitionRefine = (status: RefineTaskState, input: TaskInput): Transition
     case "review_completed":
     case "review_reopened":
     case "review_fixes_sent":
+    case "ci_fixes_sent":
     case "changes_requested":
     case "last_pr_merged":
     case "all_prs_closed":
@@ -518,6 +531,7 @@ const transitionReview = (status: ReviewTaskState, input: TaskInput): Transition
     case "review_completed":
     case "review_reopened":
     case "review_fixes_sent":
+    case "ci_fixes_sent":
     case "changes_requested":
     case "last_pr_merged":
     case "all_prs_closed":

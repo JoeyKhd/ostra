@@ -10,7 +10,7 @@ import { repoAccessFor } from "../use-cases/repo-access.ts";
 import { appendServerEvent } from "../use-cases/server-events.ts";
 import { ciVerdict, DEFAULT_CI_WAITS, failingChecks } from "./ci-verdict.ts";
 import type { CiVerdict, CiWaits, FailingCheck } from "./ci-verdict.ts";
-import { enqueueCiEvaluationInTx, enterReviewLoopInTx, openTaskPrsInTx, reviewRoundsInTx } from "./loop.ts";
+import { enqueueCiEvaluationInTx, enterReviewLoopInTx, openTaskPrsInTx, reviewableTaskReposInTx, reviewRoundsInTx, reviewRunCoversRepos } from "./loop.ts";
 import { failReviewOnHeadMoveInTx } from "./review.ts";
 
 // CI on a task's PRs (F-035, ADR 0058, Q222; milestone 6's ticket 16). `ci.evaluate`, keyed by the
@@ -264,7 +264,10 @@ export const combinedCiVerdictInTx = async (tx: Pick<Tx, "taskRepo" | "ciRun">, 
  */
 export const followCiInTx = async (deps: Pick<EvaluateCiDeps, "jobs" | "notices" | "adapters" | "logger">, tx: Tx, organizationId: OrganizationId, taskId: TaskId): Promise<CiFollow> => {
   await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${taskId} FOR UPDATE`;
-  const task = await tx.task.findUnique({ where: { id: taskId }, select: { id: true, organizationId: true, projectId: true, kind: true, state: true, subState: true, needsYouReason: true, stoppedReason: true } });
+  const task = await tx.task.findUnique({
+    where: { id: taskId },
+    select: { id: true, organizationId: true, projectId: true, kind: true, state: true, subState: true, needsYouReason: true, stoppedReason: true, reviewPipelineState: true },
+  });
   if (task?.kind !== "code" || task.state !== "in_review" || task.subState !== "ci_running") {
     return "none";
   }
@@ -279,12 +282,33 @@ export const followCiInTx = async (deps: Pick<EvaluateCiDeps, "jobs" | "notices"
     return "round";
   }
   const rounds = await reviewRoundsInTx(tx, task.projectId, deps.adapters.codeHost.capabilities);
-  const priorReady = (await tx.reviewRun.count({ where: { codeTaskId: task.id, state: { in: ["ready", "posted"] } } })) > 0;
+  const [priorReady, latestRun, reviewables] = await Promise.all([
+    tx.reviewRun.count({ where: { codeTaskId: task.id, state: { in: ["ready", "posted"] } } }).then((count) => count > 0),
+    tx.reviewRun.findFirst({
+      where: { codeTaskId: task.id, state: { in: ["running", "ready", "submitted", "posted"] } },
+      orderBy: { round: "desc" },
+      select: { state: true, heads: true },
+    }),
+    reviewableTaskReposInTx(tx, task.id),
+  ]);
+  const atCurrentHeads = latestRun !== null && reviewables.length > 0 && reviewRunCoversRepos(latestRun.heads, reviewables);
+  let nextRounds: { readonly ci: boolean; readonly aiReview: boolean; readonly awaitingHuman: boolean };
+  if (task.reviewPipelineState === "completed") {
+    const [openPrCount, reviewerCount] = await Promise.all([
+      tx.taskRepo.count({ where: { taskId: task.id, state: "pr_open" } }),
+      tx.taskReviewer.count({ where: { taskRepo: { taskId: task.id, state: "pr_open" } } }),
+    ]);
+    nextRounds = { ci: rounds.ci, aiReview: false, awaitingHuman: !(openPrCount > 0 && reviewerCount > 0) };
+  } else if (atCurrentHeads && latestRun.state !== "running") {
+    nextRounds = { ci: rounds.ci, aiReview: false, awaitingHuman: true };
+  } else {
+    nextRounds = { ...rounds, awaitingHuman: priorReady };
+  }
   const row = { ...task, id: taskId, organizationId, projectId: projectIdSchema.parse(task.projectId) };
   const moved = await moveTaskInTx(
     { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) },
     row,
-    { type: "ci_passed", rounds: { ...rounds, awaitingHuman: priorReady } },
+    { type: "ci_passed", rounds: nextRounds },
   );
   if (!moved) {
     return "none";

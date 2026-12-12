@@ -315,7 +315,14 @@ export const jobPayloadSchemas = {
   "round.start": z.strictObject({ ...taskScope, kind: roundKindSchema, causeRef: z.string().min(1).max(200).regex(/^[A-Za-z0-9._:-]+$/) }),
   /** A code task's review round: its review task made or reopened (F-100). */
   /** 2026-12-09 (F-100): `askedBy`, the member who asked for the review on the task's page; absent for an automatic one. */
-  "review.start": z.strictObject({ organizationId: organizationIdSchema, codeTaskId: taskIdSchema, round: z.number().int().positive(), askedBy: memberIdSchema.optional() }),
+  "review.start": z.strictObject({
+    organizationId: organizationIdSchema,
+    codeTaskId: taskIdSchema,
+    round: z.number().int().positive(),
+    askedBy: memberIdSchema.optional(),
+    parallelWithCi: z.boolean().optional(),
+    expectedHeadShas: z.array(gitShaSchema).max(runnerLimits.projectReposMax).optional(),
+  }),
   /** One comment-type review for one PR of a review run. */
   "review.post": z.strictObject({ organizationId: organizationIdSchema, reviewRunId: reviewRunIdSchema, repoId: repoIdSchema }),
   /** A PR's requested reviewers and code owners, matched through the GitHub link (F-102). */
@@ -552,7 +559,10 @@ const jobKeys: { readonly [N in JobName]: (payload: JobPayload<N>) => string } =
   "linear.heartbeat": () => "linear:heartbeat",
   "ci.evaluate": (payload) => `task-repo:${payload.taskRepoId}:ci:${payload.headSha}${payload.deadline === undefined ? "" : `:${payload.deadline}`}`,
   "round.start": (payload) => `task:${payload.taskId}:round:${payload.kind}:${payload.causeRef}`,
-  "review.start": (payload) => `task:${payload.codeTaskId}:review:${String(payload.round)}`,
+  "review.start": (payload) =>
+    payload.expectedHeadShas === undefined || payload.expectedHeadShas.length === 0
+      ? `task:${payload.codeTaskId}:review:${String(payload.round)}`
+      : `task:${payload.codeTaskId}:review:${String(payload.round)}:${createHash("sha256").update(payload.expectedHeadShas.join(",")).digest("hex").slice(0, 16)}`,
   "review.post": (payload) => `review-run:${payload.reviewRunId}:post:${payload.repoId}`,
   "reviewers.refresh": (payload) => `task-repo:${payload.taskRepoId}:reviewers`,
   "changes.reopen": (payload) => `task-repo:${payload.taskRepoId}:changes-reopen:${payload.reviewId}`,

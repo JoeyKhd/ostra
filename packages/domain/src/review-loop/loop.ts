@@ -2,6 +2,7 @@ import type { CodeHostCapabilities } from "@ostra/adapter-sdk";
 import type { Tx } from "@ostra/db";
 import { gitShaSchema, taskIdSchema, taskRepoIdSchema } from "@ostra/protocol";
 import type { OrganizationId, TaskId } from "@ostra/protocol";
+import { z } from "zod";
 
 import { ciEvaluateSingletonSeconds } from "../jobs.ts";
 import type { ReviewRounds } from "../lifecycles/task.ts";
@@ -107,36 +108,92 @@ export const enqueueCiEvaluationInTx = async (
 /** The next review round's number for a code task: one more than its review runs so far. */
 export const nextReviewRoundInTx = async (tx: Pick<Tx, "reviewRun">, codeTaskId: string): Promise<number> => (await tx.reviewRun.count({ where: { codeTaskId } })) + 1;
 
+/** Stored heads of a `ReviewRun`, parsed without importing `review.ts` (avoiding circular deps). */
+const storedReviewHeadsSchema = z.array(
+  z.looseObject({
+    repoId: z.string(),
+    prNumber: z.number().int().positive().nullable().optional(),
+    headSha: z.string(),
+  }),
+);
+
+/** Whether a review run's recorded heads exactly match the code task's current reviewable repos. */
+export const reviewRunCoversRepos = (heads: unknown, reviewables: readonly ReviewableTaskRepo[]): boolean => {
+  const parsed = storedReviewHeadsSchema.safeParse(heads);
+  if (!parsed.success || parsed.data.length !== reviewables.length) {
+    return false;
+  }
+  return reviewables.every((repo) =>
+    parsed.data.some((head) => head.repoId === repo.repoId && head.headSha === repo.headSha && (head.prNumber ?? null) === repo.prNumber),
+  );
+};
+
 /**
  * What a task that just moved in review owes its loop, in the same transaction: CI read on each
- * open PR's head when it's in "CI running", or the AI review started when it's in "AI review".
+ * open PR's head when it's in "CI running" (and parallel AI review started immediately when the
+ * project has `aiReview` enabled), or the AI review started when it's in "AI review".
  * Anything else (waiting for a reviewer, a fixing round) needs nothing here.
  */
 export const enterReviewLoopInTx = async (deps: { readonly jobs: JobQueue }, tx: Tx, organizationId: OrganizationId, taskId: TaskId | string): Promise<"ci" | "review" | "none"> => {
   const task = await tx.task.findUnique({
     where: { id: taskId },
-    select: { id: true, kind: true, state: true, subState: true, reviewPipelineState: true },
+    select: { id: true, kind: true, state: true, subState: true, reviewPipelineState: true, project: { select: { aiReview: true } } },
   });
   if (task?.kind !== "code" || task.state !== "in_review") {
     return "none";
   }
   if (task.subState === "ci_running") {
-    if (task.reviewPipelineState === "fixing") {
-      await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "awaiting_human" } });
-    }
     for (const pr of await openTaskPrsInTx(tx, task.id)) {
       await enqueueCiEvaluationInTx(deps.jobs, tx, { organizationId, taskRepoId: pr.taskRepoId, headSha: pr.headSha, connectionId: pr.connectionId });
+    }
+    if (task.project.aiReview) {
+      const reviewables = await reviewableTaskReposInTx(tx, task.id);
+      const latestRun =
+        reviewables.length === 0
+          ? null
+          : await tx.reviewRun.findFirst({
+              where: { codeTaskId: task.id, state: { in: ["running", "ready", "submitted", "posted"] } },
+              orderBy: { round: "desc" },
+              select: { state: true, heads: true },
+            });
+      const alreadyCovered = latestRun !== null && reviewRunCoversRepos(latestRun.heads, reviewables);
+      if (reviewables.length > 0 && !alreadyCovered) {
+        await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "ai_reviewing" } });
+        await deps.jobs.enqueueInTx(tx, "review.start", {
+          organizationId,
+          codeTaskId: taskIdSchema.parse(task.id),
+          round: await nextReviewRoundInTx(tx, task.id),
+          parallelWithCi: true,
+          expectedHeadShas: reviewables.map((repo) => gitShaSchema.parse(repo.headSha)),
+        });
+      } else if (task.reviewPipelineState === "fixing") {
+        await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "awaiting_human" } });
+      }
+    } else if (task.reviewPipelineState === "fixing") {
+      await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "awaiting_human" } });
     }
     return "ci";
   }
   if (task.subState === "ai_review") {
+    const reviewables = await reviewableTaskReposInTx(tx, task.id);
+    const runningRun =
+      reviewables.length === 0
+        ? null
+        : await tx.reviewRun.findFirst({
+            where: { codeTaskId: task.id, state: "running" },
+            orderBy: { round: "desc" },
+            select: { heads: true },
+          });
     if (task.reviewPipelineState !== "ai_reviewing") {
       await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "ai_reviewing" } });
+    }
+    if (runningRun !== null && reviewRunCoversRepos(runningRun.heads, reviewables)) {
+      return "review";
     }
     await deps.jobs.enqueueInTx(tx, "review.start", { organizationId, codeTaskId: taskIdSchema.parse(task.id), round: await nextReviewRoundInTx(tx, task.id) });
     return "review";
   }
-  if (task.subState === "awaiting_human" && task.reviewPipelineState !== "awaiting_human") {
+  if (task.subState === "awaiting_human" && task.reviewPipelineState !== "awaiting_human" && task.reviewPipelineState !== "completed") {
     await tx.task.update({ where: { id: task.id }, data: { reviewPipelineState: "awaiting_human" } });
   }
   return "none";

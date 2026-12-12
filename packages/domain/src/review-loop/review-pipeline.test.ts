@@ -40,7 +40,7 @@ import { resolveStartProfileInTx } from "../use-cases/task-profile.ts";
 import { reviewableTaskReposInTx } from "./loop.ts";
 import { requestAiReview } from "./request-review.ts";
 import { postReview, reviewProfileInTx, startReview, submitReview } from "./review.ts";
-import { completeReview, isHeadsStale, publishReviewToGithub, reopenReviewPipeline, replyToReview, sendReviewFixes, setFindingDisposition } from "./review-pipeline.ts";
+import { completeReview, isHeadsStale, publishReviewToGithub, reopenReviewPipeline, replyToReview, sendCiFixes, sendReviewFixes, setFindingDisposition } from "./review-pipeline.ts";
 import { settleReviewTaskInTx } from "./review-rests.ts";
 
 type EnqueuedJob = { readonly name: JobName; readonly payload: unknown };
@@ -900,10 +900,14 @@ describe("F-184: agent profile roles and separated review pipeline", () => {
     expect(afterReopen.subState).toBe("awaiting_human");
     expect(afterReopen.reviewPipelineState).toBe("awaiting_human");
 
-    // completeReview refuses cleanly during ci_running, and enters waiting_for_reviewer when an open PR + GitHub reviewer exist
+    // completeReview succeeds even during ci_running (keeping ci_running when 0 GitHub reviewers), and enters waiting_for_reviewer when an open PR + GitHub reviewer exist
     await test.db.task.update({ where: { id: codeTaskId }, data: { subState: "ci_running" } });
-    const ciBlocked = await completeReview({ db: test.db, ...ports }, adminScope, { taskId: codeTaskId });
-    expect(ciBlocked).toMatchObject({ ok: false, error: "agent-working" });
+    const ciCompleted = await completeReview({ db: test.db, ...ports }, adminScope, { taskId: codeTaskId });
+    expect(ciCompleted.ok).toBe(true);
+    const afterCiComplete = await test.db.task.findUniqueOrThrow({ where: { id: codeTaskId } });
+    expect(afterCiComplete.subState).toBe("ci_running");
+    expect(afterCiComplete.reviewPipelineState).toBe("completed");
+    await reopenReviewPipeline({ db: test.db, ...ports }, adminScope, { taskId: codeTaskId });
 
     await test.db.task.update({ where: { id: codeTaskId }, data: { subState: "awaiting_human" } });
     await test.db.taskRepo.update({ where: { id: taskRepo.id }, data: { state: "pr_open" } });
@@ -1419,5 +1423,76 @@ describe("F-184: agent profile roles and separated review pipeline", () => {
       const run2AfterPost = await test.db.reviewRun.findUniqueOrThrow({ where: { id: run2Id } });
       expect(run2AfterPost.state).toBe("posted");
     }
+  });
+
+  it("F-035, F-184: sendCiFixes dispatches a manual CI round with reviewPipelineState = fixing", async () => {
+    const { repoId } = await seedInstallationAndRepo(projectId);
+    const headSha = gitShaSchema.parse("8".repeat(40));
+    const codeTask = await test.db.task.create({
+      data: {
+        organizationId,
+        projectId,
+        kind: "code",
+        source: "prompt",
+        title: "Fix failing CI manually",
+        prompt: "Fix tests",
+        branchName: `ostra/manual-ci-fix-${randomUUID().slice(0, 6)}`,
+        state: "in_review",
+        subState: "awaiting_human",
+        reviewPipelineState: "awaiting_human",
+        driverMemberId: memberId,
+        creatorMemberId: memberId,
+      },
+      select: { id: true },
+    });
+    const codeTaskId = taskIdSchema.parse(codeTask.id);
+    const taskRepo = await test.db.taskRepo.create({
+      data: {
+        organizationId,
+        projectId,
+        taskId: codeTaskId,
+        repoId,
+        branchName: "ostra/manual-ci-fix",
+        baseBranch: "main",
+        state: "pr_open",
+        prNumber: 77,
+        prUrl: "https://github.com/acme/web/pull/77",
+        headSha,
+        ahead: true,
+      },
+      select: { id: true },
+    });
+
+    // Without any failed CI run, sendCiFixes returns nothing-to-fix
+    const none = await sendCiFixes({ db: test.db, ...ports }, adminScope, { taskId: codeTaskId });
+    expect(none).toMatchObject({ ok: false, error: "nothing-to-fix" });
+
+    // Record a failed GitHub CI run with a log blob entry so sendCiFixes opens a fresh session for log staging
+    await test.db.ciRun.create({
+      data: {
+        organizationId,
+        projectId,
+        taskRepoId: taskRepo.id,
+        headSha,
+        state: "failed",
+        checks: [{ name: "test", conclusion: "failure", externalId: "1" }],
+        logBlobIds: [{ name: "test", blobId: randomUUID() }],
+        firstSeenAt: new Date(NOW),
+        completedAt: new Date(NOW + 1000),
+      },
+    });
+
+    enqueuedJobs.length = 0;
+    const sent = await sendCiFixes({ db: test.db, ...ports }, adminScope, { taskId: codeTaskId });
+    expect(sent.ok).toBe(true);
+    if (!sent.ok) return;
+    expect(sent.round).toBe(1);
+    const updated = await test.db.task.findUniqueOrThrow({ where: { id: codeTaskId } });
+    expect(updated.state).toBe("queued");
+    expect(updated.reviewPipelineState).toBe("fixing");
+    const round = await test.db.taskRound.findFirstOrThrow({ where: { taskId: codeTaskId, kind: "ci", number: 1 } });
+    expect(round.automatic).toBe(false);
+    expect(round.turnId).toBe(sent.sessionId);
+    expect(enqueuedJobs.some((job) => job.name === "task.dispatch")).toBe(true);
   });
 });

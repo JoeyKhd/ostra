@@ -1,5 +1,5 @@
 import type { Db } from "@ostra/db";
-import { automaticRoundOfSessionInTx, ciLogFileName, REVIEW_TASK_TOOLS, reviewHeadsSchema } from "@ostra/domain";
+import { ciLogFileName, REVIEW_TASK_TOOLS, reviewHeadsSchema, roundOfSessionInTx } from "@ostra/domain";
 import { blobIdSchema, runnerLimits, taskIdSchema } from "@ostra/protocol";
 import type { OstraToolSet, TaskSpecContextFile, TaskSpecReview } from "@ostra/protocol";
 
@@ -44,7 +44,7 @@ export const specReviewLoopParts = async (
       ciFiles: [],
     };
   }
-  const round = await automaticRoundOfSessionInTx(db, { taskId: task.id, sessionId: session.id });
+  const round = await roundOfSessionInTx(db, { taskId: task.id, sessionId: session.id });
   if (round === null) {
     return { ciFiles: [] };
   }
@@ -57,5 +57,5 @@ export const specReviewLoopParts = async (
         ? []
         : [{ blobId: blobIdSchema.parse(blob.id), path: ciLogFileName(entry.blobId), contentType: CI_LOG_CONTENT_TYPE, size: blob.size, folder: "ci" }];
     });
-  return { automatic: true, ciFiles };
+  return { ...(round.automatic ? { automatic: true as const } : {}), ciFiles };
 };

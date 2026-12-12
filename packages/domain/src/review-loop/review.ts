@@ -133,13 +133,17 @@ const refusalLasts = (code: CreateReviewError["code"]): boolean => {
  * In the code task's lock.
  */
 const onWithoutReviewInTx = async (deps: ReviewDeps, tx: Tx, codeTaskId: string, summary: string): Promise<boolean> => {
-  const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: codeTaskId } }));
-  if (code.kind !== "code" || code.state !== "in_review" || code.subState !== "ai_review") {
+  const codeRow = await tx.task.findUniqueOrThrow({ where: { id: codeTaskId } });
+  const code = mapTask(codeRow);
+  const inParallelCi = code.kind === "code" && code.state === "in_review" && code.subState === "ci_running" && codeRow.reviewPipelineState === "ai_reviewing";
+  if (code.kind !== "code" || code.state !== "in_review" || (code.subState !== "ai_review" && !inParallelCi)) {
     return false;
   }
   const hasPriorReadyRun = (await tx.reviewRun.count({ where: { codeTaskId: code.id, state: { in: ["ready", "posted"] } } })) > 0;
   const moveDeps = { tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) };
-  await moveTaskInTx(moveDeps, code, { type: "ai_review_failed", hasPriorReadyRun });
+  if (!inParallelCi) {
+    await moveTaskInTx(moveDeps, code, { type: "ai_review_failed", hasPriorReadyRun });
+  }
   await tx.task.update({
     where: { id: code.id },
     data: { reviewPipelineState: hasPriorReadyRun ? "awaiting_human" : "none" },
@@ -155,11 +159,19 @@ const onWithoutReviewInTx = async (deps: ReviewDeps, tx: Tx, codeTaskId: string,
       body: summary,
     },
   });
-  if (!hasPriorReadyRun) {
+  if (!inParallelCi && !hasPriorReadyRun) {
     const item = await tx.needsYouItem.findFirst({ where: { taskId: code.id, reason: "waiting_for_reviewer", state: "open" }, orderBy: { createdAt: "desc" }, select: { id: true } });
     if (item !== null) {
       await setNeedsYouSummaryInTx(tx, item.id, summary);
     }
+  }
+  if (inParallelCi) {
+    await deps.notices.emitInTx(tx, {
+      organizationId: organizationIdSchema.parse(code.organizationId),
+      projectId: projectIdSchema.parse(code.projectId),
+      entity: "task",
+      entityId: code.id,
+    });
   }
   return true;
 };
@@ -213,7 +225,14 @@ const acceptedCriteriaInTx = async (tx: Tx, ticketId: string | null): Promise<st
  * automatic review switch says, isn't a rerun of the last one, names no round limit and is
  * credited to the member who asked; everything else is an automatic round's (one path).
  */
-export type StartReviewInput = { readonly organizationId: OrganizationId; readonly codeTaskId: TaskId; readonly round: number; readonly askedBy?: MemberId | undefined };
+export type StartReviewInput = {
+  readonly organizationId: OrganizationId;
+  readonly codeTaskId: TaskId;
+  readonly round: number;
+  readonly askedBy?: MemberId | undefined;
+  readonly parallelWithCi?: boolean | undefined;
+  readonly expectedHeadShas?: readonly string[] | undefined;
+};
 
 /**
  * `review.start`: the code task's review round on its open PRs' heads. The bases are read from the
@@ -322,8 +341,15 @@ const startReviewInTx = async (
 ): Promise<StartReviewResult> => {
   await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${input.codeTaskId} FOR UPDATE`;
   const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: input.codeTaskId } }));
-  if (code.state !== "in_review" || code.subState !== "ai_review") {
+  const allowedSubState = code.subState === "ai_review" || (code.subState === "ci_running" && input.parallelWithCi === true);
+  if (code.state !== "in_review" || !allowedSubState) {
     return { ok: false, error: "not-in-review", message: "the code task isn't waiting for its AI review" };
+  }
+  if (
+    input.expectedHeadShas !== undefined &&
+    (heads.length !== input.expectedHeadShas.length || heads.some((head, index) => head.headSha !== input.expectedHeadShas?.[index]))
+  ) {
+    return { ok: false, error: "not-in-review", message: "the code task's heads moved before the parallel AI review started" };
   }
   const organizationId = organizationIdSchema.parse(code.organizationId);
   const projectId = projectIdSchema.parse(code.projectId);
@@ -334,7 +360,9 @@ const startReviewInTx = async (
   if (!(asked || rounds.aiReview)) {
     // Switched off since: the task goes on cleanly.
     const priorReady = (await tx.reviewRun.count({ where: { codeTaskId: code.id, state: { in: ["ready", "posted"] } } })) > 0;
-    await moveTaskInTx(moveDeps, code, { type: "ai_review_failed", hasPriorReadyRun: priorReady });
+    if (code.subState === "ai_review") {
+      await moveTaskInTx(moveDeps, code, { type: "ai_review_failed", hasPriorReadyRun: priorReady });
+    }
     await tx.task.update({ where: { id: code.id }, data: { reviewPipelineState: priorReady ? "awaiting_human" : "none" } });
     return { ok: false, error: "ai-review-off", message: "the project's AI review is off" };
   }
@@ -604,11 +632,11 @@ export const submitReview = async (
   }
   const handedIn = run.state === "ready" || run.state === "submitted" || run.state === "posted";
   const revision = input.review.revision === true;
-  if (!handedIn && (run.state !== "running" || codeRow.subState !== "ai_review")) {
+  if (!handedIn && (run.state !== "running" || (codeRow.subState !== "ai_review" && codeRow.subState !== "ci_running"))) {
     return NOT_IN_REVIEW;
   }
   const heads = reviewHeadsSchema.safeParse(run.heads);
-  if (handedIn && !(heads.success && (await atRunHeadsInTx(tx, run.codeTaskId, heads.data)))) {
+  if ((handedIn || codeRow.subState === "ci_running") && !(heads.success && (await atRunHeadsInTx(tx, run.codeTaskId, heads.data)))) {
     return NOT_IN_REVIEW;
   }
   const max = Math.min(deps.findingsMax ?? REVIEW_FINDINGS_MAX, REVIEW_FINDINGS_MAX);
@@ -798,7 +826,7 @@ export const submitReview = async (
         clientMessageId: `revision:${targetReviewRunId}:${randomUUID()}`,
       },
     });
-    if (codeRow.subState !== "awaiting_human") {
+    if (codeRow.subState !== "awaiting_human" && codeRow.subState !== "ci_running") {
       const moved = await moveTaskInTx(moveDeps, mapTask(codeRow), { type: codeRow.subState === "ai_review" ? "ai_review_ready" : "review_reopened" });
       if (!moved && codeRow.reviewPipelineState === "completed") {
         await moveTaskInTx(moveDeps, mapTask(codeRow), { type: "review_reopened" });
@@ -889,7 +917,9 @@ export const submitReview = async (
       clientMessageId: `submit:${reviewRunId}`,
     },
   });
-  await moveTaskInTx(moveDeps, mapTask(codeRow), { type: "ai_review_ready" });
+  if (codeRow.subState !== "ci_running") {
+    await moveTaskInTx(moveDeps, mapTask(codeRow), { type: "ai_review_ready" });
+  }
   await tx.task.update({
     where: { id: codeTaskId },
     data: { reviewPipelineState: "awaiting_human", reviewCompletedAt: null, reviewCompletedByMemberId: null },
@@ -1205,16 +1235,33 @@ export const failReviewOnHeadMoveInTx = async (
   input: { readonly taskId: TaskId; readonly repoId: RepoId; readonly headSha: string },
 ): Promise<boolean> => {
   await tx.$queryRaw`SELECT 1 FROM "task" WHERE "id" = ${input.taskId} FOR UPDATE`;
-  const code = mapTask(await tx.task.findUniqueOrThrow({ where: { id: input.taskId } }));
-  if (code.kind !== "code" || code.state !== "in_review" || code.subState !== "ai_review") {
+  const codeRow = await tx.task.findUniqueOrThrow({ where: { id: input.taskId } });
+  const code = mapTask(codeRow);
+  if (code.kind !== "code" || code.state !== "in_review" || (code.subState !== "ai_review" && code.subState !== "ci_running")) {
     return false;
   }
-  const runs = await tx.reviewRun.findMany({ where: { codeTaskId: code.id, state: { in: ["running", "submitted"] } }, select: { id: true, heads: true } });
+  const runs = await tx.reviewRun.findMany({ where: { codeTaskId: code.id, state: { in: ["running", "submitted"] } }, select: { id: true, heads: true, reviewTaskId: true } });
   const atNewHead = runs.some((run) => (reviewHeadsSchema.safeParse(run.heads).data ?? []).some((head) => head.repoId === input.repoId && head.headSha === input.headSha));
   if (atNewHead) {
     return false;
   }
   const moved = runs.filter((run) => (reviewHeadsSchema.safeParse(run.heads).data ?? []).some((head) => head.repoId === input.repoId && head.headSha !== input.headSha));
+  if (code.subState === "ci_running") {
+    if (moved.length === 0) {
+      return false;
+    }
+    await tx.reviewRun.updateMany({ where: { id: { in: moved.map((run) => run.id) } }, data: { state: "failed", endReason: "head_moved" } });
+    const reviewTaskId = moved.find((run) => run.reviewTaskId !== null)?.reviewTaskId ?? null;
+    if (reviewTaskId !== null) {
+      await restReviewTaskInTx({ tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) }, reviewTaskId, Date.now());
+    }
+    if (codeRow.reviewPipelineState === "ai_reviewing") {
+      const hasPriorReady = (await tx.reviewRun.count({ where: { codeTaskId: code.id, state: { in: ["ready", "posted"] } } })) > 0;
+      await tx.task.update({ where: { id: code.id }, data: { reviewPipelineState: hasPriorReady ? "awaiting_human" : "none" } });
+    }
+    deps.logger?.info("review.head-moved", { taskId: code.id, repoId: input.repoId, failedRuns: moved.length });
+    return true;
+  }
   await tx.reviewRun.updateMany({ where: { id: { in: moved.map((run) => run.id) } }, data: { state: "failed", endReason: "head_moved" } });
   const rounds = await reviewRoundsInTx(tx, code.projectId, deps.adapters.codeHost.capabilities);
   await moveTaskInTx({ tx, notices: deps.notices, jobs: deps.jobs, ...(deps.logger === undefined ? {} : { logger: deps.logger }) }, code, { type: "head_moved", rounds });
