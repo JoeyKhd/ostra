@@ -125,7 +125,8 @@ import type { PromptMessage, PromptMessageFiles } from "./message-files.ts";
 import type { ArchiveContext } from "./session-archive.ts";
 import { writeSkills } from "./skills.ts";
 import { commandInBox } from "./stdio-command.ts";
-import { runTurnChecks } from "./turn-checks.ts";
+import { buildInBoxFixChecksPrompt, runTurnChecksDetailed } from "./turn-checks.ts";
+import type { TurnCheckDetail } from "./turn-checks.ts";
 import { filesOutsideRepos, outsideKey } from "./workspace-scan.ts";
 
 // One task, from its dispatch to its last event (ticket 21, ADR 0029): the same code on every
@@ -1470,6 +1471,12 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
   const prTitles = new Map<RepoId, string>();
   /** Each repo's head and whether it's ahead after the last push, for `session.ended`. */
   let lastPushed: readonly RepoPushResult[] = [];
+  /** Automatic in-box check fix turns triggered since the last push or member message. */
+  let inBoxCheckFixesUsed = 0;
+  /** Last failing checks kept across an in-box retry turn in case the retry makes no file changes. */
+  let carriedFailedChecks: readonly { readonly checkId: CheckId; readonly status: CheckStatus }[] | undefined;
+  /** True when `ownPrompt` was queued by the in-box check retry gate (so it runs as an automatic turn). */
+  let inBoxFixPromptPending = false;
 
   /** Where the session's archive is made: the box, the agent, the folder its session opened on. */
   const archiveContext = (currentSpec: TaskSpec): ArchiveContext | undefined => {
@@ -1506,6 +1513,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
   ): Promise<{
     readonly committed: boolean;
     readonly checks: readonly { readonly checkId: CheckId; readonly status: CheckStatus }[] | undefined;
+    readonly details: readonly TurnCheckDetail[];
     readonly changed: boolean | null;
   }> => {
     const how = endingNow()?.kind;
@@ -1516,20 +1524,20 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       currentSpec.environment.screenshots?.afterTurn === true &&
       (currentSpec.environment.appProcesses ?? []).some((process) => process.primary);
     if ((!checksWanted && !shotsWanted) || !settled || dirsCache === undefined) {
-      return { committed: false, checks: undefined, changed: null };
+      return { committed: false, checks: undefined, details: [], changed: null };
     }
     const committed = await deps.executor.commitWork({ box, message, author: currentSpec.gitIdentity, coAuthors });
     if (!committed.ok) {
       log.warn("committing the turn before its checks failed: no checks", { turnOrdinal: ordinal, code: committed.error.code });
-      return { committed: false, checks: undefined, changed: null };
+      return { committed: false, checks: undefined, details: [], changed: null };
     }
     await reportFiltered(committed.value);
     const changedRepoIds = committed.value.filter((repo) => repo.changed).map((repo) => repo.repoId);
     const changed = changedRepoIds.length > 0;
     if (!changed || !checksWanted) {
-      return { committed: true, checks: undefined, changed };
+      return { committed: true, checks: undefined, details: [], changed };
     }
-    const checks = await runTurnChecks(
+    const ran = await runTurnChecksDetailed(
       { executor: deps.executor, link: deps.link, emit, logger: log, now },
       {
         box,
@@ -1540,19 +1548,28 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
         signal: endingSignal.signal,
       },
     );
-    return { committed: true, checks: checks.length === 0 ? undefined : checks, changed };
+    return { committed: true, checks: ran.saved.length === 0 ? undefined : ran.saved, details: ran.details, changed };
   };
 
   /**
    * ADR 0039's order after a turn: the branch, the hidden ref, the archive, then `session.saved`;
    * from milestone 3 the commit and the turn's checks come before the branch's push (ADR 0052).
-   * Only the branch's push can fail the session; its error comes back for the caller.
+   * When `allowInBoxCheckRetry` is set and `checksAutoFixAttempts` allows, failing checks trigger
+   * a warm in-box retry turn before pushing.
    */
-  const saveWork = (currentSpec: TaskSpec, message: LeftoverCommit): Promise<{ readonly pushError: string | null }> =>
+  const saveWork = (
+    currentSpec: TaskSpec,
+    message: LeftoverCommit,
+    options?: { readonly allowInBoxCheckRetry?: boolean },
+  ): Promise<{ readonly pushError: string | null; readonly retryingInBox: boolean }> =>
     // Ticket 29: the repo's own agent config is back in the tree for the commit, the checks and the hidden ref.
-    withRepoConfig(currentSpec, () => saveTurnWork(currentSpec, message));
+    withRepoConfig(currentSpec, () => saveTurnWork(currentSpec, message, options));
 
-  const saveTurnWork = async (currentSpec: TaskSpec, message: LeftoverCommit): Promise<{ readonly pushError: string | null }> => {
+  const saveTurnWork = async (
+    currentSpec: TaskSpec,
+    message: LeftoverCommit,
+    options?: { readonly allowInBoxCheckRetry?: boolean },
+  ): Promise<{ readonly pushError: string | null; readonly retryingInBox: boolean }> => {
     unsaved = false;
     const startedAt = now();
     const ordinal = Math.max(1, turnOrdinal);
@@ -1560,8 +1577,43 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
     // its hidden ref; its git proxy refuses every push anyway. Only the session archive goes up, so
     // a reopen restores the conversation (what the agent prototyped in the box isn't kept).
     const pushes = pushesWork(currentSpec);
-    // 0. The commit, then the checks, whatever they find: a failing check never holds the push.
-    const checked = pushes ? await commitAndCheck(currentSpec, message, ordinal) : { committed: false, checks: undefined, changed: null };
+    // 0. The commit, then the checks. If checks fail and the in-box auto-fix budget remains, feed
+    //    the failure back to the still-warm agent before pushing a broken commit to the branch.
+    const noDetails: readonly TurnCheckDetail[] = [];
+    const checked = pushes
+      ? await commitAndCheck(currentSpec, message, ordinal)
+      : { committed: false, checks: undefined, details: noDetails, changed: null };
+    const failingDetails = checked.details.filter((detail) => detail.status !== "passed");
+    const maxInBoxCheckFixes = currentSpec.checksAutoFixAttempts ?? 0;
+    if (pushes && options?.allowInBoxCheckRetry === true && failingDetails.length > 0 && inBoxCheckFixesUsed < maxInBoxCheckFixes) {
+      inBoxCheckFixesUsed += 1;
+      carriedFailedChecks = checked.checks;
+      const wip = await deps.executor.saveWorkInProgress({ box, turnOrdinal: ordinal });
+      if (!wip.ok) {
+        log.warn("saving the hidden ref before in-box check retry failed", { turnOrdinal: ordinal, code: wip.error.code, reason: wip.error.message.slice(0, 200) });
+      }
+      const hiddenRef = hiddenRefFor(currentSpec.taskId);
+      if (wip.ok) {
+        for (const repo of currentSpec.repos) {
+          const sha = wip.value.find((candidate) => candidate.repoId === repo.repoId)?.sha ?? null;
+          if (sha !== null) {
+            await emit({ kind: "git.pushed", repoId: repo.repoId, branch: repoBranchName(currentSpec, repo), headSha: sha, ref: hiddenRef });
+          }
+        }
+      }
+      ownPrompt = buildInBoxFixChecksPrompt(failingDetails);
+      inBoxFixPromptPending = true;
+      log.info("checks failed after turn: retrying inside the box before pushing", {
+        turnOrdinal: ordinal,
+        attempt: inBoxCheckFixesUsed,
+        maxAttempts: maxInBoxCheckFixes,
+        failing: failingDetails.length,
+      });
+      return { pushError: null, retryingInBox: true };
+    }
+    const checksToReport = checked.checks ?? carriedFailedChecks;
+    inBoxCheckFixesUsed = 0;
+    carriedFailedChecks = undefined;
     // 1. The task's branch in every repo: what the PR is made of.
     const pushed = pushes ? await pushWork(currentSpec, message, { hiddenRefEvent: false, pushOnly: checked.committed }) : ({ ok: true, repos: [] } as const);
     if (pushed.ok) {
@@ -1615,7 +1667,7 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
           }))
         : [],
       archive: archived.ok ? archived.archive : null,
-      ...(checked.checks === undefined ? {} : { checks: [...checked.checks] }),
+      ...(checksToReport === undefined ? {} : { checks: [...checksToReport] }),
     });
     // The working figures (spike 2, gotcha 13): one line per turn, numbers only.
     log.info("work saved after the turn", {
@@ -1624,9 +1676,9 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       archiveBytes: archived.ok ? archived.archive.size : null,
       hiddenRefs: [...savedRepos.values()].filter((repo) => repo.sha !== null).length,
       branchPushed: pushed.ok,
-      checks: checked.checks?.length ?? 0,
+      checks: checksToReport?.length ?? 0,
     });
-    return { pushError: pushed.ok ? null : pushed.error };
+    return { pushError: pushed.ok ? null : pushed.error, retryingInBox: false };
   };
 
   /** The spec's prompt as a session's first turn, with the first prompt's files (minor 8, `promptFiles`). */
@@ -1638,19 +1690,27 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
    */
   const takeQueued = (): readonly PromptMessage[] | undefined => {
     queuedAutomatic = false;
-    // The runner's own prompt first: a deny's re-prompt answers the turn the deny ended.
+    // The runner's own prompt first: a deny's re-prompt or an in-box check self-healing prompt.
     if (ownPrompt !== undefined) {
       const own = ownPrompt;
       ownPrompt = undefined;
+      if (inBoxFixPromptPending) {
+        inBoxFixPromptPending = false;
+        queuedAutomatic = true;
+      }
       return [{ text: own, files: null }];
     }
     const message = pending.shift();
     if (message !== undefined) {
+      inBoxCheckFixesUsed = 0;
+      carriedFailedChecks = undefined;
       return [message];
     }
     if (steers.length === 0) {
       return undefined;
     }
+    inBoxCheckFixesUsed = 0;
+    carriedFailedChecks = undefined;
     // F-101: a turn is automatic only when every message in it is an automatic round's; one from a person makes it theirs.
     const taken = steers.splice(0);
     queuedAutomatic = taken.every((steer) => steer.automatic);
@@ -1805,7 +1865,13 @@ export const startTaskRun = (deps: TaskRunDeps, dispatch: DispatchBody): TaskRun
       }
       await scanOutsideRepos(taskSpec);
       // A stopped or crashed turn's work is saved too: the hidden ref holds it.
-      const saved = await saveWork(taskSpec, leftoverMessage());
+      const allowInBoxCheckRetry =
+        result.crashed === null &&
+        endingNow() === undefined &&
+        steers.length === 0 &&
+        pending.length === 0 &&
+        ownPrompt === undefined;
+      const saved = await saveWork(taskSpec, leftoverMessage(), { allowInBoxCheckRetry });
       if (saved.pushError !== null && endingNow() === undefined) {
         end({ kind: "crashed", error: saved.pushError });
       }

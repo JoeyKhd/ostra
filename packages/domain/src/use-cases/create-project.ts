@@ -1,7 +1,7 @@
 import type { Tx } from "@ostra/db";
 import { secretRefSchema } from "@ostra/adapter-sdk";
 import type { CodeHostAppCredentials, CodeHostAdapter, RepoAccess } from "@ostra/adapter-sdk";
-import { connectionIdSchema, environmentIdSchema, projectIdSchema, repoFullNameSchema, repoIdSchema } from "@ostra/protocol";
+import { connectionIdSchema, environmentIdSchema, projectIdSchema, repoFullNameSchema, repoIdSchema, runnerLimits } from "@ostra/protocol";
 import type { EnvironmentId, ProjectId, RepoFullName, RepoId } from "@ostra/protocol";
 import { z } from "zod";
 
@@ -9,6 +9,7 @@ import { requireOrganizationAdmin } from "../access.ts";
 import type { MemberScope } from "../access.ts";
 import { detectEnvironment, pathsToRead } from "../environment/detect.ts";
 import type { DetectedEnvironment } from "../environment/detect.ts";
+import { detectRepoChecks } from "../environment/detect-checks.ts";
 import { pathsToReadWithOverview, synthesizeInitialRepoMap } from "../environment/detect-repo-map.ts";
 import { draftFromRepos } from "../environment/repo-drafts.ts";
 import { scanMemoryText } from "../memory/secret-scan.ts";
@@ -276,6 +277,7 @@ export const createProject: CreateProject = async (deps, input) => {
   const createdRepos: {
     readonly repoId: RepoId;
     readonly fullName: RepoFullName;
+    readonly checkoutDir: string;
     readonly tree: readonly string[] | null;
     readonly files: ReadonlyMap<string, string>;
     readonly detection: DetectedEnvironment;
@@ -304,6 +306,7 @@ export const createProject: CreateProject = async (deps, input) => {
       createdRepos.push({
         repoId,
         fullName: scanned.fullName,
+        checkoutDir,
         tree: scanned.tree,
         files: scanned.files,
         detection: scanned.detection,
@@ -388,6 +391,43 @@ export const createProject: CreateProject = async (deps, input) => {
     data: { organizationId, projectId, status: "draft", setupScript: draft.setupScript, baseImage: draft.baseImage },
     select: { id: true },
   });
+
+  // F-054: auto-seed detected runner verification checks per repo (editable in Project › Environment).
+  const detectedChecksByRepo = createdRepos.map((repo) => ({
+    repo,
+    checks: detectRepoChecks({ tree: repo.tree, files: repo.files, detection: repo.detection }),
+  }));
+  const checkNameCounts = new Map<string, number>();
+  for (const { checks } of detectedChecksByRepo) {
+    for (const check of checks) {
+      checkNameCounts.set(check.name, (checkNameCounts.get(check.name) ?? 0) + 1);
+    }
+  }
+  const seededCheckNames = new Set<string>();
+  let checkPosition = 0;
+  for (const { repo, checks } of detectedChecksByRepo) {
+    for (const check of checks) {
+      if (checkPosition >= runnerLimits.checksMax) break;
+      const rawName = (checkNameCounts.get(check.name) ?? 0) > 1 ? `${repo.checkoutDir}:${check.name}` : check.name;
+      const name = rawName.slice(0, 64);
+      if (seededCheckNames.has(name)) continue;
+      seededCheckNames.add(name);
+      await tx.check.create({
+        data: {
+          organizationId,
+          projectId,
+          environmentId: environment.id,
+          repoId: repo.repoId,
+          name,
+          command: check.command,
+          timeoutSeconds: check.timeoutSeconds,
+          position: checkPosition,
+        },
+      });
+      checkPosition += 1;
+    }
+    if (checkPosition >= runnerLimits.checksMax) break;
+  }
 
   await deps.audit.recordInTx(tx, {
     organizationId,

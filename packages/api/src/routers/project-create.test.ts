@@ -190,6 +190,18 @@ describe("F-086: creating a project", () => {
       expect(apiMap?.summary).toContain("Billing HTTP service");
       expect(apiMap?.summary).not.toContain(fakeSecret);
       expect(apiMap?.architecture).not.toContain(fakeSecret);
+
+      // Runner checks are auto-seeded from each repo's package.json scripts, deduplicating colliding names with the checkout dir.
+      const env = await harness.test.db.environment.findFirstOrThrow({ where: { projectId: created.projectId } });
+      const checks = await harness.test.db.check.findMany({
+        where: { environmentId: env.id },
+        orderBy: { position: "asc" },
+      });
+      expect(checks.map((row) => [row.name, row.command, row.repoId])).toEqual([
+        ["lint", "pnpm lint", webRepo?.id],
+        ["web:test", "pnpm test", webRepo?.id],
+        ["api:test", "npm run test", apiRepo?.id],
+      ]);
     } finally {
       if (prevWeb !== undefined) harness.fakes.codeHost.files.set("ostra-test/web", prevWeb);
       if (prevApi !== undefined) harness.fakes.codeHost.files.set("ostra-test/api", prevApi);

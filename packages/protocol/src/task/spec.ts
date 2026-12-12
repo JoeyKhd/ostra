@@ -954,6 +954,8 @@ const taskSpecCurrentShape = {
   agent: taskSpecAgentSchema,
   /** Minor 14 (F-184): allows `prNumber: null` / omitted for PR-less branch reviews. */
   review: taskSpecReviewSchema.nullable().optional(),
+  /** Minor 14: automatic in-box check fix turns before pushing the branch (0 = disabled). */
+  checksAutoFixAttempts: z.number().int().min(0).max(5).optional(),
 };
 
 /** The files' rules, which a spec of minor 10 and later holds to: each file once, within the cap, and every prompt's file one of them. */
@@ -1164,12 +1166,21 @@ const specForMinor13 = (current: TaskSpec): TaskSpec => {
   if ((current.review?.repos ?? []).some((repo) => repo.prNumber === null || repo.prNumber === undefined)) {
     throw new Error("a PR-less review task can't be sent below protocol minor 14: check isTaskOfferable first");
   }
-  if (!("role" in current.agent)) {
+  const hasRole = "role" in current.agent;
+  const hasAutoFix = "checksAutoFixAttempts" in current;
+  if (!hasRole && !hasAutoFix) {
     return current;
   }
-  const agent: Record<string, unknown> = { ...current.agent };
-  Reflect.deleteProperty(agent, "role");
-  return taskSpecSchemaV13.parse({ ...current, agent });
+  const next: Record<string, unknown> = { ...current };
+  if (hasRole) {
+    const agent: Record<string, unknown> = { ...current.agent };
+    Reflect.deleteProperty(agent, "role");
+    next["agent"] = agent;
+  }
+  if (hasAutoFix) {
+    Reflect.deleteProperty(next, "checksAutoFixAttempts");
+  }
+  return taskSpecSchemaV13.parse(next);
 };
 
 /**

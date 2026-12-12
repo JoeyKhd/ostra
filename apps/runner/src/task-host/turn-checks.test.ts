@@ -188,6 +188,54 @@ describe("checks after a turn (F-054)", () => {
       { checkId: "root", status: "passed" },
     ]);
   }, 300_000);
+
+  it("F-054/c2: with checksAutoFixAttempts, a failing check retries inside the warm box before pushing the branch", async () => {
+    harness = await startHarness(shared);
+    const h = harness;
+    const fixHint = fakeMarker("write", "fixed.txt");
+    const cmd = `test -f fixed.txt || (printf '%s\\n' '${fixHint}'; exit 1)`;
+    const { spec } = h.taskFor(fakeMarker("write", "initial.txt"), {
+      checks: [check("gate", cmd, { repoId: taskSpecFixture.repos[0]?.repoId ?? null })],
+      checksAutoFixAttempts: 2,
+    });
+    h.dispatch(spec);
+    await h.waitForKind(spec, "session.saved", 1, 120_000);
+
+    // Turn 1 failed the check and saved only the hidden ref; Turn 2 wrote fixed.txt, re-ran the check, passed, then pushed once.
+    expect(trail(h.eventsOf(spec))).toEqual([
+      "check.started:gate",
+      "check.finished:gate",
+      "git.pushed:hidden",
+      "check.started:gate",
+      "check.finished:gate",
+      "git.pushed:branch",
+      "git.pushed:hidden",
+      "session.saved",
+    ]);
+    expect(h.ofKind(spec, "check.finished").map((event) => event.status)).toEqual(["failed", "passed"]);
+    expect(h.ofKind(spec, "session.saved")[0]?.checks).toEqual([{ checkId: "gate", status: "passed" }]);
+    const files = await shared.upstream.treeFiles("ostra-test/test1", `refs/heads/${spec.branchName}`);
+    expect(files).toContain("initial.txt");
+    expect(files).toContain("fixed.txt");
+  }, 300_000);
+
+  it("F-054/c2: when an in-box check retry makes no changes, the runner still pushes and reports the failing check", async () => {
+    harness = await startHarness(shared);
+    const h = harness;
+    const { spec } = h.taskFor(fakeMarker("write", "still-broken.txt"), {
+      checks: [check("tests", "echo still broken; exit 1")],
+      checksAutoFixAttempts: 1,
+    });
+    h.dispatch(spec);
+    await h.waitForKind(spec, "session.saved", 1, 120_000);
+
+    // Turn 1 failed and saved hidden ref; Turn 2 made no edits so checks did not re-run, and Turn 1's failure carried into session.saved.
+    expect(h.ofKind(spec, "check.finished").map((event) => event.status)).toEqual(["failed"]);
+    const [saved] = h.ofKind(spec, "session.saved");
+    expect(saved?.checks).toEqual([{ checkId: "tests", status: "failed" }]);
+    const files = await shared.upstream.treeFiles("ostra-test/test1", `refs/heads/${spec.branchName}`);
+    expect(files).toContain("still-broken.txt");
+  }, 300_000);
 });
 
 describe("the checks' limits on host (F-054)", () => {

@@ -587,6 +587,7 @@ export const buildTaskSpec = async (
     coAuthors,
     limits,
     ...(checks.length === 0 ? {} : { checks }),
+    ...(minor >= 14 && task.kind === "code" && !task.onboarding && checks.length > 0 ? { checksAutoFixAttempts: 2 } : {}),
     ...(services.length === 0 ? {} : { services }),
     ...(snapshot === undefined ? {} : { snapshot }),
     ...(minor >= 3 ? { memory } : {}),
