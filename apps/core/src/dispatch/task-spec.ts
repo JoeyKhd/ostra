@@ -466,7 +466,18 @@ export const buildTaskSpec = async (
         task.branchName,
         folded,
         // F-078: a code task's agent commits in each repo's own style; a review or refine task commits nothing.
-        { commits: task.kind === "code" },
+        // Minor >= 3: include connected MCP server and available skill guides (never URLs or secrets).
+        {
+          commits: task.kind === "code",
+          ...(minor >= 3
+            ? {
+                mcpServers: parts.mcpGuides,
+                skills: parts.skillGuides,
+                repoSkills: !repoSkillsOff,
+                meetingTools,
+              }
+            : {}),
+        },
       ),
       skills: parts.skills,
       mcpServers: parts.mcpServers,

@@ -3,11 +3,13 @@ import { createHash } from "node:crypto";
 import { agentProfileRoleFromDb } from "@ostra/db";
 import type { Db } from "@ostra/db";
 import type { Logger } from "@ostra/adapter-sdk";
-import { mcpProxyPathFor, profileLibraryOf, storedMcpServersSchema, storedSkillFilesSchema } from "@ostra/domain";
+import { galleryConnectorBySlug, mcpProxyPathFor, profileLibraryOf, storedMcpServersSchema, storedSkillFilesSchema } from "@ostra/domain";
 import { agentProfileIdSchema, approvalRulesSchema, blobIdSchema, organizationIdSchema, projectIdSchema, runnerLimits, taskIdSchema, taskRuleSchema } from "@ostra/protocol";
 import type { AgentProfileRole, ApprovalRule, BlobId, TaskRule, TaskSpecMcpServer, TaskSpecSkill, TurnMode } from "@ostra/protocol";
 
 import type { BlobService } from "../blobs/blob-service.ts";
+import { extractSkillSummary } from "./agent-instructions.ts";
+import type { AgentMcpServerGuide, AgentSkillGuide } from "./agent-instructions.ts";
 
 // The task spec's profile parts (F-021, ADR 0049, milestone 3's ticket 16): what the dispatch adds
 // to the agent section from the profile the session runs with. Instructions sit beside the repo's
@@ -34,7 +36,9 @@ export const SKILL_FILE_PURPOSE = "agent-skill-file";
 export type ProfileSpecParts = {
   readonly role: AgentProfileRole;
   readonly skills: readonly TaskSpecSkill[];
+  readonly skillGuides: readonly AgentSkillGuide[];
   readonly mcpServers: readonly TaskSpecMcpServer[];
+  readonly mcpGuides: readonly AgentMcpServerGuide[];
   readonly approvalRules: readonly ApprovalRule[];
   readonly taskRules: readonly TaskRule[];
   readonly planFirst: boolean;
@@ -102,6 +106,13 @@ export const profileSpecParts = async (
       ? { name: server.name, transport: "http", proxyPath: mcpProxyPathFor(server.name), readOnly: server.readOnly }
       : { name: server.name, transport: "stdio", command: server.command, args: [...server.args], env: { ...server.env }, readOnly: server.readOnly },
   );
+  const mcpGuides: AgentMcpServerGuide[] = servers.data.map((server) => ({
+    name: server.name,
+    transport: server.transport,
+    readOnly: server.readOnly,
+    title: null,
+    summary: null,
+  }));
 
   const skillRows = await db.agentProfileSkill.findMany({
     where: { profileId: profile.id, organizationId: task.organizationId },
@@ -109,6 +120,7 @@ export const profileSpecParts = async (
     take: runnerLimits.skillsMax,
   });
   const skills: TaskSpecSkill[] = [];
+  const skillGuides: AgentSkillGuide[] = [];
   if (skillRows.length > 0 && deps.blobs === undefined) {
     return { ok: false, message: "the profile has skills, and this server has no blob store to hand them over" };
   }
@@ -138,6 +150,7 @@ export const profileSpecParts = async (
       copied.push({ path: file.path, blobId });
     }
     skills.push({ name: skill.name, blobId: body, files: copied });
+    skillGuides.push({ name: skill.name, summary: extractSkillSummary(skill.body, skill.name) });
   }
 
   // Milestone 8 (F-145, ticket 28) & Milestone 16 (F-175/c2, F-179/c2, ADR 0065 & 0079):
@@ -167,6 +180,7 @@ export const profileSpecParts = async (
       break;
     }
     let body: BlobId | null = null;
+    let bodyText: string | null = null;
     const copied: { path: string; blobId: BlobId }[] = [];
     for (const file of skill.files) {
       // The library's file is its organization's: read for that organization only, its bytes the ones its version pinned.
@@ -185,6 +199,7 @@ export const profileSpecParts = async (
       }
       if (isBody) {
         body = blobId;
+        bodyText = new TextDecoder().decode(read.value.bytes);
       } else {
         copied.push({ path: file.path, blobId });
       }
@@ -193,9 +208,18 @@ export const profileSpecParts = async (
       return { ok: false, message: "a library skill has no SKILL.md" };
     }
     skills.push({ name: skill.name, blobId: body, files: copied });
+    skillGuides.push({ name: skill.name, summary: bodyText === null ? null : extractSkillSummary(bodyText, skill.name) });
   }
   for (const server of library.servers) {
     mcpServers.push({ name: server.name, transport: "http", proxyPath: mcpProxyPathFor(server.name), readOnly: server.readOnly });
+    const gallery = server.gallerySlug === null ? null : galleryConnectorBySlug(server.gallerySlug);
+    mcpGuides.push({
+      name: server.name,
+      transport: "http",
+      readOnly: server.readOnly,
+      title: gallery?.title ?? null,
+      summary: gallery?.summary ?? null,
+    });
   }
 
   const taskRules: TaskRule[] = (
@@ -217,6 +241,6 @@ export const profileSpecParts = async (
   const role: AgentProfileRole = profile.role === undefined ? "coding" : agentProfileRoleFromDb[profile.role];
   return {
     ok: true,
-    parts: { role, skills, mcpServers, approvalRules: rules.data, taskRules, planFirst: profile.planFirst, firstTurnMode },
+    parts: { role, skills, skillGuides, mcpServers, mcpGuides, approvalRules: rules.data, taskRules, planFirst: profile.planFirst, firstTurnMode },
   };
 };

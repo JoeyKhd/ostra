@@ -25,6 +25,7 @@ import {
   clientMessageIdSchema,
   leaseEpochSchema,
   memberIdSchema,
+  PROTOCOL_MINOR,
   runnerHeaders,
   runnerPaths,
   taskCredentialsSchema,
@@ -327,6 +328,82 @@ describe("the spec's agent section", () => {
     expect((await fetchSpec(task.taskId, 2)).status).toBe(200);
     expect(await test.db.blob.count({ where: { taskId: task.taskId } })).toBe(before);
     expect(before).toBe(2);
+  });
+
+  it("F-021/c1,c4: minor >= 3 task specs include connected MCP servers (with gallery summaries) and available skills guides without leaking URLs or tokens", async () => {
+    const modern = await personalRunner(fixture.a.member, PROTOCOL_MINOR);
+    const frontmatterSkill = await test.db.agentProfileSkill.create({
+      data: {
+        organizationId: world.organizationId,
+        profileId: careful,
+        name: "tdd",
+        body: '---\nname: tdd\ndescription: "Write failing tests before production code."\n---\n# TDD\n',
+        files: [],
+      },
+      select: { id: true },
+    });
+    const exaItem = await test.db.libraryItem.create({
+      data: {
+        organizationId: world.organizationId,
+        kind: "mcp_server",
+        name: "exa",
+        sourceKind: "well_known",
+        source: { kind: "gallery", slug: "exa" },
+        gallerySlug: "exa",
+        readOnly: true,
+        everyProfile: true,
+        projectScope: "all",
+        healthState: "active",
+        installedByMemberId: fixture.a.admin.id,
+      },
+      select: { id: true },
+    });
+    const exaVersion = await test.db.libraryItemVersion.create({
+      data: {
+        organizationId: world.organizationId,
+        itemId: exaItem.id,
+        number: 1,
+        state: "current",
+        files: [],
+        serverEntry: {
+          transport: "streamable-http",
+          remoteUrl: "https://mcp.exa.ai/mcp",
+          description: null,
+          variables: [],
+          headers: [],
+          fixedHeaders: {},
+        },
+        serverInputs: { variables: {}, headers: {} },
+        needsOAuth: false,
+      },
+      select: { id: true },
+    });
+    await test.db.libraryItem.update({ where: { id: exaItem.id }, data: { currentVersionId: exaVersion.id } });
+    try {
+      const task = await started(fixture.a.member, { agentProfileId: careful, runnerId: modern.runnerId });
+      expect(await dispatch(world.organizationId, task)).toMatchObject({ ok: true, runnerId: modern.runnerId });
+      const fetched = await fetchSpec(task.taskId, PROTOCOL_MINOR, modern);
+      expect(fetched.status).toBe(200);
+      const spec = taskSpecSchema.parse(JSON.parse(fetched.text));
+      const instructions = spec.agent.instructions ?? "";
+      expect(instructions).toContain("## Connected MCP servers");
+      expect(instructions).toContain("- `exa` — Exa (read-only):");
+      expect(instructions).toContain("- `release-names` (HTTP, read-only)");
+      expect(instructions).toContain("- `local-tool` (stdio, read/write)");
+      expect(instructions).toContain("ToolSearch");
+      expect(instructions).toContain("## Available skills");
+      expect(instructions).toContain("- `changelog`: One line per change.");
+      expect(instructions).toContain("- `tdd`: Write failing tests before production code.");
+      // Secrets and upstream URLs still never reach the spec.
+      expect(fetched.text).not.toContain(MCP_TOKEN);
+      expect(fetched.text).not.toContain(MCP_URL);
+      expect(fetched.text).not.toContain("https://mcp.exa.ai/mcp");
+    } finally {
+      await test.db.libraryItem.update({ where: { id: exaItem.id }, data: { currentVersionId: null } });
+      await test.db.libraryItemVersion.delete({ where: { id: exaVersion.id } });
+      await test.db.libraryItem.delete({ where: { id: exaItem.id } });
+      await test.db.agentProfileSkill.delete({ where: { id: frontmatterSkill.id } });
+    }
   });
 
   it("F-021/c4: the MCP headers are in the credentials for the sidecar, and in no spec, event or log line", async () => {

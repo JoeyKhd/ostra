@@ -1,10 +1,61 @@
 import { repoFullNameSchema } from "@ostra/protocol";
 import { describe, expect, it } from "vitest";
-import { agentInstructions, COMMITS_FOR_AGENT } from "./agent-instructions.ts";
+import {
+  agentInstructions,
+  COMMITS_FOR_AGENT,
+  extractSkillSummary,
+  renderMcpServersForAgent,
+  renderSkillsForAgent,
+} from "./agent-instructions.ts";
 
 const one = [{ fullName: repoFullNameSchema.parse("ostra-test/test1"), checkoutDir: "test1", defaultBranch: "main" }];
 const two = [...one, { fullName: repoFullNameSchema.parse("ostra-test/test2"), checkoutDir: "test2", defaultBranch: "develop" }];
 const branch = "ostra/abc-fix";
+
+describe("extractSkillSummary", () => {
+  it("extracts single-line YAML frontmatter description (quoted and unquoted)", () => {
+    expect(
+      extractSkillSummary('---\nname: tdd\ndescription: "Test-driven development. Use when building features test-first."\n---\n# TDD\nBody.', "tdd"),
+    ).toBe("Test-driven development. Use when building features test-first.");
+    expect(
+      extractSkillSummary("---\nname: ui-taste\ndescription: Build crisp web interfaces.\n---\n# UI Taste", "ui-taste"),
+    ).toBe("Build crisp web interfaces.");
+  });
+
+  it("extracts multi-line YAML frontmatter block and folded descriptions", () => {
+    expect(
+      extractSkillSummary(
+        "---\nname: neon-postgres\ndescription: >-\n  Guides for working with Postgres on Neon:\n  connections, pooling and migrations.\ntags:\n  - db\n---\n# Neon",
+        "neon-postgres",
+      ),
+    ).toBe("Guides for working with Postgres on Neon: connections, pooling and migrations.");
+  });
+
+  it("falls back to first plain prose line outside code fences and comments", () => {
+    expect(extractSkillSummary("# changelog\nOne line per change.", "changelog")).toBe("One line per change.");
+    expect(
+      extractSkillSummary(
+        "# Release notes\n\n<!-- internal comment -->\n```bash\necho skip me\n```\n\nWrite concise notes from merged PRs.\n",
+        "release-notes",
+      ),
+    ).toBe("Write concise notes from merged PRs.");
+  });
+
+  it("uses the heading only when it differs from the skill name", () => {
+    expect(extractSkillSummary("# changelog\n", "changelog")).toBeNull();
+    expect(extractSkillSummary("# Release Notes\n", "release-notes")).toBeNull();
+    expect(extractSkillSummary("# Writing crisp release changelogs\n", "release-notes")).toBe("Writing crisp release changelogs");
+  });
+
+  it("strips backticks and truncates long descriptions to 180 characters", () => {
+    const long = `---\ndescription: ${"`use-tool` ".repeat(30)}\n---\n`;
+    const summary = extractSkillSummary(long);
+    expect(summary).not.toBeNull();
+    expect(summary?.includes("`")).toBe(false);
+    expect(summary?.length).toBeLessThanOrEqual(180);
+    expect(summary?.endsWith("…")).toBe(true);
+  });
+});
 
 describe("agentInstructions", () => {
   it("F-078/c1: a code task's agent is told to write its commits in each repo's own style, from its history, and to add no author or trailer", () => {
@@ -59,5 +110,62 @@ describe("agentInstructions", () => {
     const long = agentInstructions("x".repeat(70_000), two, branch, block);
     expect(long?.endsWith(block)).toBe(true);
     expect(long?.length).toBeLessThanOrEqual(65_536);
+  });
+
+  it("renders connected MCP servers and available skills guides, keeping both intact when profile text is truncated", () => {
+    const mcpServers = [
+      { name: "exa", transport: "http", readOnly: true, title: "Exa", summary: "Web search and fresh code context." },
+      { name: "notion-acme", transport: "http", readOnly: true, title: "Notion", summary: "Search and read Notion pages." },
+      { name: "release-names", transport: "http", readOnly: true, title: null, summary: null },
+      { name: "local-tool", transport: "stdio", readOnly: false, title: null, summary: null },
+    ] as const;
+    const skills = [
+      { name: "tdd", summary: "Write tests before implementation." },
+      { name: "bare-skill", summary: null },
+    ] as const;
+
+    const text =
+      agentInstructions("Follow repo conventions.", one, branch, null, {
+        commits: true,
+        mcpServers,
+        skills,
+        repoSkills: true,
+        meetingTools: true,
+      }) ?? "";
+
+    expect(text).toContain("## Connected MCP servers");
+    expect(text).toContain("- `exa` — Exa (read-only): Web search and fresh code context.");
+    expect(text).toContain("- `notion-acme` — Notion (read-only): Search and read Notion pages.");
+    expect(text).toContain("- `release-names` (HTTP, read-only)");
+    expect(text).toContain("- `local-tool` (stdio, read/write)");
+    expect(text).toContain("`meeting_notes_search`, `meeting_notes_read`");
+    expect(text).toContain("ToolSearch");
+    expect(text).toContain("## Available skills");
+    expect(text).toContain("- `tdd`: Write tests before implementation.");
+    expect(text).toContain("- `bare-skill`");
+    expect(text).toContain("`.agents/skills/` or `.claude/skills/`");
+
+    // Repo skills disabled omits the repository skills note.
+    const noRepoSkills = renderSkillsForAgent(skills, { repoSkills: false }) ?? "";
+    expect(noRepoSkills).toContain("- `tdd`: Write tests before implementation.");
+    expect(noRepoSkills).not.toContain(".agents/skills/");
+
+    // Empty inputs render nothing.
+    expect(renderMcpServersForAgent([])).toBeNull();
+    expect(renderSkillsForAgent([])).toBeNull();
+
+    // Huge profile instructions are cut while keeping Commits, MCP servers, and Skills whole.
+    const truncated =
+      agentInstructions("x".repeat(70_000), one, branch, null, {
+        commits: true,
+        mcpServers,
+        skills,
+      }) ?? "";
+    expect(truncated.length).toBeLessThanOrEqual(65_536);
+    expect(truncated.startsWith(COMMITS_FOR_AGENT)).toBe(true);
+    expect(truncated).toContain("## Connected MCP servers");
+    expect(truncated).toContain("- `exa` — Exa (read-only): Web search and fresh code context.");
+    expect(truncated).toContain("## Available skills");
+    expect(truncated).toContain("- `tdd`: Write tests before implementation.");
   });
 });

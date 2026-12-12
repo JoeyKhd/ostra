@@ -453,7 +453,8 @@ export const launchFiles = (input: PrepareLaunchInput, dirs: TaskDirs, folders: 
  */
 export const instructionsText = (input: PrepareLaunchInput): string | null => {
   const skills = input.skills ?? [];
-  const index = skills.length === 0 ? null : `${SKILLS_HEADING}: ${skills.map((skill) => `\`${skill.name}\``).join(", ")}.\n`;
+  const hasSkillsGuide = (input.instructions ?? "").includes("## Available skills");
+  const index = skills.length === 0 || hasSkillsGuide ? null : `${SKILLS_HEADING}: ${skills.map((skill) => `\`${skill.name}\``).join(", ")}.\n`;
   const profile = index === null ? input.instructions : input.instructions === null ? index : `${input.instructions.replace(/\n*$/, "")}\n\n${index}`;
   // Milestone 4: with several repos or a memory block, the base class's one text (F-098, F-110);
   // milestone 8: or the app's block, for a task whose environment has app processes (F-140). OpenCode

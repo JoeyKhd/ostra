@@ -380,6 +380,17 @@ describe("the profile's side of the launch", () => {
     expect(prepared.value.env["OPENCODE_DISABLE_PROJECT_CONFIG"]).toBe("1");
     const instructions = prepared.value.files.find((file) => file.path === taskDirs(agentDir).instructions);
     expect(instructions?.content).toBe(`Prefer small commits.\n\n${SKILLS_HEADING}: \`release-notes\`.\n`);
+    // When Core already rendered the rich `## Available skills` guide, OpenCode doesn't duplicate SKILLS_HEADING.
+    const withGuide = await adapter.prepareLaunch(
+      input({
+        instructions: "Prefer small commits.\n\n## Available skills\n\n- `release-notes`: Write release notes.",
+        skills: [{ name: "release-notes", dir: skillDir }],
+      }),
+    );
+    if (!withGuide.ok) throw new Error(withGuide.error.message);
+    const guideInstructions = withGuide.value.files.find((file) => file.path === taskDirs(agentDir).instructions);
+    expect(guideInstructions?.content).toBe("Prefer small commits.\n\n## Available skills\n\n- `release-notes`: Write release notes.");
+    expect(guideInstructions?.content).not.toContain(SKILLS_HEADING);
     for (const dir of [path.join(workspaceDir, ".opencode", "skills", "x"), path.join(agentDir, "..", "elsewhere"), "relative/skill"]) {
       expect(await adapter.prepareLaunch(input({ skills: [{ name: "x", dir }] })), dir).toMatchObject({ ok: false, error: { code: "invalid-input" } });
     }
