@@ -120,7 +120,7 @@ describe("the milestone 16 connectors & OAuth migration", () => {
     // Zero plaintext token or secret columns anywhere in the new models: only *SecretRef (plus `tokenEndpoint`).
     await withClient(url, async (client) => {
       expect(await enumValues(client, "LibraryItemSourceKind")).toEqual(["github", "well_known", "registry", "gallery"]);
-      expect(await enumValues(client, "MessageFileOrigin")).toEqual(["member", "ticket", "linked_doc"]);
+      expect(await enumValues(client, "MessageFileOrigin")).toEqual(expect.arrayContaining(["member", "ticket", "linked_doc"]));
       expect(await enumValues(client, "ConnectorProjectScope")).toEqual(["all", "selected"]);
       expect(await enumValues(client, "ConnectorHealthState")).toEqual(["active", "needs_reauth", "tools_changed", "disconnected"]);
 

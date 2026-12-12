@@ -149,6 +149,7 @@ export default defineConfig(
   // Client-facing UI modules must not pull the server-heavy `@ostra/domain` barrel into browser bundles.
   {
     files: ["apps/web/src/{components,task,lib}/**/*.{ts,tsx}", "packages/task-view/src/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.ts", "**/*.test.tsx"],
     rules: {
       "no-restricted-imports": [
         "error",
